@@ -268,6 +268,7 @@ export interface OpticsSettings {
   sensorExportCaption?: SensorExportCaptionConfig; // 촬영센서 화각 PNG 저장 시 하단 설명 설정
   showStarHop: boolean;
   showSelectionMark: boolean; // 선택 천체 타겟 마크 표시 여부
+  showFinderInset?: boolean; // 아이피스/센서 활성화 시 광시야 파인더 인셋(미니맵) 표시 여부
 }
 
 export interface ObserverConfig {

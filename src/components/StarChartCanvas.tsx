@@ -83,6 +83,7 @@ import { getSolarSystemBodies, subscribeMpcAsteroids } from '../utils/solarSyste
 import { getUiTheme } from '../utils/themeClasses';
 import { AsterismToolbox } from './AsterismToolbox';
 import { HipsBackground, HipsBackgroundHandle } from './HipsBackground';
+import { WideFieldInset } from './WideFieldInset';
 
 export interface StarChartCanvasHandle {
   exportPng: () => void;
@@ -2496,6 +2497,26 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
       ? Math.max(200, size.width - hudLeftPx - hudRightPx)
       : Math.max(240, topRowAvailablePx - 12);
 
+    const handleInsetPanTo = useCallback(
+      (raDeg: number, decDeg: number) => {
+        cancelCenterAnim();
+        onUserCameraInteract?.();
+        onUnlockCenter?.();
+        const normRaH = (((raDeg % 360) + 360) % 360) / 15;
+        const clampedDec = Math.max(-89.9, Math.min(89.9, decDeg));
+        onChangeView((prev) => ({
+          ...prev,
+          ra: normRaH,
+          dec: clampedDec,
+        }));
+      },
+      [cancelCenterAnim, onUserCameraInteract, onUnlockCenter, onChangeView]
+    );
+
+    const handleCloseFinderInset = useCallback(() => {
+      onChangeOptics((prev) => ({ ...prev, showFinderInset: false }));
+    }, [onChangeOptics]);
+
     return (
       <div
         id="chart-stage"
@@ -2958,6 +2979,24 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
               </span>
             </div>
           </div>
+        )}
+
+        {/* Bottom-Left Wide-Field Finder Inset (PiP Minimap when Eyepiece or Sensor FOV is active) */}
+        {(optics.showEyepiece || optics.showSensorBox) && optics.showFinderInset !== false && (
+          <WideFieldInset
+            view={view}
+            theme={theme}
+            layers={layers}
+            optics={optics}
+            observer={observer}
+            catalogs={catalogs}
+            selected={selected}
+            asterismStore={asterismStore}
+            mainSize={size}
+            hudLeftPx={hudLeftPx}
+            onPanTo={handleInsetPanTo}
+            onCloseInset={handleCloseFinderInset}
+          />
         )}
 
         {/* Bottom-Right Challenge Route Picking Banner */}

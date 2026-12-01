@@ -84,7 +84,15 @@ import {
   formatStarLabelByStyle,
 } from './catalogNames';
 import { renderClassicalConstellationArtLayer } from './constellationArtRenderer';
-import { LabelPlacer } from './labelPlacer';
+import {
+  computeDsoLabelPriority,
+  computeStarLabelPriority,
+  DynamicLabelPriorityContext,
+  LabelCategory,
+  LabelPlacer,
+  LabelPreferSide,
+  resolveStarDsoLabelContention,
+} from './labelPlacer';
 import { getPlanetRenderer } from './planetRenderer';
 import {
   getSolarSystemBodies,
@@ -2521,6 +2529,22 @@ function renderStarChartPass(
 
   const placer = new LabelPlacer();
   const targets: ScreenTarget[] = [];
+  const labelPriorityCtx: DynamicLabelPriorityContext = {
+    fovDeg: view.fsz,
+    width,
+    height,
+    starDensityPct: layers.starLabelDensityPct ?? 10,
+    dsoDensityPct: layers.dsoLabelDensityPct ?? 10,
+    selectedKind:
+      selected?.kind === 'star' ||
+      selected?.kind === 'dso' ||
+      selected?.kind === 'double'
+        ? selected.kind
+        : selected?.kind === 'planet'
+        ? 'solar'
+        : null,
+    opticsActive: Boolean(optics.showEyepiece || optics.showFinder7x50 || optics.showSensorBox),
+  };
   type LabelCandidate = {
     priority: number;
     x: number;
@@ -2531,6 +2555,11 @@ function renderStarChartPass(
     font: string;
     alpha?: number;
     placementMode?: 'default' | 'horizontalSides';
+    kind?: LabelCategory;
+    mag?: number;
+    isLandmark?: boolean;
+    isImportant?: boolean;
+    preferSide?: LabelPreferSide;
   };
   const labelCandidates: LabelCandidate[] = [];
 
@@ -2809,27 +2838,52 @@ function renderStarChartPass(
           dsoNameStyle,
           dso.type
         );
+        const effDsoMag = dso.mag + extMag;
+        const isDsoHovered = hoveredId === dso.id || (Boolean(dso.altId) && hoveredId === dso.altId);
+        const inDsoSession =
+          sessionIds.has(dso.id) || (Boolean(dso.altId) && sessionIds.has(dso.altId!));
+        const isDsoMessier = isMessierId(dso.id);
+        const isDsoCaldwell = Boolean(labelPrefix?.toUpperCase().startsWith('C'));
+        const hasDsoCommonName = Boolean(dso.koName || dso.name);
+        const dsoPriority = computeDsoLabelPriority(
+          {
+            mag: effDsoMag,
+            x: pt.x,
+            y: pt.y,
+            symRadiusPx: symR,
+            dsoType: dso.type,
+            isSelected,
+            isHovered: isDsoHovered,
+            inSession: inDsoSession,
+            isKnownForced,
+            isMessier: isDsoMessier,
+            isCaldwell: isDsoCaldwell,
+            hasCommonName: hasDsoCommonName,
+          },
+          labelPriorityCtx
+        );
         onScreenDsoItems.push({
-          mag: dso.mag + extMag,
-          isSelected,
+          mag: effDsoMag,
+          isSelected: isSelected || isDsoHovered || inDsoSession,
           isKnownForced,
           candidate: {
-            priority: isSelected
-              ? -100
-              : isKnownForced
-              ? -10 + (dso.mag + extMag) * 0.25
-              : dso.mag + extMag - (dso.id.startsWith('M') || labelPrefix ? 0.8 : 0),
+            priority: dsoPriority,
             x: pt.x,
             y: pt.y,
             radius: Math.min(24, symR),
             text,
             color: dso.type === 'DARK' ? palette.darkNebulaStroke : palette.dsoLabel,
             font:
-              isSelected || isKnownForced
+              isSelected || isDsoHovered || inDsoSession || isKnownForced
                 ? '600 10.5px "IBM Plex Mono", monospace'
                 : '500 10.5px "IBM Plex Mono", monospace',
             alpha: isSensorPhoto ? 1 : effDsoLabelOpacity,
             placementMode: 'horizontalSides',
+            kind: 'dso',
+            mag: effDsoMag,
+            isLandmark: isDsoMessier || isDsoCaldwell || hasDsoCommonName,
+            isImportant:
+              isSelected || isDsoHovered || inDsoSession || isKnownForced || isDsoMessier || symR >= 14,
           },
         });
       }
@@ -3181,8 +3235,10 @@ function renderStarChartPass(
         const maxProperCandidates = Math.min(properQuota, 450);
         for (let i = 0; i < onScreenProperStars.length; i++) {
           const item = onScreenProperStars[i];
-          if (i >= maxProperCandidates && !item.isSelected) continue;
           const { star, x, y, radius, isSelected } = item;
+          const isStarHovered = hoveredId === star.id;
+          const inStarSession = sessionIds.has(star.id);
+          if (i >= maxProperCandidates && !isSelected && !isStarHovered && !inStarSession) continue;
           const properText =
             starNameStyle === 'traditional'
               ? formatStarChartLabel(star.koName, star.name, nameLang)
@@ -3190,8 +3246,25 @@ function renderStarChartPass(
           if (!properText) continue;
 
           labeledStarIds.add(star.id);
+          const bayerStr = star.bayer?.trim() ?? '';
+          const hasBayer = Boolean(bayerStr) && !/^\d/.test(bayerStr);
+          const hasFlamsteed = Boolean(bayerStr) && /^\d/.test(bayerStr);
+          const starPriority = computeStarLabelPriority(
+            {
+              mag: star.mag,
+              x,
+              y,
+              isSelected,
+              isHovered: isStarHovered,
+              inSession: inStarSession,
+              hasProperName: true,
+              hasBayer,
+              hasFlamsteed,
+            },
+            labelPriorityCtx
+          );
           labelCandidates.push({
-            priority: isSelected ? -100 : star.mag + 0.8,
+            priority: starPriority,
             x,
             y,
             radius,
@@ -3203,6 +3276,10 @@ function renderStarChartPass(
                 : '500 10.5px "IBM Plex Sans", "Noto Sans KR", sans-serif',
             alpha: isSensorPhoto ? 1 : starLabelOpacity,
             placementMode: 'horizontalSides',
+            kind: 'star',
+            mag: star.mag,
+            isLandmark: true,
+            isImportant: isSelected || isStarHovered || inStarSession || star.mag <= 2.6,
           });
         }
       }
@@ -3212,16 +3289,41 @@ function renderStarChartPass(
         const maxStarCandidates = Math.min(starQuota, 650);
         for (let i = 0; i < onScreenStars.length; i++) {
           const item = onScreenStars[i];
-          if (i >= maxStarCandidates && !item.isSelected) continue;
+          const prelimHovered = hoveredId === item.star.id;
+          const prelimSession = sessionIds.has(item.star.id);
+          if (i >= maxStarCandidates && !item.isSelected && !prelimHovered && !prelimSession) {
+            continue;
+          }
           const star = materializeDrawableStar(item);
           const { x, y, radius, isSelected } = item;
           if (labeledStarIds.has(star.id)) continue;
           const text = formatStarLabelByStyle(star, nameLang, starNameStyle, view.fsz);
           if (!text) continue;
 
+          const isStarHovered = hoveredId === star.id;
+          const inStarSession = sessionIds.has(star.id);
+          const hasProperName = Boolean(star.koName || star.name);
+          const bayerStr = star.bayer?.trim() ?? '';
+          const hasBayer = Boolean(bayerStr) && !/^\d/.test(bayerStr);
+          const hasFlamsteed = Boolean(bayerStr) && /^\d/.test(bayerStr);
+
           labeledStarIds.add(star.id);
+          const starPriority = computeStarLabelPriority(
+            {
+              mag: star.mag,
+              x,
+              y,
+              isSelected,
+              isHovered: isStarHovered,
+              inSession: inStarSession,
+              hasProperName,
+              hasBayer,
+              hasFlamsteed,
+            },
+            labelPriorityCtx
+          );
           labelCandidates.push({
-            priority: isSelected ? -100 : star.mag + 1.2,
+            priority: starPriority,
             x,
             y,
             radius,
@@ -3233,6 +3335,10 @@ function renderStarChartPass(
                 : '500 10.5px "IBM Plex Sans", "Noto Sans KR", sans-serif',
             alpha: isSensorPhoto ? 1 : starLabelOpacity,
             placementMode: 'horizontalSides',
+            kind: 'star',
+            mag: star.mag,
+            isLandmark: hasProperName || (hasBayer && star.mag <= 3.5),
+            isImportant: isSelected || isStarHovered || inStarSession || star.mag <= 2.6,
           });
         }
       }
@@ -3625,8 +3731,16 @@ function renderStarChartPass(
         const tag = sys.isMultiple ? `(${sys.compCount}성)` : sepTxt;
         const text = `${baseName} ${tag}`;
 
+        const isDoubleHovered = hoveredId === sys.id;
+        const inDoubleSession = sessionIds.has(sys.id);
         labelCandidates.push({
-          priority: isSelected ? -105 : sys.mag + 1.45,
+          priority: isSelected
+            ? -1005
+            : isDoubleHovered
+            ? -855
+            : inDoubleSession
+            ? -455 + sys.mag * 0.4
+            : sys.mag + 1.45,
           x: pt.x,
           y: pt.y,
           radius: markerR + 2,
@@ -3635,6 +3749,9 @@ function renderStarChartPass(
           font: '500 9.5px "IBM Plex Mono", "Noto Sans KR", monospace',
           alpha: isSensorPhoto ? 1 : doubleStarLabelOpacity,
           placementMode: 'horizontalSides',
+          kind: 'double',
+          mag: sys.mag,
+          isImportant: isSelected || isDoubleHovered || inDoubleSession,
         });
       }
     }
@@ -4535,8 +4652,16 @@ function renderStarChartPass(
             ? '#E2E8F0'
             : '#FDE68A';
         const solarDisplayName = formatObjectDisplayName(body.koName, body.name, body.id, nameLang);
+        const isSolarHovered = hoveredId === body.id;
+        const inSolarSession = sessionIds.has(body.id);
         labelCandidates.push({
-          priority: isSelected ? -100 : body.mag - 5,
+          priority: isSelected
+            ? -1000
+            : isSolarHovered
+            ? -850
+            : inSolarSession
+            ? -470 + body.mag * 0.2
+            : body.mag - 5.5,
           text: isPlanetaryMoon ? solarDisplayName : `${body.symbol} ${solarDisplayName}`,
           x: pt.x,
           y: pt.y,
@@ -4546,6 +4671,9 @@ function renderStarChartPass(
             isMinorBody || isComet || isPlanetaryMoon
               ? '500 10px "Pretendard", "IBM Plex Sans", sans-serif'
               : '600 11px "Pretendard", "IBM Plex Sans", sans-serif',
+          kind: 'solar',
+          mag: body.mag,
+          isImportant: isSelected || isSolarHovered || inSolarSession || (!isMinorBody && !isPlanetaryMoon),
         });
       }
     }
@@ -6138,13 +6266,15 @@ function renderStarChartPass(
     ctx.restore();
   }
 
-  // 12. Collision-Free Label Pass (integer-snapped coordinates + crisp halo for high legibility)
+  // 12. Collision-Free Label Pass (dynamic star vs DSO priority + integer-snapped halo legibility)
   // Register every labeled star/DSO target as an obstacle so no label ever obscures a target symbol
   for (const cand of labelCandidates) {
     if (cand.placementMode === 'horizontalSides') {
       placer.registerObstacle(cand.x, cand.y, Math.max(2.5, cand.radius + 1));
     }
   }
+  // Dynamically resolve local star vs DSO crowding and assign opposite-side placement hints
+  resolveStarDsoLabelContention(labelCandidates, labelPriorityCtx);
   labelCandidates.sort((a, b) => a.priority - b.priority);
   ctx.save();
   ctx.textBaseline = 'middle';
@@ -6177,7 +6307,11 @@ function renderStarChartPass(
       textH,
       width,
       height,
-      cand.placementMode ?? 'default'
+      cand.placementMode ?? 'default',
+      {
+        preferSide: cand.preferSide,
+        allowExtendedSearch: cand.isImportant,
+      }
     );
     if (pos) {
       const drawX = Math.round(pos.x);

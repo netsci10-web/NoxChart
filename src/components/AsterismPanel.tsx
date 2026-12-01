@@ -551,7 +551,7 @@ export function AsterismPanel({
                   ? '그리기 중에는 순서를 편집할 수 없습니다'
                   : reorderEditMode
                   ? '순서 편집 종료'
-                  : '그룹·그리기·도형 순서 편집 (위/아래 이동)'
+                  : '그룹·그리기·도형 순서 및 분류 편집'
               }
               className={`px-1.5 py-0.5 border text-[9.5px] font-medium whitespace-nowrap shrink-0 transition-colors ${
                 asterismMode
@@ -1150,6 +1150,7 @@ export function AsterismPanel({
                             {(() => {
                               const currentCat = normalizeAsterismCategory(grp.category);
                               const currentCatLabel = getAsterismCategoryLabel(currentCat);
+                              const canCycleCategory = reorderEditMode && !isLockedOtherGrp;
                               const catIndex = ASTERISM_CATEGORIES.findIndex(
                                 (c) => c.id === currentCat
                               );
@@ -1157,23 +1158,30 @@ export function AsterismPanel({
                                 ASTERISM_CATEGORIES[
                                   (catIndex + 1) % ASTERISM_CATEGORIES.length
                                 ].id;
+                              if (!canCycleCategory) {
+                                return (
+                                  <span
+                                    title={`분류: ${currentCatLabel} (편집 모드에서 클릭하여 전환)`}
+                                    className={`px-1 py-[0.5px] border text-[8.5px] font-semibold shrink-0 select-none ${getCategoryBadgeTone(
+                                      currentCat
+                                    )}`}
+                                    style={{ borderRadius: '3px' }}
+                                  >
+                                    {currentCatLabel}
+                                  </span>
+                                );
+                              }
                               return (
                                 <button
                                   type="button"
-                                  disabled={isLockedOtherGrp}
                                   onClick={(e) => {
                                     e.stopPropagation();
-                                    if (isLockedOtherGrp) return;
                                     onUpdateAsterismGroup(grp.id, { category: nextCat });
                                   }}
                                   title={`분류: ${currentCatLabel} (클릭하여 성군·호핑·스타체인·기타 전환)`}
-                                  className={`px-1 py-[0.5px] border text-[8.5px] font-semibold shrink-0 transition-opacity ${getCategoryBadgeTone(
+                                  className={`px-1 py-[0.5px] border text-[8.5px] font-semibold shrink-0 transition-opacity cursor-pointer hover:opacity-85 ring-1 ring-current/35 ${getCategoryBadgeTone(
                                     currentCat
-                                  )} ${
-                                    isLockedOtherGrp
-                                      ? 'cursor-not-allowed'
-                                      : 'cursor-pointer hover:opacity-85'
-                                  }`}
+                                  )}`}
                                   style={{ borderRadius: '3px' }}
                                 >
                                   {currentCatLabel}

@@ -6737,6 +6737,24 @@ export function ControlSidebar({
                 />
               </label>
 
+              {/* Wide-Field Finder Inset (PiP Minimap) Toggle */}
+              <label
+                className="flex items-center justify-between gap-1.5 pt-0.5 px-1 cursor-pointer"
+                title="망원경 아이피스 또는 촬영 센서 화각이 켜졌을 때 성도 좌측 하단에 광시야 파인더 미니맵을 함께 표시합니다."
+              >
+                <span className={`whitespace-nowrap tracking-[-0.05em] ${ui.textMuted}`}>
+                  광시야 파인더 인셋 (미니맵)
+                </span>
+                <input
+                  type="checkbox"
+                  checked={optics.showFinderInset !== false}
+                  onChange={(e) =>
+                    onChangeOptics((p) => ({ ...p, showFinderInset: e.target.checked }))
+                  }
+                  className="w-3.5 h-3.5 shrink-0 accent-cyan-500"
+                />
+              </label>
+
               {/* Star Hopping Path Toggle */}
               <label className="flex items-center justify-between gap-1.5 pt-0.5 px-1 cursor-pointer">
                 <span className={`whitespace-nowrap tracking-[-0.05em] ${ui.textMuted}`}>

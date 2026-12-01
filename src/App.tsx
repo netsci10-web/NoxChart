@@ -433,6 +433,7 @@ const DEFAULT_OPTICS: OpticsSettings = {
   sensorExportCaption: { ...DEFAULT_SENSOR_EXPORT_CAPTION },
   showStarHop: false,
   showSelectionMark: true,
+  showFinderInset: true,
 };
 
 const DEFAULT_OBSERVER: ObserverConfig = {
@@ -635,6 +636,7 @@ function sanitizeOpticsSettings(raw: unknown): OpticsSettings {
           })(),
     showStarHop: boolOr('showStarHop', DEFAULT_OPTICS.showStarHop),
     showSelectionMark: boolOr('showSelectionMark', DEFAULT_OPTICS.showSelectionMark),
+    showFinderInset: boolOr('showFinderInset', DEFAULT_OPTICS.showFinderInset ?? true),
   };
 }
 
@@ -7362,7 +7364,7 @@ export default function App() {
                         </label>
                       </div>
 
-                      <div className={`pt-1.5 border-t ${ui.divider}`}>
+                      <div className={`pt-1.5 border-t space-y-1 ${ui.divider}`}>
                         <label className="flex items-center justify-between gap-1.5 px-1 cursor-pointer">
                           <span className={`text-[10.5px] tracking-[-0.04em] ${ui.textMuted}`}>
                             시야링 옆 종류·시야각 표시
@@ -7372,6 +7374,19 @@ export default function App() {
                             checked={optics.showReticleLabel !== false}
                             onChange={(e) =>
                               setOptics((p) => ({ ...p, showReticleLabel: e.target.checked }))
+                            }
+                            className="w-3.5 h-3.5 shrink-0 accent-cyan-500 cursor-pointer"
+                          />
+                        </label>
+                        <label className="flex items-center justify-between gap-1.5 px-1 cursor-pointer">
+                          <span className={`text-[10.5px] tracking-[-0.04em] ${ui.textMuted}`}>
+                            광시야 파인더 인셋 (미니맵)
+                          </span>
+                          <input
+                            type="checkbox"
+                            checked={optics.showFinderInset !== false}
+                            onChange={(e) =>
+                              setOptics((p) => ({ ...p, showFinderInset: e.target.checked }))
                             }
                             className="w-3.5 h-3.5 shrink-0 accent-cyan-500 cursor-pointer"
                           />
