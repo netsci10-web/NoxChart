@@ -4,7 +4,6 @@ import { CatalogSnapshot } from '../data/catalogLoader';
 import {
   AsterismStoreState,
   ChartViewState,
-  DeepSkyObject,
   LayerSettings,
   ObserverConfig,
   OpticsSettings,
@@ -12,19 +11,18 @@ import {
   ThemeMode,
 } from '../types/astronomy';
 import {
-  bvToStarColor,
   createProjectionParams,
   DEG2RAD,
   getHorizonSensorScreenAngleDeg,
   getLSTDeg,
-  getStarRadiusPogson,
   getStereographicRadiusPx,
   projectStereographic,
   projectStereographicRaw,
   ProjectionParams,
+  RAD2DEG,
   unprojectStereographic,
 } from '../utils/astronomy';
-import { formatCatalogCode, formatObjectDisplayName } from '../utils/catalogNames';
+import { formatCatalogCode } from '../utils/catalogNames';
 import { getThemePalette } from '../utils/chartRenderer';
 import { LabelPlacer } from '../utils/labelPlacer';
 import { getUiTheme } from '../utils/themeClasses';
@@ -44,7 +42,7 @@ export interface WideFieldInsetProps {
   onCloseInset: () => void;
 }
 
-type InsetFovPreset = 'auto' | 15 | 30 | 50;
+type InsetFovPreset = 'auto' | 30 | 60 | 90;
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
@@ -121,8 +119,8 @@ export const WideFieldInset: React.FC<WideFieldInsetProps> = ({
   const [isDragging, setIsDragging] = useState(false);
 
   const isCompact = mainSize.width > 0 && mainSize.width < 640;
-  const canvasW = isCompact ? 178 : 232;
-  const canvasH = isCompact ? 136 : 176;
+  const canvasW = isCompact ? 184 : 236;
+  const canvasH = isCompact ? 140 : 180;
 
   // Effective camera sensor dimensions (accounting for mosaic multipliers)
   const sensorDims = useMemo(() => {
@@ -146,27 +144,49 @@ export const WideFieldInset: React.FC<WideFieldInsetProps> = ({
     optics.sensorHeightDeg,
   ]);
 
-  // Compute wide-field inset FOV (always meaningfully wider than main chart & active optical footprint)
+  // Exact angular dimensions of the main viewport (accounting for main canvas aspect ratio)
+  const mainViewportSpan = useMemo(() => {
+    const mw = Math.max(1, mainSize.width);
+    const mh = Math.max(1, mainSize.height);
+    const minDim = Math.min(mw, mh);
+    const halfShortTan = Math.tan((view.fsz * DEG2RAD) / 4);
+    const vertFovDeg = 4 * Math.atan(halfShortTan * (mh / minDim)) * RAD2DEG;
+    const horizFovDeg = 4 * Math.atan(halfShortTan * (mw / minDim)) * RAD2DEG;
+    return { vertFovDeg, horizFovDeg };
+  }, [mainSize.width, mainSize.height, view.fsz]);
+
+  // Compute constellation-centered wide-field inset FOV (short-axis FOV, exact match to stereographic projection)
   const effectiveInsetFov = useMemo(() => {
+    if (customFovDeg !== null) {
+      return clamp(customFovDeg, 10, 145);
+    }
+    if (fovPreset !== 'auto') {
+      // Honor explicit user preset exactly so selected angle and displayed scale always match
+      return fovPreset;
+    }
+
+    // Auto mode: constellation-scale context (at least ~48°) while always comfortably containing
+    // both vertical and horizontal bounds of the main viewport and active optical reticles
+    const insetAspect = canvasW / canvasH;
+    const minForMainVert = mainViewportSpan.vertFovDeg * 1.45;
+    const mainHorizHalfTan = Math.tan((Math.min(165, mainViewportSpan.horizFovDeg) * DEG2RAD) / 4);
+    const minForMainHoriz =
+      4 * Math.atan((mainHorizHalfTan * 1.35) / insetAspect) * RAD2DEG;
+
     const opticalSpan = Math.max(
       optics.showEyepiece ? optics.eyepieceFovDeg : 0,
       optics.showSensorBox ? Math.max(sensorDims.effW, sensorDims.effH) : 0,
       optics.showFinder7x50 ? optics.finderFovDeg ?? 7.0 : 0
     );
-
-    if (customFovDeg !== null) {
-      return clamp(customFovDeg, 6, 115);
-    }
-    if (fovPreset !== 'auto') {
-      return clamp(Math.max(fovPreset, view.fsz * 1.35), 8, 115);
-    }
-    // Auto mode: ~5.2x main FOV or ~7.5x optical footprint, clamped to comfortable wide-field finder range
-    const autoTarget = Math.max(view.fsz * 5.2, opticalSpan * 7.5, 22);
-    return clamp(Math.max(autoTarget, view.fsz * 1.45), 14, 95);
+    const constellationBase = Math.max(48, opticalSpan * 12);
+    return clamp(Math.max(constellationBase, minForMainVert, minForMainHoriz), 35, 140);
   }, [
     customFovDeg,
     fovPreset,
-    view.fsz,
+    canvasW,
+    canvasH,
+    mainViewportSpan.vertFovDeg,
+    mainViewportSpan.horizFovDeg,
     optics.showEyepiece,
     optics.eyepieceFovDeg,
     optics.showSensorBox,
@@ -176,7 +196,7 @@ export const WideFieldInset: React.FC<WideFieldInsetProps> = ({
     sensorDims.effH,
   ]);
 
-  // Render the lightweight wide-field finder canvas
+  // Render the constellation-centered wide-field finder canvas (no stars)
   useEffect(() => {
     if (minimized) return;
     const canvas = canvasRef.current;
@@ -202,7 +222,7 @@ export const WideFieldInset: React.FC<WideFieldInsetProps> = ({
     const palette = getThemePalette(theme);
     const lstDeg = getLSTDeg(observer.timestampMs, observer.lon);
 
-    // Always project the wide-field inset upright (unflipped true sky) for reliable star-hopping orientation
+    // Always project upright (unflipped true sky) so orientation stays clear even when eyepiece is flipped
     const insetView: ChartViewState = {
       ...view,
       fsz: effectiveInsetFov,
@@ -212,6 +232,10 @@ export const WideFieldInset: React.FC<WideFieldInsetProps> = ({
     const insetProj = createProjectionParams(insetView, w, h, lstDeg, observer.lat, 0);
     projRef.current = insetProj;
 
+    // Exact stereographic angular-diameter-to-radius helper matching chartRenderer.ts
+    const insetStereoRadiusPx = (diameterDeg: number) =>
+      getStereographicRadiusPx(diameterDeg, effectiveInsetFov, w, h);
+
     // 1. Sky background
     ctx.fillStyle = palette.skyCircleBg;
     ctx.fillRect(0, 0, w, h);
@@ -220,13 +244,12 @@ export const WideFieldInset: React.FC<WideFieldInsetProps> = ({
     if (layers.showMilkyWay && catalogs.milkyWay.length > 0) {
       ctx.save();
       ctx.fillStyle = palette.milkyWayFill;
-      ctx.globalAlpha = theme === 'white' ? 0.5 : 0.65;
+      ctx.globalAlpha = theme === 'white' ? 0.36 : 0.48;
       for (let li = 0; li < catalogs.milkyWay.length; li++) {
         const mwLayer = catalogs.milkyWay[li];
         for (let pi = 0; pi < mwLayer.polys.length; pi++) {
           const poly = mwLayer.polys[pi];
           if (poly.length < 3) continue;
-          // Quick stride sampling for speed in compact minimap
           const step = poly.length > 60 ? 2 : 1;
           let started = false;
           let anyInBounds = false;
@@ -263,29 +286,53 @@ export const WideFieldInset: React.FC<WideFieldInsetProps> = ({
       ctx.restore();
     }
 
-    // 3. Subtle finder range guide ring (half inset radius)
-    ctx.save();
-    ctx.strokeStyle =
-      theme === 'white'
-        ? 'rgba(100, 116, 139, 0.16)'
-        : theme === 'red'
-        ? 'rgba(185, 28, 28, 0.18)'
-        : 'rgba(148, 163, 184, 0.13)';
-    ctx.lineWidth = 0.75;
-    ctx.setLineDash([3, 3]);
-    ctx.beginPath();
-    ctx.arc(cx, cy, Math.min(w, h) * 0.38, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.restore();
+    // 3. Subtle IAU Constellation Boundaries
+    if (catalogs.constellationBoundaries.length > 0) {
+      ctx.save();
+      ctx.strokeStyle = palette.constellationBoundary;
+      ctx.globalAlpha = theme === 'white' ? 0.32 : 0.28;
+      ctx.lineWidth = 0.7;
+      ctx.setLineDash([2.5, 2.5]);
+      ctx.beginPath();
+      for (let i = 0; i < catalogs.constellationBoundaries.length; i++) {
+        const poly = catalogs.constellationBoundaries[i];
+        if (poly.length < 2) continue;
+        let prevPt: { x: number; y: number } | null = null;
+        for (let j = 0; j < poly.length; j++) {
+          const [ra, dec] = poly[j];
+          const pt = projectStereographicRaw(ra, dec, insetProj, 0.02);
+          if (!pt) {
+            prevPt = null;
+            continue;
+          }
+          if (prevPt) {
+            const outOfBounds =
+              (prevPt.x < -30 && pt.x < -30) ||
+              (prevPt.x > w + 30 && pt.x > w + 30) ||
+              (prevPt.y < -30 && pt.y < -30) ||
+              (prevPt.y > h + 30 && pt.y > h + 30);
+            if (!outOfBounds && Math.hypot(pt.x - prevPt.x, pt.y - prevPt.y) < Math.max(w, h) * 0.85) {
+              ctx.moveTo(prevPt.x, prevPt.y);
+              ctx.lineTo(pt.x, pt.y);
+            }
+          }
+          prevPt = pt;
+        }
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
 
-    // 4. Constellation stick figures
+    // 4. Primary Constellation Stick Figures (centerpiece of the wide-field inset)
     const useTraditional = layers.constellationLineStyle === 'traditional';
-    const conLabelCandidates: { x: number; y: number; text: string }[] = [];
+    const conLabelCandidates: { x: number; y: number; distSq: number; text: string }[] = [];
     if (catalogs.constellations.length > 0) {
       ctx.save();
       ctx.strokeStyle = palette.constellationLine;
-      ctx.globalAlpha = theme === 'white' ? 0.65 : 0.72;
-      ctx.lineWidth = 0.85;
+      ctx.globalAlpha = theme === 'white' ? 0.85 : 0.9;
+      ctx.lineWidth = 1.25;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
       ctx.beginPath();
       for (let i = 0; i < catalogs.constellations.length; i++) {
         const con = catalogs.constellations[i];
@@ -295,27 +342,34 @@ export const WideFieldInset: React.FC<WideFieldInsetProps> = ({
             : con.lines;
         for (let s = 0; s < segs.length; s++) {
           const [ra1, dec1, ra2, dec2] = segs[s];
-          const p1 = projectStereographicRaw(ra1, dec1, insetProj, 0.05);
-          const p2 = projectStereographicRaw(ra2, dec2, insetProj, 0.05);
+          const p1 = projectStereographicRaw(ra1, dec1, insetProj, 0.02);
+          const p2 = projectStereographicRaw(ra2, dec2, insetProj, 0.02);
           if (!p1 || !p2) continue;
           if (
-            (p1.x < -30 && p2.x < -30) ||
-            (p1.x > w + 30 && p2.x > w + 30) ||
-            (p1.y < -30 && p2.y < -30) ||
-            (p1.y > h + 30 && p2.y > h + 30)
+            (p1.x < -35 && p2.x < -35) ||
+            (p1.x > w + 35 && p2.x > w + 35) ||
+            (p1.y < -35 && p2.y < -35) ||
+            (p1.y > h + 35 && p2.y > h + 35)
           ) {
             continue;
           }
-          if (Math.hypot(p2.x - p1.x, p2.y - p1.y) > Math.max(w, h) * 1.1) continue;
+          if (Math.hypot(p2.x - p1.x, p2.y - p1.y) > Math.max(w, h) * 1.15) continue;
           ctx.moveTo(p1.x, p1.y);
           ctx.lineTo(p2.x, p2.y);
         }
 
-        const cPt = projectStereographic(con.ra, con.dec, insetProj, -8);
+        const cPt = projectStereographic(con.ra, con.dec, insetProj, -6);
         if (cPt) {
           const conText =
             layers.starLabelLanguage === 'en' ? con.abbr : con.koName.replace(/자리$/, '');
-          conLabelCandidates.push({ x: cPt.x, y: cPt.y, text: conText });
+          const dx = cPt.x - cx;
+          const dy = cPt.y - cy;
+          conLabelCandidates.push({
+            x: cPt.x,
+            y: cPt.y,
+            distSq: dx * dx + dy * dy,
+            text: conText,
+          });
         }
       }
       ctx.stroke();
@@ -337,8 +391,8 @@ export const WideFieldInset: React.FC<WideFieldInsetProps> = ({
         if (obj.type === 'label' || obj.vertices.length === 0) continue;
 
         ctx.strokeStyle = theme === 'red' ? '#EF4444' : obj.color || '#38BDF8';
-        ctx.globalAlpha = clamp((obj.opacity ?? 0.8) * 0.65, 0.25, 0.8);
-        ctx.lineWidth = 1.0;
+        ctx.globalAlpha = clamp((obj.opacity ?? 0.8) * 0.72, 0.28, 0.85);
+        ctx.lineWidth = 1.05;
         if (obj.lineStyle === 'dashed') ctx.setLineDash([3, 2]);
         else if (obj.lineStyle === 'dashdot') ctx.setLineDash([4, 2, 1, 2]);
         else ctx.setLineDash([]);
@@ -351,7 +405,7 @@ export const WideFieldInset: React.FC<WideFieldInsetProps> = ({
             24
           );
           if (centerPt) {
-            const rPx = getStereographicRadiusPx(obj.radiusDeg * 2, effectiveInsetFov, w, h);
+            const rPx = insetStereoRadiusPx(obj.radiusDeg * 2);
             if (rPx >= 1.5 && rPx <= Math.max(w, h) * 1.2) {
               ctx.beginPath();
               ctx.arc(centerPt.x, centerPt.y, rPx, 0, Math.PI * 2);
@@ -387,138 +441,7 @@ export const WideFieldInset: React.FC<WideFieldInsetProps> = ({
       ctx.restore();
     }
 
-    // 6. Stars (bright + medium stars up to inset magnitude limit)
-    const insetMagLimit = clamp(9.1 - Math.log2(effectiveInsetFov / 9) * 1.15, 5.4, 8.6);
-    const labelPlacer = new LabelPlacer();
-    // Reserve North compass zone (top-left) and center optical reticle from label overlap
-    labelPlacer.registerObstacle(16, 16, 15);
-    labelPlacer.registerObstacle(cx, cy, 12);
-
-    const starLabelCandidates: {
-      x: number;
-      y: number;
-      r: number;
-      mag: number;
-      text: string;
-    }[] = [];
-
-    const drawStarSet = (stars: CatalogSnapshot['brightStars'], collectLabels: boolean) => {
-      for (let i = 0; i < stars.length; i++) {
-        const s = stars[i];
-        if (s.mag > insetMagLimit) continue;
-        const pt = projectStereographic(s.ra, s.dec, insetProj, 6);
-        if (!pt) continue;
-        const rawR = getStarRadiusPogson(s.mag, insetMagLimit, effectiveInsetFov) * 0.72;
-        const r = clamp(rawR, 0.65, 3.6);
-        ctx.fillStyle = bvToStarColor(s.bv, theme, layers.showStarColors);
-        ctx.beginPath();
-        ctx.arc(pt.x, pt.y, r, 0, Math.PI * 2);
-        ctx.fill();
-
-        if (r >= 2.2) {
-          labelPlacer.registerObstacle(pt.x, pt.y, r + 1);
-        }
-
-        if (collectLabels && s.mag <= Math.min(4.2, insetMagLimit - 1.5)) {
-          const lang = layers.starLabelLanguage ?? 'ko';
-          const name = formatObjectDisplayName(s.koName, s.name, s.bayer || '', lang);
-          if (name) {
-            const shortName = name.length > 12 ? (s.bayer || name.slice(0, 11)) : name;
-            starLabelCandidates.push({
-              x: pt.x,
-              y: pt.y,
-              r,
-              mag: s.mag,
-              text: shortName,
-            });
-          }
-        }
-      }
-    };
-
-    drawStarSet(catalogs.brightStars, true);
-    if (effectiveInsetFov <= 24 && catalogs.deepStars.length > 0) {
-      drawStarSet(catalogs.deepStars, false);
-    }
-
-    // 7. Bright DSOs (Messier + bright NGC/IC + selected DSO)
-    const insetDsoMagLimit = clamp(10.8 - Math.log2(effectiveInsetFov / 12) * 1.0, 7.8, 11.2);
-    const dsoLabelCandidates: {
-      x: number;
-      y: number;
-      r: number;
-      mag: number;
-      isMessier: boolean;
-      isSelected: boolean;
-      text: string;
-    }[] = [];
-
-    const selectedDsoId = selected?.kind === 'dso' ? selected.data.id : null;
-    const renderDsoMarker = (dso: DeepSkyObject, forceShow: boolean) => {
-      const isMessier = /^M\d+/i.test(dso.id);
-      if (!forceShow && !isMessier && dso.mag > insetDsoMagLimit) return;
-      const pt = projectStereographic(dso.ra, dso.dec, insetProj, 8);
-      if (!pt) return;
-
-      const color = palette.dsoColor[dso.type] || palette.dsoLabel;
-      const symR = isMessier ? 3.2 : 2.4;
-
-      ctx.save();
-      ctx.strokeStyle = color;
-      ctx.lineWidth = isMessier ? 1.15 : 0.9;
-      ctx.globalAlpha = isMessier || forceShow ? 0.92 : 0.72;
-
-      if (dso.type === 'GX') {
-        ctx.beginPath();
-        ctx.ellipse(pt.x, pt.y, symR * 1.25, symR * 0.7, 0.4, 0, Math.PI * 2);
-        ctx.stroke();
-      } else if (dso.type === 'OC' || dso.type === 'AST') {
-        ctx.setLineDash([1.6, 1.4]);
-        ctx.beginPath();
-        ctx.arc(pt.x, pt.y, symR, 0, Math.PI * 2);
-        ctx.stroke();
-      } else if (dso.type === 'GC') {
-        ctx.beginPath();
-        ctx.arc(pt.x, pt.y, symR, 0, Math.PI * 2);
-        ctx.moveTo(pt.x - symR, pt.y);
-        ctx.lineTo(pt.x + symR, pt.y);
-        ctx.moveTo(pt.x, pt.y - symR);
-        ctx.lineTo(pt.x, pt.y + symR);
-        ctx.stroke();
-      } else if (dso.type === 'DN' || dso.type === 'SNR') {
-        ctx.strokeRect(pt.x - symR, pt.y - symR, symR * 2, symR * 2);
-      } else {
-        ctx.beginPath();
-        ctx.arc(pt.x, pt.y, symR * 0.85, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-      ctx.restore();
-
-      if (isMessier || forceShow || dso.mag <= insetDsoMagLimit - 1.2) {
-        dsoLabelCandidates.push({
-          x: pt.x,
-          y: pt.y,
-          r: symR,
-          mag: dso.mag,
-          isMessier,
-          isSelected: forceShow,
-          text: formatCatalogCode(dso.id) || dso.id,
-        });
-      }
-    };
-
-    let selectedDsoRendered = false;
-    for (let i = 0; i < catalogs.dsosBright.length; i++) {
-      const d = catalogs.dsosBright[i];
-      const isSel = selectedDsoId === d.id;
-      if (isSel) selectedDsoRendered = true;
-      renderDsoMarker(d, isSel);
-    }
-    if (selected?.kind === 'dso' && !selectedDsoRendered) {
-      renderDsoMarker(selected.data, true);
-    }
-
-    // 8. Selected target highlight marker (helps keep bearings toward target while hopping)
+    // 6. Selected target highlight marker (helps keep bearings toward target while hopping)
     const selTarget = getSelectedRaDec(selected);
     if (selTarget) {
       const selPt = projectStereographic(selTarget.ra, selTarget.dec, insetProj, 10);
@@ -528,70 +451,38 @@ export const WideFieldInset: React.FC<WideFieldInsetProps> = ({
         ctx.lineWidth = 1.25;
         ctx.setLineDash([2.5, 2]);
         ctx.beginPath();
-        ctx.arc(selPt.x, selPt.y, 6.5, 0, Math.PI * 2);
+        ctx.arc(selPt.x, selPt.y, 5.5, 0, Math.PI * 2);
         ctx.stroke();
         ctx.restore();
       }
     }
 
-    // 9. Smart non-overlapping labels (DSOs, landmark stars, faint constellations)
+    // 7. Prominent non-overlapping Constellation Names (prioritized from center outward)
+    const labelPlacer = new LabelPlacer();
+    // Reserve North compass zone (top-left) and center optical reticle from label overlap
+    labelPlacer.registerObstacle(16, 17, 16);
+    labelPlacer.registerObstacle(cx, cy, 11);
+
+    conLabelCandidates.sort((a, b) => a.distSq - b.distSq);
     ctx.save();
     ctx.textBaseline = 'top';
-
-    // 9a. Top DSO labels (max 6)
-    dsoLabelCandidates.sort((a, b) => {
-      if (a.isSelected !== b.isSelected) return a.isSelected ? -1 : 1;
-      if (a.isMessier !== b.isMessier) return a.isMessier ? -1 : 1;
-      return a.mag - b.mag;
-    });
-    ctx.font = '500 9px "IBM Plex Mono", "Pretendard", monospace';
-    ctx.fillStyle = palette.dsoLabel;
-    let dsoLabeled = 0;
-    for (let i = 0; i < dsoLabelCandidates.length && dsoLabeled < 6; i++) {
-      const c = dsoLabelCandidates[i];
-      const textW = ctx.measureText(c.text).width;
-      const pos = labelPlacer.placeLabel(c.x, c.y, c.r + 1, textW, 10, w, h, 'horizontalSides');
-      if (pos) {
-        ctx.globalAlpha = c.isSelected ? 1 : 0.88;
-        ctx.fillText(c.text, pos.x, pos.y);
-        dsoLabeled++;
-      }
-    }
-
-    // 9b. Top landmark star labels (max 5)
-    starLabelCandidates.sort((a, b) => a.mag - b.mag);
-    ctx.font = '500 9px "Pretendard", sans-serif';
-    ctx.fillStyle = palette.starLabel;
-    let starLabeled = 0;
-    for (let i = 0; i < starLabelCandidates.length && starLabeled < 5; i++) {
-      const c = starLabelCandidates[i];
-      const textW = ctx.measureText(c.text).width;
-      const pos = labelPlacer.placeLabel(c.x, c.y, c.r + 1, textW, 10, w, h, 'horizontalSides');
-      if (pos) {
-        ctx.globalAlpha = 0.84;
-        ctx.fillText(c.text, pos.x, pos.y);
-        starLabeled++;
-      }
-    }
-
-    // 9c. Faint constellation names (max 4)
-    ctx.font = '500 8.5px "Pretendard", sans-serif';
+    ctx.font = '600 9.5px "Pretendard", sans-serif';
     ctx.fillStyle = palette.constellationName;
     let conLabeled = 0;
-    for (let i = 0; i < conLabelCandidates.length && conLabeled < 4; i++) {
+    for (let i = 0; i < conLabelCandidates.length && conLabeled < 12; i++) {
       const c = conLabelCandidates[i];
       const textW = ctx.measureText(c.text).width;
-      const pos = labelPlacer.placeLabel(c.x, c.y, 1, textW, 9, w, h, 'default');
+      const pos = labelPlacer.placeLabel(c.x, c.y, 1, textW, 11, w, h, 'default');
       if (pos) {
-        ctx.globalAlpha = 0.52;
+        ctx.globalAlpha = i === 0 ? 0.94 : 0.78;
         ctx.fillText(c.text, pos.x, pos.y);
         conLabeled++;
       }
     }
     ctx.restore();
 
-    // 10. Current Main Viewport Footprint Box (dashed subtle boundary)
-    if (mainSize.width > 40 && mainSize.height > 40 && view.fsz < effectiveInsetFov * 0.92) {
+    // 8. Exact Current Main Viewport Footprint Polygon (stereographically projected main canvas edges)
+    if (mainSize.width > 40 && mainSize.height > 40) {
       const mainProj = createProjectionParams(
         { ...view, flipH: false, flipV: false },
         mainSize.width,
@@ -600,8 +491,9 @@ export const WideFieldInset: React.FC<WideFieldInsetProps> = ({
         observer.lat,
         0
       );
-      const samplesPerEdge = 6;
+      const samplesPerEdge = 10;
       const edgePoints: { x: number; y: number }[] = [];
+      let allOutsideInset = true;
       const addEdge = (x0: number, y0: number, x1: number, y1: number) => {
         for (let k = 0; k < samplesPerEdge; k++) {
           const t = k / samplesPerEdge;
@@ -609,8 +501,13 @@ export const WideFieldInset: React.FC<WideFieldInsetProps> = ({
           const my = y0 + (y1 - y0) * t;
           const eq = unprojectStereographic(mx, my, mainProj);
           if (!eq) continue;
-          const ip = projectStereographicRaw(eq.raDeg, eq.decDeg, insetProj, 0.05);
-          if (ip) edgePoints.push({ x: ip.x, y: ip.y });
+          const ip = projectStereographicRaw(eq.raDeg, eq.decDeg, insetProj, -0.15);
+          if (ip) {
+            edgePoints.push({ x: ip.x, y: ip.y });
+            if (ip.x >= -4 && ip.x <= w + 4 && ip.y >= -4 && ip.y <= h + 4) {
+              allOutsideInset = false;
+            }
+          }
         }
       };
       addEdge(0, 0, mainSize.width, 0);
@@ -618,14 +515,14 @@ export const WideFieldInset: React.FC<WideFieldInsetProps> = ({
       addEdge(mainSize.width, mainSize.height, 0, mainSize.height);
       addEdge(0, mainSize.height, 0, 0);
 
-      if (edgePoints.length >= 4) {
+      if (edgePoints.length >= 4 && !allOutsideInset) {
         ctx.save();
         ctx.strokeStyle =
           theme === 'white'
-            ? 'rgba(15, 23, 42, 0.42)'
+            ? 'rgba(15, 23, 42, 0.48)'
             : theme === 'red'
-            ? 'rgba(248, 113, 113, 0.42)'
-            : 'rgba(226, 232, 240, 0.40)';
+            ? 'rgba(248, 113, 113, 0.48)'
+            : 'rgba(226, 232, 240, 0.46)';
         ctx.lineWidth = 1.0;
         ctx.setLineDash([3, 2.5]);
         ctx.beginPath();
@@ -639,18 +536,18 @@ export const WideFieldInset: React.FC<WideFieldInsetProps> = ({
       }
     }
 
-    // 11. Optical FOV Footprints at Center (Finder 7x50, Eyepiece, Camera Sensor)
-    // 11a. Finder circle (if enabled alongside eyepiece/sensor)
+    // 9. Exact True-to-Scale Optical FOV Footprints at Center (Finder 7x50, Eyepiece, Camera Sensor)
+    // 9a. Finder circle (if enabled alongside eyepiece/sensor)
     if (optics.showFinder7x50) {
       const finderFov = optics.finderFovDeg ?? 7.0;
-      const fRadius = getStereographicRadiusPx(finderFov, effectiveInsetFov, w, h);
-      if (fRadius >= 2 && fRadius < Math.max(w, h) * 0.95) {
+      const fRadius = insetStereoRadiusPx(finderFov);
+      if (fRadius >= 1.5 && fRadius < Math.max(w, h) * 1.1) {
         ctx.save();
         ctx.strokeStyle =
           theme === 'red'
             ? 'rgba(239, 68, 68, 0.55)'
             : optics.finderColor || (theme === 'white' ? '#0284C7' : '#38BDF8');
-        ctx.globalAlpha = 0.65;
+        ctx.globalAlpha = 0.7;
         ctx.lineWidth = 1.0;
         ctx.setLineDash([3, 2.5]);
         ctx.beginPath();
@@ -660,35 +557,54 @@ export const WideFieldInset: React.FC<WideFieldInsetProps> = ({
       }
     }
 
-    // 11b. Eyepiece circular footprint
+    // 9b. Eyepiece circular footprint (exact stereographic radius — never falsely inflated)
     if (optics.showEyepiece) {
-      const epRadius = getStereographicRadiusPx(optics.eyepieceFovDeg, effectiveInsetFov, w, h);
+      const epRadius = insetStereoRadiusPx(optics.eyepieceFovDeg);
       const epColor =
         theme === 'white' ? '#D97706' : theme === 'red' ? '#EF4444' : '#F59E0B';
       ctx.save();
-      const clampedR = Math.max(2.2, Math.min(epRadius, Math.max(w, h) * 0.9));
 
-      // Translucent highlight fill inside eyepiece circle
-      ctx.fillStyle = epColor;
-      ctx.globalAlpha = 0.16;
-      ctx.beginPath();
-      ctx.arc(cx, cy, clampedR, 0, Math.PI * 2);
-      ctx.fill();
+      if (epRadius < 1.5) {
+        // Sub-pixel true FOV: crisp center dot + outer locator crosshair brackets
+        ctx.fillStyle = epColor;
+        ctx.globalAlpha = 0.95;
+        ctx.beginPath();
+        ctx.arc(cx, cy, 1.5, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        const clampedR = Math.min(epRadius, Math.max(w, h) * 1.1);
+        ctx.fillStyle = epColor;
+        ctx.globalAlpha = 0.16;
+        ctx.beginPath();
+        ctx.arc(cx, cy, clampedR, 0, Math.PI * 2);
+        ctx.fill();
 
-      // Crisp eyepiece border
-      ctx.strokeStyle = epColor;
-      ctx.globalAlpha = 0.95;
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.arc(cx, cy, clampedR, 0, Math.PI * 2);
-      ctx.stroke();
+        ctx.strokeStyle = epColor;
+        ctx.globalAlpha = 0.96;
+        ctx.lineWidth = 1.45;
+        ctx.beginPath();
+        ctx.arc(cx, cy, clampedR, 0, Math.PI * 2);
+        ctx.stroke();
 
-      // Locator reticle brackets when eyepiece is very small (high magnification)
-      if (epRadius < 5.5) {
-        ctx.globalAlpha = 0.72;
+        // Eyepiece rotation tick if rotated
+        const normEpRot = ((optics.eyepieceRotationDeg % 360) + 360) % 360;
+        if (normEpRot > 0.05 && normEpRot < 359.95 && clampedR >= 7) {
+          const tickAng = -Math.PI / 2 + normEpRot * DEG2RAD;
+          ctx.lineWidth = 1.3;
+          ctx.beginPath();
+          ctx.moveTo(cx + Math.cos(tickAng) * (clampedR - 2), cy + Math.sin(tickAng) * (clampedR - 2));
+          ctx.lineTo(cx + Math.cos(tickAng) * (clampedR + 3.5), cy + Math.sin(tickAng) * (clampedR + 3.5));
+          ctx.stroke();
+        }
+      }
+
+      // Separate outer locator reticle ticks when true eyepiece circle is small (high mag on wide constellation map)
+      if (epRadius < 6) {
+        ctx.strokeStyle = epColor;
+        ctx.globalAlpha = 0.78;
         ctx.lineWidth = 1.1;
-        const gap = Math.max(clampedR + 2.5, 6);
-        const len = 4.5;
+        const gap = Math.max(epRadius + 3.5, 6.5);
+        const len = 5;
         ctx.beginPath();
         ctx.moveTo(cx - gap - len, cy);
         ctx.lineTo(cx - gap, cy);
@@ -700,26 +616,15 @@ export const WideFieldInset: React.FC<WideFieldInsetProps> = ({
         ctx.lineTo(cx, cy + gap + len);
         ctx.stroke();
       }
-
-      // Eyepiece rotation tick if rotated
-      const normEpRot = ((optics.eyepieceRotationDeg % 360) + 360) % 360;
-      if (normEpRot > 0.05 && normEpRot < 359.95 && clampedR >= 7) {
-        const tickAng = -Math.PI / 2 + normEpRot * DEG2RAD;
-        ctx.lineWidth = 1.4;
-        ctx.beginPath();
-        ctx.moveTo(cx + Math.cos(tickAng) * (clampedR - 2), cy + Math.sin(tickAng) * (clampedR - 2));
-        ctx.lineTo(cx + Math.cos(tickAng) * (clampedR + 3.5), cy + Math.sin(tickAng) * (clampedR + 3.5));
-        ctx.stroke();
-      }
       ctx.restore();
     }
 
-    // 11c. Camera Sensor / Mosaic rectangle footprint
+    // 9c. Camera Sensor / Mosaic rectangle footprint (exact stereographic size & aspect ratio)
     if (optics.showSensorBox) {
-      const wPx = getStereographicRadiusPx(sensorDims.effW, effectiveInsetFov, w, h) * 2;
-      const hPx = getStereographicRadiusPx(sensorDims.effH, effectiveInsetFov, w, h) * 2;
-      const baseWPx = getStereographicRadiusPx(optics.sensorWidthDeg, effectiveInsetFov, w, h) * 2;
-      const baseHPx = getStereographicRadiusPx(optics.sensorHeightDeg, effectiveInsetFov, w, h) * 2;
+      const wPx = insetStereoRadiusPx(sensorDims.effW) * 2;
+      const hPx = insetStereoRadiusPx(sensorDims.effH) * 2;
+      const baseWPx = insetStereoRadiusPx(optics.sensorWidthDeg) * 2;
+      const baseHPx = insetStereoRadiusPx(optics.sensorHeightDeg) * 2;
 
       const rawSensorRot = optics.sensorRotationLocked ? 0 : (optics.sensorRotationDeg ?? 0);
       const normSensorRot = ((rawSensorRot % 360) + 360) % 360;
@@ -728,55 +633,57 @@ export const WideFieldInset: React.FC<WideFieldInsetProps> = ({
         normSensorRot
       );
 
-      const drawW = Math.max(4, Math.min(wPx, w * 1.4));
-      const drawH = Math.max(3, Math.min(hPx, h * 1.4));
-
       ctx.save();
       ctx.translate(cx, cy);
       if (screenSensorRotDeg > 0.05 && screenSensorRotDeg < 359.95) {
         ctx.rotate(screenSensorRotDeg * DEG2RAD);
       }
 
-      // Soft highlight fill
-      ctx.fillStyle = palette.reticleSensor;
-      ctx.globalAlpha = 0.16;
-      ctx.fillRect(-drawW / 2, -drawH / 2, drawW, drawH);
+      if (Math.max(wPx, hPx) < 2.2) {
+        ctx.fillStyle = palette.reticleSensor;
+        ctx.globalAlpha = 0.96;
+        ctx.fillRect(-1.2, -1.2, 2.4, 2.4);
+      } else {
+        const drawW = Math.max(1.2, Math.min(wPx, w * 1.5));
+        const drawH = Math.max(1.2, Math.min(hPx, h * 1.5));
 
-      // Inner single-frame dashed outline if mosaic is active
-      if (sensorDims.isMosaicExpanded && baseWPx >= 5 && baseHPx >= 5) {
-        ctx.save();
+        ctx.fillStyle = palette.reticleSensor;
+        ctx.globalAlpha = 0.16;
+        ctx.fillRect(-drawW / 2, -drawH / 2, drawW, drawH);
+
+        if (sensorDims.isMosaicExpanded && baseWPx >= 4 && baseHPx >= 4) {
+          ctx.save();
+          ctx.strokeStyle = palette.reticleSensor;
+          ctx.globalAlpha = 0.5;
+          ctx.lineWidth = 0.8;
+          ctx.setLineDash([2.5, 2]);
+          ctx.strokeRect(-baseWPx / 2, -baseHPx / 2, baseWPx, baseHPx);
+          ctx.restore();
+        }
+
         ctx.strokeStyle = palette.reticleSensor;
-        ctx.globalAlpha = 0.48;
-        ctx.lineWidth = 0.85;
-        ctx.setLineDash([2.5, 2]);
-        ctx.strokeRect(-baseWPx / 2, -baseHPx / 2, baseWPx, baseHPx);
-        ctx.restore();
-      }
+        ctx.globalAlpha = 0.96;
+        ctx.lineWidth = 1.45;
+        ctx.strokeRect(-drawW / 2, -drawH / 2, drawW, drawH);
 
-      // Outer active sensor box
-      ctx.strokeStyle = palette.reticleSensor;
-      ctx.globalAlpha = 0.96;
-      ctx.lineWidth = 1.55;
-      ctx.strokeRect(-drawW / 2, -drawH / 2, drawW, drawH);
-
-      // Top orientation tick on sensor box
-      if (drawH >= 8) {
-        ctx.lineWidth = 1.4;
-        ctx.beginPath();
-        ctx.moveTo(0, -drawH / 2);
-        ctx.lineTo(0, -drawH / 2 - 3.5);
-        ctx.stroke();
+        if (drawH >= 8) {
+          ctx.lineWidth = 1.3;
+          ctx.beginPath();
+          ctx.moveTo(0, -drawH / 2);
+          ctx.lineTo(0, -drawH / 2 - 3.5);
+          ctx.stroke();
+        }
       }
       ctx.restore();
 
-      // Outer locator cross-ticks when sensor footprint is tiny
-      if (Math.max(wPx, hPx) < 7) {
+      // Separate outer locator cross-ticks when true sensor rectangle is small
+      if (Math.max(wPx, hPx) < 9) {
         ctx.save();
         ctx.strokeStyle = palette.reticleSensor;
-        ctx.globalAlpha = 0.72;
+        ctx.globalAlpha = 0.78;
         ctx.lineWidth = 1.1;
-        const gap = 7;
-        const len = 4.5;
+        const gap = Math.max(Math.max(wPx, hPx) / 2 + 3.5, 6.5);
+        const len = 5;
         ctx.beginPath();
         ctx.moveTo(cx - gap - len, cy);
         ctx.lineTo(cx - gap, cy);
@@ -791,7 +698,7 @@ export const WideFieldInset: React.FC<WideFieldInsetProps> = ({
       }
     }
 
-    // 12. Subtle perimeter center tick marks (4 edges)
+    // 10. Subtle perimeter center tick marks (4 edges)
     ctx.save();
     ctx.strokeStyle =
       theme === 'white'
@@ -812,7 +719,7 @@ export const WideFieldInset: React.FC<WideFieldInsetProps> = ({
     ctx.stroke();
     ctx.restore();
 
-    // 13. North Compass Indicator (top-left corner of canvas)
+    // 11. North Compass Indicator (top-left corner of canvas)
     ctx.save();
     const compX = 16;
     const compY = 17;
@@ -837,7 +744,6 @@ export const WideFieldInset: React.FC<WideFieldInsetProps> = ({
     ctx.moveTo(0, 5.5);
     ctx.lineTo(0, -6.5);
     ctx.stroke();
-    // Arrowhead
     ctx.beginPath();
     ctx.moveTo(0, -8);
     ctx.lineTo(-2.6, -3.5);
@@ -912,7 +818,6 @@ export const WideFieldInset: React.FC<WideFieldInsetProps> = ({
         setIsDragging(true);
       }
       if (drag.moved) {
-        // Grab-and-pan: dragging the sky by (dx, dy) brings the point originally at (cx - dx, cy - dy) to center
         const nextCenter = unprojectStereographic(
           drag.startProj.width / 2 - dx,
           drag.startProj.height / 2 - dy,
@@ -958,7 +863,7 @@ export const WideFieldInset: React.FC<WideFieldInsetProps> = ({
       const factor = e.deltaY > 0 ? 1.18 : 0.85;
       setCustomFovDeg((prev) => {
         const base = prev ?? effectiveInsetFov;
-        return clamp(base * factor, 6, 115);
+        return clamp(base * factor, 10, 145);
       });
     },
     [effectiveInsetFov]
@@ -1011,9 +916,9 @@ export const WideFieldInset: React.FC<WideFieldInsetProps> = ({
 
   const presetOptions: { id: InsetFovPreset; label: string }[] = [
     { id: 'auto', label: '자동' },
-    { id: 15, label: '15°' },
     { id: 30, label: '30°' },
-    { id: 50, label: '50°' },
+    { id: 60, label: '60°' },
+    { id: 90, label: '90°' },
   ];
 
   return (
@@ -1066,7 +971,7 @@ export const WideFieldInset: React.FC<WideFieldInsetProps> = ({
                 }}
                 title={
                   opt.id === 'auto'
-                    ? '메인 화각과 장비 시야에 맞춰 광시야 자동 조절'
+                    ? '메인 화면과 별자리 크기에 맞춰 광시야 자동 조절'
                     : `광시야 인셋 ${opt.label} 고정`
                 }
                 className={`px-1 py-0.5 text-[9.5px] font-mono leading-none rounded transition-colors cursor-pointer ${
@@ -1100,7 +1005,7 @@ export const WideFieldInset: React.FC<WideFieldInsetProps> = ({
         </div>
       </div>
 
-      {/* Interactive Wide-Field Minimap Canvas */}
+      {/* Interactive Constellation-Centered Wide-Field Canvas */}
       <div className="relative leading-none">
         <canvas
           ref={canvasRef}
@@ -1111,7 +1016,7 @@ export const WideFieldInset: React.FC<WideFieldInsetProps> = ({
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerUp}
           onWheel={handleWheel}
-          title="클릭하여 즉시 이동 · 드래그하여 광시야 패닝 · 휠로 인셋 배율 조절"
+          title="클릭하여 즉시 이동 · 드래그하여 광시야 패닝 · 휠로 인셋 시야각 조절"
         />
       </div>
 

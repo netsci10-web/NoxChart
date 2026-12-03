@@ -9089,208 +9089,294 @@ export function ControlSidebar({
               ? '동기화 오류'
               : '실시간 동기화 준비됨';
 
+          const SETTINGS_SECTION_IDS = [
+            'settings_account',
+            'settings_theme',
+            'settings_notation',
+            'settings_font',
+            'settings_sidebar_pin',
+            'settings_star_catalog',
+            'settings_mpc_asteroids',
+            'settings_mpc_comets',
+            'settings_layer_backup',
+          ] as const;
+          const allSettingsOpen = SETTINGS_SECTION_IDS.every((id) => isSectionOpen(id));
+          const anySettingsOpen = SETTINGS_SECTION_IDS.some((id) => isSectionOpen(id));
+          const setAllSettingsSections = (open: boolean) =>
+            setOpenSections((prev) => {
+              const next = { ...prev };
+              for (const id of SETTINGS_SECTION_IDS) next[id] = open;
+              return next;
+            });
+
+          const activeThemePreset =
+            UI_THEME_PRESETS.find((p) => p.id === uiThemePreset) ?? UI_THEME_PRESETS[0];
+
           return (
-            <div className="space-y-3">
-              {/* Account & Cloud Sync Section */}
-              <div className={`border rounded-md p-2.5 space-y-2.5 ${cardIdleCls}`}>
-                <div className="flex items-center justify-between gap-1.5">
-                  <span className={`font-semibold text-[11px] flex items-center gap-1.5 ${ui.textPrimary}`}>
-                    <Cloud className="w-3.5 h-3.5 shrink-0" />
-                    <span>계정 · 클라우드 동기화</span>
-                  </span>
-                </div>
-
-                {!authReady ? (
-                  <div className={`flex items-center gap-2 py-2 text-[10.5px] ${ui.textMuted}`}>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                    <span>로그인 상태 확인 중...</span>
-                  </div>
-                ) : !authUser ? (
-                  <div className="space-y-2">
-                    <p className={`text-[10px] leading-relaxed break-keep ${ui.textMuted}`}>
-                      Google 계정으로 로그인하면 관측지, 장비, 관측목록, 챌린지, 그리기, 관측기록 및 설정이 여러 기기에 실시간 동기화됩니다.
-                    </p>
-                    <button
-                      type="button"
-                      onClick={onLogin}
-                      disabled={authBusy}
-                      className={`w-full py-2 px-3 rounded-md border flex items-center justify-center gap-2 text-[11.5px] font-semibold transition-colors cursor-pointer disabled:opacity-60 ${
-                        theme === 'white'
-                          ? 'bg-white border-slate-300 text-slate-800 hover:bg-slate-50 shadow-xs'
-                          : theme === 'red'
-                          ? 'bg-[#260404] border-[#7F1D1D] text-[#FF6B6B] hover:bg-[#380707]'
-                          : 'bg-[#122038] border-cyan-500/50 text-slate-100 hover:bg-[#1A2D4F]'
-                      }`}
-                    >
-                      {authBusy ? (
-                        <Loader2 className="w-4 h-4 animate-spin shrink-0" />
-                      ) : (
-                        <svg viewBox="0 0 18 18" className="w-4 h-4 shrink-0" aria-hidden="true">
-                          {theme === 'red' ? (
-                            <path
-                              fill="#FF5A5A"
-                              d="M17.64 9.2c0-.637-.057-1.251-.164-1.84H9v3.481h4.844c-.209 1.125-.843 2.078-1.796 2.717v2.258h2.908c1.702-1.567 2.684-3.874 2.684-6.615zM9 18c2.43 0 4.467-.806 5.956-2.18l-2.908-2.259c-.806.54-1.837.86-3.048.86-2.344 0-4.328-1.584-5.036-3.711H.957v2.332A8.997 8.997 0 0 0 9 18zM3.964 10.71A5.41 5.41 0 0 1 3.682 9c0-.593.102-1.17.282-1.71V4.958H.957A8.996 8.996 0 0 0 0 9c0 1.452.348 2.827.957 4.042l3.007-2.332zM9 3.58c1.321 0 2.508.454 3.44 1.345l2.582-2.58C13.463.891 11.426 0 9 0A8.997 8.997 0 0 0 .957 4.958L3.964 7.29C4.672 5.163 6.656 3.58 9 3.58z"
-                            />
-                          ) : (
-                            <>
-                              <path
-                                fill="#4285F4"
-                                d="M17.64 9.2c0-.637-.057-1.251-.164-1.84H9v3.481h4.844c-.209 1.125-.843 2.078-1.796 2.717v2.258h2.908c1.702-1.567 2.684-3.874 2.684-6.615z"
-                              />
-                              <path
-                                fill="#34A853"
-                                d="M9 18c2.43 0 4.467-.806 5.956-2.18l-2.908-2.259c-.806.54-1.837.86-3.048.86-2.344 0-4.328-1.584-5.036-3.711H.957v2.332A8.997 8.997 0 0 0 9 18z"
-                              />
-                              <path
-                                fill="#FBBC05"
-                                d="M3.964 10.71A5.41 5.41 0 0 1 3.682 9c0-.593.102-1.17.282-1.71V4.958H.957A8.996 8.996 0 0 0 0 9c0 1.452.348 2.827.957 4.042l3.007-2.332z"
-                              />
-                              <path
-                                fill="#EA4335"
-                                d="M9 3.58c1.321 0 2.508.454 3.44 1.345l2.582-2.58C13.463.891 11.426 0 9 0A8.997 8.997 0 0 0 .957 4.958L3.964 7.29C4.672 5.163 6.656 3.58 9 3.58z"
-                              />
-                            </>
-                          )}
-                        </svg>
-                      )}
-                      <span>Google 로그인</span>
-                    </button>
-                  </div>
-                ) : (
-                  <div className="space-y-2">
-                    <div className="flex items-center gap-2">
-                      {authUser.photoURL ? (
-                        <img
-                          src={authUser.photoURL}
-                          alt={displayName}
-                          referrerPolicy="no-referrer"
-                          className={`w-8 h-8 rounded-full object-cover shrink-0 border ${
-                            theme === 'red'
-                              ? 'border-[#7F1D1D] opacity-80 sepia hue-rotate-[-50deg]'
-                              : theme === 'white'
-                              ? 'border-slate-300'
-                              : 'border-cyan-400/50'
-                          }`}
-                        />
-                      ) : (
-                        <span
-                          className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold shrink-0 ${
-                            theme === 'white'
-                              ? 'bg-blue-600 text-white'
-                              : theme === 'red'
-                              ? 'bg-[#7F1D1D] text-[#FCA5A5]'
-                              : 'bg-cyan-500/25 text-cyan-200 border border-cyan-400/40'
-                          }`}
-                        >
-                          {initialChar}
-                        </span>
-                      )}
-                      <div className="min-w-0 flex-1">
-                        <div className={`text-[11.5px] font-semibold truncate ${ui.textPrimary}`}>
-                          {displayName}
-                        </div>
-                        {authUser.email && (
-                          <div className={`text-[10px] truncate ${ui.textMuted}`}>
-                            {authUser.email}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-
-                    <div
-                      className={`px-2 py-1.5 rounded border flex items-center gap-1.5 text-[10px] ${
-                        syncStatus === 'error'
-                          ? theme === 'white'
-                            ? 'bg-rose-50 border-rose-200 text-rose-700'
-                            : theme === 'red'
-                            ? 'bg-[#2A0505] border-[#7F1D1D] text-[#FF6B6B]'
-                            : 'bg-amber-500/10 border-amber-500/40 text-amber-300'
-                          : theme === 'white'
-                          ? 'bg-emerald-50/70 border-emerald-200 text-emerald-700'
-                          : theme === 'red'
-                          ? 'bg-[#1A0303] border-[#5A1212] text-[#EF4444]'
-                          : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
-                      }`}
-                    >
-                      {syncStatus === 'loading' ||
-                      syncStatus === 'checking' ||
-                      syncStatus === 'saving' ||
-                      syncStatus === 'pending' ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                      ) : syncStatus === 'error' ? (
-                        <CloudAlert className="w-3.5 h-3.5 shrink-0" />
-                      ) : (
-                        <CloudCheck className="w-3.5 h-3.5 shrink-0" />
-                      )}
-                      <span className="truncate font-medium">{syncText}</span>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-1.5">
-                      <button
-                        type="button"
-                        onClick={onManualSync}
-                        disabled={authBusy}
-                        className={`py-1.5 px-2 border rounded text-[10.5px] font-medium flex items-center justify-center gap-1 transition-colors cursor-pointer disabled:opacity-50 ${ui.buttonIdle}`}
-                      >
-                        <Cloud className="w-3.5 h-3.5 shrink-0" />
-                        <span>지금 동기화</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={onLogout}
-                        disabled={authBusy}
-                        className={`py-1.5 px-2 border rounded text-[10.5px] font-medium flex items-center justify-center gap-1 transition-colors cursor-pointer disabled:opacity-50 ${ui.buttonIdle}`}
-                      >
-                        <LogOut className="w-3.5 h-3.5 shrink-0" />
-                        <span>로그아웃</span>
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {activeAuthNotice && (
-                  <div
-                    className={`p-2 rounded border text-[10px] leading-snug flex items-start gap-1.5 ${
-                      theme === 'white'
-                        ? 'bg-rose-50 border-rose-300 text-rose-800'
-                        : theme === 'red'
-                        ? 'bg-[#2A0505] border-[#991B1B] text-[#FCA5A5]'
-                        : 'bg-amber-500/10 border-amber-500/50 text-amber-200'
+            <div className="space-y-2">
+              {/* Quick Expand All / Collapse All bar for Settings subsections */}
+              <div className="flex items-center justify-between gap-1.5 px-0.5">
+                <span className={`text-[10px] font-medium ${ui.textMuted}`}>
+                  소제목 클릭으로 접기·펼치기
+                </span>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    disabled={allSettingsOpen}
+                    onClick={() => setAllSettingsSections(true)}
+                    className={`px-1.5 py-0.5 border rounded text-[9.5px] font-medium transition-colors ${
+                      allSettingsOpen
+                        ? `${ui.buttonIdle} opacity-45 cursor-not-allowed`
+                        : `${ui.buttonIdle} cursor-pointer`
                     }`}
                   >
-                    <CloudAlert className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                    <span className="flex-1 break-keep">{activeAuthNotice}</span>
-                    <button
-                      type="button"
-                      onClick={onDismissAuthError}
-                      aria-label="오류 닫기"
-                      className="shrink-0 opacity-75 hover:opacity-100 cursor-pointer"
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
+                    모두 펼치기
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!anySettingsOpen}
+                    onClick={() => setAllSettingsSections(false)}
+                    className={`px-1.5 py-0.5 border rounded text-[9.5px] font-medium transition-colors ${
+                      !anySettingsOpen
+                        ? `${ui.buttonIdle} opacity-45 cursor-not-allowed`
+                        : `${ui.buttonIdle} cursor-pointer`
+                    }`}
+                  >
+                    모두 접기
+                  </button>
+                </div>
+              </div>
+
+              {/* 1. Account & Cloud Sync Section */}
+              <div className="space-y-1.5">
+                <button
+                  type="button"
+                  onClick={() => toggleSection('settings_account')}
+                  aria-expanded={isSectionOpen('settings_account')}
+                  className={`w-full font-semibold text-[11px] flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-md border whitespace-nowrap tracking-[-0.04em] text-left transition-colors cursor-pointer ${ui.textPrimary} ${sectionHeaderCls(
+                    isSectionOpen('settings_account')
+                  )}`}
+                >
+                  <span className="flex items-center gap-1.5 min-w-0">
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 shrink-0 transition-transform duration-150 ${sectionChevronCls(
+                        isSectionOpen('settings_account')
+                      )} ${isSectionOpen('settings_account') ? '' : '-rotate-90'}`}
+                    />
+                    <Cloud className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">계정 · 클라우드 동기화</span>
+                  </span>
+                  <span className={`text-[9.5px] font-normal truncate max-w-[82px] shrink-0 ${authUser ? ui.accentText : ui.textMuted}`}>
+                    {!authReady ? '확인 중' : authUser ? displayName : '미로그인'}
+                  </span>
+                </button>
+
+                {isSectionOpen('settings_account') && (
+                  <div className={`space-y-2.5 ${sectionBodyCls}`}>
+                    {!authReady ? (
+                      <div className={`flex items-center gap-2 py-2 text-[10.5px] ${ui.textMuted}`}>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                        <span>로그인 상태 확인 중...</span>
+                      </div>
+                    ) : !authUser ? (
+                      <div className="space-y-2">
+                        <p className={`text-[10px] leading-relaxed break-keep ${ui.textMuted}`}>
+                          Google 계정으로 로그인하면 관측지, 장비, 관측목록, 챌린지, 그리기, 관측기록 및 설정이 여러 기기에 실시간 동기화됩니다.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={onLogin}
+                          disabled={authBusy}
+                          className={`w-full py-2 px-3 rounded-md border flex items-center justify-center gap-2 text-[11.5px] font-semibold transition-colors cursor-pointer disabled:opacity-60 ${
+                            theme === 'white'
+                              ? 'bg-white border-slate-300 text-slate-800 hover:bg-slate-50 shadow-xs'
+                              : theme === 'red'
+                              ? 'bg-[#260404] border-[#7F1D1D] text-[#FF6B6B] hover:bg-[#380707]'
+                              : 'bg-[#122038] border-cyan-500/50 text-slate-100 hover:bg-[#1A2D4F]'
+                          }`}
+                        >
+                          {authBusy ? (
+                            <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                          ) : (
+                            <svg viewBox="0 0 18 18" className="w-4 h-4 shrink-0" aria-hidden="true">
+                              {theme === 'red' ? (
+                                <path
+                                  fill="#FF5A5A"
+                                  d="M17.64 9.2c0-.637-.057-1.251-.164-1.84H9v3.481h4.844c-.209 1.125-.843 2.078-1.796 2.717v2.258h2.908c1.702-1.567 2.684-3.874 2.684-6.615zM9 18c2.43 0 4.467-.806 5.956-2.18l-2.908-2.259c-.806.54-1.837.86-3.048.86-2.344 0-4.328-1.584-5.036-3.711H.957v2.332A8.997 8.997 0 0 0 9 18zM3.964 10.71A5.41 5.41 0 0 1 3.682 9c0-.593.102-1.17.282-1.71V4.958H.957A8.996 8.996 0 0 0 0 9c0 1.452.348 2.827.957 4.042l3.007-2.332zM9 3.58c1.321 0 2.508.454 3.44 1.345l2.582-2.58C13.463.891 11.426 0 9 0A8.997 8.997 0 0 0 .957 4.958L3.964 7.29C4.672 5.163 6.656 3.58 9 3.58z"
+                                />
+                              ) : (
+                                <>
+                                  <path
+                                    fill="#4285F4"
+                                    d="M17.64 9.2c0-.637-.057-1.251-.164-1.84H9v3.481h4.844c-.209 1.125-.843 2.078-1.796 2.717v2.258h2.908c1.702-1.567 2.684-3.874 2.684-6.615z"
+                                  />
+                                  <path
+                                    fill="#34A853"
+                                    d="M9 18c2.43 0 4.467-.806 5.956-2.18l-2.908-2.259c-.806.54-1.837.86-3.048.86-2.344 0-4.328-1.584-5.036-3.711H.957v2.332A8.997 8.997 0 0 0 9 18z"
+                                  />
+                                  <path
+                                    fill="#FBBC05"
+                                    d="M3.964 10.71A5.41 5.41 0 0 1 3.682 9c0-.593.102-1.17.282-1.71V4.958H.957A8.996 8.996 0 0 0 0 9c0 1.452.348 2.827.957 4.042l3.007-2.332z"
+                                  />
+                                  <path
+                                    fill="#EA4335"
+                                    d="M9 3.58c1.321 0 2.508.454 3.44 1.345l2.582-2.58C13.463.891 11.426 0 9 0A8.997 8.997 0 0 0 .957 4.958L3.964 7.29C4.672 5.163 6.656 3.58 9 3.58z"
+                                  />
+                                </>
+                              )}
+                            </svg>
+                          )}
+                          <span>Google 로그인</span>
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                        <div className="flex items-center gap-2">
+                          {authUser.photoURL ? (
+                            <img
+                              src={authUser.photoURL}
+                              alt={displayName}
+                              referrerPolicy="no-referrer"
+                              className={`w-8 h-8 rounded-full object-cover shrink-0 border ${
+                                theme === 'red'
+                                  ? 'border-[#7F1D1D] opacity-80 sepia hue-rotate-[-50deg]'
+                                  : theme === 'white'
+                                  ? 'border-slate-300'
+                                  : 'border-cyan-400/50'
+                              }`}
+                            />
+                          ) : (
+                            <span
+                              className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold shrink-0 ${
+                                theme === 'white'
+                                  ? 'bg-blue-600 text-white'
+                                  : theme === 'red'
+                                  ? 'bg-[#7F1D1D] text-[#FCA5A5]'
+                                  : 'bg-cyan-500/25 text-cyan-200 border border-cyan-400/40'
+                              }`}
+                            >
+                              {initialChar}
+                            </span>
+                          )}
+                          <div className="min-w-0 flex-1">
+                            <div className={`text-[11.5px] font-semibold truncate ${ui.textPrimary}`}>
+                              {displayName}
+                            </div>
+                            {authUser.email && (
+                              <div className={`text-[10px] truncate ${ui.textMuted}`}>
+                                {authUser.email}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+
+                        <div
+                          className={`px-2 py-1.5 rounded border flex items-center gap-1.5 text-[10px] ${
+                            syncStatus === 'error'
+                              ? theme === 'white'
+                                ? 'bg-rose-50 border-rose-200 text-rose-700'
+                                : theme === 'red'
+                                ? 'bg-[#2A0505] border-[#7F1D1D] text-[#FF6B6B]'
+                                : 'bg-amber-500/10 border-amber-500/40 text-amber-300'
+                              : theme === 'white'
+                              ? 'bg-emerald-50/70 border-emerald-200 text-emerald-700'
+                              : theme === 'red'
+                              ? 'bg-[#1A0303] border-[#5A1212] text-[#EF4444]'
+                              : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                          }`}
+                        >
+                          {syncStatus === 'loading' ||
+                          syncStatus === 'checking' ||
+                          syncStatus === 'saving' ||
+                          syncStatus === 'pending' ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                          ) : syncStatus === 'error' ? (
+                            <CloudAlert className="w-3.5 h-3.5 shrink-0" />
+                          ) : (
+                            <CloudCheck className="w-3.5 h-3.5 shrink-0" />
+                          )}
+                          <span className="truncate font-medium">{syncText}</span>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <button
+                            type="button"
+                            onClick={onManualSync}
+                            disabled={authBusy}
+                            className={`py-1.5 px-2 border rounded text-[10.5px] font-medium flex items-center justify-center gap-1 transition-colors cursor-pointer disabled:opacity-50 ${ui.buttonIdle}`}
+                          >
+                            <Cloud className="w-3.5 h-3.5 shrink-0" />
+                            <span>지금 동기화</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={onLogout}
+                            disabled={authBusy}
+                            className={`py-1.5 px-2 border rounded text-[10.5px] font-medium flex items-center justify-center gap-1 transition-colors cursor-pointer disabled:opacity-50 ${ui.buttonIdle}`}
+                          >
+                            <LogOut className="w-3.5 h-3.5 shrink-0" />
+                            <span>로그아웃</span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {activeAuthNotice && (
+                      <div
+                        className={`p-2 rounded border text-[10px] leading-snug flex items-start gap-1.5 ${
+                          theme === 'white'
+                            ? 'bg-rose-50 border-rose-300 text-rose-800'
+                            : theme === 'red'
+                            ? 'bg-[#2A0505] border-[#991B1B] text-[#FCA5A5]'
+                            : 'bg-amber-500/10 border-amber-500/50 text-amber-200'
+                        }`}
+                      >
+                        <CloudAlert className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                        <span className="flex-1 break-keep">{activeAuthNotice}</span>
+                        <button
+                          type="button"
+                          onClick={onDismissAuthError}
+                          aria-label="오류 닫기"
+                          className="shrink-0 opacity-75 hover:opacity-100 cursor-pointer"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
 
-              {/* Screen Theme Preset Selector (9 Curated Presets + Red Night-Vision Intensity) */}
-              <div className={`border rounded-md p-2.5 space-y-2 ${cardIdleCls}`}>
-                <div className="flex items-center justify-between gap-1">
-                  <div className={`font-semibold text-[11px] flex items-center gap-1.5 ${ui.textPrimary}`}>
+              {/* 2. Screen Theme Preset Selector (9 Curated Presets + Red Night-Vision Intensity) */}
+              <div className="space-y-1.5">
+                <button
+                  type="button"
+                  onClick={() => toggleSection('settings_theme')}
+                  aria-expanded={isSectionOpen('settings_theme')}
+                  className={`w-full font-semibold text-[11px] flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-md border whitespace-nowrap tracking-[-0.04em] text-left transition-colors cursor-pointer ${ui.textPrimary} ${sectionHeaderCls(
+                    isSectionOpen('settings_theme')
+                  )}`}
+                >
+                  <span className="flex items-center gap-1.5 min-w-0">
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 shrink-0 transition-transform duration-150 ${sectionChevronCls(
+                        isSectionOpen('settings_theme')
+                      )} ${isSectionOpen('settings_theme') ? '' : '-rotate-90'}`}
+                    />
                     <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
-                    <span>화면 테마</span>
-                  </div>
-                  <span className={`text-[9px] ${ui.textMuted}`}>
-                    UI · 성도 일괄 적용
+                    <span className="truncate">화면 테마</span>
                   </span>
-                </div>
+                  <span className={`text-[9.5px] font-normal truncate max-w-[105px] shrink-0 ${ui.textMuted}`}>
+                    {activeThemePreset.name}
+                  </span>
+                </button>
 
                 {/* 9 Curated UI Theme Presets (Dropdown Selector) */}
-                {(() => {
-                  const activePreset =
-                    UI_THEME_PRESETS.find((p) => p.id === uiThemePreset) ?? UI_THEME_PRESETS[0];
+                {isSectionOpen('settings_theme') && (() => {
+                  const activePreset = activeThemePreset;
                   const isRedNightActive = uiThemePreset === 'red-night' || theme === 'red';
                   return (
-                    <div className="space-y-1.5">
+                    <div className={`space-y-1.5 ${sectionBodyCls}`}>
                       <div className="relative">
                         <button
                           type="button"
@@ -9485,7 +9571,7 @@ export function ControlSidebar({
                 })()}
               </div>
 
-              {/* Dedicated Independent Section: 성도 표기 설정 (Constellations · Stars · DSOs · Cardinals) */}
+              {/* 3. Dedicated Independent Section: 성도 표기 설정 (Constellations · Stars · DSOs · Cardinals) */}
               {(() => {
                 const conStyle: ConstellationNameStyle = layers.constellationNameStyle ?? 'name_abbr';
                 const conProjMode: ConstellationProjectionMode =
@@ -9571,195 +9657,120 @@ export function ControlSidebar({
                 const previewDir = `${formatCardinalLabel(0, nameLang)}/${formatCardinalLabel(90, nameLang)}`;
 
                 return (
-                  <div className={`border rounded-md p-2.5 space-y-2.5 ${cardIdleCls}`}>
-                    <div className="flex items-center justify-between gap-1">
-                      <div
-                        className={`font-semibold text-[11px] flex items-center gap-1.5 ${ui.textPrimary}`}
-                      >
+                  <div className="space-y-1.5">
+                    <button
+                      type="button"
+                      onClick={() => toggleSection('settings_notation')}
+                      aria-expanded={isSectionOpen('settings_notation')}
+                      className={`w-full font-semibold text-[11px] flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-md border whitespace-nowrap tracking-[-0.04em] text-left transition-colors cursor-pointer ${ui.textPrimary} ${sectionHeaderCls(
+                        isSectionOpen('settings_notation')
+                      )}`}
+                    >
+                      <span className="flex items-center gap-1.5 min-w-0">
+                        <ChevronDown
+                          className={`w-3.5 h-3.5 shrink-0 transition-transform duration-150 ${sectionChevronCls(
+                            isSectionOpen('settings_notation')
+                          )} ${isSectionOpen('settings_notation') ? '' : '-rotate-90'}`}
+                        />
                         <Type className="w-3.5 h-3.5 shrink-0" />
-                        <span>성도 표기 설정</span>
-                      </div>
-                      <span className={`text-[9.5px] tracking-[-0.04em] ${ui.textMuted}`}>
+                        <span className="truncate">성도 표기 설정</span>
+                      </span>
+                      <span className={`text-[9.5px] font-normal shrink-0 tracking-[-0.04em] ${ui.textMuted}`}>
                         별자리 · 항성 · 성운
                       </span>
-                    </div>
+                    </button>
 
-                    {/* Quick Visibility Toggles (별자리 이름 / 항성 이름 / 성운·DSO 이름) */}
-                    <div className="grid grid-cols-3 gap-1">
-                      {(
-                        [
-                          { key: 'showConstellationNames', label: '별자리 이름' },
-                          { key: 'showStarLabels', label: '항성 이름' },
-                          { key: 'showDsoLabels', label: '성운·DSO' },
-                        ] as const
-                      ).map((item) => {
-                        const checked = Boolean(layers[item.key]);
-                        return (
-                          <button
-                            key={item.key}
-                            type="button"
-                            onClick={() =>
-                              onChangeLayers((p) => ({ ...p, [item.key]: !p[item.key] }))
-                            }
-                            aria-pressed={checked}
-                            className={`py-1 px-1 border rounded text-[9.5px] font-medium whitespace-nowrap tracking-[-0.04em] transition-colors cursor-pointer ${
-                              checked ? ui.buttonActive : ui.buttonIdle
-                            }`}
-                          >
-                            {item.label}
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    {/* Batch Presets (전통 / 약어 / 번호 / 이름) */}
-                    <div className={`pt-2 border-t space-y-1 ${ui.divider}`}>
-                      <div className="flex items-center justify-between text-[10px]">
-                        <span className={`font-medium ${ui.textSecondary}`}>일괄 표기법</span>
-                        <span className={`text-[9px] ${ui.textMuted}`}>전체 천체 한번에 적용</span>
-                      </div>
-                      <div className="grid grid-cols-4 gap-1">
-                        {batchPresets.map((preset) => {
-                          const isMatch =
-                            conStyle === preset.con &&
-                            starStyle === preset.star &&
-                            dsoStyle === preset.dso;
-                          return (
-                            <button
-                              key={preset.id}
-                              type="button"
-                              title={preset.title}
-                              onClick={() =>
-                                onChangeLayers((p) => ({
-                                  ...p,
-                                  constellationNameStyle: preset.con,
-                                  starNameStyle: preset.star,
-                                  dsoNameStyle: preset.dso,
-                                }))
-                              }
-                              aria-pressed={isMatch}
-                              className={`py-1.5 px-1 border rounded text-[10px] font-semibold whitespace-nowrap transition-colors cursor-pointer ${
-                                isMatch ? ui.buttonActive : ui.buttonIdle
-                              }`}
-                            >
-                              {preset.label}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-
-                    {/* Global Language Notation (한글 / 영어 / 한글(영어)) */}
-                    <div className={`pt-2 border-t space-y-1 ${ui.divider}`}>
-                      <div className="flex items-center justify-between text-[10px]">
-                        <span className={`font-medium ${ui.textSecondary}`}>표기 언어</span>
-                        <span className={`text-[9px] ${ui.textMuted}`}>천체 · 동서남북 방위</span>
-                      </div>
-                      <div className="grid grid-cols-3 gap-1">
-                        {(
-                          [
-                            { id: 'ko', label: '한글' },
-                            { id: 'en', label: '영어' },
-                            { id: 'ko_en', label: '한글(영어)' },
-                          ] as const
-                        ).map((opt) => {
-                          const active = nameLang === opt.id;
-                          return (
-                            <button
-                              key={opt.id}
-                              type="button"
-                              onClick={() =>
-                                onChangeLayers((p) => ({ ...p, starLabelLanguage: opt.id }))
-                              }
-                              aria-pressed={active}
-                              className={`py-1 px-1 border rounded text-[10px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
-                                active ? ui.buttonActive : ui.buttonIdle
-                              }`}
-                            >
-                              {opt.label}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-
-                    {/* Per-Category Detailed Notation Controls */}
-                    <div className={`pt-2 border-t space-y-2 ${ui.divider}`}>
-                      {/* 1. 별자리 섹션 (이름 표기 + 투영 모드 현대/고전 도안 + 독립 렌더링 레이어) */}
-                      <div className="space-y-2">
-                        <div className="space-y-1">
-                          <div className={`text-[10px] font-medium ${ui.textSecondary}`}>
-                            별자리 이름 표기
-                          </div>
-                          <div className="grid grid-cols-4 gap-1">
-                            {(
-                              [
-                                { id: 'traditional', label: '전통' },
-                                { id: 'abbr', label: '약어' },
-                                { id: 'name', label: '이름' },
-                                { id: 'name_abbr', label: '이름+약어' },
-                              ] as const
-                            ).map((opt) => (
+                    {isSectionOpen('settings_notation') && (
+                      <div className={`space-y-2.5 ${sectionBodyCls}`}>
+                        {/* Quick Visibility Toggles (별자리 이름 / 항성 이름 / 성운·DSO 이름) */}
+                        <div className="grid grid-cols-3 gap-1">
+                          {(
+                            [
+                              { key: 'showConstellationNames', label: '별자리 이름' },
+                              { key: 'showStarLabels', label: '항성 이름' },
+                              { key: 'showDsoLabels', label: '성운·DSO' },
+                            ] as const
+                          ).map((item) => {
+                            const checked = Boolean(layers[item.key]);
+                            return (
                               <button
-                                key={opt.id}
+                                key={item.key}
                                 type="button"
                                 onClick={() =>
-                                  onChangeLayers((p) => ({
-                                    ...p,
-                                    constellationNameStyle: opt.id,
-                                  }))
+                                  onChangeLayers((p) => ({ ...p, [item.key]: !p[item.key] }))
                                 }
-                                aria-pressed={conStyle === opt.id}
-                                className={`py-1 px-0.5 border rounded text-[9.5px] font-medium whitespace-nowrap tracking-[-0.05em] transition-colors cursor-pointer ${
-                                  conStyle === opt.id ? ui.buttonActive : ui.buttonIdle
+                                aria-pressed={checked}
+                                className={`py-1 px-1 border rounded text-[9.5px] font-medium whitespace-nowrap tracking-[-0.04em] transition-colors cursor-pointer ${
+                                  checked ? ui.buttonActive : ui.buttonIdle
                                 }`}
                               >
-                                {opt.label}
+                                {item.label}
                               </button>
-                            ))}
+                            );
+                          })}
+                        </div>
+
+                        {/* Batch Presets (전통 / 약어 / 번호 / 이름) */}
+                        <div className={`pt-2 border-t space-y-1 ${ui.divider}`}>
+                          <div className="flex items-center justify-between text-[10px]">
+                            <span className={`font-medium ${ui.textSecondary}`}>일괄 표기법</span>
+                            <span className={`text-[9px] ${ui.textMuted}`}>전체 천체 한번에 적용</span>
+                          </div>
+                          <div className="grid grid-cols-4 gap-1">
+                            {batchPresets.map((preset) => {
+                              const isMatch =
+                                conStyle === preset.con &&
+                                starStyle === preset.star &&
+                                dsoStyle === preset.dso;
+                              return (
+                                <button
+                                  key={preset.id}
+                                  type="button"
+                                  title={preset.title}
+                                  onClick={() =>
+                                    onChangeLayers((p) => ({
+                                      ...p,
+                                      constellationNameStyle: preset.con,
+                                      starNameStyle: preset.star,
+                                      dsoNameStyle: preset.dso,
+                                    }))
+                                  }
+                                  aria-pressed={isMatch}
+                                  className={`py-1.5 px-1 border rounded text-[10px] font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+                                    isMatch ? ui.buttonActive : ui.buttonIdle
+                                  }`}
+                                >
+                                  {preset.label}
+                                </button>
+                              );
+                            })}
                           </div>
                         </div>
 
-                        {/* 투영 모드 (현대 / 고전 도안) */}
-                        <div className="space-y-1">
-                          <div className="flex items-center justify-between gap-1 text-[10px]">
-                            <span className={`font-medium ${ui.textSecondary}`}>
-                              별자리 투영 모드
-                            </span>
-                            <span className={`text-[9px] tracking-[-0.03em] ${ui.textMuted}`}>
-                              IAU 경계선 내부 투영
-                            </span>
+                        {/* Global Language Notation (한글 / 영어 / 한글(영어)) */}
+                        <div className={`pt-2 border-t space-y-1 ${ui.divider}`}>
+                          <div className="flex items-center justify-between text-[10px]">
+                            <span className={`font-medium ${ui.textSecondary}`}>표기 언어</span>
+                            <span className={`text-[9px] ${ui.textMuted}`}>천체 · 동서남북 방위</span>
                           </div>
-                          <div className="grid grid-cols-2 gap-1">
+                          <div className="grid grid-cols-3 gap-1">
                             {(
                               [
-                                {
-                                  id: 'modern' as ConstellationProjectionMode,
-                                  label: '현대',
-                                  title: '현대 기하학 성도 (별자리선 및 경계선 중심)',
-                                },
-                                {
-                                  id: 'classical' as ConstellationProjectionMode,
-                                  label: '고전 도안',
-                                  title: 'IAU 별자리 경계선 내부에 고전 성도 도안을 연하게 투영',
-                                },
+                                { id: 'ko', label: '한글' },
+                                { id: 'en', label: '영어' },
+                                { id: 'ko_en', label: '한글(영어)' },
                               ] as const
                             ).map((opt) => {
-                              const active = conProjMode === opt.id;
+                              const active = nameLang === opt.id;
                               return (
                                 <button
                                   key={opt.id}
                                   type="button"
-                                  title={opt.title}
                                   onClick={() =>
-                                    onChangeLayers((p) => ({
-                                      ...p,
-                                      constellationProjectionMode: opt.id,
-                                      showConstellationArt: opt.id === 'classical',
-                                    }))
+                                    onChangeLayers((p) => ({ ...p, starLabelLanguage: opt.id }))
                                   }
                                   aria-pressed={active}
-                                  className={`py-1 px-1.5 border rounded text-[10px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                                  className={`py-1 px-1 border rounded text-[10px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
                                     active ? ui.buttonActive : ui.buttonIdle
                                   }`}
                                 >
@@ -9770,337 +9781,458 @@ export function ControlSidebar({
                           </div>
                         </div>
 
-                        {/* 독립 렌더링 레이어: 고전 도안 레이어 ON/OFF + 투영 진하기 */}
-                        <div className={`rounded border px-2 py-1.5 space-y-1.5 ${ui.panelMuted} ${ui.border}`}>
-                          <div className="flex items-center justify-between gap-1.5">
-                            <label className="flex items-center gap-1.5 cursor-pointer min-w-0">
-                              <input
-                                type="checkbox"
-                                checked={conArtLayerEnabled}
-                                onChange={(e) => {
-                                  const checked = e.target.checked;
-                                  onChangeLayers((p) => ({
-                                    ...p,
-                                    showConstellationArt: checked,
-                                    ...(checked
-                                      ? {
-                                          constellationProjectionMode:
-                                            'classical' as ConstellationProjectionMode,
-                                        }
-                                      : {}),
-                                  }));
-                                }}
-                                className="w-3.5 h-3.5 shrink-0 accent-cyan-500 cursor-pointer"
-                              />
-                              <span
-                                className={`text-[10px] font-medium whitespace-nowrap tracking-[-0.04em] ${ui.textSecondary}`}
-                              >
-                                고전 도안 렌더링 레이어
-                              </span>
-                            </label>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                onChangeLayers((p) => ({
-                                  ...p,
-                                  showConstellationBoundaries: !p.showConstellationBoundaries,
-                                }))
-                              }
-                              aria-pressed={layers.showConstellationBoundaries}
-                              title="별자리 IAU 경계선 함께 표시/숨김"
-                              className={`px-1.5 py-0.5 border rounded text-[9px] font-medium whitespace-nowrap tracking-[-0.04em] transition-colors cursor-pointer ${
-                                layers.showConstellationBoundaries
-                                  ? ui.buttonActive
-                                  : ui.buttonIdle
-                              }`}
-                            >
-                              경계선 {layers.showConstellationBoundaries ? 'ON' : 'OFF'}
-                            </button>
-                          </div>
-
-                          {/* 표시 범위: 전체 / 중심 */}
-                          <div
-                            className={`space-y-1 transition-opacity ${
-                              conArtLayerEnabled ? '' : 'opacity-45 cursor-not-allowed'
-                            }`}
-                          >
-                            <div className="flex items-center justify-between text-[9.5px]">
-                              <span className={ui.textMuted}>표시 범위</span>
-                              <span className={`text-[9px] tracking-[-0.03em] ${ui.textMuted}`}>
-                                {conArtScope === 'center' ? '화면 중심 별자리만' : '모든 별자리 표시'}
-                              </span>
-                            </div>
-                            <div className="grid grid-cols-2 gap-1">
-                              {(
-                                [
-                                  {
-                                    id: 'all' as const,
-                                    label: '전체',
-                                    title: '화면에 보이는 모든 별자리 도안을 표시합니다',
-                                  },
-                                  {
-                                    id: 'center' as const,
-                                    label: '중심',
-                                    title: '현재 화면 중심에 해당하는 별자리 도안만 표시합니다',
-                                  },
-                                ] as const
-                              ).map((opt) => {
-                                const active = conArtScope === opt.id;
-                                return (
+                        {/* Per-Category Detailed Notation Controls */}
+                        <div className={`pt-2 border-t space-y-2 ${ui.divider}`}>
+                          {/* 1. 별자리 섹션 (이름 표기 + 투영 모드 현대/고전 도안 + 독립 렌더링 레이어) */}
+                          <div className="space-y-2">
+                            <div className="space-y-1">
+                              <div className={`text-[10px] font-medium ${ui.textSecondary}`}>
+                                별자리 이름 표기
+                              </div>
+                              <div className="grid grid-cols-4 gap-1">
+                                {(
+                                  [
+                                    { id: 'traditional', label: '전통' },
+                                    { id: 'abbr', label: '약어' },
+                                    { id: 'name', label: '이름' },
+                                    { id: 'name_abbr', label: '이름+약어' },
+                                  ] as const
+                                ).map((opt) => (
                                   <button
                                     key={opt.id}
                                     type="button"
-                                    disabled={!conArtLayerEnabled}
-                                    title={opt.title}
                                     onClick={() =>
                                       onChangeLayers((p) => ({
                                         ...p,
-                                        constellationArtScope: opt.id,
+                                        constellationNameStyle: opt.id,
                                       }))
                                     }
-                                    aria-pressed={active}
-                                    className={`py-1 px-1.5 border rounded text-[10px] font-medium whitespace-nowrap transition-colors ${
-                                      conArtLayerEnabled ? 'cursor-pointer' : 'cursor-not-allowed'
-                                    } ${active ? ui.buttonActive : ui.buttonIdle}`}
+                                    aria-pressed={conStyle === opt.id}
+                                    className={`py-1 px-0.5 border rounded text-[9.5px] font-medium whitespace-nowrap tracking-[-0.05em] transition-colors cursor-pointer ${
+                                      conStyle === opt.id ? ui.buttonActive : ui.buttonIdle
+                                    }`}
                                   >
                                     {opt.label}
                                   </button>
-                                );
-                              })}
+                                ))}
+                              </div>
+                            </div>
+
+                            {/* 투영 모드 (현대 / 고전 도안) */}
+                            <div className="space-y-1">
+                              <div className="flex items-center justify-between gap-1 text-[10px]">
+                                <span className={`font-medium ${ui.textSecondary}`}>
+                                  별자리 투영 모드
+                                </span>
+                                <span className={`text-[9px] tracking-[-0.03em] ${ui.textMuted}`}>
+                                  IAU 경계선 내부 투영
+                                </span>
+                              </div>
+                              <div className="grid grid-cols-2 gap-1">
+                                {(
+                                  [
+                                    {
+                                      id: 'modern' as ConstellationProjectionMode,
+                                      label: '현대',
+                                      title: '현대 기하학 성도 (별자리선 및 경계선 중심)',
+                                    },
+                                    {
+                                      id: 'classical' as ConstellationProjectionMode,
+                                      label: '고전 도안',
+                                      title: 'IAU 별자리 경계선 내부에 고전 성도 도안을 연하게 투영',
+                                    },
+                                  ] as const
+                                ).map((opt) => {
+                                  const active = conProjMode === opt.id;
+                                  return (
+                                    <button
+                                      key={opt.id}
+                                      type="button"
+                                      title={opt.title}
+                                      onClick={() =>
+                                        onChangeLayers((p) => ({
+                                          ...p,
+                                          constellationProjectionMode: opt.id,
+                                          showConstellationArt: opt.id === 'classical',
+                                        }))
+                                      }
+                                      aria-pressed={active}
+                                      className={`py-1 px-1.5 border rounded text-[10px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                                        active ? ui.buttonActive : ui.buttonIdle
+                                      }`}
+                                    >
+                                      {opt.label}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+
+                            {/* 독립 렌더링 레이어: 고전 도안 레이어 ON/OFF + 투영 진하기 */}
+                            <div className={`rounded border px-2 py-1.5 space-y-1.5 ${ui.panelMuted} ${ui.border}`}>
+                              <div className="flex items-center justify-between gap-1.5">
+                                <label className="flex items-center gap-1.5 cursor-pointer min-w-0">
+                                  <input
+                                    type="checkbox"
+                                    checked={conArtLayerEnabled}
+                                    onChange={(e) => {
+                                      const checked = e.target.checked;
+                                      onChangeLayers((p) => ({
+                                        ...p,
+                                        showConstellationArt: checked,
+                                        ...(checked
+                                          ? {
+                                              constellationProjectionMode:
+                                                'classical' as ConstellationProjectionMode,
+                                            }
+                                          : {}),
+                                      }));
+                                    }}
+                                    className="w-3.5 h-3.5 shrink-0 accent-cyan-500 cursor-pointer"
+                                  />
+                                  <span
+                                    className={`text-[10px] font-medium whitespace-nowrap tracking-[-0.04em] ${ui.textSecondary}`}
+                                  >
+                                    고전 도안 렌더링 레이어
+                                  </span>
+                                </label>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onChangeLayers((p) => ({
+                                      ...p,
+                                      showConstellationBoundaries: !p.showConstellationBoundaries,
+                                    }))
+                                  }
+                                  aria-pressed={layers.showConstellationBoundaries}
+                                  title="별자리 IAU 경계선 함께 표시/숨김"
+                                  className={`px-1.5 py-0.5 border rounded text-[9px] font-medium whitespace-nowrap tracking-[-0.04em] transition-colors cursor-pointer ${
+                                    layers.showConstellationBoundaries
+                                      ? ui.buttonActive
+                                      : ui.buttonIdle
+                                  }`}
+                                >
+                                  경계선 {layers.showConstellationBoundaries ? 'ON' : 'OFF'}
+                                </button>
+                              </div>
+
+                              {/* 표시 범위: 전체 / 중심 */}
+                              <div
+                                className={`space-y-1 transition-opacity ${
+                                  conArtLayerEnabled ? '' : 'opacity-45 cursor-not-allowed'
+                                }`}
+                              >
+                                <div className="flex items-center justify-between text-[9.5px]">
+                                  <span className={ui.textMuted}>표시 범위</span>
+                                  <span className={`text-[9px] tracking-[-0.03em] ${ui.textMuted}`}>
+                                    {conArtScope === 'center' ? '화면 중심 별자리만' : '모든 별자리 표시'}
+                                  </span>
+                                </div>
+                                <div className="grid grid-cols-2 gap-1">
+                                  {(
+                                    [
+                                      {
+                                        id: 'all' as const,
+                                        label: '전체',
+                                        title: '화면에 보이는 모든 별자리 도안을 표시합니다',
+                                      },
+                                      {
+                                        id: 'center' as const,
+                                        label: '중심',
+                                        title: '현재 화면 중심에 해당하는 별자리 도안만 표시합니다',
+                                      },
+                                    ] as const
+                                  ).map((opt) => {
+                                    const active = conArtScope === opt.id;
+                                    return (
+                                      <button
+                                        key={opt.id}
+                                        type="button"
+                                        disabled={!conArtLayerEnabled}
+                                        title={opt.title}
+                                        onClick={() =>
+                                          onChangeLayers((p) => ({
+                                            ...p,
+                                            constellationArtScope: opt.id,
+                                          }))
+                                        }
+                                        aria-pressed={active}
+                                        className={`py-1 px-1.5 border rounded text-[10px] font-medium whitespace-nowrap transition-colors ${
+                                          conArtLayerEnabled ? 'cursor-pointer' : 'cursor-not-allowed'
+                                        } ${active ? ui.buttonActive : ui.buttonIdle}`}
+                                      >
+                                        {opt.label}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+
+                              <div
+                                className={`space-y-0.5 transition-opacity ${
+                                  conArtLayerEnabled ? '' : 'opacity-45 cursor-not-allowed'
+                                }`}
+                              >
+                                <div className="flex items-center justify-between text-[9.5px]">
+                                  <span className={ui.textMuted}>도안 투영 진하기</span>
+                                  <span className={`font-mono tabular-nums ${ui.textSecondary}`}>
+                                    {Math.round(conArtOpacity * 100)}%
+                                  </span>
+                                </div>
+                                <input
+                                  type="range"
+                                  min={0.05}
+                                  max={1}
+                                  step={0.05}
+                                  disabled={!conArtLayerEnabled}
+                                  value={conArtOpacity}
+                                  onChange={(e) =>
+                                    onChangeLayers((p) => ({
+                                      ...p,
+                                      constellationArtOpacity: Number(e.target.value),
+                                    }))
+                                  }
+                                  aria-label="고전 도안 투영 진하기"
+                                  className={`w-full h-1.5 [accent-color:var(--ui-accent)] ${
+                                    conArtLayerEnabled ? 'cursor-pointer' : 'cursor-not-allowed'
+                                  }`}
+                                />
+                              </div>
                             </div>
                           </div>
 
-                          <div
-                            className={`space-y-0.5 transition-opacity ${
-                              conArtLayerEnabled ? '' : 'opacity-45 cursor-not-allowed'
-                            }`}
-                          >
-                            <div className="flex items-center justify-between text-[9.5px]">
-                              <span className={ui.textMuted}>도안 투영 진하기</span>
-                              <span className={`font-mono tabular-nums ${ui.textSecondary}`}>
-                                {Math.round(conArtOpacity * 100)}%
-                              </span>
+                          {/* 2. 항성 이름 표기 */}
+                          <div className="space-y-1">
+                            <div className={`text-[10px] font-medium ${ui.textSecondary}`}>
+                              항성 이름 표기
                             </div>
-                            <input
-                              type="range"
-                              min={0.05}
-                              max={1}
-                              step={0.05}
-                              disabled={!conArtLayerEnabled}
-                              value={conArtOpacity}
-                              onChange={(e) =>
-                                onChangeLayers((p) => ({
-                                  ...p,
-                                  constellationArtOpacity: Number(e.target.value),
-                                }))
-                              }
-                              aria-label="고전 도안 투영 진하기"
-                              className={`w-full h-1.5 [accent-color:var(--ui-accent)] ${
-                                conArtLayerEnabled ? 'cursor-pointer' : 'cursor-not-allowed'
-                              }`}
-                            />
+                            <div className="grid grid-cols-4 gap-1">
+                              {(
+                                [
+                                  { id: 'traditional', label: '전통' },
+                                  { id: 'bayer', label: '약어' },
+                                  { id: 'catalog', label: '번호' },
+                                  { id: 'full', label: '이름+약어' },
+                                ] as const
+                              ).map((opt) => (
+                                <button
+                                  key={opt.id}
+                                  type="button"
+                                  onClick={() =>
+                                    onChangeLayers((p) => ({
+                                      ...p,
+                                      starNameStyle: opt.id,
+                                    }))
+                                  }
+                                  aria-pressed={starStyle === opt.id}
+                                  className={`py-1 px-0.5 border rounded text-[9.5px] font-medium whitespace-nowrap tracking-[-0.05em] transition-colors cursor-pointer ${
+                                    starStyle === opt.id ? ui.buttonActive : ui.buttonIdle
+                                  }`}
+                                >
+                                  {opt.label}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+
+                          {/* 3. 성운·심우주(DSO) 표기 */}
+                          <div className="space-y-1">
+                            <div className={`text-[10px] font-medium ${ui.textSecondary}`}>
+                              성운·심우주 표기
+                            </div>
+                            <div className="grid grid-cols-4 gap-1">
+                              {(
+                                [
+                                  { id: 'name', label: '전통·이름' },
+                                  { id: 'abbr', label: '약어' },
+                                  { id: 'code', label: '번호' },
+                                  { id: 'code_name', label: '번호+이름' },
+                                ] as const
+                              ).map((opt) => (
+                                <button
+                                  key={opt.id}
+                                  type="button"
+                                  onClick={() =>
+                                    onChangeLayers((p) => ({
+                                      ...p,
+                                      dsoNameStyle: opt.id,
+                                    }))
+                                  }
+                                  aria-pressed={dsoStyle === opt.id}
+                                  className={`py-1 px-0.5 border rounded text-[9.5px] font-medium whitespace-nowrap tracking-[-0.05em] transition-colors cursor-pointer ${
+                                    dsoStyle === opt.id ? ui.buttonActive : ui.buttonIdle
+                                  }`}
+                                >
+                                  {opt.label}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Live Preview */}
+                        <div
+                          className={`px-2 py-1.5 rounded border text-[9.5px] space-y-0.5 tracking-[-0.03em] ${ui.panelMuted} ${ui.border} ${ui.textSecondary}`}
+                        >
+                          <div className={`text-[9px] font-medium ${ui.textMuted}`}>성도 표기 미리보기</div>
+                          <div className="truncate font-mono text-[9.5px]">
+                            {previewCon} · {previewStar} · {previewDso} · {previewDir}
                           </div>
                         </div>
                       </div>
-
-                      {/* 2. 항성 이름 표기 */}
-                      <div className="space-y-1">
-                        <div className={`text-[10px] font-medium ${ui.textSecondary}`}>
-                          항성 이름 표기
-                        </div>
-                        <div className="grid grid-cols-4 gap-1">
-                          {(
-                            [
-                              { id: 'traditional', label: '전통' },
-                              { id: 'bayer', label: '약어' },
-                              { id: 'catalog', label: '번호' },
-                              { id: 'full', label: '이름+약어' },
-                            ] as const
-                          ).map((opt) => (
-                            <button
-                              key={opt.id}
-                              type="button"
-                              onClick={() =>
-                                onChangeLayers((p) => ({
-                                  ...p,
-                                  starNameStyle: opt.id,
-                                }))
-                              }
-                              aria-pressed={starStyle === opt.id}
-                              className={`py-1 px-0.5 border rounded text-[9.5px] font-medium whitespace-nowrap tracking-[-0.05em] transition-colors cursor-pointer ${
-                                starStyle === opt.id ? ui.buttonActive : ui.buttonIdle
-                              }`}
-                            >
-                              {opt.label}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-
-                      {/* 3. 성운·심우주(DSO) 표기 */}
-                      <div className="space-y-1">
-                        <div className={`text-[10px] font-medium ${ui.textSecondary}`}>
-                          성운·심우주 표기
-                        </div>
-                        <div className="grid grid-cols-4 gap-1">
-                          {(
-                            [
-                              { id: 'name', label: '전통·이름' },
-                              { id: 'abbr', label: '약어' },
-                              { id: 'code', label: '번호' },
-                              { id: 'code_name', label: '번호+이름' },
-                            ] as const
-                          ).map((opt) => (
-                            <button
-                              key={opt.id}
-                              type="button"
-                              onClick={() =>
-                                onChangeLayers((p) => ({
-                                  ...p,
-                                  dsoNameStyle: opt.id,
-                                }))
-                              }
-                              aria-pressed={dsoStyle === opt.id}
-                              className={`py-1 px-0.5 border rounded text-[9.5px] font-medium whitespace-nowrap tracking-[-0.05em] transition-colors cursor-pointer ${
-                                dsoStyle === opt.id ? ui.buttonActive : ui.buttonIdle
-                              }`}
-                            >
-                              {opt.label}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Live Preview */}
-                    <div
-                      className={`px-2 py-1.5 rounded border text-[9.5px] space-y-0.5 tracking-[-0.03em] ${ui.panelMuted} ${ui.border} ${ui.textSecondary}`}
-                    >
-                      <div className={`text-[9px] font-medium ${ui.textMuted}`}>성도 표기 미리보기</div>
-                      <div className="truncate font-mono text-[9.5px]">
-                        {previewCon} · {previewStar} · {previewDso} · {previewDir}
-                      </div>
-                    </div>
+                    )}
                   </div>
                 );
               })()}
 
-              {/* Font Family & Font Size +/- with Auto Single-Line Condensation */}
+              {/* 4. Font Family & Font Size +/- with Auto Single-Line Condensation */}
               {(() => {
                 const fontMetrics = getUiFontSizeMetrics(uiFontSizeStep);
                 const canDec = fontMetrics.step > UI_FONT_SIZE_MIN_STEP;
                 const canInc = fontMetrics.step < UI_FONT_SIZE_MAX_STEP;
                 return (
-                  <div className={`border rounded-md p-2.5 space-y-2.5 ${cardIdleCls}`}>
-                    <div className="flex items-center justify-between gap-1">
-                      <div
-                        className={`font-semibold text-[11px] flex items-center gap-1.5 ${ui.textPrimary}`}
-                      >
+                  <div className="space-y-1.5">
+                    <button
+                      type="button"
+                      onClick={() => toggleSection('settings_font')}
+                      aria-expanded={isSectionOpen('settings_font')}
+                      className={`w-full font-semibold text-[11px] flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-md border whitespace-nowrap tracking-[-0.04em] text-left transition-colors cursor-pointer ${ui.textPrimary} ${sectionHeaderCls(
+                        isSectionOpen('settings_font')
+                      )}`}
+                    >
+                      <span className="flex items-center gap-1.5 min-w-0">
+                        <ChevronDown
+                          className={`w-3.5 h-3.5 shrink-0 transition-transform duration-150 ${sectionChevronCls(
+                            isSectionOpen('settings_font')
+                          )} ${isSectionOpen('settings_font') ? '' : '-rotate-90'}`}
+                        />
                         <Type className="w-3.5 h-3.5 shrink-0" />
-                        <span>글꼴 및 크기</span>
-                      </div>
-                      {(uiFontFamily !== 'default' || fontMetrics.step !== 0) && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onChangeUiFontFamily('default');
-                            onChangeUiFontSizeStep(0);
-                          }}
-                          title="글꼴 및 크기를 기본값으로 복원"
-                          className={`px-1.5 py-0.5 border rounded text-[9.5px] cursor-pointer ${ui.buttonIdle}`}
-                        >
-                          기본 복원
-                        </button>
-                      )}
-                    </div>
+                        <span className="truncate">글꼴 및 크기</span>
+                      </span>
+                      <span className={`font-mono text-[9.5px] tabular-nums shrink-0 ${ui.textMuted}`}>
+                        {fontMetrics.pct}%
+                      </span>
+                    </button>
 
-                    {/* Font Family Selector */}
-                    <div className="space-y-1">
-                      <div className={`text-[10px] font-medium ${ui.textSecondary}`}>글꼴</div>
-                      <select
-                        value={uiFontFamily}
-                        onChange={(e) => onChangeUiFontFamily(e.target.value as UiFontFamily)}
-                        aria-label="화면 글꼴 선택"
-                        className={`w-full px-2 py-1.5 border rounded text-[11px] focus:outline-none cursor-pointer ${ui.input}`}
-                      >
-                        {UI_FONT_OPTIONS.map((opt) => (
-                          <option
-                            key={opt.id}
-                            value={opt.id}
-                            style={{ fontFamily: opt.cssFamily }}
+                    {isSectionOpen('settings_font') && (
+                      <div className={`space-y-2.5 ${sectionBodyCls}`}>
+                        {(uiFontFamily !== 'default' || fontMetrics.step !== 0) && (
+                          <div className="flex justify-end">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onChangeUiFontFamily('default');
+                                onChangeUiFontSizeStep(0);
+                              }}
+                              title="글꼴 및 크기를 기본값으로 복원"
+                              className={`px-1.5 py-0.5 border rounded text-[9.5px] cursor-pointer ${ui.buttonIdle}`}
+                            >
+                              기본 복원
+                            </button>
+                          </div>
+                        )}
+
+                        {/* Font Family Selector */}
+                        <div className="space-y-1">
+                          <div className={`text-[10px] font-medium ${ui.textSecondary}`}>글꼴</div>
+                          <select
+                            value={uiFontFamily}
+                            onChange={(e) => onChangeUiFontFamily(e.target.value as UiFontFamily)}
+                            aria-label="화면 글꼴 선택"
+                            className={`w-full px-2 py-1.5 border rounded text-[11px] focus:outline-none cursor-pointer ${ui.input}`}
                           >
-                            {opt.label}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    {/* Font Size - / Actual Size / + / 100% */}
-                    <div className={`pt-2 border-t space-y-1.5 ${ui.divider}`}>
-                      <div className={`text-[10px] font-medium ${ui.textSecondary}`}>글꼴 크기</div>
-                      <div className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          disabled={!canDec}
-                          onClick={() =>
-                            onChangeUiFontSizeStep(clampUiFontSizeStep(fontMetrics.step - 1))
-                          }
-                          title="글꼴 크기 작게 (-)"
-                          aria-label="글꼴 크기 줄이기"
-                          className={`w-8 py-1.5 border rounded text-[11px] font-semibold flex items-center justify-center shrink-0 transition-colors ${
-                            canDec
-                              ? `${ui.buttonIdle} cursor-pointer`
-                              : `${ui.buttonIdle} opacity-40 cursor-not-allowed`
-                          }`}
-                        >
-                          <Minus className="w-3.5 h-3.5 shrink-0" />
-                        </button>
-                        <div
-                          className={`flex-1 min-w-0 py-1.5 px-1.5 border rounded text-center font-mono tabular-nums text-[11px] font-semibold ${ui.panelMuted} ${ui.border} ${ui.textPrimary}`}
-                          title="현재 글꼴 크기"
-                        >
-                          {fontMetrics.pct}%
+                            {UI_FONT_OPTIONS.map((opt) => (
+                              <option
+                                key={opt.id}
+                                value={opt.id}
+                                style={{ fontFamily: opt.cssFamily }}
+                              >
+                                {opt.label}
+                              </option>
+                            ))}
+                          </select>
                         </div>
-                        <button
-                          type="button"
-                          disabled={!canInc}
-                          onClick={() =>
-                            onChangeUiFontSizeStep(clampUiFontSizeStep(fontMetrics.step + 1))
-                          }
-                          title="글꼴 크기 크게 (+)"
-                          aria-label="글꼴 크기 키우기"
-                          className={`w-8 py-1.5 border rounded text-[11px] font-semibold flex items-center justify-center shrink-0 transition-colors ${
-                            canInc
-                              ? `${ui.buttonIdle} cursor-pointer`
-                              : `${ui.buttonIdle} opacity-40 cursor-not-allowed`
-                          }`}
-                        >
-                          <Plus className="w-3.5 h-3.5 shrink-0" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onChangeUiFontSizeStep(0)}
-                          title="글꼴 크기 기본(100%)으로 초기화"
-                          aria-label="글꼴 크기 100%로 초기화"
-                          className={`px-2 py-1.5 border rounded text-[10.5px] font-mono tabular-nums font-medium shrink-0 transition-colors cursor-pointer ${ui.buttonActive}`}
-                        >
-                          <span>100%</span>
-                        </button>
+
+                        {/* Font Size - / Actual Size / + / 100% */}
+                        <div className={`pt-2 border-t space-y-1.5 ${ui.divider}`}>
+                          <div className={`text-[10px] font-medium ${ui.textSecondary}`}>글꼴 크기</div>
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              disabled={!canDec}
+                              onClick={() =>
+                                onChangeUiFontSizeStep(clampUiFontSizeStep(fontMetrics.step - 1))
+                              }
+                              title="글꼴 크기 작게 (-)"
+                              aria-label="글꼴 크기 줄이기"
+                              className={`w-8 py-1.5 border rounded text-[11px] font-semibold flex items-center justify-center shrink-0 transition-colors ${
+                                canDec
+                                  ? `${ui.buttonIdle} cursor-pointer`
+                                  : `${ui.buttonIdle} opacity-40 cursor-not-allowed`
+                              }`}
+                            >
+                              <Minus className="w-3.5 h-3.5 shrink-0" />
+                            </button>
+                            <div
+                              className={`flex-1 min-w-0 py-1.5 px-1.5 border rounded text-center font-mono tabular-nums text-[11px] font-semibold ${ui.panelMuted} ${ui.border} ${ui.textPrimary}`}
+                              title="현재 글꼴 크기"
+                            >
+                              {fontMetrics.pct}%
+                            </div>
+                            <button
+                              type="button"
+                              disabled={!canInc}
+                              onClick={() =>
+                                onChangeUiFontSizeStep(clampUiFontSizeStep(fontMetrics.step + 1))
+                              }
+                              title="글꼴 크기 크게 (+)"
+                              aria-label="글꼴 크기 키우기"
+                              className={`w-8 py-1.5 border rounded text-[11px] font-semibold flex items-center justify-center shrink-0 transition-colors ${
+                                canInc
+                                  ? `${ui.buttonIdle} cursor-pointer`
+                                  : `${ui.buttonIdle} opacity-40 cursor-not-allowed`
+                              }`}
+                            >
+                              <Plus className="w-3.5 h-3.5 shrink-0" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onChangeUiFontSizeStep(0)}
+                              title="글꼴 크기 기본(100%)으로 초기화"
+                              aria-label="글꼴 크기 100%로 초기화"
+                              className={`px-2 py-1.5 border rounded text-[10.5px] font-mono tabular-nums font-medium shrink-0 transition-colors cursor-pointer ${ui.buttonActive}`}
+                            >
+                              <span>100%</span>
+                            </button>
+                          </div>
+                        </div>
                       </div>
-                    </div>
+                    )}
                   </div>
                 );
               })()}
 
-              {/* Left & Right Sidebar Pin Lock Toggle */}
-              <div className={`border rounded-md p-2.5 space-y-2 ${cardIdleCls}`}>
-                <div className="flex items-center justify-between gap-2">
-                  <div
-                    className={`font-semibold text-[11px] flex items-center gap-1.5 ${ui.textPrimary}`}
+              {/* 5. Left & Right Sidebar Pin Lock Toggle */}
+              <div className="space-y-1.5">
+                <div
+                  className={`flex items-center justify-between gap-2 px-2 py-1.5 rounded-md border transition-colors ${sectionHeaderCls(
+                    isSectionOpen('settings_sidebar_pin')
+                  )}`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => toggleSection('settings_sidebar_pin')}
+                    aria-expanded={isSectionOpen('settings_sidebar_pin')}
+                    className={`flex-1 font-semibold text-[11px] flex items-center gap-1.5 min-w-0 text-left whitespace-nowrap tracking-[-0.04em] cursor-pointer ${ui.textPrimary}`}
                   >
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 shrink-0 transition-transform duration-150 ${sectionChevronCls(
+                        isSectionOpen('settings_sidebar_pin')
+                      )} ${isSectionOpen('settings_sidebar_pin') ? '' : '-rotate-90'}`}
+                    />
                     <Pin className="w-3.5 h-3.5 shrink-0" />
-                    <span>좌우 사이드바 고정</span>
-                  </div>
+                    <span className="truncate">좌우 사이드바 고정</span>
+                  </button>
                   <button
                     type="button"
                     role="switch"
@@ -10128,476 +10260,553 @@ export function ControlSidebar({
                     />
                   </button>
                 </div>
-                <p className={`text-[10px] leading-relaxed break-keep ${ui.textMuted}`}>
-                  {sidebarsPinned
-                    ? '고정 활성화됨: 좌우 사이드바 손잡이를 직접 클릭해야 열리거나 닫힙니다.'
-                    : '비활성화됨: 화면 양끝에 마우스를 올리면 자동으로 열리고 벗어나면 닫힙니다.'}
-                </p>
+
+                {isSectionOpen('settings_sidebar_pin') && (
+                  <div className={sectionBodyCls}>
+                    <p className={`text-[10px] leading-relaxed break-keep ${ui.textMuted}`}>
+                      {sidebarsPinned
+                        ? '고정 활성화됨: 좌우 사이드바 손잡이를 직접 클릭해야 열리거나 닫힙니다.'
+                        : '비활성화됨: 화면 양끝에 마우스를 올리면 자동으로 열리고 벗어나면 닫힙니다.'}
+                    </p>
+                  </div>
+                )}
               </div>
 
-              {/* Stellarium-Style Tiered Local Star Catalog Downloader (문서/noxchart) */}
-              <div className={`border rounded-md p-2.5 space-y-2.5 ${cardIdleCls}`}>
-                <div className="flex items-center justify-between gap-1.5">
-                  <div className={`font-semibold text-[11px] flex items-center gap-1.5 ${ui.textPrimary}`}>
-                    <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                    <span>별 목록 업데이트</span>
-                  </div>
-                  <span className={`font-mono text-[9.5px] tabular-nums shrink-0 ${ui.accentText}`}>
-                    {localStarState.installedTiers.length}/{STAR_CATALOG_TIERS.length}단계
-                  </span>
-                </div>
-
-                <p className={`text-[10px] leading-relaxed break-keep ${ui.textMuted}`}>
-                  단계별로 별 목록을 로컬에 내려받아 더 어두운 별까지 빠르게 표시합니다. 기본 내장(8.0등급) 외 확장 팩을 영구 보관할 수 있습니다.
-                </p>
-
-                {/* Local Storage / 문서/noxchart Folder Binding */}
-                <div className={`p-2 rounded border space-y-1.5 ${ui.panelMuted} ${ui.border}`}>
-                  <div className="flex items-center justify-between gap-1.5 text-[10px]">
-                    <span className={`flex items-center gap-1 font-medium ${ui.textSecondary}`}>
-                      <HardDrive className="w-3 h-3 shrink-0" />
-                      <span>로컬 저장 위치</span>
-                    </span>
-                    <span
-                      className={`font-mono text-[9.5px] truncate ${
-                        localStarState.folderStatus === 'connected'
-                          ? ui.accentText
-                          : ui.textMuted
-                      }`}
-                    >
-                      {localStarState.folderStatus === 'connected'
-                        ? localStarState.folderDisplayName || '문서/noxchart'
-                        : localStarState.folderStatus === 'needs-permission'
-                        ? '재연결 필요'
-                        : '브라우저 영구저장'}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-1">
-                    {localStarState.folderStatus === 'connected' ? (
-                      <>
-                        <button
-                          type="button"
-                          onClick={handleConnectNoxchartFolder}
-                          className={`flex-1 py-1 px-1.5 border rounded text-[9.5px] font-medium flex items-center justify-center gap-1 cursor-pointer ${ui.buttonIdle}`}
-                        >
-                          <FolderOpen className="w-3 h-3 shrink-0" />
-                          <span>폴더 변경</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={handleDisconnectNoxchartFolder}
-                          className={`py-1 px-1.5 border rounded text-[9.5px] cursor-pointer ${ui.buttonIdle}`}
-                        >
-                          해제
-                        </button>
-                      </>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={handleConnectNoxchartFolder}
-                        className={`flex-1 py-1 px-1.5 border rounded text-[9.5px] font-medium flex items-center justify-center gap-1 cursor-pointer ${ui.buttonIdle}`}
-                      >
-                        <FolderOpen className="w-3 h-3 shrink-0" />
-                        <span>
-                          {localStarState.folderStatus === 'needs-permission'
-                            ? '문서/noxchart 다시 연결'
-                            : '문서/noxchart 폴더 연결'}
-                        </span>
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={handleOpenStarPackPicker}
-                      title="별 데이터가 저장된 위치(문서/noxchart 등)에서 .noxstars 파일 불러오기"
-                      className={`py-1 px-1.5 border rounded text-[9.5px] font-medium flex items-center justify-center gap-1 shrink-0 cursor-pointer ${ui.buttonLoad}`}
-                    >
-                      <Upload className="w-3 h-3 shrink-0" />
-                      <span>불러오기</span>
-                    </button>
-                    <input
-                      ref={starPackFileInputRef}
-                      type="file"
-                      accept=".noxstars"
-                      multiple
-                      onChange={handleImportStarPackFiles}
-                      className="hidden"
+              {/* 6. Stellarium-Style Tiered Local Star Catalog Downloader */}
+              <div className="space-y-1.5">
+                <button
+                  type="button"
+                  onClick={() => toggleSection('settings_star_catalog')}
+                  aria-expanded={isSectionOpen('settings_star_catalog')}
+                  className={`w-full font-semibold text-[11px] flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-md border whitespace-nowrap tracking-[-0.04em] text-left transition-colors cursor-pointer ${ui.textPrimary} ${sectionHeaderCls(
+                    isSectionOpen('settings_star_catalog')
+                  )}`}
+                >
+                  <span className="flex items-center gap-1.5 min-w-0">
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 shrink-0 transition-transform duration-150 ${sectionChevronCls(
+                        isSectionOpen('settings_star_catalog')
+                      )} ${isSectionOpen('settings_star_catalog') ? '' : '-rotate-90'}`}
                     />
-                  </div>
-                </div>
+                    <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">별 목록 업데이트</span>
+                  </span>
+                  <span className={`font-mono text-[9.5px] tabular-nums shrink-0 ${ui.accentText}`}>
+                    {localStarState.downloading
+                      ? '받는 중...'
+                      : `${localStarState.installedTiers.length}/${STAR_CATALOG_TIERS.length}단계`}
+                  </span>
+                </button>
 
-                {/* Download Mirror / Route Selector (Server 5-Mirrors + Direct Browser CORS for GitHub Pages) */}
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between text-[9.5px]">
-                    <span className={ui.textMuted}>다운로드 경로 (실패 시 자동 전환)</span>
-                  </div>
-                  <select
-                    value={localStarState.mirrorMode}
-                    disabled={Boolean(localStarState.downloading)}
-                    onChange={(e) => setStarPackMirrorMode(e.target.value as StarPackMirrorMode)}
-                    className={`w-full px-2 py-1 border rounded text-[10px] ${ui.input} disabled:opacity-50`}
-                  >
-                    {STAR_PACK_MIRROR_OPTIONS.map((opt) => (
-                      <option key={opt.id} value={opt.id}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                {isSectionOpen('settings_star_catalog') && (
+                  <div className={`space-y-2.5 ${sectionBodyCls}`}>
+                    <p className={`text-[10px] leading-relaxed break-keep ${ui.textMuted}`}>
+                      단계별로 별 목록을 로컬에 내려받아 더 어두운 별까지 빠르게 표시합니다. 기본 내장(8.0등급) 외 확장 팩을 영구 보관할 수 있습니다.
+                    </p>
 
-                {/* Stellarium-Style Sequential Download Button & Metadata */}
-                {localStarState.downloading ? (
-                  <div className={`p-2 rounded border space-y-2 ${ui.panelMuted} ${ui.border}`}>
-                    <div className="flex items-center justify-between gap-1.5 text-[10.5px]">
-                      <span className={`font-semibold flex items-center gap-1.5 ${ui.textPrimary}`}>
-                        <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                        <span>
-                          {STAR_CATALOG_TIERS.length}개 중 {localStarState.downloading.tier}번째 목록 받는 중
+                    {/* Local Storage / 문서/noxchart Folder Binding */}
+                    <div className={`p-2 rounded border space-y-1.5 ${ui.panelMuted} ${ui.border}`}>
+                      <div className="flex items-center justify-between gap-1.5 text-[10px]">
+                        <span className={`flex items-center gap-1 font-medium ${ui.textSecondary}`}>
+                          <HardDrive className="w-3 h-3 shrink-0" />
+                          <span>로컬 저장 위치</span>
                         </span>
-                      </span>
-                      <button
-                        type="button"
-                        onClick={cancelStarPackDownload}
-                        className={`px-1.5 py-0.5 border rounded text-[9.5px] cursor-pointer ${ui.buttonIdle}`}
-                      >
-                        취소
-                      </button>
-                    </div>
-                    <div className={`w-full h-1.5 rounded-full overflow-hidden ${theme === 'white' ? 'bg-slate-300' : 'bg-slate-800'}`}>
-                      <div
-                        className={`h-full transition-all duration-200 ${
-                          theme === 'white'
-                            ? 'bg-blue-600'
-                            : theme === 'red'
-                            ? 'bg-red-600'
-                            : 'bg-cyan-400'
-                        }`}
-                        style={{
-                          width: `${Math.max(
-                            3,
-                            Math.round(
-                              (localStarState.downloading.completedChunks /
-                                Math.max(1, localStarState.downloading.totalChunks)) *
-                                100
-                            )
-                          )}%`,
-                        }}
-                      />
-                    </div>
-                    <div className={`text-[9.5px] font-mono tabular-nums ${ui.textMuted}`}>
-                      {localStarState.downloading.statusText}
-                    </div>
-                  </div>
-                ) : nextStarTier ? (
-                  <div className={`p-2 rounded border space-y-2 ${ui.panelMuted} ${ui.border}`}>
-                    <button
-                      type="button"
-                      onClick={() => handleDownloadStarTier(nextStarTier.tier)}
-                      className={`w-full py-2 px-2.5 border rounded text-left flex items-center gap-2 transition-colors cursor-pointer ${ui.buttonActive}`}
-                    >
-                      <div
-                        className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 ${
-                          theme === 'white'
-                            ? 'bg-blue-600 text-white'
-                            : theme === 'red'
-                            ? 'bg-red-700 text-red-100'
-                            : 'bg-emerald-500/90 text-slate-950'
-                        }`}
-                      >
-                        <Download className="w-3.5 h-3.5 stroke-[2.5]" />
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="text-[11px] font-bold leading-tight">
-                          {STAR_CATALOG_TIERS.length}개 중 {nextStarTier.tier}번째 목록 받기
-                        </div>
-                        <div className="text-[9.5px] opacity-85 leading-tight mt-0.5 break-keep">
-                          더 많은 별을 볼 수 있게 파일 내려받기
-                        </div>
-                      </div>
-                    </button>
-                    <div className={`grid grid-cols-1 gap-0.5 text-[10px] px-0.5 ${ui.textSecondary}`}>
-                      <div className="flex items-center justify-between gap-1">
-                        <span className={ui.textMuted}>다운로드 용량</span>
-                        <span className="font-mono tabular-nums font-medium">{nextStarTier.estSizeLabel}</span>
-                      </div>
-                      <div className="flex items-center justify-between gap-1">
-                        <span className={ui.textMuted}>별 개수</span>
-                        <span className="font-mono tabular-nums font-medium">{nextStarTier.estStarsLabel}</span>
-                      </div>
-                      <div className="flex items-center justify-between gap-1">
-                        <span className={ui.textMuted}>등급 범위</span>
-                        <span className="font-mono tabular-nums font-medium">
-                          {nextStarTier.magMin.toFixed(2)} - {nextStarTier.magMax.toFixed(2)}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-                ) : (
-                  <div
-                    className={`p-2 rounded border text-[10px] flex items-center gap-1.5 ${ui.panelMuted} ${ui.border} ${ui.accentText}`}
-                  >
-                    <Check className="w-3.5 h-3.5 shrink-0" />
-                    <span>
-                      전체 {STAR_CATALOG_TIERS.length}단계 별 목록이 설치되었습니다 (최대 {localStarState.maxMag.toFixed(2)}등급).
-                    </span>
-                  </div>
-                )}
-
-                {/* Installed Local Star Packs List */}
-                {localStarState.installedTiers.length > 0 && (
-                  <div className="space-y-1">
-                    <div className={`flex items-center justify-between text-[9.5px] ${ui.textMuted}`}>
-                      <span>
-                        설치된 로컬 목록 ({localStarState.totalStars.toLocaleString()}개)
-                      </span>
-                      <span className="font-mono tabular-nums">
-                        {formatByteSize(localStarState.totalBytes)}
-                      </span>
-                    </div>
-                    <div className="space-y-1 max-h-36 overflow-y-auto astro-scroll pr-0.5">
-                      {localStarState.installedTiers.map((pack) => (
-                        <div
-                          key={pack.tier}
-                          className={`flex items-center justify-between gap-1.5 px-2 py-1 rounded border text-[9.5px] ${ui.panelMuted} ${ui.border}`}
+                        <span
+                          className={`font-mono text-[9.5px] truncate ${
+                            localStarState.folderStatus === 'connected'
+                              ? ui.accentText
+                              : ui.textMuted
+                          }`}
                         >
+                          {localStarState.folderStatus === 'connected'
+                            ? localStarState.folderDisplayName || '문서/noxchart'
+                            : localStarState.folderStatus === 'needs-permission'
+                            ? '재연결 필요'
+                            : '브라우저 영구저장'}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        {localStarState.folderStatus === 'connected' ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={handleConnectNoxchartFolder}
+                              className={`flex-1 py-1 px-1.5 border rounded text-[9.5px] font-medium flex items-center justify-center gap-1 cursor-pointer ${ui.buttonIdle}`}
+                            >
+                              <FolderOpen className="w-3 h-3 shrink-0" />
+                              <span>폴더 변경</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={handleDisconnectNoxchartFolder}
+                              className={`py-1 px-1.5 border rounded text-[9.5px] cursor-pointer ${ui.buttonIdle}`}
+                            >
+                              해제
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={handleConnectNoxchartFolder}
+                            className={`flex-1 py-1 px-1.5 border rounded text-[9.5px] font-medium flex items-center justify-center gap-1 cursor-pointer ${ui.buttonIdle}`}
+                          >
+                            <FolderOpen className="w-3 h-3 shrink-0" />
+                            <span>
+                              {localStarState.folderStatus === 'needs-permission'
+                                ? '문서/noxchart 다시 연결'
+                                : '문서/noxchart 폴더 연결'}
+                            </span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={handleOpenStarPackPicker}
+                          title="별 데이터가 저장된 위치(문서/noxchart 등)에서 .noxstars 파일 불러오기"
+                          className={`py-1 px-1.5 border rounded text-[9.5px] font-medium flex items-center justify-center gap-1 shrink-0 cursor-pointer ${ui.buttonLoad}`}
+                        >
+                          <Upload className="w-3 h-3 shrink-0" />
+                          <span>불러오기</span>
+                        </button>
+                        <input
+                          ref={starPackFileInputRef}
+                          type="file"
+                          accept=".noxstars"
+                          multiple
+                          onChange={handleImportStarPackFiles}
+                          className="hidden"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Download Mirror / Route Selector (Server 5-Mirrors + Direct Browser CORS for GitHub Pages) */}
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between text-[9.5px]">
+                        <span className={ui.textMuted}>다운로드 경로 (실패 시 자동 전환)</span>
+                      </div>
+                      <select
+                        value={localStarState.mirrorMode}
+                        disabled={Boolean(localStarState.downloading)}
+                        onChange={(e) => setStarPackMirrorMode(e.target.value as StarPackMirrorMode)}
+                        className={`w-full px-2 py-1 border rounded text-[10px] ${ui.input} disabled:opacity-50`}
+                      >
+                        {STAR_PACK_MIRROR_OPTIONS.map((opt) => (
+                          <option key={opt.id} value={opt.id}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    {/* Stellarium-Style Sequential Download Button & Metadata */}
+                    {localStarState.downloading ? (
+                      <div className={`p-2 rounded border space-y-2 ${ui.panelMuted} ${ui.border}`}>
+                        <div className="flex items-center justify-between gap-1.5 text-[10.5px]">
+                          <span className={`font-semibold flex items-center gap-1.5 ${ui.textPrimary}`}>
+                            <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                            <span>
+                              {STAR_CATALOG_TIERS.length}개 중 {localStarState.downloading.tier}번째 목록 받는 중
+                            </span>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={cancelStarPackDownload}
+                            className={`px-1.5 py-0.5 border rounded text-[9.5px] cursor-pointer ${ui.buttonIdle}`}
+                          >
+                            취소
+                          </button>
+                        </div>
+                        <div className={`w-full h-1.5 rounded-full overflow-hidden ${theme === 'white' ? 'bg-slate-300' : 'bg-slate-800'}`}>
+                          <div
+                            className={`h-full transition-all duration-200 ${
+                              theme === 'white'
+                                ? 'bg-blue-600'
+                                : theme === 'red'
+                                ? 'bg-red-600'
+                                : 'bg-cyan-400'
+                            }`}
+                            style={{
+                              width: `${Math.max(
+                                3,
+                                Math.round(
+                                  (localStarState.downloading.completedChunks /
+                                    Math.max(1, localStarState.downloading.totalChunks)) *
+                                    100
+                                )
+                              )}%`,
+                            }}
+                          />
+                        </div>
+                        <div className={`text-[9.5px] font-mono tabular-nums ${ui.textMuted}`}>
+                          {localStarState.downloading.statusText}
+                        </div>
+                      </div>
+                    ) : nextStarTier ? (
+                      <div className={`p-2 rounded border space-y-2 ${ui.panelMuted} ${ui.border}`}>
+                        <button
+                          type="button"
+                          onClick={() => handleDownloadStarTier(nextStarTier.tier)}
+                          className={`w-full py-2 px-2.5 border rounded text-left flex items-center gap-2 transition-colors cursor-pointer ${ui.buttonActive}`}
+                        >
+                          <div
+                            className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 ${
+                              theme === 'white'
+                                ? 'bg-blue-600 text-white'
+                                : theme === 'red'
+                                ? 'bg-red-700 text-red-100'
+                                : 'bg-emerald-500/90 text-slate-950'
+                            }`}
+                          >
+                            <Download className="w-3.5 h-3.5 stroke-[2.5]" />
+                          </div>
                           <div className="min-w-0 flex-1">
-                            <div className={`font-semibold flex items-center gap-1 ${ui.textPrimary}`}>
-                              <span>{pack.tier}단계</span>
-                              <span className={`font-mono font-normal ${ui.textMuted}`}>
-                                {pack.magMin.toFixed(2)}~{pack.magMax.toFixed(2)}m
-                              </span>
+                            <div className="text-[11px] font-bold leading-tight">
+                              {STAR_CATALOG_TIERS.length}개 중 {nextStarTier.tier}번째 목록 받기
                             </div>
-                            <div className={`font-mono tabular-nums text-[9px] ${ui.textMuted}`}>
-                              {pack.starCount.toLocaleString()}개 · {formatByteSize(pack.byteLength)}
-                              {pack.savedToFolder ? ' · 폴더 저장' : ''}
+                            <div className="text-[9.5px] opacity-85 leading-tight mt-0.5 break-keep">
+                              더 많은 별을 볼 수 있게 파일 내려받기
                             </div>
                           </div>
-                          <div className="flex items-center gap-1 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() => handleExportStarPack(pack.tier)}
-                              title="로컬 파일(.noxstars)로 저장"
-                              className={`p-1 border rounded cursor-pointer ${ui.buttonIdle}`}
-                            >
-                              <Download className="w-3 h-3" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleRemoveStarPack(pack.tier)}
-                              title={`${pack.tier}단계 목록 삭제`}
-                              className={`p-1 border rounded cursor-pointer ${ui.buttonIdle}`}
-                            >
-                              <Trash2 className="w-3 h-3" />
-                            </button>
+                        </button>
+                        <div className={`grid grid-cols-1 gap-0.5 text-[10px] px-0.5 ${ui.textSecondary}`}>
+                          <div className="flex items-center justify-between gap-1">
+                            <span className={ui.textMuted}>다운로드 용량</span>
+                            <span className="font-mono tabular-nums font-medium">{nextStarTier.estSizeLabel}</span>
+                          </div>
+                          <div className="flex items-center justify-between gap-1">
+                            <span className={ui.textMuted}>별 개수</span>
+                            <span className="font-mono tabular-nums font-medium">{nextStarTier.estStarsLabel}</span>
+                          </div>
+                          <div className="flex items-center justify-between gap-1">
+                            <span className={ui.textMuted}>등급 범위</span>
+                            <span className="font-mono tabular-nums font-medium">
+                              {nextStarTier.magMin.toFixed(2)} - {nextStarTier.magMax.toFixed(2)}
+                            </span>
                           </div>
                         </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
+                      </div>
+                    ) : (
+                      <div
+                        className={`p-2 rounded border text-[10px] flex items-center gap-1.5 ${ui.panelMuted} ${ui.border} ${ui.accentText}`}
+                      >
+                        <Check className="w-3.5 h-3.5 shrink-0" />
+                        <span>
+                          전체 {STAR_CATALOG_TIERS.length}단계 별 목록이 설치되었습니다 (최대 {localStarState.maxMag.toFixed(2)}등급).
+                        </span>
+                      </div>
+                    )}
 
-                {starPackNotice && (
-                  <div
-                    className={`text-[10px] leading-snug break-keep ${
-                      starPackNotice.isError
-                        ? theme === 'white'
-                          ? 'text-red-600'
-                          : 'text-red-400'
-                        : ui.accentText
-                    }`}
-                  >
-                    {starPackNotice.text}
+                    {/* Installed Local Star Packs List */}
+                    {localStarState.installedTiers.length > 0 && (
+                      <div className="space-y-1">
+                        <div className={`flex items-center justify-between text-[9.5px] ${ui.textMuted}`}>
+                          <span>
+                            설치된 로컬 목록 ({localStarState.totalStars.toLocaleString()}개)
+                          </span>
+                          <span className="font-mono tabular-nums">
+                            {formatByteSize(localStarState.totalBytes)}
+                          </span>
+                        </div>
+                        <div className="space-y-1 max-h-36 overflow-y-auto astro-scroll pr-0.5">
+                          {localStarState.installedTiers.map((pack) => (
+                            <div
+                              key={pack.tier}
+                              className={`flex items-center justify-between gap-1.5 px-2 py-1 rounded border text-[9.5px] ${ui.panelMuted} ${ui.border}`}
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className={`font-semibold flex items-center gap-1 ${ui.textPrimary}`}>
+                                  <span>{pack.tier}단계</span>
+                                  <span className={`font-mono font-normal ${ui.textMuted}`}>
+                                    {pack.magMin.toFixed(2)}~{pack.magMax.toFixed(2)}m
+                                  </span>
+                                </div>
+                                <div className={`font-mono tabular-nums text-[9px] ${ui.textMuted}`}>
+                                  {pack.starCount.toLocaleString()}개 · {formatByteSize(pack.byteLength)}
+                                  {pack.savedToFolder ? ' · 폴더 저장' : ''}
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => handleExportStarPack(pack.tier)}
+                                  title="로컬 파일(.noxstars)로 저장"
+                                  className={`p-1 border rounded cursor-pointer ${ui.buttonIdle}`}
+                                >
+                                  <Download className="w-3 h-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveStarPack(pack.tier)}
+                                  title={`${pack.tier}단계 목록 삭제`}
+                                  className={`p-1 border rounded cursor-pointer ${ui.buttonIdle}`}
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {starPackNotice && (
+                      <div
+                        className={`text-[10px] leading-snug break-keep ${
+                          starPackNotice.isError
+                            ? theme === 'white'
+                              ? 'text-red-600'
+                              : 'text-red-400'
+                            : ui.accentText
+                        }`}
+                      >
+                        {starPackNotice.text}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
 
-              {/* IAU MPC Bright Minor Planets (Soft00Bright.txt) Orbital Elements Update */}
-              <div className={`border rounded-md p-2.5 space-y-2 ${cardIdleCls}`}>
-                <div className="flex items-center justify-between gap-1.5">
-                  <div className={`font-semibold text-[11px] flex items-center gap-1.5 ${ui.textPrimary}`}>
+              {/* 7. IAU MPC Bright Minor Planets (Soft00Bright.txt) Orbital Elements Update */}
+              <div className="space-y-1.5">
+                <button
+                  type="button"
+                  onClick={() => toggleSection('settings_mpc_asteroids')}
+                  aria-expanded={isSectionOpen('settings_mpc_asteroids')}
+                  className={`w-full font-semibold text-[11px] flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-md border whitespace-nowrap tracking-[-0.04em] text-left transition-colors cursor-pointer ${ui.textPrimary} ${sectionHeaderCls(
+                    isSectionOpen('settings_mpc_asteroids')
+                  )}`}
+                >
+                  <span className="flex items-center gap-1.5 min-w-0">
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 shrink-0 transition-transform duration-150 ${sectionChevronCls(
+                        isSectionOpen('settings_mpc_asteroids')
+                      )} ${isSectionOpen('settings_mpc_asteroids') ? '' : '-rotate-90'}`}
+                    />
                     <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${mpcSyncing ? 'animate-spin' : ''}`} />
-                    <span>MPC 밝은 소행성 궤도 갱신</span>
-                  </div>
-                  {mpcMeta && (
-                    <span className={`font-mono text-[9.5px] tabular-nums shrink-0 ${ui.accentText}`}>
-                      {mpcMeta.totalCount}개
-                    </span>
-                  )}
-                </div>
-                <p className={`text-[10px] leading-relaxed break-keep ${ui.textMuted}`}>
-                  국제천문연맹 소행성센터(MPC)의 최신 Soft00Bright.txt를 내려받아 기존 소행성 궤도 요소를 갱신하고 밝은 소행성을 일괄 추가합니다.
-                </p>
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    disabled={mpcSyncing}
-                    onClick={handleSyncMpcAsteroids}
-                    className={`flex-1 py-1.5 px-2 border rounded text-[10.5px] font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60 ${ui.buttonActive}`}
-                  >
-                    {mpcSyncing ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                    ) : (
-                      <RefreshCw className="w-3 h-3 shrink-0" />
-                    )}
-                    <span>{mpcSyncing ? 'MPC 목록 내려받는 중...' : '최신 소행성 갱신'}</span>
-                  </button>
-                  {mpcMeta && (
-                    <button
-                      type="button"
-                      disabled={mpcSyncing}
-                      onClick={handleResetMpcAsteroids}
-                      title="내장 기본 소행성 궤도로 복원"
-                      className={`py-1.5 px-2 border rounded text-[10px] font-medium flex items-center justify-center gap-1 shrink-0 cursor-pointer disabled:opacity-60 ${ui.buttonIdle}`}
-                    >
-                      <RotateCcw className="w-3 h-3 shrink-0" />
-                      <span>복원</span>
-                    </button>
-                  )}
-                </div>
-                {mpcMeta && (
-                  <div className={`px-2 py-1.5 rounded border text-[9.5px] space-y-0.5 ${ui.panelMuted} ${ui.border}`}>
-                    <div className={`flex items-center justify-between gap-1 ${ui.textSecondary}`}>
-                      <span>기존 갱신 {mpcMeta.updatedExistingCount}개 · 신규 추가 {mpcMeta.addedCount}개</span>
-                      {mpcMeta.epochIso && (
-                        <span className="font-mono tabular-nums">역기점 {mpcMeta.epochIso}</span>
+                    <span className="truncate">MPC 밝은 소행성 궤도 갱신</span>
+                  </span>
+                  <span className={`font-mono text-[9.5px] tabular-nums shrink-0 ${mpcMeta ? ui.accentText : ui.textMuted}`}>
+                    {mpcMeta ? `${mpcMeta.totalCount}개` : '기본'}
+                  </span>
+                </button>
+
+                {isSectionOpen('settings_mpc_asteroids') && (
+                  <div className={`space-y-2 ${sectionBodyCls}`}>
+                    <p className={`text-[10px] leading-relaxed break-keep ${ui.textMuted}`}>
+                      국제천문연맹 소행성센터(MPC)의 최신 Soft00Bright.txt를 내려받아 기존 소행성 궤도 요소를 갱신하고 밝은 소행성을 일괄 추가합니다.
+                    </p>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={mpcSyncing}
+                        onClick={handleSyncMpcAsteroids}
+                        className={`flex-1 py-1.5 px-2 border rounded text-[10.5px] font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60 ${ui.buttonActive}`}
+                      >
+                        {mpcSyncing ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                        ) : (
+                          <RefreshCw className="w-3 h-3 shrink-0" />
+                        )}
+                        <span>{mpcSyncing ? 'MPC 목록 내려받는 중...' : '최신 소행성 갱신'}</span>
+                      </button>
+                      {mpcMeta && (
+                        <button
+                          type="button"
+                          disabled={mpcSyncing}
+                          onClick={handleResetMpcAsteroids}
+                          title="내장 기본 소행성 궤도로 복원"
+                          className={`py-1.5 px-2 border rounded text-[10px] font-medium flex items-center justify-center gap-1 shrink-0 cursor-pointer disabled:opacity-60 ${ui.buttonIdle}`}
+                        >
+                          <RotateCcw className="w-3 h-3 shrink-0" />
+                          <span>복원</span>
+                        </button>
                       )}
                     </div>
-                    <div className={`font-mono tabular-nums text-[9px] ${ui.textMuted}`}>
-                      최근 갱신: {new Date(mpcMeta.updatedAt).toLocaleString('ko-KR', { hour12: false })}
-                    </div>
-                  </div>
-                )}
-                {mpcStatusMsg && (
-                  <div
-                    className={`text-[10px] leading-snug ${
-                      mpcStatusMsg.isError
-                        ? theme === 'white'
-                          ? 'text-red-600'
-                          : 'text-red-400'
-                        : ui.accentText
-                    }`}
-                  >
-                    {mpcStatusMsg.text}
+                    {mpcMeta && (
+                      <div className={`px-2 py-1.5 rounded border text-[9.5px] space-y-0.5 ${ui.panelMuted} ${ui.border}`}>
+                        <div className={`flex items-center justify-between gap-1 ${ui.textSecondary}`}>
+                          <span>기존 갱신 {mpcMeta.updatedExistingCount}개 · 신규 추가 {mpcMeta.addedCount}개</span>
+                          {mpcMeta.epochIso && (
+                            <span className="font-mono tabular-nums">역기점 {mpcMeta.epochIso}</span>
+                          )}
+                        </div>
+                        <div className={`font-mono tabular-nums text-[9px] ${ui.textMuted}`}>
+                          최근 갱신: {new Date(mpcMeta.updatedAt).toLocaleString('ko-KR', { hour12: false })}
+                        </div>
+                      </div>
+                    )}
+                    {mpcStatusMsg && (
+                      <div
+                        className={`text-[10px] leading-snug ${
+                          mpcStatusMsg.isError
+                            ? theme === 'white'
+                              ? 'text-red-600'
+                              : 'text-red-400'
+                            : ui.accentText
+                        }`}
+                      >
+                        {mpcStatusMsg.text}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
 
-              {/* IAU MPC Observable Comets (Soft00Cmt.txt / CometEls.txt / cometels.json) Update */}
-              <div className={`border rounded-md p-2.5 space-y-2 ${cardIdleCls}`}>
-                <div className="flex items-center justify-between gap-1.5">
-                  <div className={`font-semibold text-[11px] flex items-center gap-1.5 ${ui.textPrimary}`}>
+              {/* 8. IAU MPC Observable Comets (Soft00Cmt.txt / CometEls.txt / cometels.json) Update */}
+              <div className="space-y-1.5">
+                <button
+                  type="button"
+                  onClick={() => toggleSection('settings_mpc_comets')}
+                  aria-expanded={isSectionOpen('settings_mpc_comets')}
+                  className={`w-full font-semibold text-[11px] flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-md border whitespace-nowrap tracking-[-0.04em] text-left transition-colors cursor-pointer ${ui.textPrimary} ${sectionHeaderCls(
+                    isSectionOpen('settings_mpc_comets')
+                  )}`}
+                >
+                  <span className="flex items-center gap-1.5 min-w-0">
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 shrink-0 transition-transform duration-150 ${sectionChevronCls(
+                        isSectionOpen('settings_mpc_comets')
+                      )} ${isSectionOpen('settings_mpc_comets') ? '' : '-rotate-90'}`}
+                    />
                     <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${cometSyncing ? 'animate-spin' : ''}`} />
-                    <span>MPC 최신 혜성 궤도 갱신</span>
-                  </div>
+                    <span className="truncate">MPC 최신 혜성 궤도 갱신</span>
+                  </span>
                   <span className={`font-mono text-[9.5px] tabular-nums shrink-0 ${ui.accentText}`}>
                     {cometMeta ? `${cometMeta.totalCount}개` : `기본 ${getBuiltinCometCount()}개`}
                   </span>
-                </div>
-                <p className={`text-[10px] leading-relaxed break-keep ${ui.textMuted}`}>
-                  국제천문연맹 소행성센터(MPC)의 최신 혜성 궤도 요소(Soft00Cmt.txt)를 내려받거나 로컬 파일(CometEls.txt · cometels.json)을 불러와 성도에 혜성과 꼬리를 표시합니다.
-                </p>
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    disabled={cometSyncing}
-                    onClick={handleSyncMpcComets}
-                    className={`flex-1 py-1.5 px-2 border rounded text-[10.5px] font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60 ${ui.buttonActive}`}
-                  >
-                    {cometSyncing ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                    ) : (
-                      <RefreshCw className="w-3 h-3 shrink-0" />
+                </button>
+
+                {isSectionOpen('settings_mpc_comets') && (
+                  <div className={`space-y-2 ${sectionBodyCls}`}>
+                    <p className={`text-[10px] leading-relaxed break-keep ${ui.textMuted}`}>
+                      국제천문연맹 소행성센터(MPC)의 최신 혜성 궤도 요소(Soft00Cmt.txt)를 내려받거나 로컬 파일(CometEls.txt · cometels.json)을 불러와 성도에 혜성과 꼬리를 표시합니다.
+                    </p>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={cometSyncing}
+                        onClick={handleSyncMpcComets}
+                        className={`flex-1 py-1.5 px-2 border rounded text-[10.5px] font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60 ${ui.buttonActive}`}
+                      >
+                        {cometSyncing ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                        ) : (
+                          <RefreshCw className="w-3 h-3 shrink-0" />
+                        )}
+                        <span>{cometSyncing ? 'MPC 혜성 내려받는 중...' : '최신 혜성 갱신'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={cometSyncing}
+                        onClick={() => cometFileInputRef.current?.click()}
+                        title="Soft00Cmt.txt / CometEls.txt / cometels.json 파일 직접 불러오기"
+                        className={`py-1.5 px-2 border rounded text-[10px] font-medium flex items-center justify-center gap-1 shrink-0 cursor-pointer disabled:opacity-60 ${ui.buttonLoad}`}
+                      >
+                        <Upload className="w-3 h-3 shrink-0" />
+                        <span>파일</span>
+                      </button>
+                      {cometMeta && (
+                        <button
+                          type="button"
+                          disabled={cometSyncing}
+                          onClick={handleResetMpcComets}
+                          title="내장 기본 혜성 목록으로 복원"
+                          className={`py-1.5 px-2 border rounded text-[10px] font-medium flex items-center justify-center gap-1 shrink-0 cursor-pointer disabled:opacity-60 ${ui.buttonIdle}`}
+                        >
+                          <RotateCcw className="w-3 h-3 shrink-0" />
+                          <span>복원</span>
+                        </button>
+                      )}
+                    </div>
+                    {cometMeta && (
+                      <div className={`px-2 py-1.5 rounded border text-[9.5px] space-y-0.5 ${ui.panelMuted} ${ui.border}`}>
+                        <div className={`flex items-center justify-between gap-1 ${ui.textSecondary}`}>
+                          <span className="truncate">{cometMeta.sourceLabel}</span>
+                          <span className="font-mono tabular-nums shrink-0">{cometMeta.totalCount}개</span>
+                        </div>
+                        <div className={`font-mono tabular-nums text-[9px] ${ui.textMuted}`}>
+                          최근 갱신: {new Date(cometMeta.updatedAt).toLocaleString('ko-KR', { hour12: false })}
+                        </div>
+                      </div>
                     )}
-                    <span>{cometSyncing ? 'MPC 혜성 내려받는 중...' : '최신 혜성 갱신'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={cometSyncing}
-                    onClick={() => cometFileInputRef.current?.click()}
-                    title="Soft00Cmt.txt / CometEls.txt / cometels.json 파일 직접 불러오기"
-                    className={`py-1.5 px-2 border rounded text-[10px] font-medium flex items-center justify-center gap-1 shrink-0 cursor-pointer disabled:opacity-60 ${ui.buttonLoad}`}
-                  >
-                    <Upload className="w-3 h-3 shrink-0" />
-                    <span>파일</span>
-                  </button>
-                  {cometMeta && (
-                    <button
-                      type="button"
-                      disabled={cometSyncing}
-                      onClick={handleResetMpcComets}
-                      title="내장 기본 혜성 목록으로 복원"
-                      className={`py-1.5 px-2 border rounded text-[10px] font-medium flex items-center justify-center gap-1 shrink-0 cursor-pointer disabled:opacity-60 ${ui.buttonIdle}`}
-                    >
-                      <RotateCcw className="w-3 h-3 shrink-0" />
-                      <span>복원</span>
-                    </button>
-                  )}
-                </div>
-                {cometMeta && (
-                  <div className={`px-2 py-1.5 rounded border text-[9.5px] space-y-0.5 ${ui.panelMuted} ${ui.border}`}>
-                    <div className={`flex items-center justify-between gap-1 ${ui.textSecondary}`}>
-                      <span className="truncate">{cometMeta.sourceLabel}</span>
-                      <span className="font-mono tabular-nums shrink-0">{cometMeta.totalCount}개</span>
-                    </div>
-                    <div className={`font-mono tabular-nums text-[9px] ${ui.textMuted}`}>
-                      최근 갱신: {new Date(cometMeta.updatedAt).toLocaleString('ko-KR', { hour12: false })}
-                    </div>
-                  </div>
-                )}
-                {cometStatusMsg && (
-                  <div
-                    className={`text-[10px] leading-snug ${
-                      cometStatusMsg.isError
-                        ? theme === 'white'
-                          ? 'text-red-600'
-                          : 'text-red-400'
-                        : ui.accentText
-                    }`}
-                  >
-                    {cometStatusMsg.text}
+                    {cometStatusMsg && (
+                      <div
+                        className={`text-[10px] leading-snug ${
+                          cometStatusMsg.isError
+                            ? theme === 'white'
+                              ? 'text-red-600'
+                              : 'text-red-400'
+                            : ui.accentText
+                        }`}
+                      >
+                        {cometStatusMsg.text}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
 
-              {/* Layer Settings File Backup & Reset */}
-              <div className={`border rounded-md p-2.5 space-y-2 ${cardIdleCls}`}>
-                <div className={`font-semibold text-[11px] flex items-center gap-1.5 ${ui.textPrimary}`}>
-                  <Download className="w-3.5 h-3.5 shrink-0" />
-                  <span>표시 설정 파일 관리</span>
-                </div>
-                <div className="grid grid-cols-2 gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      downloadLayerSettingsFile(layers, hips);
-                      showLayerNotice('표시 설정을 .json 파일로 저장했습니다.');
-                    }}
-                    className={`py-1.5 px-2 border rounded text-[10px] font-medium flex items-center justify-center gap-1 cursor-pointer transition-colors ${ui.buttonSave}`}
-                  >
-                    <Download className="w-3 h-3 shrink-0" />
-                    <span>설정 저장</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => layerFileInputRef.current?.click()}
-                    className={`py-1.5 px-2 border rounded text-[10px] font-medium flex items-center justify-center gap-1 cursor-pointer transition-colors ${ui.buttonLoad}`}
-                  >
-                    <Upload className="w-3 h-3 shrink-0" />
-                    <span>불러오기</span>
-                  </button>
-                </div>
+              {/* 9. Layer Settings File Backup & Reset */}
+              <div className="space-y-1.5">
                 <button
                   type="button"
-                  onClick={() => {
-                    onResetLayerSettings();
-                    showLayerNotice('표시 설정을 기본값으로 복원했습니다.');
-                  }}
-                  className={`w-full py-1.5 px-2 border rounded text-[10px] font-medium flex items-center justify-center gap-1 cursor-pointer ${ui.buttonIdle}`}
+                  onClick={() => toggleSection('settings_layer_backup')}
+                  aria-expanded={isSectionOpen('settings_layer_backup')}
+                  className={`w-full font-semibold text-[11px] flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-md border whitespace-nowrap tracking-[-0.04em] text-left transition-colors cursor-pointer ${ui.textPrimary} ${sectionHeaderCls(
+                    isSectionOpen('settings_layer_backup')
+                  )}`}
                 >
-                  <RotateCcw className="w-3 h-3 shrink-0" />
-                  <span>표시 설정 기본값 복원</span>
+                  <span className="flex items-center gap-1.5 min-w-0">
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 shrink-0 transition-transform duration-150 ${sectionChevronCls(
+                        isSectionOpen('settings_layer_backup')
+                      )} ${isSectionOpen('settings_layer_backup') ? '' : '-rotate-90'}`}
+                    />
+                    <Download className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">표시 설정 파일 관리</span>
+                  </span>
+                  <span className={`text-[9.5px] font-normal shrink-0 ${ui.textMuted}`}>
+                    JSON · 복원
+                  </span>
                 </button>
-                {layerStatusMsg && (
-                  <div className={`text-[10px] ${ui.accentText}`}>{layerStatusMsg}</div>
+
+                {isSectionOpen('settings_layer_backup') && (
+                  <div className={`space-y-2 ${sectionBodyCls}`}>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          downloadLayerSettingsFile(layers, hips);
+                          showLayerNotice('표시 설정을 .json 파일로 저장했습니다.');
+                        }}
+                        className={`py-1.5 px-2 border rounded text-[10px] font-medium flex items-center justify-center gap-1 cursor-pointer transition-colors ${ui.buttonSave}`}
+                      >
+                        <Download className="w-3 h-3 shrink-0" />
+                        <span>설정 저장</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => layerFileInputRef.current?.click()}
+                        className={`py-1.5 px-2 border rounded text-[10px] font-medium flex items-center justify-center gap-1 cursor-pointer transition-colors ${ui.buttonLoad}`}
+                      >
+                        <Upload className="w-3 h-3 shrink-0" />
+                        <span>불러오기</span>
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onResetLayerSettings();
+                        showLayerNotice('표시 설정을 기본값으로 복원했습니다.');
+                      }}
+                      className={`w-full py-1.5 px-2 border rounded text-[10px] font-medium flex items-center justify-center gap-1 cursor-pointer ${ui.buttonIdle}`}
+                    >
+                      <RotateCcw className="w-3 h-3 shrink-0" />
+                      <span>표시 설정 기본값 복원</span>
+                    </button>
+                    {layerStatusMsg && (
+                      <div className={`text-[10px] ${ui.accentText}`}>{layerStatusMsg}</div>
+                    )}
+                  </div>
                 )}
               </div>
             </div>

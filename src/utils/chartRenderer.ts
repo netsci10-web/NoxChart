@@ -3435,9 +3435,25 @@ function renderStarChartPass(
     }
   }
 
-  const drawHalo = !hipsVisible || hips.opacity < 0.45;
+  // Smooth circular outline ring fade-in when zoomed in (< 5° FOV) so stars stay unmistakable as circles
+  const zoomRingFactor =
+    view.fsz < 5.0
+      ? Math.max(
+          0,
+          Math.min(1, Math.log10(5.0 / Math.max(0.05, view.fsz)) / Math.log10(5.0 / 0.35))
+        )
+      : 0;
+  const drawHalo = !hipsVisible || hips.opacity < 0.45 || zoomRingFactor > 0.15;
+  const haloMinRadius = zoomRingFactor > 0.15 ? 1.1 : 1.35;
   const deepAlphaActive = magLimit > 13.0;
-  const faintMinAlpha = theme === 'white' ? 0.68 : 0.65;
+  const faintMinAlpha =
+    zoomRingFactor > 0.15
+      ? theme === 'white'
+        ? 0.76
+        : 0.74
+      : theme === 'white'
+      ? 0.68
+      : 0.65;
 
   if (!(isSensorPhoto && hipsVisible)) {
     ctx.save();
@@ -3479,7 +3495,7 @@ function renderStarChartPass(
         ctx.fill();
       }
 
-      if (drawHalo && radius >= 1.35 && !dimmed) {
+      if (drawHalo && radius >= haloMinRadius && !dimmed) {
         ctx.beginPath();
         ctx.arc(x, y, radius + 0.55, 0, Math.PI * 2);
         ctx.stroke();
@@ -3491,8 +3507,12 @@ function renderStarChartPass(
       ctx.fill();
     }
 
-    if (layers.showStarOutlines) {
-      const outlineOpacity = Math.max(0.05, Math.min(1, layers.starOutlineOpacity ?? 1));
+    const showAutoZoomRings = !layers.showStarOutlines && zoomRingFactor > 0.04;
+    if (layers.showStarOutlines || showAutoZoomRings) {
+      const outlineOpacity = layers.showStarOutlines
+        ? Math.max(0.05, Math.min(1, layers.starOutlineOpacity ?? 1))
+        : (hipsVisible ? 0.78 : 0.56) * zoomRingFactor;
+      const baseActiveRingAlpha = layers.showStarOutlines ? 0.85 : 1.0;
       ctx.strokeStyle =
         theme === 'white'
           ? 'rgba(15, 23, 42, 0.92)'
@@ -3501,7 +3521,7 @@ function renderStarChartPass(
           : 'rgba(186, 230, 253, 0.92)';
       for (let i = 0; i < renderStars.length; i++) {
         const { star, x, y, radius, dimmed, isSelected, extMag } = renderStars[i];
-        let ringAlpha = (dimmed ? 0.16 : 0.85) * outlineOpacity;
+        let ringAlpha = (dimmed ? 0.16 : baseActiveRingAlpha) * outlineOpacity;
         const effMag = star.mag + extMag;
         if (!dimmed && !isSelected && deepAlphaActive) {
           const dm = magLimit - effMag;
@@ -3509,7 +3529,7 @@ function renderStarChartPass(
             const t = Math.max(0, Math.min(1, dm / 1.8));
             ringAlpha =
               (faintMinAlpha + (1 - faintMinAlpha) * (t * t * (3 - 2 * t))) *
-              0.85 *
+              baseActiveRingAlpha *
               outlineOpacity;
           }
         }
@@ -3517,8 +3537,10 @@ function renderStarChartPass(
           ringAlpha *= Math.max(0.12, Math.pow(10, -0.22 * extMag));
         }
         ctx.globalAlpha = ringAlpha;
-        ctx.lineWidth = radius >= 2.6 ? 1.15 : 0.9;
-        const ringR = Math.max(radius + 1.8, 3.0);
+        ctx.lineWidth = radius >= 2.8 ? 1.15 : 0.9;
+        const ringR = layers.showStarOutlines
+          ? Math.max(radius + 1.8, 3.0)
+          : Math.max(radius + 1.5, 2.8 + zoomRingFactor * 0.6);
         ctx.beginPath();
         ctx.arc(x, y, ringR, 0, Math.PI * 2);
         ctx.stroke();

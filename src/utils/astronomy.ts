@@ -339,13 +339,23 @@ export function getStarRadiusPogson(
   fszDeg: number
 ): number {
   const dm = Math.max(0, magLimit - mag);
-  // Smoothly compress faint pinpoint floor & growth exponent when displaying 14–20m deep fields
+  // Smoothly compress growth exponent when displaying 14–20m deep fields so bright stars don't bloat
   const deepFactor = Math.max(0, Math.min(1, (magLimit - 14.0) / 6.0));
+  // Smooth logarithmic zoom-in boost (0 at fsz >= 10°, rising to 1.0 at fsz <= 0.05°)
+  // Ensures stars remain clearly distinguishable circular discs even at high magnification
+  const zoomInFactor =
+    fszDeg < 10
+      ? Math.max(
+          0,
+          Math.min(1, Math.log10(10 / Math.max(0.05, fszDeg)) / Math.log10(10 / 0.05))
+        )
+      : 0;
+
   const fovScale =
     fszDeg <= 0.5
-      ? 1.12 - 0.12 * deepFactor
+      ? 1.18 - 0.06 * deepFactor
       : fszDeg <= 2.5
-      ? 1.18 - 0.1 * deepFactor
+      ? 1.2 - 0.06 * deepFactor
       : fszDeg <= 10
       ? 1.08
       : fszDeg <= 40
@@ -353,12 +363,17 @@ export function getStarRadiusPogson(
       : fszDeg <= 100
       ? 0.9
       : 0.82;
-  const baseFloor = 0.82 - 0.18 * deepFactor;
-  const slope = 0.54 - 0.08 * deepFactor;
-  const exp = 0.235 - 0.047 * deepFactor;
-  const minFloor = 0.76 - 0.16 * deepFactor; // crisp 0.60-0.76px pinpoints even at 20m deep zoom
+  const baseFloor = 0.82 - 0.1 * deepFactor + 0.95 * zoomInFactor;
+  const slope = 0.54 - 0.06 * deepFactor + 0.1 * zoomInFactor;
+  const exp = 0.235 - 0.042 * deepFactor;
+  const minFloor = Math.max(0.76 - 0.12 * deepFactor, 0.76 + 1.28 * zoomInFactor);
   const base = baseFloor + slope * (Math.pow(2.5118864, dm * exp) - 1);
-  const maxR = fszDeg <= 12 ? 7.6 : fszDeg <= 60 ? 6.2 : 5.2;
+  const maxR =
+    fszDeg <= 12
+      ? 7.6 + 2.2 * zoomInFactor
+      : fszDeg <= 60
+      ? 6.2
+      : 5.2;
   return Math.max(minFloor, Math.min(maxR, base * fovScale));
 }
 

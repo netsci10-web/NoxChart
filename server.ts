@@ -10,6 +10,74 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
 const PUBLIC_DATA_DIR = path.resolve(__dirname, 'public', 'data');
+const DOWNLOADS_ROOT_DIR = path.resolve(PUBLIC_DATA_DIR, 'downloads');
+const DOWNLOADS_STARS_DIR = path.join(DOWNLOADS_ROOT_DIR, 'stars');
+const DOWNLOADS_ASTEROIDS_DIR = path.join(DOWNLOADS_ROOT_DIR, 'asteroids');
+const DOWNLOADS_COMETS_DIR = path.join(DOWNLOADS_ROOT_DIR, 'comets');
+const ASTEROIDS_DISK_PATH = path.join(DOWNLOADS_ASTEROIDS_DIR, 'mpc-bright-asteroids.json');
+const COMETS_DISK_PATH = path.join(DOWNLOADS_COMETS_DIR, 'mpc-comets.json');
+const STAR_PACK_FILENAME_RE = /^noxchart_stars_tier[1-6]\.noxstars$/;
+
+function ensureDownloadDirs(): void {
+  try {
+    fs.mkdirSync(DOWNLOADS_STARS_DIR, { recursive: true });
+    fs.mkdirSync(DOWNLOADS_ASTEROIDS_DIR, { recursive: true });
+    fs.mkdirSync(DOWNLOADS_COMETS_DIR, { recursive: true });
+  } catch {
+    // Ignore read-only filesystem environments
+  }
+}
+
+function writeFileAtomic(filePath: string, data: string | Buffer): boolean {
+  try {
+    ensureDownloadDirs();
+    const tmpPath = `${filePath}.tmp.${process.pid}.${Date.now()}`;
+    fs.writeFileSync(tmpPath, data);
+    fs.renameSync(tmpPath, filePath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function readJsonDiskFile<T>(filePath: string): T | null {
+  try {
+    if (!fs.existsSync(filePath)) return null;
+    const raw = fs.readFileSync(filePath, 'utf-8');
+    return JSON.parse(raw) as T;
+  } catch {
+    return null;
+  }
+}
+
+function refreshStarsDiskManifest(): void {
+  try {
+    ensureDownloadDirs();
+    const entries = fs
+      .readdirSync(DOWNLOADS_STARS_DIR)
+      .filter((name) => STAR_PACK_FILENAME_RE.test(name))
+      .sort()
+      .map((fileName) => {
+        const full = path.join(DOWNLOADS_STARS_DIR, fileName);
+        const stat = fs.statSync(full);
+        const match = fileName.match(/tier([1-6])/);
+        return {
+          fileName,
+          tier: match ? Number(match[1]) : 0,
+          byteLength: stat.size,
+          savedAt: Math.round(stat.mtimeMs),
+        };
+      });
+    writeFileAtomic(
+      path.join(DOWNLOADS_STARS_DIR, 'manifest.json'),
+      JSON.stringify({ format: 'noxchart-stars-v1', updatedAt: Date.now(), packs: entries }, null, 2)
+    );
+  } catch {
+    // Ignore manifest write failure
+  }
+}
+
+ensureDownloadDirs();
 
 interface GzippedAsset {
   raw: Buffer;
@@ -597,7 +665,7 @@ async function createServer() {
     epochIso: string;
     fetchedAt: number;
     asteroids: ParsedMpcAsteroid[];
-  } | null = null;
+  } | null = readJsonDiskFile(ASTEROIDS_DISK_PATH);
 
   const decodeMpcPackedChar = (ch: string): number | null => {
     if (!ch) return null;
@@ -806,11 +874,19 @@ async function createServer() {
       asteroids,
     };
 
+    // Persist downloaded asteroid catalog into public/data/downloads/asteroids/
+    const savedToDisk = writeFileAtomic(ASTEROIDS_DISK_PATH, JSON.stringify(mpcBrightCache));
+    if (fetchedText) {
+      writeFileAtomic(path.join(DOWNLOADS_ASTEROIDS_DIR, 'Soft00Bright.txt'), fetchedText);
+    }
+
     res.setHeader('Cache-Control', 'no-store');
     res.json({
       ...mpcBrightCache,
       count: asteroids.length,
       cached: false,
+      savedToDisk,
+      savedPath: 'public/data/downloads/asteroids/mpc-bright-asteroids.json',
     });
   });
 
@@ -836,7 +912,7 @@ async function createServer() {
     sourceUrl: string;
     fetchedAt: number;
     comets: ParsedMpcComet[];
-  } | null = null;
+  } | null = readJsonDiskFile(COMETS_DISK_PATH);
 
   const gregorianDateToJd = (year: number, month: number, dayFloat: number): number => {
     const intDay = Math.floor(dayFloat);
@@ -1105,11 +1181,16 @@ async function createServer() {
       comets,
     };
 
+    // Persist downloaded comet catalog into public/data/downloads/comets/
+    const savedToDisk = writeFileAtomic(COMETS_DISK_PATH, JSON.stringify(mpcCometCache));
+
     res.setHeader('Cache-Control', 'no-store');
     res.json({
       ...mpcCometCache,
       count: comets.length,
       cached: false,
+      savedToDisk,
+      savedPath: 'public/data/downloads/comets/mpc-comets.json',
     });
   });
 
@@ -1842,6 +1923,129 @@ async function createServer() {
     res.json({ tier, source, stars: compact, count: compact.length, cached: false, mirror: usedMirror });
   });
 
+  // Dedicated local download folders API (public/data/downloads/{stars,asteroids,comets})
+  app.get('/api/local-data/status', (_req, res) => {
+    ensureDownloadDirs();
+    const listDirFiles = (dir: string) => {
+      try {
+        return fs
+          .readdirSync(dir)
+          .filter((n) => !n.startsWith('.') && !n.endsWith('.tmp'))
+          .sort()
+          .map((name) => {
+            const stat = fs.statSync(path.join(dir, name));
+            return { name, byteLength: stat.size, updatedAt: Math.round(stat.mtimeMs) };
+          });
+      } catch {
+        return [];
+      }
+    };
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      rootDir: 'public/data/downloads',
+      stars: { dir: 'public/data/downloads/stars', files: listDirFiles(DOWNLOADS_STARS_DIR) },
+      asteroids: { dir: 'public/data/downloads/asteroids', files: listDirFiles(DOWNLOADS_ASTEROIDS_DIR) },
+      comets: { dir: 'public/data/downloads/comets', files: listDirFiles(DOWNLOADS_COMETS_DIR) },
+    });
+  });
+
+  app.get('/api/local-data/stars', (_req, res) => {
+    ensureDownloadDirs();
+    try {
+      const files = fs
+        .readdirSync(DOWNLOADS_STARS_DIR)
+        .filter((name) => STAR_PACK_FILENAME_RE.test(name))
+        .sort()
+        .map((fileName) => {
+          const stat = fs.statSync(path.join(DOWNLOADS_STARS_DIR, fileName));
+          const match = fileName.match(/tier([1-6])/);
+          return {
+            fileName,
+            tier: match ? Number(match[1]) : 0,
+            byteLength: stat.size,
+            updatedAt: Math.round(stat.mtimeMs),
+          };
+        });
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ dir: 'public/data/downloads/stars', files });
+    } catch {
+      res.json({ dir: 'public/data/downloads/stars', files: [] });
+    }
+  });
+
+  app.get('/api/local-data/stars/:fileName', (req, res) => {
+    const fileName = String(req.params.fileName || '');
+    if (!STAR_PACK_FILENAME_RE.test(fileName)) {
+      res.status(400).json({ error: 'Invalid star pack filename' });
+      return;
+    }
+    const fullPath = path.join(DOWNLOADS_STARS_DIR, fileName);
+    if (!fullPath.startsWith(DOWNLOADS_STARS_DIR) || !fs.existsSync(fullPath)) {
+      res.status(404).json({ error: 'Star pack file not found' });
+      return;
+    }
+    res.setHeader('Content-Type', 'application/octet-stream');
+    res.setHeader('Cache-Control', 'no-store');
+    res.sendFile(fullPath);
+  });
+
+  app.put(
+    '/api/local-data/stars/:fileName',
+    express.raw({ type: 'application/octet-stream', limit: '80mb' }),
+    (req, res) => {
+      const fileName = String(req.params.fileName || '');
+      if (!STAR_PACK_FILENAME_RE.test(fileName)) {
+        res.status(400).json({ error: 'Invalid star pack filename' });
+        return;
+      }
+      const buf = req.body;
+      if (!Buffer.isBuffer(buf) || buf.length < 32) {
+        res.status(400).json({ error: 'Empty or invalid binary star pack payload' });
+        return;
+      }
+      const fullPath = path.join(DOWNLOADS_STARS_DIR, fileName);
+      if (!fullPath.startsWith(DOWNLOADS_STARS_DIR)) {
+        res.status(400).json({ error: 'Invalid target path' });
+        return;
+      }
+      const ok = writeFileAtomic(fullPath, buf);
+      if (!ok) {
+        res.status(500).json({ error: 'Failed to write star pack to downloads/stars folder' });
+        return;
+      }
+      refreshStarsDiskManifest();
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        ok: true,
+        fileName,
+        byteLength: buf.length,
+        savedPath: `public/data/downloads/stars/${fileName}`,
+      });
+    }
+  );
+
+  app.delete('/api/local-data/stars/:fileName', (req, res) => {
+    const fileName = String(req.params.fileName || '');
+    if (!STAR_PACK_FILENAME_RE.test(fileName)) {
+      res.status(400).json({ error: 'Invalid star pack filename' });
+      return;
+    }
+    const fullPath = path.join(DOWNLOADS_STARS_DIR, fileName);
+    if (!fullPath.startsWith(DOWNLOADS_STARS_DIR)) {
+      res.status(400).json({ error: 'Invalid target path' });
+      return;
+    }
+    try {
+      if (fs.existsSync(fullPath)) {
+        fs.unlinkSync(fullPath);
+      }
+      refreshStarsDiskManifest();
+      res.json({ ok: true, fileName });
+    } catch {
+      res.status(500).json({ error: 'Failed to delete star pack file' });
+    }
+  });
+
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
@@ -1861,6 +2065,10 @@ async function createServer() {
     console.log(`Sidereal Atlas server running at http://0.0.0.0:${PORT}`);
   });
 }
+
+process.on('unhandledRejection', (reason) => {
+  console.error('[server] Unhandled rejection:', reason);
+});
 
 createServer().catch((err) => {
   console.error('Failed to start server:', err);

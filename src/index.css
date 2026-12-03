@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@source not "../public";
 
 @theme {
   --font-sans: "IBM Plex Sans", "Noto Sans KR", ui-sans-serif, system-ui, sans-serif;
@@ -14,7 +15,7 @@
     margin: 0;
     padding: 0;
     overflow: hidden;
-    background-color: var(--ui-bg-main, #121212);
+    background-color: var(--ui-bg-main, #1b1c20);
     overscroll-behavior: none;
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
@@ -34,19 +35,19 @@
 
   html[data-theme="dark"],
   html[data-theme="dark"] body {
-    background-color: var(--ui-bg-main, #121212);
+    background-color: var(--ui-bg-main, #1b1c20);
     color-scheme: dark;
   }
 
   html[data-theme="red"],
   html[data-theme="red"] body {
-    background-color: var(--ui-bg-main, #0a0202);
+    background-color: var(--ui-bg-main, #180506);
     color-scheme: dark;
   }
 
   html[data-theme="white"],
   html[data-theme="white"] body {
-    background-color: var(--ui-bg-main, #f8f7f4);
+    background-color: var(--ui-bg-main, #ece8df);
     color-scheme: light;
   }
 }

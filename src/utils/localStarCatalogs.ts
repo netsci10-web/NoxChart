@@ -2306,6 +2306,100 @@ async function syncDirectoryWithMemory(dir: FsDirectoryHandleLike): Promise<numb
   return importedCount;
 }
 
+async function saveStarPackToServerFolder(
+  fileName: string,
+  buffer: ArrayBuffer
+): Promise<boolean> {
+  try {
+    const res = await fetch(`/api/local-data/stars/${encodeURIComponent(fileName)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/octet-stream' },
+      body: buffer,
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function deleteStarPackFromServerFolder(fileName: string): Promise<void> {
+  try {
+    await fetch(`/api/local-data/stars/${encodeURIComponent(fileName)}`, {
+      method: 'DELETE',
+    });
+  } catch {
+    // Ignore when running without backend server
+  }
+}
+
+async function hydrateMissingPacksFromServerFolder(): Promise<number> {
+  try {
+    const listRes = await fetch('/api/local-data/stars', { cache: 'no-store' });
+    if (!listRes.ok) return 0;
+    const payload = (await listRes.json()) as {
+      files?: { fileName: string; tier: number; byteLength: number }[];
+    };
+    const files = Array.isArray(payload.files) ? payload.files : [];
+    if (files.length === 0) return 0;
+
+    const missingFiles = files.filter((f) => {
+      if (!f.tier || !f.fileName) return false;
+      const existing = installedMetaByTier.get(f.tier);
+      return !existing || existing.byteLength !== f.byteLength;
+    });
+    if (missingFiles.length === 0) return 0;
+
+    const fetched = await Promise.all(
+      missingFiles.map(async (f) => {
+        try {
+          const r = await fetch(`/api/local-data/stars/${encodeURIComponent(f.fileName)}`, {
+            cache: 'no-store',
+          });
+          if (!r.ok) return null;
+          return { fileName: f.fileName, buffer: await r.arrayBuffer() };
+        } catch {
+          return null;
+        }
+      })
+    );
+
+    const recordsToStore: StoredPackRecord[] = [];
+    for (const item of fetched) {
+      if (!item) continue;
+      const decoded = decodeStarPackBinary(item.buffer);
+      if (!decoded) continue;
+      const meta: InstalledStarPackMeta = {
+        tier: decoded.tier,
+        starCount: decoded.starCount,
+        byteLength: item.buffer.byteLength,
+        magMin: decoded.magMin,
+        magMax: decoded.magMax,
+        savedAt: decoded.savedAt,
+        savedToFolder: true,
+        fileName: item.fileName,
+      };
+      installedMetaByTier.set(decoded.tier, meta);
+      loadedPackDataByTier.set(decoded.tier, {
+        meta,
+        starsFlat: decoded.starsFlat,
+        starIds: decoded.starIds,
+      });
+      recordsToStore.push({ ...meta, buffer: item.buffer });
+    }
+
+    if (recordsToStore.length > 0) {
+      await Promise.all([
+        idbPutPacksBatch(recordsToStore),
+        rebuildSpatialIndexAsync(true),
+      ]);
+      updateStateSummary();
+    }
+    return recordsToStore.length;
+  } catch {
+    return 0;
+  }
+}
+
 export async function initLocalStarCatalogs(): Promise<void> {
   if (initPromise) return initPromise;
   initPromise = (async () => {
@@ -2371,12 +2465,13 @@ export async function initLocalStarCatalogs(): Promise<void> {
       folderStatus: supportsDirPicker ? 'disconnected' : 'unsupported',
     });
 
-    // Finish persistent-storage flag & saved folder handle sync in the background (non-blocking)
+    // Finish persistent-storage flag, server downloads/stars hydration & saved folder handle sync in background
     void persistPromise.then((granted) => {
       if (granted !== currentState.persistentStorageGranted) {
         updateStateSummary({ persistentStorageGranted: granted });
       }
     });
+    void hydrateMissingPacksFromServerFolder();
 
     if (supportsDirPicker) {
       void (async () => {
@@ -3011,6 +3106,7 @@ export async function downloadStarCatalogTier(tierNum: number): Promise<{
     if (activeDirHandle && currentState.folderStatus === 'connected') {
       savedToFolder = await writePackToDirectory(activeDirHandle, fileName, buffer);
     }
+    const savedToServerFolder = await saveStarPackToServerFolder(fileName, buffer);
 
     const meta: InstalledStarPackMeta = {
       tier: def.tier,
@@ -3019,7 +3115,7 @@ export async function downloadStarCatalogTier(tierNum: number): Promise<{
       magMin: def.magMin,
       magMax: def.magMax,
       savedAt,
-      savedToFolder,
+      savedToFolder: savedToFolder || savedToServerFolder,
       fileName,
     };
 
@@ -3039,7 +3135,9 @@ export async function downloadStarCatalogTier(tierNum: number): Promise<{
     });
 
     const folderNote = savedToFolder
-      ? ` (${currentState.folderDisplayName || '문서/noxchart'}에 저장 완료)`
+      ? ` (${currentState.folderDisplayName || '문서/noxchart'} 및 downloads/stars 폴더에 저장 완료)`
+      : savedToServerFolder
+      ? ' (public/data/downloads/stars 폴더에 저장 완료)'
       : ' (브라우저 영구 저장소에 저장 완료)';
     const partialNote =
       failedChunks > 0 ? ` · 일부 구역(${failedChunks}개)은 응답 지연으로 건너뜀` : '';
@@ -3074,14 +3172,16 @@ export async function removeStarCatalogTier(tierNum: number): Promise<void> {
   loadedPackDataByTier.delete(tierNum);
   await idbDeletePack(tierNum);
 
+  const targetFileName = existingMeta?.fileName || getTierFileName(tierNum);
   if (activeDirHandle && currentState.folderStatus === 'connected') {
     try {
-      await activeDirHandle.removeEntry(existingMeta?.fileName || getTierFileName(tierNum));
+      await activeDirHandle.removeEntry(targetFileName);
       void writeManifestToDirectory(activeDirHandle);
     } catch {
       // Ignore if file already missing on disk
     }
   }
+  void deleteStarPackFromServerFolder(targetFileName);
 
   await rebuildSpatialIndexAsync(true);
   updateStateSummary();
@@ -3315,13 +3415,16 @@ export async function importStarPackFiles(files: FileList | File[]): Promise<{
     ]);
     updateStateSummary({ lastError: null });
 
-    // Mirror imported files to connected folder in parallel without delaying star rendering
+    // Mirror imported files to connected folder and downloads/stars in parallel without delaying star rendering
     if (folderConnected && activeDirHandle) {
       const targetDir = activeDirHandle;
       void Promise.all(
         recordsToStore.map((rec) => writePackToDirectory(targetDir, rec.fileName, rec.buffer))
       ).then(() => writeManifestToDirectory(targetDir));
     }
+    void Promise.all(
+      recordsToStore.map((rec) => saveStarPackToServerFolder(rec.fileName, rec.buffer))
+    );
   }
 
   return { importedTiers, totalStars, failedCount };
