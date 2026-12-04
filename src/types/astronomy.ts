@@ -23,6 +23,7 @@ export interface HipsSettings {
   enabled: boolean;
   survey: HipsSurveyId;
   opacity: number; // 0.0 .. 1.0
+  linkToMagLimit?: boolean; // 한계등급 연동 (한계등급에 따라 실사 배경 불투명도 자동 조절)
 }
 
 export interface Star {
@@ -124,7 +125,9 @@ export type DsoNameStyle = 'name' | 'abbr' | 'code' | 'code_name';
 
 export interface LayerSettings {
   showGridEq: boolean;
+  gridEqColor?: string; // '' (기본색) 또는 #RRGGBB 적도 좌표 그리드 표시색
   showGridAltAz: boolean;
+  gridAltAzColor?: string; // '' (기본색) 또는 #RRGGBB 지평 좌표 그리드 표시색
   showGridLabels: boolean; // 좌표 그리드 숫자 표시 여부 (적경·적위·방위·고도)
   gridLabelYPercent?: number; // 5..95 가로 숫자 줄 위치 (위에서 %, 기본 80) — 적경(RA)·방위(Az)
   gridLabelXPercent?: number; // 5..95 세로 숫자 줄 위치 (왼쪽에서 %, 기본 20) — 적위(Dec)·고도(Alt)
@@ -137,6 +140,7 @@ export interface LayerSettings {
   showMilkyWay: boolean;
   showNebulaContours: boolean;
   showConstellationLines: boolean;
+  constellationLineColor?: string; // '' (기본색) 또는 #RRGGBB 별자리 선 표시색
   constellationLineStyle: ConstellationLineStyle;
   constellationLineOpacity: number; // 0.05..1.0
   constellationProjectionMode?: ConstellationProjectionMode; // 별자리 투영 모드 (현대 / 고전 도안)
@@ -160,9 +164,11 @@ export interface LayerSettings {
   showSolarSystemOrbits: boolean;
   showSolarSystemLabels: boolean;
   showStarOutlines: boolean;
+  starOutlineColor?: string; // '' (기본색) 또는 #RRGGBB 항성표시 원형 테두리 색
   starOutlineOpacity: number; // 0.05..1.0 항성표시 원형 테두리 진하기
   showStarColors: boolean;
   showDoubleStars: boolean;
+  doubleStarColor?: string; // '' (기본색) 또는 #RRGGBB 이중성·다중성 표시색
   showDoublePairs: boolean; // 이중성 (2성)
   showMultipleStars: boolean; // 다중성 (3성 이상)
   doubleStarDensityPct: number; // 0..100 (% of currently visible on-screen systems)
@@ -172,8 +178,13 @@ export interface LayerSettings {
   doubleStarSymbolOpacity: number; // 0.05..1.0 이중성 · 다중성 심볼 진하기
   doubleStarLabelOpacity: number; // 0.05..1.0 이중성 · 다중성 라벨 진하기
   showDso: boolean;
+  dsoColor?: string; // '' (기본색) 또는 #RRGGBB 심우주 천체 표시색
   showMessierCatalog: boolean; // 알려진 심우주 천체: 메시에 (M1-M110) 독립 표시
+  messierColor: string; // '' (기본색) 또는 #RRGGBB 메시에 천체 표시색
+  messierLabelOpacity?: number; // 0.05..1.0 메시에 천체 라벨 진하기
   showCaldwellCatalog: boolean; // 알려진 심우주 천체: 콜드웰 (C1-C109) 독립 표시
+  caldwellColor: string; // '' (기본색) 또는 #RRGGBB 콜드웰 천체 표시색
+  caldwellLabelOpacity?: number; // 0.05..1.0 콜드웰 천체 라벨 진하기
   dsoSymbolDensityPct: number; // 0..100 (% of currently visible on-screen DSOs to render)
   hideDsoSymbols?: boolean; // Runtime override: hide DSO symbols/rings while preserving DSO labels (e.g. during guided tour)
   showDsoLabels: boolean;
@@ -202,6 +213,7 @@ export interface LayerSettings {
   challengeLineWidth: number; // 0.3..3.0 성도 위 챌린지 노선 선 굵기 (px)
   showAtmosphericExtinction: boolean; // 대기 소광 효과 활성화 여부
   extinctionCoeff: number; // 0.10..0.80 대기 소광 계수 k (mag/airmass)
+  showDayNightTwilight: boolean; // 낮과 밤 박명 효과 활성화 여부
 }
 
 export interface MilkyWayLayer {
@@ -237,13 +249,20 @@ export type OpticsLabelDirection = 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w' | 
 
 export interface OpticsSettings {
   showCrosshair: boolean; // 중앙 십자선
+  crosshairColor?: string; // 중앙 십자선 색상 (미지정 시 테마 기본색)
   showTelrad: boolean; // 0.5°, 2°, 4° concentric circles
+  telradColor?: string; // Telrad 링 색상 (미지정 시 테마 기본색)
   showFinder7x50: boolean; // 파인더 시야 링 (기본 7×50 파인더 7.0° 또는 내 장비 파인더)
   finderFovDeg?: number; // 활성 파인더 실 시야각 (°)
   finderLabel?: string; // 활성 파인더 이름
   finderColor?: string; // 활성 파인더 시야원 색상 (미지정 시 테마 기본색)
   finderCrosshair?: boolean; // 파인더 중심 십자선 표시 여부
+  finderFlipH?: boolean; // 파인더 원 내부 좌우 반전
+  finderFlipV?: boolean; // 파인더 원 내부 상하 반전
   showEyepiece: boolean;
+  eyepieceColor?: string; // 망원경 아이피스 시야원 색상 (미지정 시 테마 기본색)
+  eyepieceFlipH?: boolean; // 망원경 아이피스 원 내부 좌우 반전
+  eyepieceFlipV?: boolean; // 망원경 아이피스 원 내부 상하 반전
   eyepieceFovDeg: number; // Custom or calculated circular TFOV in degrees
   eyepieceRotationDeg: number; // Clockwise rotation angle (0..360°) inside telescope eyepiece circle
   eyepieceLabel: string;
@@ -256,6 +275,7 @@ export interface OpticsSettings {
   showReticleLabel?: boolean; // 연동 제목 표시 여부 (예: 파인더(7°), 아이피스(1.7°))
   reticleLabelDirection?: OpticsLabelDirection; // 연동 제목 8방향 위치
   showSensorBox: boolean;
+  sensorBoxColor?: string; // 촬영 센서 화각 프레임 색상 (미지정 시 테마 기본색)
   sensorWidthDeg: number;
   sensorHeightDeg: number;
   sensorRotationDeg: number; // Clockwise rotation angle (0..360°) of camera sensor framing box

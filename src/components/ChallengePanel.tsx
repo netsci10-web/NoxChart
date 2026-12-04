@@ -70,6 +70,7 @@ import {
   TourStop,
 } from '../utils/tonightTour';
 import { getUiTheme } from '../utils/themeClasses';
+import { ColorCirclePopover } from './ColorCirclePopover';
 import { useConfirmDialog } from './ConfirmDialog';
 
 interface ChallengePanelProps {
@@ -132,15 +133,6 @@ const SEASON_LABELS: Record<NonNullable<ChallengeTrack['season']>, string> = {
   winter: '겨울철',
   all: '사계절',
 };
-
-const LINE_COLOR_SWATCHES = [
-  '#38BDF8',
-  '#60A5FA',
-  '#34D399',
-  '#A78BFA',
-  '#FB7185',
-  '#F97316',
-];
 
 interface CatalogSearchHit {
   id: string;
@@ -855,44 +847,15 @@ export function ChallengePanel({
             <span className={`text-[10px] font-medium whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
               표시색
             </span>
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() => onChangeChallengeColor('')}
-                title="코스별 기본 색상 사용"
-                className={`px-1 py-0.5 border rounded text-[9px] font-medium cursor-pointer transition-colors ${
-                  !challengeColor ? ui.buttonActive : ui.buttonIdle
-                }`}
-              >
-                코스별
-              </button>
-              {LINE_COLOR_SWATCHES.map((hex) => {
-                const active = challengeColor.toUpperCase() === hex;
-                return (
-                  <button
-                    key={hex}
-                    type="button"
-                    onClick={() => onChangeChallengeColor(hex)}
-                    title={`표시색 ${hex}`}
-                    aria-label={`챌린지 표시색 ${hex}`}
-                    className={`w-3.5 h-3.5 rounded-full border transition-transform cursor-pointer ${
-                      active
-                        ? 'scale-115 ring-1 ring-offset-1 ring-white/80 border-white'
-                        : 'border-white/25 hover:scale-110'
-                    }`}
-                    style={{ backgroundColor: hex }}
-                  />
-                );
-              })}
-              <input
-                type="color"
-                value={challengeColor || '#38BDF8'}
-                onChange={(e) => onChangeChallengeColor(e.target.value.toUpperCase())}
-                title="사용자 지정 표시색"
-                aria-label="챌린지 사용자 지정 표시색"
-                className="w-4 h-4 p-0 border-0 bg-transparent cursor-pointer rounded"
-              />
-            </div>
+            <ColorCirclePopover
+              theme={theme}
+              targetName="챌린지 표시"
+              currentHex={challengeColor || ''}
+              defaultHex="#38BDF8"
+              resetLabel="코스별"
+              resetValue=""
+              onPick={onChangeChallengeColor}
+            />
           </div>
         </div>
       )}
@@ -1062,63 +1025,21 @@ export function ChallengePanel({
                 <option value="winter">겨울철</option>
               </select>
             </div>
-            <div className="space-y-1">
+            <div className="space-y-1 flex flex-col items-end">
               <label className={`block text-[10px] font-medium ${ui.textMuted}`}>노선 색</label>
-              <div className="flex items-center gap-1 pt-0.5">
-                {LINE_COLOR_SWATCHES.map((col) => (
-                  <button
-                    key={col}
-                    type="button"
-                    onClick={() => onChangeDraft((p) => (p ? { ...p, lineColor: col } : p))}
-                    className={`w-4 h-4 rounded-full border transition-transform ${
-                      draft.lineColor.toLowerCase() === col.toLowerCase()
-                        ? 'scale-110 ring-2 ring-amber-400 border-white'
-                        : 'border-white/30 opacity-75 hover:opacity-100'
-                    }`}
-                    style={{ backgroundColor: col }}
-                    aria-label={`노선 색상 ${col}`}
-                  />
-                ))}
-                {(() => {
-                  const isCustomSelected = !LINE_COLOR_SWATCHES.some(
-                    (c) => c.toLowerCase() === (draft.lineColor || '').toLowerCase()
-                  );
-                  const pickerValue = /^#[0-9a-f]{6}$/i.test(draft.lineColor)
-                    ? draft.lineColor
-                    : '#FACC15';
-                  return (
-                    <label
-                      title={`커스텀 노선 색 선택${isCustomSelected ? ` (${draft.lineColor})` : ''}`}
-                      className={`relative w-4 h-4 rounded-full border cursor-pointer flex items-center justify-center transition-transform shrink-0 ${
-                        isCustomSelected
-                          ? 'scale-110 ring-2 ring-amber-400 border-white'
-                          : 'border-white/50 opacity-85 hover:opacity-100'
-                      }`}
-                      style={
-                        isCustomSelected
-                          ? { backgroundColor: draft.lineColor }
-                          : {
-                              background:
-                                'conic-gradient(from 0deg, #EF4444, #F59E0B, #10B981, #38BDF8, #A78BFA, #EC4899, #EF4444)',
-                            }
-                      }
-                    >
-                      {!isCustomSelected && (
-                        <Plus className="w-2.5 h-2.5 text-white drop-shadow-[0_1px_1px_rgba(0,0,0,0.9)]" />
-                      )}
-                      <input
-                        type="color"
-                        value={pickerValue}
-                        onChange={(e) => {
-                          const nextColor = e.target.value;
-                          onChangeDraft((p) => (p ? { ...p, lineColor: nextColor } : p));
-                        }}
-                        aria-label="커스텀 노선 색 선택"
-                        className="sr-only"
-                      />
-                    </label>
-                  );
-                })()}
+              <div className="py-1">
+                <ColorCirclePopover
+                  theme={theme}
+                  targetName="노선"
+                  currentHex={draft.lineColor || '#38BDF8'}
+                  defaultHex="#38BDF8"
+                  resetLabel="기본색"
+                  resetValue="#38BDF8"
+                  circleSizeClass="w-4 h-4"
+                  onPick={(nextColor) =>
+                    onChangeDraft((p) => (p ? { ...p, lineColor: nextColor } : p))
+                  }
+                />
               </div>
             </div>
           </div>

@@ -74,7 +74,9 @@ export function sanitizeLayerSettings(
 
   return {
     showGridEq: readBool(obj.showGridEq, fallback.showGridEq),
+    gridEqColor: readHexColor(obj.gridEqColor, fallback.gridEqColor ?? '', true),
     showGridAltAz: readBool(obj.showGridAltAz, fallback.showGridAltAz),
+    gridAltAzColor: readHexColor(obj.gridAltAzColor, fallback.gridAltAzColor ?? '', true),
     showGridLabels: readBool(obj.showGridLabels, fallback.showGridLabels),
     gridLabelYPercent: clampNum(obj.gridLabelYPercent, fallback.gridLabelYPercent ?? 80, 5, 95),
     gridLabelXPercent: clampNum(obj.gridLabelXPercent, fallback.gridLabelXPercent ?? 20, 5, 95),
@@ -89,6 +91,11 @@ export function sanitizeLayerSettings(
     showConstellationLines: readBool(
       obj.showConstellationLines,
       fallback.showConstellationLines
+    ),
+    constellationLineColor: readHexColor(
+      obj.constellationLineColor,
+      fallback.constellationLineColor ?? '',
+      true
     ),
     constellationLineStyle,
     constellationLineOpacity: clampNum(
@@ -165,6 +172,11 @@ export function sanitizeLayerSettings(
       fallback.showSolarSystemLabels
     ),
     showStarOutlines: readBool(obj.showStarOutlines, fallback.showStarOutlines),
+    starOutlineColor: readHexColor(
+      obj.starOutlineColor,
+      fallback.starOutlineColor ?? '',
+      true
+    ),
     starOutlineOpacity: clampNum(
       obj.starOutlineOpacity,
       fallback.starOutlineOpacity,
@@ -173,6 +185,11 @@ export function sanitizeLayerSettings(
     ),
     showStarColors: readBool(obj.showStarColors, fallback.showStarColors),
     showDoubleStars: readBool(obj.showDoubleStars, fallback.showDoubleStars),
+    doubleStarColor: readHexColor(
+      obj.doubleStarColor,
+      fallback.doubleStarColor ?? '',
+      true
+    ),
     showDoublePairs: readBool(obj.showDoublePairs, fallback.showDoublePairs),
     showMultipleStars: readBool(obj.showMultipleStars, fallback.showMultipleStars),
     doubleStarDensityPct: clampNum(
@@ -210,8 +227,23 @@ export function sanitizeLayerSettings(
       1.0
     ),
     showDso: readBool(obj.showDso, fallback.showDso),
+    dsoColor: readHexColor(obj.dsoColor, fallback.dsoColor ?? '', true),
     showMessierCatalog: readBool(obj.showMessierCatalog, fallback.showMessierCatalog),
+    messierColor: readHexColor(obj.messierColor, fallback.messierColor, true),
+    messierLabelOpacity: clampNum(
+      obj.messierLabelOpacity,
+      fallback.messierLabelOpacity ?? 1.0,
+      0.05,
+      1.0
+    ),
     showCaldwellCatalog: readBool(obj.showCaldwellCatalog, fallback.showCaldwellCatalog),
+    caldwellColor: readHexColor(obj.caldwellColor, fallback.caldwellColor, true),
+    caldwellLabelOpacity: clampNum(
+      obj.caldwellLabelOpacity,
+      fallback.caldwellLabelOpacity ?? 1.0,
+      0.05,
+      1.0
+    ),
     dsoSymbolDensityPct: clampNum(
       obj.dsoSymbolDensityPct,
       fallback.dsoSymbolDensityPct,
@@ -330,6 +362,10 @@ export function sanitizeLayerSettings(
       0.1,
       0.8
     ),
+    showDayNightTwilight: readBool(
+      obj.showDayNightTwilight,
+      fallback.showDayNightTwilight
+    ),
   };
 }
 
@@ -352,6 +388,10 @@ export function sanitizeHipsSettings(
     enabled: readBool(obj.enabled, fallback.enabled),
     survey,
     opacity: clampNum(obj.opacity, fallback.opacity, 0.1, 1.0),
+    linkToMagLimit: readBool(
+      obj.linkToMagLimit,
+      Boolean(fallback.linkToMagLimit)
+    ),
   };
 }
 
@@ -434,7 +474,9 @@ export function downloadLayerSettingsFile(
 
 const RECOGNIZED_LAYER_KEYS: readonly string[] = [
   'showGridEq',
+  'gridEqColor',
   'showGridAltAz',
+  'gridAltAzColor',
   'showGridLabels',
   'gridLabelYPercent',
   'gridLabelXPercent',
@@ -446,6 +488,7 @@ const RECOGNIZED_LAYER_KEYS: readonly string[] = [
   'showCelestialPoles',
   'showMilkyWay',
   'showConstellationLines',
+  'constellationLineColor',
   'constellationProjectionMode',
   'showConstellationArt',
   'constellationArtScope',
@@ -462,11 +505,15 @@ const RECOGNIZED_LAYER_KEYS: readonly string[] = [
   'cometMaxMag',
   'cometHideBelowHorizon',
   'cometHideNearSun',
+  'showStarOutlines',
+  'starOutlineColor',
   'showDoubleStars',
+  'doubleStarColor',
   'doubleStarSymbolOpacity',
   'doubleStarLabelOpacity',
   'doubleStarOpacity',
   'showDso',
+  'dsoColor',
   'dsoSymbolOpacity',
   'dsoLabelOpacity',
   'dsoOpacity',
@@ -485,6 +532,11 @@ const RECOGNIZED_LAYER_KEYS: readonly string[] = [
   'challengeColor',
   'showAtmosphericExtinction',
   'extinctionCoeff',
+  'showDayNightTwilight',
+  'messierColor',
+  'messierLabelOpacity',
+  'caldwellColor',
+  'caldwellLabelOpacity',
 ];
 
 function looksLikeLayerObject(obj: unknown): boolean {
@@ -496,7 +548,7 @@ function looksLikeLayerObject(obj: unknown): boolean {
 function looksLikeHipsObject(obj: unknown): boolean {
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return false;
   const rec = obj as Record<string, unknown>;
-  return 'enabled' in rec || 'survey' in rec || 'opacity' in rec;
+  return 'enabled' in rec || 'survey' in rec || 'opacity' in rec || 'linkToMagLimit' in rec;
 }
 
 export interface ParsedLayerSettingsResult {

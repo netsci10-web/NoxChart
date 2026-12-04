@@ -124,7 +124,11 @@ interface StarChartCanvasProps {
   onChangeView: (updater: (prev: ChartViewState) => ChartViewState) => void;
   onSelect: (
     item: SelectedItem | null,
-    options?: { hideSelectionMark?: boolean; toggleDetailIfSame?: boolean }
+    options?: {
+      hideSelectionMark?: boolean;
+      toggleDetailIfSame?: boolean;
+      forceOpenDetail?: boolean;
+    }
   ) => void;
   onUnlockCenter?: () => void;
   onUserCameraInteract?: () => void;
@@ -1078,8 +1082,6 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
         const sensorView: ChartViewState = {
           ...view,
           fsz: Math.min(sensorW, sensorH),
-          flipH: optics.showEyepiece ? false : view.flipH,
-          flipV: optics.showEyepiece ? false : view.flipV,
         };
 
         // Sensor FOV frame is referenced to observer horizon/ground and rotates with time
@@ -1127,6 +1129,7 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
           showConstellationNames: false,
           showSolarSystemOrbits: false,
           highlightSessionPlan: false,
+          showDayNightTwilight: false,
           showDso: true,
           showDsoLabels: true,
           showMessierCatalog: true,
@@ -1485,25 +1488,56 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
       y: number,
       baseView: ChartViewState
     ): { view: ChartViewState; rotationDeg: number } => {
-      if (!optics.showEyepiece) {
-        return { view: baseView, rotationDeg: 0 };
-      }
-      const normRot = ((optics.eyepieceRotationDeg % 360) + 360) % 360;
-      const rotActive = normRot > 0.05 && normRot < 359.95;
-      if (!baseView.flipH && !baseView.flipV && !rotActive) {
-        return { view: baseView, rotationDeg: 0 };
-      }
-      const rPx = getStereographicRadiusPx(
-        optics.eyepieceFovDeg,
-        baseView.fsz,
-        size.width,
-        size.height
-      );
       const dist = Math.hypot(x - size.width / 2, y - size.height / 2);
-      if (rPx >= 3 && dist <= rPx) {
-        return { view: baseView, rotationDeg: normRot };
+      const finderFov = Math.max(0.5, Math.min(30, optics.finderFovDeg ?? 7.0));
+      const finderFlipH = optics.showFinder7x50 && Boolean(optics.finderFlipH);
+      const finderFlipV = optics.showFinder7x50 && Boolean(optics.finderFlipV);
+      const finderTransformActive = finderFlipH || finderFlipV;
+      const finderR = optics.showFinder7x50
+        ? getStereographicRadiusPx(finderFov, baseView.fsz, size.width, size.height)
+        : 0;
+
+      const epFlipH = optics.showEyepiece && Boolean(optics.eyepieceFlipH);
+      const epFlipV = optics.showEyepiece && Boolean(optics.eyepieceFlipV);
+      const normRot = optics.showEyepiece
+        ? ((optics.eyepieceRotationDeg % 360) + 360) % 360
+        : 0;
+      const rotActive = normRot > 0.05 && normRot < 359.95;
+      const epTransformActive = epFlipH || epFlipV || rotActive;
+      const epR = optics.showEyepiece
+        ? getStereographicRadiusPx(optics.eyepieceFovDeg, baseView.fsz, size.width, size.height)
+        : 0;
+
+      const zones: { r: number; view: ChartViewState; rot: number }[] = [];
+      if (finderTransformActive && finderR >= 4) {
+        zones.push({
+          r: finderR,
+          view: {
+            ...baseView,
+            flipH: baseView.flipH !== finderFlipH,
+            flipV: baseView.flipV !== finderFlipV,
+          },
+          rot: 0,
+        });
       }
-      return { view: { ...baseView, flipH: false, flipV: false }, rotationDeg: 0 };
+      if (epTransformActive && epR >= 3) {
+        zones.push({
+          r: epR,
+          view: {
+            ...baseView,
+            flipH: baseView.flipH !== epFlipH,
+            flipV: baseView.flipV !== epFlipV,
+          },
+          rot: normRot,
+        });
+      }
+      zones.sort((a, b) => a.r - b.r);
+      for (const z of zones) {
+        if (dist <= z.r) {
+          return { view: z.view, rotationDeg: z.rot };
+        }
+      }
+      return { view: baseView, rotationDeg: 0 };
     };
 
     const getActivePinchGeometry = () => {
@@ -1897,7 +1931,7 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
           let nextDec = pinch.initialView.dec;
           if (Math.hypot(dxMid, dyMid) > 1.5) {
             const panProj = createProjectionParams(
-              { ...pinch.initialView, fsz: nextFsz, flipH: false, flipV: false },
+              { ...pinch.initialView, fsz: nextFsz },
               size.width,
               size.height,
               lstDeg,
@@ -2616,7 +2650,7 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
                           type="button"
                           role="menuitem"
                           onClick={() => {
-                            onSelect(target);
+                            onSelect(target, { forceOpenDetail: true });
                             setContextMenu(null);
                           }}
                           className={baseItemCls}
@@ -3206,11 +3240,7 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
           <button
             type="button"
             onClick={() => onChangeView((p) => ({ ...p, flipH: !p.flipH }))}
-            title={
-              optics.showEyepiece
-                ? '좌우 반전 — 망원경 아이피스 원 내부만 적용 중'
-                : '좌우 반전 (천정미러/굴절망원경 · 전체 성도)'
-            }
+            title="좌우 반전 (전체 성도)"
             className={`h-7 px-2 border text-xs font-medium transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
               view.flipH ? ui.buttonActive : ui.buttonIdle
             }`}
@@ -3222,11 +3252,7 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
           <button
             type="button"
             onClick={() => onChangeView((p) => ({ ...p, flipV: !p.flipV }))}
-            title={
-              optics.showEyepiece
-                ? '상하 반전 — 망원경 아이피스 원 내부만 적용 중'
-                : '상하 반전 (반사망원경 도립상 · 전체 성도)'
-            }
+            title="상하 반전 (전체 성도)"
             className={`h-7 px-2 border text-xs font-medium transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
               view.flipV ? ui.buttonActive : ui.buttonIdle
             }`}

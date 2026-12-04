@@ -141,7 +141,14 @@ uniform float uIsHorizontal;
 uniform float uFlipH;
 uniform float uFlipV;
 uniform float uRotationRad;
-uniform float uEyepieceRadius;
+uniform float uZone1Radius;
+uniform float uZone1FlipH;
+uniform float uZone1FlipV;
+uniform float uZone1RotRad;
+uniform float uZone2Radius;
+uniform float uZone2FlipH;
+uniform float uZone2FlipV;
+uniform float uZone2RotRad;
 uniform float uOpacity;
 uniform float uThemeMode; // 0 = dark, 1 = white, 2 = red
 
@@ -171,10 +178,19 @@ void main() {
   float sy = uResolution.y - gl_FragCoord.y;
 
   float distFromCenter = length(vec2(sx, sy) - uResolution * 0.5);
-  float inEyepiece = (uEyepieceRadius > 0.5) ? step(distFromCenter, uEyepieceRadius) : 1.0;
-  float effFlipH = uFlipH * inEyepiece;
-  float effFlipV = uFlipV * inEyepiece;
-  float effRot = uRotationRad * inEyepiece;
+  float effFlipH = uFlipH;
+  float effFlipV = uFlipV;
+  float effRot = uRotationRad;
+  if (uZone1Radius > 0.5 && distFromCenter <= uZone1Radius) {
+    effFlipH = uZone1FlipH;
+    effFlipV = uZone1FlipV;
+    effRot = uZone1RotRad;
+  }
+  if (uZone2Radius > 0.5 && distFromCenter <= uZone2Radius) {
+    effFlipH = uZone2FlipH;
+    effFlipV = uZone2FlipV;
+    effRot = uZone2RotRad;
+  }
 
   float dirX;
   float dirY = (effFlipV > 0.5) ? 1.0 : -1.0;
@@ -334,8 +350,8 @@ const TILE_FS = `
 precision highp float;
 uniform sampler2D uTile;
 uniform vec2 uResolution;
-uniform float uEyepieceRadius;
-uniform float uClipMode; // 0 = full, 1 = outside eyepiece only, 2 = inside eyepiece only
+uniform float uOuterRadius; // > 0 discards pixels outside this radius
+uniform float uInnerRadius; // > 0 discards pixels inside/on this radius
 uniform float uOpacity;
 uniform float uThemeMode;
 varying vec2 vUv;
@@ -354,12 +370,12 @@ vec3 applyTheme(vec3 col, float mode) {
 }
 
 void main() {
-  if (uClipMode > 0.5 && uEyepieceRadius > 0.5) {
+  if (uOuterRadius > 0.5 || uInnerRadius > 0.5) {
     float sx = gl_FragCoord.x;
     float sy = uResolution.y - gl_FragCoord.y;
     float dist = length(vec2(sx, sy) - uResolution * 0.5);
-    if (uClipMode < 1.5 && dist <= uEyepieceRadius) discard;
-    if (uClipMode > 1.5 && dist > uEyepieceRadius) discard;
+    if (uOuterRadius > 0.5 && dist > uOuterRadius) discard;
+    if (uInnerRadius > 0.5 && dist <= uInnerRadius) discard;
   }
   vec3 bgCol = (uThemeMode > 1.5)
     ? vec3(0.024, 0.0, 0.0)
@@ -849,67 +865,112 @@ export const HipsBackground = forwardRef<HipsBackgroundHandle, HipsBackgroundPro
       }
       gl.clear(gl.COLOR_BUFFER_BIT);
 
+      if (hips.opacity <= 0.01) {
+        return true;
+      }
+
       const allskyTex = st.allskyTextures[hips.survey];
       const lstDeg = getLSTDeg(observer.timestampMs, observer.lon);
       const themeModeNum = theme === 'red' ? 2 : theme === 'white' ? 1 : 0;
 
       const isCustomSnapshot = overrideRotationDeg !== undefined;
-      const rawFlipActive = rView.flipH || rView.flipV;
+      const allowOpticalSplit = !isCustomSnapshot;
+      const diagHalf = Math.hypot(rWidth / 2, rHeight / 2);
+
+      const finderFov = Math.max(0.5, Math.min(30, optics.finderFovDeg ?? 7.0));
+      const finderFlipH = allowOpticalSplit && optics.showFinder7x50 && Boolean(optics.finderFlipH);
+      const finderFlipV = allowOpticalSplit && optics.showFinder7x50 && Boolean(optics.finderFlipV);
+      const finderTransformActive = finderFlipH || finderFlipV;
+      const finderRadiusCss =
+        allowOpticalSplit && optics.showFinder7x50
+          ? getStereographicRadiusPx(finderFov, rView.fsz, rWidth, rHeight)
+          : 0;
+
+      const epFlipH = allowOpticalSplit && optics.showEyepiece && Boolean(optics.eyepieceFlipH);
+      const epFlipV = allowOpticalSplit && optics.showEyepiece && Boolean(optics.eyepieceFlipV);
       const normEpRot =
-        !isCustomSnapshot && optics.showEyepiece
+        allowOpticalSplit && optics.showEyepiece
           ? ((optics.eyepieceRotationDeg % 360) + 360) % 360
           : 0;
       const epRotActive = normEpRot > 0.05 && normEpRot < 359.95;
-      const epTransformActive = rawFlipActive || epRotActive;
+      const epTransformActive = epFlipH || epFlipV || epRotActive;
       const epRadiusCss =
-        !isCustomSnapshot && optics.showEyepiece
+        allowOpticalSplit && optics.showEyepiece
           ? getStereographicRadiusPx(optics.eyepieceFovDeg, rView.fsz, rWidth, rHeight)
           : 0;
-      const diagHalf = Math.hypot(rWidth / 2, rHeight / 2);
-      const eyepieceSplitActive =
-        !isCustomSnapshot &&
-        optics.showEyepiece &&
-        epTransformActive &&
-        epRadiusCss >= 3 &&
-        epRadiusCss < diagHalf + 2;
-      const fullFlipActive = isCustomSnapshot
-        ? rawFlipActive
-        : rawFlipActive && (!optics.showEyepiece || epRadiusCss >= diagHalf + 2);
-      const fullRotDeg = isCustomSnapshot
-        ? ((overrideRotationDeg % 360) + 360) % 360
-        : optics.showEyepiece && epRotActive && epRadiusCss >= diagHalf + 2
-        ? normEpRot
-        : 0;
 
-      const unflippedView: ChartViewState = { ...rView, flipH: false, flipV: false };
-      const flippedView: ChartViewState = rView;
-      const unflippedProj = createProjectionParams(
-        unflippedView,
+      let baseView: ChartViewState = rView;
+      let baseRotDeg = isCustomSnapshot ? ((overrideRotationDeg % 360) + 360) % 360 : 0;
+      if (finderTransformActive && finderRadiusCss >= diagHalf + 2) {
+        baseView = {
+          ...rView,
+          flipH: rView.flipH !== finderFlipH,
+          flipV: rView.flipV !== finderFlipV,
+        };
+      }
+      if (epTransformActive && epRadiusCss >= diagHalf + 2) {
+        baseView = {
+          ...rView,
+          flipH: rView.flipH !== epFlipH,
+          flipV: rView.flipV !== epFlipV,
+        };
+        baseRotDeg = normEpRot;
+      }
+
+      interface OpticalShaderZone {
+        radiusCss: number;
+        flipH: boolean;
+        flipV: boolean;
+        rotDeg: number;
+        proj: ProjectionParams;
+      }
+      const splitZones: OpticalShaderZone[] = [];
+      if (finderTransformActive && finderRadiusCss >= 4 && finderRadiusCss < diagHalf + 2) {
+        const zFlipH = rView.flipH !== finderFlipH;
+        const zFlipV = rView.flipV !== finderFlipV;
+        splitZones.push({
+          radiusCss: finderRadiusCss,
+          flipH: zFlipH,
+          flipV: zFlipV,
+          rotDeg: 0,
+          proj: createProjectionParams(
+            { ...rView, flipH: zFlipH, flipV: zFlipV },
+            rWidth,
+            rHeight,
+            lstDeg,
+            observer.lat,
+            0
+          ),
+        });
+      }
+      if (epTransformActive && epRadiusCss >= 3 && epRadiusCss < diagHalf + 2) {
+        const zFlipH = rView.flipH !== epFlipH;
+        const zFlipV = rView.flipV !== epFlipV;
+        splitZones.push({
+          radiusCss: epRadiusCss,
+          flipH: zFlipH,
+          flipV: zFlipV,
+          rotDeg: normEpRot,
+          proj: createProjectionParams(
+            { ...rView, flipH: zFlipH, flipV: zFlipV },
+            rWidth,
+            rHeight,
+            lstDeg,
+            observer.lat,
+            normEpRot
+          ),
+        });
+      }
+      splitZones.sort((a, b) => b.radiusCss - a.radiusCss);
+
+      const baseProj = createProjectionParams(
+        baseView,
         rWidth,
         rHeight,
         lstDeg,
         observer.lat,
-        0
+        baseRotDeg
       );
-      const flippedProj = createProjectionParams(
-        flippedView,
-        rWidth,
-        rHeight,
-        lstDeg,
-        observer.lat,
-        normEpRot
-      );
-      const baseProj =
-        fullFlipActive || fullRotDeg > 0
-          ? createProjectionParams(
-              fullFlipActive ? rView : unflippedView,
-              rWidth,
-              rHeight,
-              lstDeg,
-              observer.lat,
-              fullRotDeg
-            )
-          : unflippedProj;
 
       // Pass 1: Instant full-sky seamless Allsky.jpg stereographic shader
       if (allskyTex) {
@@ -929,20 +990,19 @@ export const HipsBackground = forwardRef<HipsBackgroundHandle, HipsBackgroundPro
           gl.getUniformLocation(allskyProg, 'uIsHorizontal'),
           rView.coordSystem === 'horizontal' ? 1.0 : 0.0
         );
-        const shaderFlipH = eyepieceSplitActive || fullFlipActive ? (rView.flipH ? 1.0 : 0.0) : 0.0;
-        const shaderFlipV = eyepieceSplitActive || fullFlipActive ? (rView.flipV ? 1.0 : 0.0) : 0.0;
-        const shaderRotRad = isCustomSnapshot
-          ? fullRotDeg * DEG2RAD
-          : eyepieceSplitActive || fullRotDeg > 0
-          ? normEpRot * DEG2RAD
-          : 0.0;
-        gl.uniform1f(gl.getUniformLocation(allskyProg, 'uFlipH'), shaderFlipH);
-        gl.uniform1f(gl.getUniformLocation(allskyProg, 'uFlipV'), shaderFlipV);
-        gl.uniform1f(gl.getUniformLocation(allskyProg, 'uRotationRad'), shaderRotRad);
-        gl.uniform1f(
-          gl.getUniformLocation(allskyProg, 'uEyepieceRadius'),
-          eyepieceSplitActive ? epRadiusCss * rDpr : 0.0
-        );
+        gl.uniform1f(gl.getUniformLocation(allskyProg, 'uFlipH'), baseView.flipH ? 1.0 : 0.0);
+        gl.uniform1f(gl.getUniformLocation(allskyProg, 'uFlipV'), baseView.flipV ? 1.0 : 0.0);
+        gl.uniform1f(gl.getUniformLocation(allskyProg, 'uRotationRad'), baseRotDeg * DEG2RAD);
+        const z1 = splitZones[0];
+        const z2 = splitZones[1];
+        gl.uniform1f(gl.getUniformLocation(allskyProg, 'uZone1Radius'), z1 ? z1.radiusCss * rDpr : 0.0);
+        gl.uniform1f(gl.getUniformLocation(allskyProg, 'uZone1FlipH'), z1?.flipH ? 1.0 : 0.0);
+        gl.uniform1f(gl.getUniformLocation(allskyProg, 'uZone1FlipV'), z1?.flipV ? 1.0 : 0.0);
+        gl.uniform1f(gl.getUniformLocation(allskyProg, 'uZone1RotRad'), z1 ? z1.rotDeg * DEG2RAD : 0.0);
+        gl.uniform1f(gl.getUniformLocation(allskyProg, 'uZone2Radius'), z2 ? z2.radiusCss * rDpr : 0.0);
+        gl.uniform1f(gl.getUniformLocation(allskyProg, 'uZone2FlipH'), z2?.flipH ? 1.0 : 0.0);
+        gl.uniform1f(gl.getUniformLocation(allskyProg, 'uZone2FlipV'), z2?.flipV ? 1.0 : 0.0);
+        gl.uniform1f(gl.getUniformLocation(allskyProg, 'uZone2RotRad'), z2 ? z2.rotDeg * DEG2RAD : 0.0);
         gl.uniform1f(gl.getUniformLocation(allskyProg, 'uOpacity'), hips.opacity);
         gl.uniform1f(gl.getUniformLocation(allskyProg, 'uThemeMode'), themeModeNum);
 
@@ -961,16 +1021,18 @@ export const HipsBackground = forwardRef<HipsBackgroundHandle, HipsBackgroundPro
 
         const drawTilesForProj = (
           tileProj: ProjectionParams,
-          clipMode: number,
-          eyepieceBoundsOnly: boolean
+          outerRadiusDpr: number,
+          innerRadiusDpr: number,
+          boundsOnly: boolean,
+          boundsRadiusCss: number
         ) => {
           const visiblePix = collectVisibleTilePixels(
             rWidth,
             rHeight,
             tileProj,
             order,
-            eyepieceBoundsOnly,
-            epRadiusCss
+            boundsOnly,
+            boundsRadiusCss
           );
 
           const nowMs = Date.now();
@@ -986,11 +1048,8 @@ export const HipsBackground = forwardRef<HipsBackgroundHandle, HipsBackgroundPro
           if (readyTiles.length > 0) {
             gl.useProgram(tileProg);
             gl.uniform2f(gl.getUniformLocation(tileProg, 'uResolution'), targetW, targetH);
-            gl.uniform1f(
-              gl.getUniformLocation(tileProg, 'uEyepieceRadius'),
-              eyepieceSplitActive ? epRadiusCss * rDpr : 0.0
-            );
-            gl.uniform1f(gl.getUniformLocation(tileProg, 'uClipMode'), clipMode);
+            gl.uniform1f(gl.getUniformLocation(tileProg, 'uOuterRadius'), outerRadiusDpr);
+            gl.uniform1f(gl.getUniformLocation(tileProg, 'uInnerRadius'), innerRadiusDpr);
             gl.uniform1f(gl.getUniformLocation(tileProg, 'uOpacity'), hips.opacity);
             gl.uniform1f(gl.getUniformLocation(tileProg, 'uThemeMode'), themeModeNum);
             gl.uniform1i(gl.getUniformLocation(tileProg, 'uTile'), 0);
@@ -1068,11 +1127,16 @@ export const HipsBackground = forwardRef<HipsBackgroundHandle, HipsBackgroundPro
           }
         };
 
-        if (eyepieceSplitActive) {
-          drawTilesForProj(unflippedProj, 1.0, false);
-          drawTilesForProj(flippedProj, 2.0, true);
+        if (splitZones.length === 0) {
+          drawTilesForProj(baseProj, 0.0, 0.0, false, 0);
         } else {
-          drawTilesForProj(baseProj, 0.0, false);
+          drawTilesForProj(baseProj, 0.0, splitZones[0].radiusCss * rDpr, false, 0);
+          for (let i = 0; i < splitZones.length; i++) {
+            const z = splitZones[i];
+            const innerDpr =
+              i + 1 < splitZones.length ? splitZones[i + 1].radiusCss * rDpr : 0.0;
+            drawTilesForProj(z.proj, z.radiusCss * rDpr, innerDpr, true, z.radiusCss);
+          }
         }
       }
       return true;
@@ -1092,9 +1156,15 @@ export const HipsBackground = forwardRef<HipsBackgroundHandle, HipsBackgroundPro
     hips.survey,
     hips.opacity,
     view,
+    optics.showFinder7x50,
+    optics.finderFovDeg,
+    optics.finderFlipH,
+    optics.finderFlipV,
     optics.showEyepiece,
     optics.eyepieceFovDeg,
     optics.eyepieceRotationDeg,
+    optics.eyepieceFlipH,
+    optics.eyepieceFlipV,
     observer.timestampMs,
     observer.lat,
     observer.lon,

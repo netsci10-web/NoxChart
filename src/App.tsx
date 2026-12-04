@@ -15,11 +15,10 @@ import {
   Download,
   Globe2,
   Grid3x3,
-  Image as ImageIcon,
   Loader2,
   LogIn,
-  Moon,
   Mountain,
+  Palette,
   Printer,
   Ruler,
   Share2,
@@ -106,6 +105,7 @@ import {
   angularDistanceDeg,
   DEG2RAD,
   equatorialToHorizontal,
+  evaluateMagLinkedHips,
   formatCardinalLabel,
   formatDec,
   formatRA,
@@ -306,7 +306,9 @@ const DEFAULT_THEME: ThemeMode = 'dark';
 
 const DEFAULT_LAYERS: LayerSettings = {
   showGridEq: false,
+  gridEqColor: '',
   showGridAltAz: true,
+  gridAltAzColor: '',
   showGridLabels: true,
   gridLabelYPercent: 80,
   gridLabelXPercent: 20,
@@ -319,6 +321,7 @@ const DEFAULT_LAYERS: LayerSettings = {
   showMilkyWay: false,
   showNebulaContours: false,
   showConstellationLines: true,
+  constellationLineColor: '',
   constellationLineStyle: 'traditional',
   constellationLineOpacity: 0.35,
   constellationProjectionMode: 'modern',
@@ -342,9 +345,11 @@ const DEFAULT_LAYERS: LayerSettings = {
   showSolarSystemOrbits: false,
   showSolarSystemLabels: true,
   showStarOutlines: false,
+  starOutlineColor: '',
   starOutlineOpacity: 1.0,
   showStarColors: true,
   showDoubleStars: true,
+  doubleStarColor: '',
   showDoublePairs: true,
   showMultipleStars: true,
   doubleStarDensityPct: 30,
@@ -354,8 +359,13 @@ const DEFAULT_LAYERS: LayerSettings = {
   doubleStarSymbolOpacity: 1.0,
   doubleStarLabelOpacity: 1.0,
   showDso: true,
+  dsoColor: '',
   showMessierCatalog: false,
+  messierColor: '',
+  messierLabelOpacity: 1.0,
   showCaldwellCatalog: false,
+  caldwellColor: '',
+  caldwellLabelOpacity: 1.0,
   dsoSymbolDensityPct: 30,
   showDsoLabels: true,
   dsoLabelDensityPct: 7,
@@ -392,23 +402,32 @@ const DEFAULT_LAYERS: LayerSettings = {
   challengeLineWidth: 0.8,
   showAtmosphericExtinction: false,
   extinctionCoeff: 0.25,
+  showDayNightTwilight: false,
 };
 
 const DEFAULT_HIPS: HipsSettings = {
   enabled: true,
   survey: 'dss2',
   opacity: 0.5,
+  linkToMagLimit: false,
 };
 
 const DEFAULT_OPTICS: OpticsSettings = {
   showCrosshair: false,
+  crosshairColor: undefined,
   showTelrad: false,
+  telradColor: undefined,
   showFinder7x50: false,
   finderFovDeg: 7.0,
   finderLabel: '7×50 파인더',
   finderColor: undefined,
   finderCrosshair: false,
+  finderFlipH: false,
+  finderFlipV: false,
   showEyepiece: false,
+  eyepieceColor: undefined,
+  eyepieceFlipH: false,
+  eyepieceFlipV: false,
   eyepieceFovDeg: 1.7,
   eyepieceRotationDeg: 0,
   eyepieceLabel: '망원경 아이피스',
@@ -421,6 +440,7 @@ const DEFAULT_OPTICS: OpticsSettings = {
   showReticleLabel: true,
   reticleLabelDirection: 'ne',
   showSensorBox: false,
+  sensorBoxColor: undefined,
   sensorWidthDeg: 2.15,
   sensorHeightDeg: 1.21,
   sensorRotationDeg: 0,
@@ -528,22 +548,33 @@ function sanitizeOpticsSettings(raw: unknown): OpticsSettings {
       ? parsed.eyepieceInputMode
       : DEFAULT_OPTICS.eyepieceInputMode;
 
+  const hexColorOr = (k: keyof OpticsSettings): string | undefined => {
+    const val = parsed[k];
+    return typeof val === 'string' && /^#[0-9a-fA-F]{6}$/.test(val.trim())
+      ? val.trim().toUpperCase()
+      : undefined;
+  };
+
   return {
     ...DEFAULT_OPTICS,
           showCrosshair: boolOr('showCrosshair', DEFAULT_OPTICS.showCrosshair),
+          crosshairColor: hexColorOr('crosshairColor'),
           showTelrad: boolOr('showTelrad', DEFAULT_OPTICS.showTelrad),
+          telradColor: hexColorOr('telradColor'),
           showFinder7x50: boolOr('showFinder7x50', DEFAULT_OPTICS.showFinder7x50),
           finderFovDeg: numOr('finderFovDeg', DEFAULT_OPTICS.finderFovDeg ?? 7.0, 0.5, 25),
           finderLabel:
             typeof parsed.finderLabel === 'string' && parsed.finderLabel.trim()
               ? parsed.finderLabel
               : DEFAULT_OPTICS.finderLabel,
-          finderColor:
-            typeof parsed.finderColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(parsed.finderColor.trim())
-              ? parsed.finderColor.trim()
-              : undefined,
+          finderColor: hexColorOr('finderColor'),
           finderCrosshair: boolOr('finderCrosshair', Boolean(DEFAULT_OPTICS.finderCrosshair)),
+          finderFlipH: boolOr('finderFlipH', Boolean(DEFAULT_OPTICS.finderFlipH)),
+          finderFlipV: boolOr('finderFlipV', Boolean(DEFAULT_OPTICS.finderFlipV)),
           showEyepiece: boolOr('showEyepiece', DEFAULT_OPTICS.showEyepiece),
+          eyepieceColor: hexColorOr('eyepieceColor'),
+          eyepieceFlipH: boolOr('eyepieceFlipH', Boolean(DEFAULT_OPTICS.eyepieceFlipH)),
+          eyepieceFlipV: boolOr('eyepieceFlipV', Boolean(DEFAULT_OPTICS.eyepieceFlipV)),
           eyepieceFovDeg: numOr('eyepieceFovDeg', DEFAULT_OPTICS.eyepieceFovDeg, 0.05, 20),
           eyepieceRotationDeg: numOr('eyepieceRotationDeg', DEFAULT_OPTICS.eyepieceRotationDeg, 0, 360),
           eyepieceLabel:
@@ -586,6 +617,7 @@ function sanitizeOpticsSettings(raw: unknown): OpticsSettings {
             ? (parsed.reticleLabelDirection as OpticsLabelDirection)
             : DEFAULT_OPTICS.reticleLabelDirection ?? 'ne',
           showSensorBox: boolOr('showSensorBox', DEFAULT_OPTICS.showSensorBox),
+          sensorBoxColor: hexColorOr('sensorBoxColor'),
           sensorWidthDeg: numOr('sensorWidthDeg', DEFAULT_OPTICS.sensorWidthDeg, 0.02, 40),
           sensorHeightDeg: numOr('sensorHeightDeg', DEFAULT_OPTICS.sensorHeightDeg, 0.02, 40),
           sensorRotationDeg: numOr('sensorRotationDeg', DEFAULT_OPTICS.sensorRotationDeg, 0, 360),
@@ -911,6 +943,8 @@ export default function App() {
   }, [initialCoordSystem]);
   const [layers, setLayers] = useState<LayerSettings>(() => initialLayerBundle.layers);
   const [optics, setOptics] = useState<OpticsSettings>(() => loadSavedOpticsSettings());
+  const opticsRef = useRef<OpticsSettings>(optics);
+  opticsRef.current = optics;
   const [observer, setObserver] = useState<ObserverConfig>(initialObserver);
   const [hips, setHips] = useState<HipsSettings>(() => initialLayerBundle.hips);
   const [tempHiddenLayers, setTempHiddenLayers] = useState<{
@@ -1043,6 +1077,9 @@ export default function App() {
   const [siteMapFocus, setSiteMapFocus] = useState<SavedObservingSite | null>(null);
 
   const [selected, setSelected] = useState<SelectedItem | null>(null);
+  const [infoWindowEnabled, setInfoWindowEnabled] = useState(true);
+  const infoWindowEnabledRef = useRef<boolean>(infoWindowEnabled);
+  infoWindowEnabledRef.current = infoWindowEnabled;
   const [detailWindowOpen, setDetailWindowOpen] = useState(false);
   const detailWindowOpenRef = useRef<boolean>(detailWindowOpen);
   detailWindowOpenRef.current = detailWindowOpen;
@@ -1142,12 +1179,160 @@ export default function App() {
     [clearRightHideTimer]
   );
 
+  const mainWorkspaceRef = useRef<HTMLElement | null>(null);
+  const leftOpenRef = useRef(leftOpen);
+  leftOpenRef.current = leftOpen;
+  const rightOpenRef = useRef(rightOpen);
+  rightOpenRef.current = rightOpen;
+  const timeBarOpenRef = useRef(timeBarOpen);
+  timeBarOpenRef.current = timeBarOpen;
+  const [pinnedLeftTabVisible, setPinnedLeftTabVisible] = useState(false);
+  const [pinnedRightTabVisible, setPinnedRightTabVisible] = useState(false);
+  const [bottomTabVisible, setBottomTabVisible] = useState(false);
+  const pointerOnPinnedLeftTabRef = useRef(false);
+  const pointerOnPinnedRightTabRef = useRef(false);
+  const pointerOnBottomTabRef = useRef(false);
+  const pinnedLeftTabHideTimerRef = useRef<number | null>(null);
+  const pinnedRightTabHideTimerRef = useRef<number | null>(null);
+  const bottomTabHideTimerRef = useRef<number | null>(null);
+  const bottomCollapseCooldownUntilRef = useRef<number>(0);
+
+  const clearPinnedLeftTabHideTimer = useCallback(() => {
+    if (pinnedLeftTabHideTimerRef.current !== null) {
+      window.clearTimeout(pinnedLeftTabHideTimerRef.current);
+      pinnedLeftTabHideTimerRef.current = null;
+    }
+  }, []);
+
+  const clearPinnedRightTabHideTimer = useCallback(() => {
+    if (pinnedRightTabHideTimerRef.current !== null) {
+      window.clearTimeout(pinnedRightTabHideTimerRef.current);
+      pinnedRightTabHideTimerRef.current = null;
+    }
+  }, []);
+
+  const clearBottomTabHideTimer = useCallback(() => {
+    if (bottomTabHideTimerRef.current !== null) {
+      window.clearTimeout(bottomTabHideTimerRef.current);
+      bottomTabHideTimerRef.current = null;
+    }
+  }, []);
+
+  const schedulePinnedLeftTabHide = useCallback(
+    (delayMs = 180) => {
+      clearPinnedLeftTabHideTimer();
+      pinnedLeftTabHideTimerRef.current = window.setTimeout(() => {
+        pinnedLeftTabHideTimerRef.current = null;
+        if (pointerOnPinnedLeftTabRef.current) return;
+        setPinnedLeftTabVisible(false);
+      }, delayMs);
+    },
+    [clearPinnedLeftTabHideTimer]
+  );
+
+  const schedulePinnedRightTabHide = useCallback(
+    (delayMs = 180) => {
+      clearPinnedRightTabHideTimer();
+      pinnedRightTabHideTimerRef.current = window.setTimeout(() => {
+        pinnedRightTabHideTimerRef.current = null;
+        if (pointerOnPinnedRightTabRef.current) return;
+        setPinnedRightTabVisible(false);
+      }, delayMs);
+    },
+    [clearPinnedRightTabHideTimer]
+  );
+
+  const scheduleBottomTabHide = useCallback(
+    (delayMs = 180) => {
+      clearBottomTabHideTimer();
+      bottomTabHideTimerRef.current = window.setTimeout(() => {
+        bottomTabHideTimerRef.current = null;
+        if (pointerOnBottomTabRef.current) return;
+        setBottomTabVisible(false);
+      }, delayMs);
+    },
+    [clearBottomTabHideTimer]
+  );
+
+  const handleMainMouseMove = useCallback(
+    (e: React.MouseEvent<HTMLElement>) => {
+      const el = mainWorkspaceRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      const x = e.clientX - rect.left;
+      const y = e.clientY - rect.top;
+      const distFromBottom = rect.height - y;
+
+      if (sidebarsPinnedRef.current) {
+        const nearLeft = !leftOpenRef.current && x >= 0 && x <= 72;
+        if (nearLeft || pointerOnPinnedLeftTabRef.current) {
+          clearPinnedLeftTabHideTimer();
+          setPinnedLeftTabVisible(true);
+        } else {
+          schedulePinnedLeftTabHide(160);
+        }
+
+        const distFromRight = rect.right - e.clientX;
+        const nearRight =
+          !rightOpenRef.current && distFromRight >= 0 && distFromRight <= 72;
+        if (nearRight || pointerOnPinnedRightTabRef.current) {
+          clearPinnedRightTabHideTimer();
+          setPinnedRightTabVisible(true);
+        } else {
+          schedulePinnedRightTabHide(160);
+        }
+      }
+
+      if (!timeBarOpenRef.current) {
+        const inCollapseCooldown = Date.now() < bottomCollapseCooldownUntilRef.current;
+        const nearBottom =
+          !inCollapseCooldown && distFromBottom >= 0 && distFromBottom <= 72;
+        if (nearBottom || pointerOnBottomTabRef.current) {
+          clearBottomTabHideTimer();
+          setBottomTabVisible(true);
+        } else {
+          scheduleBottomTabHide(160);
+        }
+      }
+    },
+    [
+      clearPinnedLeftTabHideTimer,
+      clearPinnedRightTabHideTimer,
+      clearBottomTabHideTimer,
+      schedulePinnedLeftTabHide,
+      schedulePinnedRightTabHide,
+      scheduleBottomTabHide,
+    ]
+  );
+
+  const handleMainMouseLeave = useCallback(() => {
+    pointerOnBottomTabRef.current = false;
+    scheduleBottomTabHide(140);
+    if (!sidebarsPinnedRef.current) return;
+    pointerOnPinnedLeftTabRef.current = false;
+    pointerOnPinnedRightTabRef.current = false;
+    schedulePinnedLeftTabHide(140);
+    schedulePinnedRightTabHide(140);
+  }, [scheduleBottomTabHide, schedulePinnedLeftTabHide, schedulePinnedRightTabHide]);
+
   useEffect(() => {
     if (sidebarsPinned) {
       clearLeftHideTimer();
       clearRightHideTimer();
     }
-  }, [sidebarsPinned, clearLeftHideTimer, clearRightHideTimer]);
+    clearPinnedLeftTabHideTimer();
+    clearPinnedRightTabHideTimer();
+    pointerOnPinnedLeftTabRef.current = false;
+    pointerOnPinnedRightTabRef.current = false;
+    setPinnedLeftTabVisible(false);
+    setPinnedRightTabVisible(false);
+  }, [
+    sidebarsPinned,
+    clearLeftHideTimer,
+    clearRightHideTimer,
+    clearPinnedLeftTabHideTimer,
+    clearPinnedRightTabHideTimer,
+  ]);
 
   useEffect(() => {
     if (!leftOpen) {
@@ -1223,6 +1408,13 @@ export default function App() {
   );
   const observationLogStoreRef = useRef<ObservationLogStoreState>(observationLogStore);
   observationLogStoreRef.current = observationLogStore;
+  const [wallClockNowMs, setWallClockNowMs] = useState<number>(() => Date.now());
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      setWallClockNowMs(Date.now());
+    }, 60000);
+    return () => window.clearInterval(id);
+  }, []);
 
   const [confirmRequest, setConfirmRequest] = useState<PendingConfirmRequest | null>(null);
   const confirmRequestRef = useRef<PendingConfirmRequest | null>(null);
@@ -1301,6 +1493,27 @@ export default function App() {
     return base;
   });
   const [asterismMode, setAsterismMode] = useState(false);
+  const prevAsterismModeForInfoRef = useRef<boolean>(false);
+  const infoWindowBeforeAsterismRef = useRef<boolean>(true);
+  const infoWindowUserOverrodeInAsterismRef = useRef<boolean>(false);
+  useEffect(() => {
+    const prev = prevAsterismModeForInfoRef.current;
+    prevAsterismModeForInfoRef.current = asterismMode;
+    if (!prev && asterismMode) {
+      infoWindowBeforeAsterismRef.current = infoWindowEnabledRef.current;
+      infoWindowUserOverrodeInAsterismRef.current = false;
+      infoWindowEnabledRef.current = false;
+      setInfoWindowEnabled(false);
+      detailWindowOpenRef.current = false;
+      setDetailWindowOpen(false);
+    } else if (prev && !asterismMode) {
+      if (!infoWindowUserOverrodeInAsterismRef.current) {
+        const restoreEnabled = infoWindowBeforeAsterismRef.current;
+        infoWindowEnabledRef.current = restoreEnabled;
+        setInfoWindowEnabled(restoreEnabled);
+      }
+    }
+  }, [asterismMode]);
   const [asterismTool, setAsterismTool] = useState<AsterismTool>('select');
   const [asterismPopover, setAsterismPopover] = useState<AsterismToolboxPopover>('none');
   const [asterismSelectedId, setAsterismSelectedId] = useState<string | null>(null);
@@ -1545,9 +1758,6 @@ export default function App() {
     (updater: React.SetStateAction<ChartViewState>) => {
       const prev = viewRef.current;
       const next = typeof updater === 'function' ? updater(prev) : updater;
-      if (next.flipH !== prev.flipH || next.flipV !== prev.flipV) {
-        autoReflectorFlipRestoreRef.current = null;
-      }
       viewRef.current = next;
       if (next.coordSystem !== 'horizontal') {
         lockedHzRef.current = null;
@@ -2850,26 +3060,34 @@ export default function App() {
     if (shouldApplyReflectorFlip === prevActive) return;
 
     if (shouldApplyReflectorFlip) {
-      const cur = viewRef.current;
-      if (!cur.flipH || !cur.flipV) {
-        autoReflectorFlipRestoreRef.current = { flipH: cur.flipH, flipV: cur.flipV };
-        const nextView: ChartViewState = { ...cur, flipH: true, flipV: true };
-        viewRef.current = nextView;
-        setView(nextView);
+      const cur = opticsRef.current;
+      if (!cur.eyepieceFlipH || !cur.eyepieceFlipV) {
+        autoReflectorFlipRestoreRef.current = {
+          flipH: Boolean(cur.eyepieceFlipH),
+          flipV: Boolean(cur.eyepieceFlipV),
+        };
+        setOptics((prev) => ({
+          ...prev,
+          eyepieceFlipH: true,
+          eyepieceFlipV: true,
+        }));
       }
     } else if (autoReflectorFlipRestoreRef.current) {
       const restore = autoReflectorFlipRestoreRef.current;
       autoReflectorFlipRestoreRef.current = null;
-      const cur = viewRef.current;
-      if (cur.flipH !== restore.flipH || cur.flipV !== restore.flipV) {
-        const nextView: ChartViewState = {
-          ...cur,
-          flipH: restore.flipH,
-          flipV: restore.flipV,
+      setOptics((prev) => {
+        if (
+          Boolean(prev.eyepieceFlipH) === restore.flipH &&
+          Boolean(prev.eyepieceFlipV) === restore.flipV
+        ) {
+          return prev;
+        }
+        return {
+          ...prev,
+          eyepieceFlipH: restore.flipH,
+          eyepieceFlipV: restore.flipV,
         };
-        viewRef.current = nextView;
-        setView(nextView);
-      }
+      });
     }
   }, [optics.showEyepiece, isActiveScopeReflector]);
 
@@ -3098,7 +3316,11 @@ export default function App() {
 
   const handleSelect = (
     item: SelectedItem | null,
-    options?: { hideSelectionMark?: boolean; toggleDetailIfSame?: boolean }
+    options?: {
+      hideSelectionMark?: boolean;
+      toggleDetailIfSame?: boolean;
+      forceOpenDetail?: boolean;
+    }
   ) => {
     const prev = selectedRef.current;
     const isSameTarget = Boolean(
@@ -3119,8 +3341,14 @@ export default function App() {
     }
     selectedRef.current = item;
     setSelected(item);
-    detailWindowOpenRef.current = Boolean(item);
-    setDetailWindowOpen(Boolean(item));
+    if (item && options?.forceOpenDetail && !infoWindowEnabledRef.current) {
+      infoWindowEnabledRef.current = true;
+      setInfoWindowEnabled(true);
+    }
+    const shouldOpenDetail =
+      Boolean(item) && (Boolean(options?.forceOpenDetail) || infoWindowEnabledRef.current);
+    detailWindowOpenRef.current = shouldOpenDetail;
+    setDetailWindowOpen(shouldOpenDetail);
     if (item && options?.hideSelectionMark) {
       setOptics((prevOptics) =>
         prevOptics.showSelectionMark
@@ -3893,7 +4121,8 @@ export default function App() {
     optics.sensorRotationDeg,
   ]);
 
-  // Keep finder FOV ring synced with active/default finder in equipmentLocker (fallback: 7×50 7.0°)
+  // Keep finder FOV ring synced when equipmentLocker finder selection/properties change
+  const lastSyncedEquipmentFinderSigRef = useRef<string | null>(null);
   useEffect(() => {
     const finders = equipmentLocker.items.filter((it) => it.category === 'finder');
     const resolved =
@@ -3904,27 +4133,40 @@ export default function App() {
     const nextLabel = resolved?.name?.trim() || '7×50 파인더';
     const nextColor = resolved?.finderColor;
     const nextCrosshair = Boolean(resolved?.finderCrosshair);
-    if (
-      optics.finderFovDeg !== nextFov ||
-      optics.finderLabel !== nextLabel ||
-      optics.finderColor !== nextColor ||
-      Boolean(optics.finderCrosshair) !== nextCrosshair
-    ) {
-      setOptics((prev) => ({
-        ...prev,
-        finderFovDeg: nextFov,
-        finderLabel: nextLabel,
-        finderColor: nextColor,
-        finderCrosshair: nextCrosshair,
-      }));
+    const sig = `${resolved?.id ?? 'default'}|${nextFov}|${nextLabel}|${nextColor ?? ''}|${nextCrosshair}`;
+    if (lastSyncedEquipmentFinderSigRef.current === null) {
+      // On mount, sync FOV/label/crosshair and apply locker finderColor only if optics.finderColor isn't already customized
+      lastSyncedEquipmentFinderSigRef.current = sig;
+      setOptics((prev) => {
+        const effColor = prev.finderColor ?? nextColor;
+        if (
+          prev.finderFovDeg === nextFov &&
+          prev.finderLabel === nextLabel &&
+          prev.finderColor === effColor &&
+          Boolean(prev.finderCrosshair) === nextCrosshair
+        ) {
+          return prev;
+        }
+        return {
+          ...prev,
+          finderFovDeg: nextFov,
+          finderLabel: nextLabel,
+          finderColor: effColor,
+          finderCrosshair: nextCrosshair,
+        };
+      });
+      return;
     }
-  }, [
-    equipmentLocker,
-    optics.finderFovDeg,
-    optics.finderLabel,
-    optics.finderColor,
-    optics.finderCrosshair,
-  ]);
+    if (lastSyncedEquipmentFinderSigRef.current === sig) return;
+    lastSyncedEquipmentFinderSigRef.current = sig;
+    setOptics((prev) => ({
+      ...prev,
+      finderFovDeg: nextFov,
+      finderLabel: nextLabel,
+      finderColor: nextColor ?? prev.finderColor,
+      finderCrosshair: nextCrosshair,
+    }));
+  }, [equipmentLocker]);
 
   const handleAddOrUpdateEquipment = useCallback(
     (item: EquipmentItem) => {
@@ -5376,14 +5618,59 @@ export default function App() {
     };
   }, [tourState.active, effectiveLayers]);
 
+  const sunAltDeg = useMemo(() => {
+    const sunBody = getSolarSystemBodies(observer.timestampMs).find((b) => b.id === 'Sun');
+    if (!sunBody) return -90;
+    const lstDeg = getLSTDeg(observer.timestampMs, observer.lon);
+    return equatorialToHorizontal(sunBody.ra, sunBody.dec, lstDeg, observer.lat).altDeg;
+  }, [observer.timestampMs, observer.lat, observer.lon]);
+
+  const viewCenterAltDeg = useMemo(() => {
+    if (view.coordSystem === 'horizontal') return view.dec;
+    const lstDeg = getLSTDeg(observer.timestampMs, observer.lon);
+    return equatorialToHorizontal(view.ra * 15, view.dec, lstDeg, observer.lat).altDeg;
+  }, [view.coordSystem, view.ra, view.dec, observer.timestampMs, observer.lat, observer.lon]);
+
   const tourAwareHips = useMemo<HipsSettings>(() => {
-    if (!tourState.active) return effectiveHips;
-    return {
-      ...effectiveHips,
-      enabled: true,
-      opacity: Math.max(effectiveHips.opacity, 0.78),
-    };
-  }, [tourState.active, effectiveHips]);
+    if (tourState.active) {
+      return {
+        ...effectiveHips,
+        enabled: true,
+        opacity: Math.max(effectiveHips.opacity, 0.78),
+      };
+    }
+    if (effectiveHips.enabled && effectiveHips.linkToMagLimit) {
+      const evaluated = evaluateMagLinkedHips({
+        baseOpacity: effectiveHips.opacity,
+        fszDeg: view.fsz,
+        magOffset: effectiveLayers.magOffset,
+        bortleEnabled: Boolean(observer.bortleEnabled),
+        bortleClass: observer.bortleClass ?? 4,
+        twilightEnabled: Boolean(effectiveLayers.showDayNightTwilight),
+        sunAltDeg,
+        extinctionEnabled: Boolean(effectiveLayers.showAtmosphericExtinction),
+        extinctionCoeff: effectiveLayers.extinctionCoeff ?? 0.25,
+        viewCenterAltDeg,
+      });
+      return {
+        ...effectiveHips,
+        opacity: evaluated.effectiveOpacity,
+      };
+    }
+    return effectiveHips;
+  }, [
+    tourState.active,
+    effectiveHips,
+    view.fsz,
+    effectiveLayers.magOffset,
+    effectiveLayers.showDayNightTwilight,
+    effectiveLayers.showAtmosphericExtinction,
+    effectiveLayers.extinctionCoeff,
+    observer.bortleEnabled,
+    observer.bortleClass,
+    sunAltDeg,
+    viewCenterAltDeg,
+  ]);
 
   const tourAwareOptics = useMemo<OpticsSettings>(() => {
     if (!tourState.active) return optics;
@@ -6731,6 +7018,37 @@ export default function App() {
             <span>지형</span>
           </label>
 
+          {/* Day/Night Twilight & Atmospheric Extinction Quick Toggle (Sun icon next to Terrain) */}
+          <button
+            type="button"
+            onClick={() =>
+              setLayers((prev) => {
+                const next = !(prev.showDayNightTwilight || prev.showAtmosphericExtinction);
+                return {
+                  ...prev,
+                  showDayNightTwilight: next,
+                  showAtmosphericExtinction: next,
+                };
+              })
+            }
+            title={
+              layers.showDayNightTwilight || layers.showAtmosphericExtinction
+                ? '낮·밤 박명 및 대기 소광 효과 끄기'
+                : '낮·밤 박명 및 대기 소광 효과 켜기'
+            }
+            aria-label="낮·밤 박명 및 대기 소광 효과"
+            aria-pressed={Boolean(
+              layers.showDayNightTwilight || layers.showAtmosphericExtinction
+            )}
+            className={`h-8 w-8 rounded-lg border flex items-center justify-center transition-colors shrink-0 cursor-pointer ${
+              layers.showDayNightTwilight || layers.showAtmosphericExtinction
+                ? 'bg-[var(--ui-accent)] border-[var(--ui-accent)] text-[var(--ui-accent-contrast)] shadow-xs'
+                : 'bg-[var(--ui-bg-surface)] border-[var(--ui-border)] text-[var(--ui-text-muted)] hover:text-[var(--ui-text-primary)] hover:bg-[var(--ui-bg-hover)]'
+            }`}
+          >
+            <Sun className="w-4 h-4 shrink-0" />
+          </button>
+
           {/* Cardinal Direction Quick-Jump Dropdown (Compass icon -> 동/서/남/북 downward) */}
           <div ref={cardinalMenuRef} className="relative shrink-0">
             <button
@@ -6877,7 +7195,33 @@ export default function App() {
                     layers.showConstellationLines ||
                     layers.showConstellationBoundaries ||
                     layers.showConstellationNames,
-                  icon: <Waypoints className="w-3.5 h-3.5 shrink-0" />,
+                  icon: (
+                    <svg
+                      viewBox="0 0 16 16"
+                      className="w-3.5 h-3.5 shrink-0"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path d="M2.3 13.7L2.3 9.5L5.5 9.5L5.5 13.3Z" />
+                      <path d="M5.5 9.5L7.1 5.9L10.3 3.6L13.7 2.3" />
+                      <circle cx="2.3" cy="9.5" r="1.05" fill="currentColor" stroke="none" />
+                      <circle cx="5.5" cy="9.5" r="1.05" fill="currentColor" stroke="none" />
+                      <circle cx="5.5" cy="13.3" r="1.05" fill="currentColor" stroke="none" />
+                      <circle cx="2.3" cy="13.7" r="1.05" fill="currentColor" stroke="none" />
+                      <circle cx="7.1" cy="5.9" r="1.05" fill="currentColor" stroke="none" />
+                      <circle cx="10.3" cy="3.6" r="1.05" fill="currentColor" stroke="none" />
+                      <circle cx="13.7" cy="2.3" r="1.05" fill="currentColor" stroke="none" />
+                      <path
+                        d="M11.9 9.1L12.35 10.65L13.9 11.1L12.35 11.55L11.9 13.1L11.45 11.55L9.9 11.1L11.45 10.65Z"
+                        fill="currentColor"
+                        stroke="none"
+                      />
+                    </svg>
+                  ),
                 },
                 {
                   key: 'solar' as const,
@@ -6889,19 +7233,19 @@ export default function App() {
                       className="w-3.5 h-3.5 shrink-0"
                       fill="none"
                       stroke="currentColor"
-                      strokeWidth="1.4"
+                      strokeWidth="1.05"
                       strokeLinecap="round"
                       strokeLinejoin="round"
                       aria-hidden="true"
                     >
-                      <circle cx="8" cy="8" r="3.4" />
-                      <ellipse
-                        cx="8"
-                        cy="8"
-                        rx="6.6"
-                        ry="2.3"
-                        transform="rotate(-24 8 8)"
-                      />
+                      <circle cx="8" cy="8" r="2.2" fill="currentColor" fillOpacity="0.28" />
+                      <circle cx="7.4" cy="7.5" r="0.45" fill="currentColor" stroke="none" />
+                      <circle cx="8" cy="8" r="4.35" strokeOpacity="0.82" />
+                      <circle cx="8" cy="8" r="6.5" strokeOpacity="0.68" />
+                      <circle cx="3.8" cy="3.1" r="1.05" fill="currentColor" stroke="none" />
+                      <circle cx="11.2" cy="5.0" r="0.95" fill="currentColor" stroke="none" />
+                      <circle cx="4.1" cy="13.2" r="1.2" fill="currentColor" stroke="none" />
+                      <circle cx="13.6" cy="11.2" r="0.85" fill="currentColor" stroke="none" />
                     </svg>
                   ),
                 },
@@ -6966,19 +7310,27 @@ export default function App() {
                       className="w-3.5 h-3.5 shrink-0"
                       fill="none"
                       stroke="currentColor"
-                      strokeWidth="1.4"
+                      strokeWidth="1.15"
                       strokeLinecap="round"
                       strokeLinejoin="round"
                       aria-hidden="true"
                     >
-                      <ellipse
-                        cx="8"
-                        cy="8"
-                        rx="5.8"
-                        ry="2.9"
-                        transform="rotate(-32 8 8)"
+                      <circle cx="8" cy="8" r="1.45" />
+                      <path d="M8.8 5.2C6.4 4.8 4.4 6.7 4.9 9.1" />
+                      <path d="M5.4 3.4C9.2 1.8 13.4 4.4 13.4 8.5C13.4 10.2 12.6 11.7 11.4 12.7" />
+                      <path d="M7.2 10.8C9.6 11.2 11.6 9.3 11.1 6.9" />
+                      <path d="M10.6 12.6C6.8 14.2 2.6 11.6 2.6 7.5C2.6 5.8 3.4 4.3 4.6 3.3" />
+                      <path
+                        d="M3.4 1.9L3.85 3.15L5.1 3.6L3.85 4.05L3.4 5.3L2.95 4.05L1.7 3.6L2.95 3.15Z"
+                        fill="currentColor"
+                        stroke="none"
                       />
-                      <circle cx="8" cy="8" r="1.2" fill="currentColor" stroke="none" />
+                      <path
+                        d="M12.6 10.7L13.0 11.8L14.1 12.2L13.0 12.6L12.6 13.7L12.2 12.6L11.1 12.2L12.2 11.8Z"
+                        fill="currentColor"
+                        stroke="none"
+                      />
+                      <circle cx="12.7" cy="4.2" r="0.8" fill="currentColor" stroke="none" />
                     </svg>
                   ),
                 },
@@ -6998,7 +7350,42 @@ export default function App() {
                   key: 'hips' as const,
                   label: '하이브리드 실사배경',
                   configuredOn: hips.enabled,
-                  icon: <ImageIcon className="w-3.5 h-3.5 shrink-0" />,
+                  icon: (
+                    <svg
+                      viewBox="0 0 16 16"
+                      className="w-3.5 h-3.5 shrink-0"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.1"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <rect x="1.5" y="1.5" width="13" height="13" rx="2.4" fill="currentColor" fillOpacity="0.16" />
+                      <ellipse
+                        cx="8.2"
+                        cy="8.3"
+                        rx="4.2"
+                        ry="2.5"
+                        transform="rotate(-28 8.2 8.3)"
+                        fill="currentColor"
+                        fillOpacity="0.22"
+                        stroke="none"
+                      />
+                      <path
+                        d="M8.2 4.3L8.75 6.45L10.9 7.0L8.75 7.55L8.2 9.7L7.65 7.55L5.5 7.0L7.65 6.45Z"
+                        fill="currentColor"
+                        stroke="none"
+                      />
+                      <circle cx="4.2" cy="5.0" r="1.05" fill="currentColor" stroke="none" />
+                      <circle cx="11.8" cy="4.4" r="0.9" fill="currentColor" stroke="none" />
+                      <circle cx="11.5" cy="9.4" r="1.0" fill="currentColor" stroke="none" />
+                      <circle cx="5.2" cy="11.2" r="0.95" fill="currentColor" stroke="none" />
+                      <circle cx="9.6" cy="11.8" r="0.7" fill="currentColor" stroke="none" />
+                      <circle cx="6.2" cy="3.8" r="0.65" fill="currentColor" stroke="none" />
+                      <circle cx="3.8" cy="8.4" r="0.7" fill="currentColor" stroke="none" />
+                    </svg>
+                  ),
                 },
               ]
             ).map((item) => {
@@ -7069,7 +7456,9 @@ export default function App() {
               activeFinder?.fovDeg && activeFinder.fovDeg > 0 ? activeFinder.fovDeg : 7.0;
             const finderTitle = activeFinder ? activeFinder.name : '7×50 파인더';
             const finderCustomColor =
-              activeFinder?.finderColor && /^#[0-9a-fA-F]{6}$/.test(activeFinder.finderColor)
+              optics.finderColor && /^#[0-9a-fA-F]{6}$/.test(optics.finderColor)
+                ? optics.finderColor
+                : activeFinder?.finderColor && /^#[0-9a-fA-F]{6}$/.test(activeFinder.finderColor)
                 ? activeFinder.finderColor
                 : undefined;
             const finderCrosshair = Boolean(activeFinder?.finderCrosshair);
@@ -7173,8 +7562,13 @@ export default function App() {
                           <span className="flex items-center gap-1.5 min-w-0">
                             <Crosshair
                               className={`w-3.5 h-3.5 shrink-0 ${
-                                theme === 'red' ? 'text-[#EF4444]' : 'text-cyan-400'
+                                optics.crosshairColor
+                                  ? ''
+                                  : theme === 'red'
+                                  ? 'text-[#EF4444]'
+                                  : 'text-cyan-400'
                               }`}
+                              style={optics.crosshairColor ? { color: optics.crosshairColor } : undefined}
                             />
                             <span className={`truncate text-[11px] tracking-[-0.04em] ${ui.textPrimary}`}>
                               중앙 십자선
@@ -7207,8 +7601,13 @@ export default function App() {
                           <span className="flex items-center gap-1.5 min-w-0">
                             <span
                               className={`w-3 h-3 rounded-full border-2 shrink-0 inline-block ${
-                                theme === 'red' ? 'border-[#DC2626]' : 'border-rose-500'
+                                optics.telradColor
+                                  ? ''
+                                  : theme === 'red'
+                                  ? 'border-[#DC2626]'
+                                  : 'border-rose-500'
                               }`}
+                              style={optics.telradColor ? { borderColor: optics.telradColor } : undefined}
                               aria-hidden="true"
                             />
                             <span className={`truncate text-[11px] tracking-[-0.04em] ${ui.textSecondary}`}>
@@ -7279,16 +7678,16 @@ export default function App() {
                           <input
                             type="checkbox"
                             checked={optics.showFinder7x50}
-                            onChange={(e) =>
-                              setOptics((p) => ({
-                                ...p,
-                                showFinder7x50: e.target.checked,
-                                finderFovDeg: finderFov,
-                                finderLabel: finderTitle,
-                                finderColor: finderCustomColor,
-                                finderCrosshair,
-                              }))
-                            }
+                              onChange={(e) =>
+                                setOptics((p) => ({
+                                  ...p,
+                                  showFinder7x50: e.target.checked,
+                                  finderFovDeg: finderFov,
+                                  finderLabel: finderTitle,
+                                  finderColor: p.finderColor ?? finderCustomColor,
+                                  finderCrosshair,
+                                }))
+                              }
                             className="w-3.5 h-3.5 shrink-0 accent-cyan-500 cursor-pointer"
                           />
                         </label>
@@ -7310,8 +7709,13 @@ export default function App() {
                           <span className="flex items-center gap-1.5 min-w-0">
                             <span
                               className={`w-3 h-3 rounded-full border-2 shrink-0 inline-block ${
-                                theme === 'red' ? 'border-[#B91C1C]' : 'border-amber-400'
+                                optics.eyepieceColor
+                                  ? ''
+                                  : theme === 'red'
+                                  ? 'border-[#B91C1C]'
+                                  : 'border-amber-400'
                               }`}
+                              style={optics.eyepieceColor ? { borderColor: optics.eyepieceColor } : undefined}
                               aria-hidden="true"
                             />
                             <span className={`truncate text-[11px] tracking-[-0.04em] ${ui.textSecondary}`}>
@@ -7345,8 +7749,13 @@ export default function App() {
                           <span className="flex items-center gap-1.5 min-w-0">
                             <span
                               className={`w-3 h-2.5 rounded-[2px] border-2 shrink-0 inline-block ${
-                                theme === 'red' ? 'border-[#EF4444]' : 'border-emerald-400'
+                                optics.sensorBoxColor
+                                  ? ''
+                                  : theme === 'red'
+                                  ? 'border-[#EF4444]'
+                                  : 'border-emerald-400'
                               }`}
+                              style={optics.sensorBoxColor ? { borderColor: optics.sensorBoxColor } : undefined}
                               aria-hidden="true"
                             />
                             <span className={`truncate text-[11px] tracking-[-0.04em] ${ui.textSecondary}`}>
@@ -7398,6 +7807,84 @@ export default function App() {
               </div>
             );
           })()}
+
+          {/* Celestial Info Window Enable/Disable Toggle */}
+          <button
+            type="button"
+            onClick={() => {
+              if (asterismMode) {
+                infoWindowUserOverrodeInAsterismRef.current = true;
+              }
+              const nextEnabled = !infoWindowEnabledRef.current;
+              infoWindowEnabledRef.current = nextEnabled;
+              setInfoWindowEnabled(nextEnabled);
+              if (nextEnabled) {
+                if (selectedRef.current) {
+                  detailWindowOpenRef.current = true;
+                  setDetailWindowOpen(true);
+                }
+              } else {
+                detailWindowOpenRef.current = false;
+                setDetailWindowOpen(false);
+              }
+            }}
+            aria-pressed={infoWindowEnabled}
+            aria-label={infoWindowEnabled ? '천체정보 창 활성화됨' : '천체정보 창 비활성화됨'}
+            title={
+              infoWindowEnabled
+                ? '천체정보 창 활성화됨 (클릭 시 비활성화 · 천체 클릭 시 정보창 숨김)'
+                : '천체정보 창 비활성화됨 (클릭 시 활성화)'
+            }
+            className={`relative h-8 w-8 rounded-lg border flex items-center justify-center transition-colors shrink-0 cursor-pointer ${
+              infoWindowEnabled
+                ? 'bg-[var(--ui-accent)] border-[var(--ui-accent)] text-[var(--ui-accent-contrast)] shadow-xs'
+                : 'bg-[var(--ui-bg-surface)] border-[var(--ui-border)] text-[var(--ui-text-muted)] opacity-75 hover:opacity-100 hover:text-[var(--ui-accent-text)] hover:bg-[var(--ui-bg-hover)]'
+            }`}
+          >
+            <svg
+              viewBox="0 0 16 16"
+              className={`w-4 h-4 shrink-0 ${infoWindowEnabled ? '' : 'opacity-60'}`}
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.15"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M5.4 3.4V2.1C5.4 1.7 5.7 1.4 6.1 1.4H10.7L12.7 3.4V4.7" />
+              <path d="M10.7 1.4V3.4H12.7" />
+              <path d="M5.6 5.1H2.9C2.2 5.1 1.7 5.6 1.7 6.3V13.1C1.7 13.8 2.2 14.3 2.9 14.3H12.2C12.9 14.3 13.4 13.8 13.4 13.1V10.1" />
+              <circle cx="9.6" cy="5.7" r="3.0" />
+              <path
+                d="M9.6 4.0L10.06 5.05L11.2 5.18L10.35 5.95L10.58 7.08L9.6 6.5L8.62 7.08L8.85 5.95L8.0 5.18L9.14 5.05Z"
+                fill="currentColor"
+                stroke="none"
+              />
+              <line x1="11.8" y1="7.9" x2="14.2" y2="10.3" strokeWidth="1.75" />
+              <path d="M3.2 11.9L5.0 10.6L6.7 11.7L8.6 10.4" strokeWidth="1.0" />
+              <circle cx="3.2" cy="11.9" r="0.6" fill="currentColor" stroke="none" />
+              <circle cx="5.0" cy="10.6" r="0.6" fill="currentColor" stroke="none" />
+              <circle cx="6.7" cy="11.7" r="0.6" fill="currentColor" stroke="none" />
+              <circle cx="8.6" cy="10.4" r="0.6" fill="currentColor" stroke="none" />
+            </svg>
+            {!infoWindowEnabled && (
+              <svg
+                viewBox="0 0 16 16"
+                className="pointer-events-none absolute inset-0 w-full h-full p-1"
+                aria-hidden="true"
+              >
+                <line
+                  x1="2.5"
+                  y1="13.5"
+                  x2="13.5"
+                  y2="2.5"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                />
+              </svg>
+            )}
+          </button>
         </div>
 
         {/* Right: Theme Dropdown, Standalone Ruler (척도), Grouped Tool Box (관측목록/챌린지/작도), URL Share, PNG Export, Sensor FOV PNG, Print */}
@@ -7417,16 +7904,12 @@ export default function App() {
                   : 'bg-[var(--ui-bg-surface)] border-[var(--ui-border)] text-[var(--ui-text-secondary)] hover:text-[var(--ui-accent-text)] hover:bg-[var(--ui-bg-hover)]'
               }`}
             >
-              {theme === 'dark' ? (
-                <Moon className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-              ) : theme === 'white' ? (
-                <Sun className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-              ) : (
-                <span
-                  className="w-3 h-3 rounded-full bg-[#EF4444] ring-1 ring-[#FF6B6B]/80 inline-block shrink-0"
-                  aria-hidden="true"
-                />
-              )}
+              <Palette className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+              <span
+                className="w-2 h-2 rounded-full border border-current/40 shrink-0"
+                style={{ backgroundColor: getUiThemePreset(uiThemePreset).accent }}
+                aria-hidden="true"
+              />
               <ChevronDown
                 className={`w-3 h-3 shrink-0 transition-transform ${
                   themeMenuOpen ? 'rotate-180' : ''
@@ -7442,52 +7925,102 @@ export default function App() {
                   role="menu"
                   aria-label="화면 테마 선택"
                   style={{ left: themeMenuPos.left, top: themeMenuPos.top }}
-                  className="fixed z-[120] w-[232px] max-h-[340px] overflow-y-auto astro-scroll p-1 rounded-lg border shadow-xl flex flex-col gap-0.5 bg-[var(--ui-bg-main)] border-[var(--ui-border)] text-[var(--ui-text-primary)]"
+                  className="fixed z-[120] w-[232px] max-h-[min(430px,calc(100vh-80px))] overflow-y-auto astro-scroll p-1 rounded-lg border shadow-xl flex flex-col gap-0.5 bg-[var(--ui-bg-main)] border-[var(--ui-border)] text-[var(--ui-text-primary)]"
                 >
                   {UI_THEME_PRESETS.map((preset) => {
                     const active = uiThemePreset === preset.id;
+                    const isRedNightItem = preset.id === 'red-night';
+                    const isRedNightActive = uiThemePreset === 'red-night' || theme === 'red';
                     return (
-                      <button
-                        key={preset.id}
-                        type="button"
-                        role="menuitemradio"
-                        aria-checked={active}
-                        onClick={() => {
-                          handleSelectUiThemePreset(preset.id);
-                          setThemeMenuOpen(false);
-                        }}
-                        title={`${preset.name} (${preset.subtitle})`}
-                        className={`w-full py-1.5 px-2 rounded-md flex items-center justify-between gap-2 text-[11px] font-semibold transition-colors cursor-pointer ${
-                          active
-                            ? 'bg-[var(--ui-accent)] text-[var(--ui-accent-contrast)]'
-                            : 'text-[var(--ui-text-primary)] hover:text-[var(--ui-accent-text)] hover:bg-[var(--ui-bg-hover)]'
-                        }`}
-                      >
-                        <span className="flex items-center gap-1.5 min-w-0">
-                          <span
-                            className="inline-flex items-center shrink-0 rounded overflow-hidden border"
-                            style={{ borderColor: preset.border }}
-                            aria-hidden="true"
+                      <React.Fragment key={preset.id}>
+                        <button
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={active}
+                          onClick={() => {
+                            if (isRedNightItem && !active) {
+                              handleSelectUiThemePreset(preset.id);
+                              return;
+                            }
+                            handleSelectUiThemePreset(preset.id);
+                            setThemeMenuOpen(false);
+                          }}
+                          title={`${preset.name} (${preset.subtitle})`}
+                          className={`w-full py-1.5 px-2 rounded-md flex items-center justify-between gap-2 text-[11px] font-semibold transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-[var(--ui-accent)] text-[var(--ui-accent-contrast)]'
+                              : 'text-[var(--ui-text-primary)] hover:text-[var(--ui-accent-text)] hover:bg-[var(--ui-bg-hover)]'
+                          }`}
+                        >
+                          <span className="flex items-center gap-1.5 min-w-0">
+                            <span
+                              className="inline-flex items-center shrink-0 rounded overflow-hidden border"
+                              style={{ borderColor: preset.border }}
+                              aria-hidden="true"
+                            >
+                              <span
+                                className="w-1.5 h-3 block"
+                                style={{ backgroundColor: preset.bgMain }}
+                              />
+                              <span
+                                className="w-1.5 h-3 block"
+                                style={{ backgroundColor: preset.bgSurface }}
+                              />
+                              <span
+                                className="w-1.5 h-3 block"
+                                style={{ backgroundColor: preset.accent }}
+                              />
+                            </span>
+                            <span className="truncate">
+                              {preset.order}. {preset.name}
+                            </span>
+                          </span>
+                          {active && <Check className="w-3 h-3 shrink-0" />}
+                        </button>
+
+                        {isRedNightItem && isRedNightActive && (
+                          <div
+                            className="mx-1 mt-0.5 mb-1 p-2 rounded-md border space-y-1.5 bg-[var(--ui-bg-surface)] border-[var(--ui-border)]"
+                            onClick={(e) => e.stopPropagation()}
                           >
-                            <span
-                              className="w-1.5 h-3 block"
-                              style={{ backgroundColor: preset.bgMain }}
+                            <div className="flex items-center justify-between gap-1 text-[10px]">
+                              <span className="font-medium text-[var(--ui-text-secondary)]">
+                                적색 정도
+                              </span>
+                              <div className="flex items-center gap-1.5">
+                                <span className="font-mono tabular-nums font-semibold text-[var(--ui-text-primary)]">
+                                  {redIntensity}%
+                                </span>
+                                {redIntensity !== 50 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setRedIntensity(50)}
+                                    title="적색 정도 기본값(50%) 복원"
+                                    className="px-1 py-0.5 border rounded text-[9px] leading-none cursor-pointer bg-[var(--ui-bg-main)] border-[var(--ui-border)] text-[var(--ui-text-secondary)] hover:text-[var(--ui-accent-text)]"
+                                  >
+                                    기본
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                            <input
+                              type="range"
+                              min={0}
+                              max={100}
+                              step={5}
+                              value={redIntensity}
+                              onChange={(e) => setRedIntensity(Number(e.target.value))}
+                              aria-label="적색 정도 조절"
+                              className="w-full h-1.5 cursor-pointer accent-red-600"
                             />
-                            <span
-                              className="w-1.5 h-3 block"
-                              style={{ backgroundColor: preset.bgSurface }}
-                            />
-                            <span
-                              className="w-1.5 h-3 block"
-                              style={{ backgroundColor: preset.accent }}
-                            />
-                          </span>
-                          <span className="truncate">
-                            {preset.order}. {preset.name}
-                          </span>
-                        </span>
-                        {active && <Check className="w-3 h-3 shrink-0" />}
-                      </button>
+                            <div className="flex items-center justify-between text-[9px] text-[var(--ui-text-muted)]">
+                              <span>연하게 (밝음)</span>
+                              <span>표준</span>
+                              <span>진하게 (암적응)</span>
+                            </div>
+                          </div>
+                        )}
+                      </React.Fragment>
                     );
                   })}
                 </div>,
@@ -7599,35 +8132,45 @@ export default function App() {
                     )}
                   </button>
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setInspectorTab('log');
-                      setRightOpen((o) => (inspectorTab === 'log' ? !o : true));
-                    }}
-                    title={`관측기록 (${observationLogStore.logs.length})`}
-                    aria-label={`관측기록 (${observationLogStore.logs.length})`}
-                    className={`relative w-7 h-6 sm:w-7 sm:h-7 rounded-md flex items-center justify-center transition-colors shrink-0 ${
-                      rightOpen && inspectorTab === 'log' ? activeBoxBtn : idleBoxBtn
-                    }`}
-                  >
-                    <BookOpen className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-                    {observationLogStore.logs.length > 0 && (
-                      <span
-                        className={`absolute -top-0.5 -right-0.5 min-w-[13px] h-[13px] px-0.5 rounded-full text-[8px] font-mono font-bold leading-[13px] text-center ${
-                          theme === 'white'
-                            ? 'bg-emerald-600 text-white'
-                            : theme === 'red'
-                            ? 'bg-[#DC2626] text-black'
-                            : 'bg-emerald-400 text-slate-950'
+                  {(() => {
+                    const THREE_DAYS_MS = 3 * 24 * 60 * 60 * 1000;
+                    const recentObsLogCount = observationLogStore.logs.filter(
+                      (log) => wallClockNowMs - log.observedAt <= THREE_DAYS_MS
+                    ).length;
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setInspectorTab('log');
+                          setRightOpen((o) => (inspectorTab === 'log' ? !o : true));
+                        }}
+                        title={
+                          recentObsLogCount > 0
+                            ? `관측기록 (최근 3일 ${recentObsLogCount}건 · 전체 ${observationLogStore.logs.length}건)`
+                            : `관측기록 (전체 ${observationLogStore.logs.length}건)`
+                        }
+                        aria-label={`관측기록 (최근 3일 ${recentObsLogCount}건)`}
+                        className={`relative w-7 h-6 sm:w-7 sm:h-7 rounded-md flex items-center justify-center transition-colors shrink-0 ${
+                          rightOpen && inspectorTab === 'log' ? activeBoxBtn : idleBoxBtn
                         }`}
                       >
-                        {observationLogStore.logs.length > 99
-                          ? '99'
-                          : observationLogStore.logs.length}
-                      </span>
-                    )}
-                  </button>
+                        <BookOpen className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                        {recentObsLogCount > 0 && (
+                          <span
+                            className={`absolute -top-0.5 -right-0.5 min-w-[13px] h-[13px] px-0.5 rounded-full text-[8px] font-mono font-bold leading-[13px] text-center ${
+                              theme === 'white'
+                                ? 'bg-emerald-600 text-white'
+                                : theme === 'red'
+                                ? 'bg-[#DC2626] text-black'
+                                : 'bg-emerald-400 text-slate-950'
+                            }`}
+                          >
+                            {recentObsLogCount > 99 ? '99' : recentObsLogCount}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })()}
                 </>
               );
             })()}
@@ -7811,7 +8354,12 @@ export default function App() {
       />
 
       {/* Main Observatory Workspace: Left Overlay Drawer + Flex Star Chart + Right Pushed Drawer */}
-      <main className="relative flex-1 min-h-0 overflow-hidden flex">
+      <main
+        ref={mainWorkspaceRef}
+        onMouseMove={handleMainMouseMove}
+        onMouseLeave={handleMainMouseLeave}
+        className="relative flex-1 min-h-0 overflow-hidden flex"
+      >
         {/* Star Chart + Bottom Time Dock (pushes left when right drawer opens) */}
         <div className="flex-1 min-w-0 h-full flex flex-col min-h-0 overflow-hidden">
           <div className="relative flex-1 min-h-0 flex flex-col overflow-hidden">
@@ -7917,7 +8465,7 @@ export default function App() {
                   : undefined
               }
             />
-            {selected && detailWindowOpen && !tourState.active && !asterismMode && (
+            {selected && detailWindowOpen && !tourState.active && (
               <CelestialInfoWindow
                 selected={selected}
                 centerLocked={centerLocked}
@@ -7956,15 +8504,42 @@ export default function App() {
               />
             )}
 
-            {/* Bottom Edge Pull-Handle Tab (shown only when TimeControlBar is hidden; when open, toggle sits inline before '-' inside TimeControlBar) */}
+            {/* Bottom Edge Pull-Handle Tab (hidden until cursor approaches bottom center; clicking opens TimeControlBar) */}
             {!timeBarOpen && (
               <button
                 type="button"
-                onClick={() => setTimeBarOpen(true)}
+                onClick={() => {
+                  clearBottomTabHideTimer();
+                  pointerOnBottomTabRef.current = false;
+                  setBottomTabVisible(false);
+                  setTimeBarOpen(true);
+                }}
+                onMouseEnter={() => {
+                  pointerOnBottomTabRef.current = true;
+                  clearBottomTabHideTimer();
+                  setBottomTabVisible(true);
+                }}
+                onMouseLeave={() => {
+                  pointerOnBottomTabRef.current = false;
+                  scheduleBottomTabHide(180);
+                }}
+                onFocus={() => {
+                  clearBottomTabHideTimer();
+                  setBottomTabVisible(true);
+                }}
+                onBlur={() => {
+                  if (!pointerOnBottomTabRef.current) {
+                    scheduleBottomTabHide(140);
+                  }
+                }}
                 title="시간 조절바 펼치기"
                 aria-label="시간 조절바 펼치기"
                 aria-expanded={false}
-                className="no-print absolute z-30 bottom-0 left-1/2 -translate-x-1/2 h-5 w-16 border border-b-0 flex items-center justify-center transition-[opacity,background-color,box-shadow] duration-200 ease-out cursor-pointer bg-[var(--ui-accent)] hover:opacity-90 text-[var(--ui-accent-contrast)] border-[var(--ui-border)] shadow-md"
+                className={`no-print absolute z-30 bottom-0 left-1/2 -translate-x-1/2 h-5 w-16 border border-b-0 flex items-center justify-center transition-[translate,transform,opacity,background-color,box-shadow] duration-200 ease-out cursor-pointer bg-[var(--ui-accent)] text-[var(--ui-accent-contrast)] border-[var(--ui-border)] shadow-md ${
+                  bottomTabVisible
+                    ? 'opacity-100 hover:opacity-90 pointer-events-auto translate-y-0'
+                    : 'opacity-0 pointer-events-none translate-y-2 focus-visible:opacity-100 focus-visible:pointer-events-auto focus-visible:translate-y-0'
+                }`}
                 style={{
                   borderTopLeftRadius: '6px',
                   borderTopRightRadius: '6px',
@@ -7989,7 +8564,13 @@ export default function App() {
                   theme={theme}
                   observer={observer}
                   onChangeObserver={handleChangeObserver}
-                  onCollapse={() => setTimeBarOpen(false)}
+                  onCollapse={() => {
+                    clearBottomTabHideTimer();
+                    bottomCollapseCooldownUntilRef.current = Date.now() + 450;
+                    pointerOnBottomTabRef.current = false;
+                    setBottomTabVisible(false);
+                    setTimeBarOpen(false);
+                  }}
                 />
               </div>
             </div>
@@ -8114,16 +8695,43 @@ export default function App() {
           type="button"
           onClick={() => {
             clearLeftHideTimer();
+            if (sidebarsPinnedRef.current && leftOpenRef.current) {
+              clearPinnedLeftTabHideTimer();
+              pointerOnPinnedLeftTabRef.current = false;
+              setPinnedLeftTabVisible(false);
+            }
             setLeftOpen((o) => !o);
           }}
           onMouseEnter={() => {
+            if (sidebarsPinnedRef.current) {
+              pointerOnPinnedLeftTabRef.current = true;
+              clearPinnedLeftTabHideTimer();
+              setPinnedLeftTabVisible(true);
+              return;
+            }
             pointerInLeftRef.current = true;
             clearLeftHideTimer();
-            if (!sidebarsPinnedRef.current && !leftOpen) setLeftOpen(true);
+            if (!leftOpen) setLeftOpen(true);
           }}
           onMouseLeave={() => {
+            if (sidebarsPinnedRef.current) {
+              pointerOnPinnedLeftTabRef.current = false;
+              schedulePinnedLeftTabHide(180);
+              return;
+            }
             pointerInLeftRef.current = false;
-            if (!sidebarsPinnedRef.current && leftOpen) scheduleLeftHide(260);
+            if (leftOpen) scheduleLeftHide(260);
+          }}
+          onFocus={() => {
+            if (sidebarsPinnedRef.current) {
+              clearPinnedLeftTabHideTimer();
+              setPinnedLeftTabVisible(true);
+            }
+          }}
+          onBlur={() => {
+            if (sidebarsPinnedRef.current && !pointerOnPinnedLeftTabRef.current) {
+              schedulePinnedLeftTabHide(140);
+            }
           }}
           title={
             sidebarsPinned
@@ -8135,7 +8743,13 @@ export default function App() {
               : '왼쪽 메뉴 펼치기'
           }
           aria-label={leftOpen ? '왼쪽 메뉴 접기' : '왼쪽 메뉴 펼치기'}
-          className="no-print absolute z-30 top-[30%] -translate-y-1/2 h-16 w-5 border border-l-0 flex items-center justify-center transition-[left,opacity,background-color,box-shadow] duration-200 ease-out cursor-pointer bg-[var(--ui-accent)] hover:opacity-90 text-[var(--ui-accent-contrast)] border-[var(--ui-border)] shadow-md"
+          className={`no-print absolute z-30 top-[30%] -translate-y-1/2 h-16 w-5 border border-l-0 flex items-center justify-center transition-[left,translate,transform,opacity,background-color,box-shadow] duration-200 ease-out cursor-pointer bg-[var(--ui-accent)] text-[var(--ui-accent-contrast)] border-[var(--ui-border)] shadow-md ${
+            sidebarsPinned
+              ? leftOpen || pinnedLeftTabVisible
+                ? 'opacity-100 hover:opacity-90 pointer-events-auto translate-x-0'
+                : 'opacity-0 pointer-events-none -translate-x-2 focus-visible:opacity-100 focus-visible:pointer-events-auto focus-visible:translate-x-0'
+              : 'hover:opacity-90'
+          }`}
           style={{
             left: leftOpen ? '270px' : '0px',
             borderTopRightRadius: '6px',
@@ -8207,6 +8821,7 @@ export default function App() {
             theme={theme}
             nameLanguage={layers.starLabelLanguage ?? 'ko'}
             observer={observer}
+            onChangeObserver={handleChangeObserver}
             optics={optics}
             equipmentLocker={equipmentLocker}
             savedSites={savedSites}
@@ -8347,16 +8962,43 @@ export default function App() {
           type="button"
           onClick={() => {
             clearRightHideTimer();
+            if (sidebarsPinnedRef.current && rightOpenRef.current) {
+              clearPinnedRightTabHideTimer();
+              pointerOnPinnedRightTabRef.current = false;
+              setPinnedRightTabVisible(false);
+            }
             setRightOpen((o) => !o);
           }}
           onMouseEnter={() => {
+            if (sidebarsPinnedRef.current) {
+              pointerOnPinnedRightTabRef.current = true;
+              clearPinnedRightTabHideTimer();
+              setPinnedRightTabVisible(true);
+              return;
+            }
             pointerInRightRef.current = true;
             clearRightHideTimer();
-            if (!sidebarsPinnedRef.current && !rightOpen) setRightOpen(true);
+            if (!rightOpen) setRightOpen(true);
           }}
           onMouseLeave={() => {
+            if (sidebarsPinnedRef.current) {
+              pointerOnPinnedRightTabRef.current = false;
+              schedulePinnedRightTabHide(180);
+              return;
+            }
             pointerInRightRef.current = false;
-            if (!sidebarsPinnedRef.current && rightOpen) scheduleRightHide(260);
+            if (rightOpen) scheduleRightHide(260);
+          }}
+          onFocus={() => {
+            if (sidebarsPinnedRef.current) {
+              clearPinnedRightTabHideTimer();
+              setPinnedRightTabVisible(true);
+            }
+          }}
+          onBlur={() => {
+            if (sidebarsPinnedRef.current && !pointerOnPinnedRightTabRef.current) {
+              schedulePinnedRightTabHide(140);
+            }
           }}
           title={
             sidebarsPinned
@@ -8368,7 +9010,13 @@ export default function App() {
               : '오른쪽 메뉴 펼치기'
           }
           aria-label={rightOpen ? '오른쪽 메뉴 접기' : '오른쪽 메뉴 펼치기'}
-          className="no-print absolute z-30 top-[30%] -translate-y-1/2 h-16 w-5 border border-r-0 flex items-center justify-center transition-[right,opacity,background-color,box-shadow] duration-200 ease-out cursor-pointer bg-[var(--ui-accent)] hover:opacity-90 text-[var(--ui-accent-contrast)] border-[var(--ui-border)] shadow-md"
+          className={`no-print absolute z-30 top-[30%] -translate-y-1/2 h-16 w-5 border border-r-0 flex items-center justify-center transition-[right,translate,transform,opacity,background-color,box-shadow] duration-200 ease-out cursor-pointer bg-[var(--ui-accent)] text-[var(--ui-accent-contrast)] border-[var(--ui-border)] shadow-md ${
+            sidebarsPinned
+              ? rightOpen || pinnedRightTabVisible
+                ? 'opacity-100 hover:opacity-90 pointer-events-auto translate-x-0'
+                : 'opacity-0 pointer-events-none translate-x-2 focus-visible:opacity-100 focus-visible:pointer-events-auto focus-visible:translate-x-0'
+              : 'hover:opacity-90'
+          }`}
           style={{
             right: rightOpen ? '292px' : '0px',
             borderTopLeftRadius: '6px',

@@ -328,7 +328,11 @@ export const WideFieldInset: React.FC<WideFieldInsetProps> = ({
     const conLabelCandidates: { x: number; y: number; distSq: number; text: string }[] = [];
     if (catalogs.constellations.length > 0) {
       ctx.save();
-      ctx.strokeStyle = palette.constellationLine;
+      ctx.strokeStyle =
+        layers.constellationLineColor &&
+        /^#[0-9A-Fa-f]{6}$/.test(layers.constellationLineColor.trim())
+          ? layers.constellationLineColor.trim()
+          : palette.constellationLine;
       ctx.globalAlpha = theme === 'white' ? 0.85 : 0.9;
       ctx.lineWidth = 1.25;
       ctx.lineCap = 'round';
@@ -544,9 +548,13 @@ export const WideFieldInset: React.FC<WideFieldInsetProps> = ({
       if (fRadius >= 1.5 && fRadius < Math.max(w, h) * 1.1) {
         ctx.save();
         ctx.strokeStyle =
-          theme === 'red'
+          optics.finderColor && /^#[0-9a-fA-F]{6}$/.test(optics.finderColor.trim())
+            ? optics.finderColor.trim()
+            : theme === 'red'
             ? 'rgba(239, 68, 68, 0.55)'
-            : optics.finderColor || (theme === 'white' ? '#0284C7' : '#38BDF8');
+            : theme === 'white'
+            ? '#0284C7'
+            : '#38BDF8';
         ctx.globalAlpha = 0.7;
         ctx.lineWidth = 1.0;
         ctx.setLineDash([3, 2.5]);
@@ -561,7 +569,13 @@ export const WideFieldInset: React.FC<WideFieldInsetProps> = ({
     if (optics.showEyepiece) {
       const epRadius = insetStereoRadiusPx(optics.eyepieceFovDeg);
       const epColor =
-        theme === 'white' ? '#D97706' : theme === 'red' ? '#EF4444' : '#F59E0B';
+        optics.eyepieceColor && /^#[0-9a-fA-F]{6}$/.test(optics.eyepieceColor.trim())
+          ? optics.eyepieceColor.trim()
+          : theme === 'white'
+          ? '#D97706'
+          : theme === 'red'
+          ? '#EF4444'
+          : '#F59E0B';
       ctx.save();
 
       if (epRadius < 1.5) {
@@ -633,6 +647,11 @@ export const WideFieldInset: React.FC<WideFieldInsetProps> = ({
         normSensorRot
       );
 
+      const sensorCol =
+        optics.sensorBoxColor && /^#[0-9a-fA-F]{6}$/.test(optics.sensorBoxColor.trim())
+          ? optics.sensorBoxColor.trim()
+          : palette.reticleSensor;
+
       ctx.save();
       ctx.translate(cx, cy);
       if (screenSensorRotDeg > 0.05 && screenSensorRotDeg < 359.95) {
@@ -640,20 +659,20 @@ export const WideFieldInset: React.FC<WideFieldInsetProps> = ({
       }
 
       if (Math.max(wPx, hPx) < 2.2) {
-        ctx.fillStyle = palette.reticleSensor;
+        ctx.fillStyle = sensorCol;
         ctx.globalAlpha = 0.96;
         ctx.fillRect(-1.2, -1.2, 2.4, 2.4);
       } else {
         const drawW = Math.max(1.2, Math.min(wPx, w * 1.5));
         const drawH = Math.max(1.2, Math.min(hPx, h * 1.5));
 
-        ctx.fillStyle = palette.reticleSensor;
+        ctx.fillStyle = sensorCol;
         ctx.globalAlpha = 0.16;
         ctx.fillRect(-drawW / 2, -drawH / 2, drawW, drawH);
 
         if (sensorDims.isMosaicExpanded && baseWPx >= 4 && baseHPx >= 4) {
           ctx.save();
-          ctx.strokeStyle = palette.reticleSensor;
+          ctx.strokeStyle = sensorCol;
           ctx.globalAlpha = 0.5;
           ctx.lineWidth = 0.8;
           ctx.setLineDash([2.5, 2]);
@@ -661,7 +680,7 @@ export const WideFieldInset: React.FC<WideFieldInsetProps> = ({
           ctx.restore();
         }
 
-        ctx.strokeStyle = palette.reticleSensor;
+        ctx.strokeStyle = sensorCol;
         ctx.globalAlpha = 0.96;
         ctx.lineWidth = 1.45;
         ctx.strokeRect(-drawW / 2, -drawH / 2, drawW, drawH);
@@ -679,7 +698,7 @@ export const WideFieldInset: React.FC<WideFieldInsetProps> = ({
       // Separate outer locator cross-ticks when true sensor rectangle is small
       if (Math.max(wPx, hPx) < 9) {
         ctx.save();
-        ctx.strokeStyle = palette.reticleSensor;
+        ctx.strokeStyle = sensorCol;
         ctx.globalAlpha = 0.78;
         ctx.lineWidth = 1.1;
         const gap = Math.max(Math.max(wPx, hPx) / 2 + 3.5, 6.5);

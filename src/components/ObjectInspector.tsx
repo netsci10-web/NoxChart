@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Check,
@@ -8,6 +8,7 @@ import {
   ChevronRight,
   ChevronUp,
   Circle,
+  Clock,
   Download,
   FolderPlus,
   ListChecks,
@@ -42,8 +43,12 @@ import {
 } from '../types/astronomy';
 import {
   equatorialToHorizontal,
+  evaluateTargetObservingWindow,
+  formatTimeHHMM,
   getCompassDirection,
   getLSTDeg,
+  resolveTonightTimeWindow,
+  TargetWindowEvaluation,
 } from '../utils/astronomy';
 import {
   formatCatalogCode,
@@ -55,6 +60,7 @@ import { GuidedTourState, TourStop } from '../utils/tonightTour';
 import { getUiTheme } from '../utils/themeClasses';
 import { AsterismPanel } from './AsterismPanel';
 import { ChallengePanel } from './ChallengePanel';
+import { ColorCirclePopover } from './ColorCirclePopover';
 import { useConfirmDialog } from './ConfirmDialog';
 import { ObservationLogPanel } from './ObservationLogPanel';
 
@@ -64,6 +70,7 @@ interface ObjectInspectorProps {
   theme: ThemeMode;
   nameLanguage?: ObjectNameLanguage;
   observer: ObserverConfig;
+  onChangeObserver?: (updater: (prev: ObserverConfig) => ObserverConfig) => void;
   optics: OpticsSettings;
   equipmentLocker: EquipmentLockerState;
   savedSites: SavedObservingSite[];
@@ -217,6 +224,7 @@ export function ObjectInspector({
   theme,
   nameLanguage = 'ko',
   observer,
+  onChangeObserver,
   optics,
   equipmentLocker,
   savedSites,
@@ -344,6 +352,83 @@ export function ObjectInspector({
   const [lastSelectedManageListId, setLastSelectedManageListId] = useState<string | null>(null);
   const [recommend25Active, setRecommend25Active] = useState(false);
   const [reorderEditMode, setReorderEditMode] = useState(false);
+  const [tonightPlanTime, setTonightPlanTime] = useState<{
+    enabled: boolean;
+    startTime: string;
+    endTime: string;
+    onlyObservable: boolean;
+    sortBy: 'order' | 'alt' | 'peakTime';
+  }>(() => {
+    try {
+      const raw = localStorage.getItem('sidereal_atlas_tonight_plan_window_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<{
+          enabled: boolean;
+          startTime: string;
+          endTime: string;
+          onlyObservable: boolean;
+          sortBy: string;
+        }>;
+        return {
+          enabled: typeof parsed.enabled === 'boolean' ? parsed.enabled : true,
+          startTime:
+            typeof parsed.startTime === 'string' && /^\d{2}:\d{2}$/.test(parsed.startTime)
+              ? parsed.startTime
+              : '21:00',
+          endTime:
+            typeof parsed.endTime === 'string' && /^\d{2}:\d{2}$/.test(parsed.endTime)
+              ? parsed.endTime
+              : '02:00',
+          onlyObservable: Boolean(parsed.onlyObservable),
+          sortBy:
+            parsed.sortBy === 'alt' || parsed.sortBy === 'peakTime'
+              ? parsed.sortBy
+              : 'order',
+        };
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return {
+      enabled: true,
+      startTime: '21:00',
+      endTime: '02:00',
+      onlyObservable: false,
+      sortBy: 'order',
+    };
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        'sidereal_atlas_tonight_plan_window_v1',
+        JSON.stringify(tonightPlanTime)
+      );
+    } catch {
+      // ignore storage errors
+    }
+  }, [tonightPlanTime]);
+
+  const [tonightControlsOpen, setTonightControlsOpen] = useState<boolean>(() => {
+    try {
+      const raw = localStorage.getItem('sidereal_atlas_tonight_controls_open_v1');
+      if (raw === '0' || raw === 'false') return false;
+    } catch {
+      // ignore storage errors
+    }
+    return true;
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        'sidereal_atlas_tonight_controls_open_v1',
+        tonightControlsOpen ? '1' : '0'
+      );
+    } catch {
+      // ignore storage errors
+    }
+  }, [tonightControlsOpen]);
 
   const activeManageList = useMemo(
     () =>
@@ -363,6 +448,30 @@ export function ObjectInspector({
 
   const obsTimeMs = observer.useLiveTime ? Date.now() : observer.timestampMs;
   const lstDeg = getLSTDeg(obsTimeMs, observer.lon);
+  const obsDateAnchorKey = (() => {
+    const d = new Date(obsTimeMs);
+    return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}-${d.getHours() < 6 ? 'am' : 'pm'}`;
+  })();
+
+  const tonightWindow = useMemo(
+    () =>
+      resolveTonightTimeWindow(
+        obsTimeMs,
+        tonightPlanTime.startTime,
+        tonightPlanTime.endTime
+      ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [obsDateAnchorKey, tonightPlanTime.startTime, tonightPlanTime.endTime]
+  );
+
+  const formatObsDuration = (mins: number) => {
+    if (mins <= 0) return '0분';
+    const h = Math.floor(mins / 60);
+    const m = mins % 60;
+    if (h === 0) return `${m}분`;
+    if (m === 0) return `${h}시간`;
+    return `${h}h${m}m`;
+  };
 
   const resolveEntriesList = useMemo(() => {
     const allDsos = [
@@ -380,6 +489,19 @@ export function ObjectInspector({
     const starById = new Map(allStars.map((s) => [s.id, s] as const));
     const doubleById = new Map(catalogs.doubleStars.map((d) => [d.id, d] as const));
     const solarById = new Map(solarBodies.map((b) => [b.id, b] as const));
+    const solarSnapshotCache = new Map<number, Map<string, { ra: number; dec: number }>>();
+
+    const getSolarBodyAtTime = (bodyId: string, tMs: number) => {
+      const bucket = Math.round(tMs / 1800000) * 1800000;
+      let byId = solarSnapshotCache.get(bucket);
+      if (!byId) {
+        byId = new Map(
+          getSolarSystemBodies(bucket).map((b) => [b.id, { ra: b.ra, dec: b.dec }] as const)
+        );
+        solarSnapshotCache.set(bucket, byId);
+      }
+      return byId.get(bodyId) ?? null;
+    };
 
     return (entries: ObservingSessionEntry[]) =>
       entries
@@ -400,14 +522,52 @@ export function ObjectInspector({
           }
           if (!item) return null;
           const hz = equatorialToHorizontal(item.data.ra, item.data.dec, lstDeg, observer.lat);
-          return { entry, item, hz };
+          const windowEval: TargetWindowEvaluation = tonightPlanTime.enabled
+            ? evaluateTargetObservingWindow(
+                item.data.ra,
+                item.data.dec,
+                tonightWindow.startMs,
+                tonightWindow.endMs,
+                observer.lat,
+                observer.lon,
+                item.kind === 'planet'
+                  ? (tMs) => getSolarBodyAtTime(item!.data.id, tMs)
+                  : undefined
+              )
+            : {
+                startAltDeg: hz.altDeg,
+                startAzDeg: hz.azDeg,
+                endAltDeg: hz.altDeg,
+                endAzDeg: hz.azDeg,
+                peakAltDeg: hz.altDeg,
+                peakAzDeg: hz.azDeg,
+                peakTimeMs: obsTimeMs,
+                minAltDeg: hz.altDeg,
+                visibleStartMs: hz.altDeg >= 0 ? obsTimeMs : null,
+                visibleEndMs: hz.altDeg >= 0 ? obsTimeMs : null,
+                observableMinutes: hz.altDeg >= 0 ? 1 : 0,
+                above25Minutes: hz.altDeg >= 25 ? 1 : 0,
+                canObserve: hz.altDeg >= 0,
+                isOptimal25: hz.altDeg >= 25,
+              };
+          return { entry, item, hz, windowEval };
         })
         .filter(Boolean) as {
         entry: ObservingSessionEntry;
         item: SelectedItem;
         hz: { altDeg: number; azDeg: number };
+        windowEval: TargetWindowEvaluation;
       }[];
-  }, [catalogs, lstDeg, observer.lat, obsTimeMs]);
+  }, [
+    catalogs,
+    lstDeg,
+    observer.lat,
+    observer.lon,
+    obsTimeMs,
+    tonightPlanTime.enabled,
+    tonightWindow.startMs,
+    tonightWindow.endMs,
+  ]);
 
   const resolvedSessionItems = useMemo(
     () => resolveEntriesList(sessionPlan),
@@ -415,22 +575,27 @@ export function ObjectInspector({
   );
 
   const groupedTonightItems = useMemo(() => {
+    const getAlt = (x: (typeof resolvedSessionItems)[number]) =>
+      tonightPlanTime.enabled ? x.windowEval.peakAltDeg : x.hz.altDeg;
     const above25 = resolvedSessionItems
-      .filter((x) => x.hz.altDeg >= 25)
-      .sort((a, b) => b.hz.altDeg - a.hz.altDeg);
+      .filter((x) => getAlt(x) >= 25)
+      .sort((a, b) => getAlt(b) - getAlt(a));
     const lowAlt = resolvedSessionItems
-      .filter((x) => x.hz.altDeg >= 0 && x.hz.altDeg < 25)
-      .sort((a, b) => b.hz.altDeg - a.hz.altDeg);
+      .filter((x) => {
+        const alt = getAlt(x);
+        return alt >= 0 && alt < 25;
+      })
+      .sort((a, b) => getAlt(b) - getAlt(a));
     const belowHorizon = resolvedSessionItems
-      .filter((x) => x.hz.altDeg < 0)
-      .sort((a, b) => b.hz.altDeg - a.hz.altDeg);
+      .filter((x) => getAlt(x) < 0)
+      .sort((a, b) => getAlt(b) - getAlt(a));
     return {
       above25,
       lowAlt,
       belowHorizon,
       risenCount: above25.length + lowAlt.length,
     };
-  }, [resolvedSessionItems]);
+  }, [resolvedSessionItems, tonightPlanTime.enabled]);
 
   const triggerSkylistFilePicker = (options: {
     targetListId?: string;
@@ -496,10 +661,19 @@ export function ObjectInspector({
   const addBrightRecommendedTonight = () => {
     const candidates = catalogs.dsosBright
       .filter((d) => (d.id.startsWith('M') || d.mag <= 7.5) && d.mag <= 8.5)
-      .map((d) => ({
-        dso: d,
-        alt: equatorialToHorizontal(d.ra, d.dec, lstDeg, observer.lat).altDeg,
-      }))
+      .map((d) => {
+        const alt = tonightPlanTime.enabled
+          ? evaluateTargetObservingWindow(
+              d.ra,
+              d.dec,
+              tonightWindow.startMs,
+              tonightWindow.endMs,
+              observer.lat,
+              observer.lon
+            ).peakAltDeg
+          : equatorialToHorizontal(d.ra, d.dec, lstDeg, observer.lat).altDeg;
+        return { dso: d, alt };
+      })
       .filter((x) => x.alt >= 25)
       .sort((a, b) => b.alt - a.alt || a.dso.mag - b.dso.mag)
       .slice(0, 6)
@@ -753,9 +927,69 @@ export function ObjectInspector({
             {sessionSubTab === 'tonight' ? (
               /* Sub-tab 1: 오늘 밤 관측목록 (Always displays the single checked tonight list) */
               <div className="space-y-2">
+                <div
+                  className={`border p-1.5 space-y-1.5 ${
+                    theme === 'white'
+                      ? 'bg-[#E5DFD2] border-[#BFB7A6]'
+                      : theme === 'red'
+                      ? 'bg-[#220709] border-[#5B161B]'
+                      : 'bg-[var(--ui-bg-surface)] border-[var(--ui-border)]'
+                  }`}
+                  style={{ borderRadius: '7px' }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => setTonightControlsOpen((v) => !v)}
+                    aria-expanded={tonightControlsOpen}
+                    title={
+                      tonightControlsOpen
+                        ? '목록 설정 · 관측시간 영역 접기'
+                        : '목록 설정 · 관측시간 영역 펼치기'
+                    }
+                    className={`w-full px-2 py-1 border flex items-center justify-between gap-1.5 text-left transition-colors cursor-pointer ${
+                      theme === 'white'
+                        ? 'bg-[#FAF8F4]/90 border-[#C7C0B2] hover:bg-white'
+                        : theme === 'red'
+                        ? 'bg-[#160405] border-[#4D1418] hover:bg-[#2A090B]'
+                        : 'bg-[var(--ui-bg-main)]/75 border-[var(--ui-border)] hover:bg-[var(--ui-bg-main)]'
+                    }`}
+                    style={{ borderRadius: '5px' }}
+                  >
+                    <span className="flex items-center gap-1 min-w-0">
+                      <ChevronDown
+                        className={`w-3.5 h-3.5 shrink-0 transition-transform duration-150 ${ui.textMuted} ${
+                          tonightControlsOpen ? '' : '-rotate-90'
+                        }`}
+                      />
+                      <span
+                        className={`text-[10.5px] font-semibold truncate tracking-[-0.04em] ${ui.textPrimary}`}
+                      >
+                        {activeTonightList ? activeTonightList.name : '직접 추가 목록'}
+                      </span>
+                    </span>
+                    <span
+                      className={`text-[9px] font-mono tabular-nums whitespace-nowrap shrink-0 ${ui.textMuted}`}
+                    >
+                      {tonightPlanTime.enabled
+                        ? `${tonightWindow.startLabel}~${tonightWindow.endLabel} · `
+                        : ''}
+                      <span className={ui.accentText}>
+                        {groupedTonightItems.risenCount}/{sessionPlan.length}
+                      </span>
+                    </span>
+                  </button>
+
+                  {tonightControlsOpen && (
+                    <div className="space-y-2">
                 {/* Active Tonight List Banner */}
                 <div
-                  className={`border px-2 py-1.5 space-y-1 ${ui.border}`}
+                  className={`border px-2 py-1.5 space-y-1 ${ui.border} ${
+                    theme === 'white'
+                      ? 'bg-[#FAF8F4]/85'
+                      : theme === 'red'
+                      ? 'bg-[#160405]/85'
+                      : 'bg-[var(--ui-bg-main)]/75'
+                  }`}
                   style={{ borderRadius: '6px' }}
                 >
                   <div className="flex items-center justify-between gap-1.5">
@@ -809,7 +1043,10 @@ export function ObjectInspector({
                           {Math.max(0, sessionPlan.length - tonightManualEntries.length)})
                         </>
                       )}{' '}
-                      · 출현 {groupedTonightItems.risenCount}
+                      ·{' '}
+                      {tonightPlanTime.enabled
+                        ? `관측가능 ${groupedTonightItems.risenCount} (25°+ ${groupedTonightItems.above25.length})`
+                        : `출현 ${groupedTonightItems.risenCount}`}
                     </span>
                     <span className={ui.accentText}>
                       완료 {sessionPlan.filter((e) => e.observed).length}/{sessionPlan.length}
@@ -885,38 +1122,15 @@ export function ObjectInspector({
                       >
                         표시색
                       </span>
-                      <div className="flex items-center gap-1">
-                        {['#F59E0B', '#38BDF8', '#34D399', '#A78BFA', '#FB7185', '#F97316'].map(
-                          (hex) => {
-                            const active = (sessionPlanColor || '#F59E0B').toUpperCase() === hex;
-                            return (
-                              <button
-                                key={hex}
-                                type="button"
-                                onClick={() => onChangeSessionPlanColor(hex)}
-                                title={`표시색 ${hex}`}
-                                aria-label={`오늘의 관측목록 표시색 ${hex}`}
-                                className={`w-3.5 h-3.5 rounded-full border transition-transform cursor-pointer ${
-                                  active
-                                    ? 'scale-115 ring-1 ring-offset-1 ring-white/80 border-white'
-                                    : 'border-white/25 hover:scale-110'
-                                }`}
-                                style={{ backgroundColor: hex }}
-                              />
-                            );
-                          }
-                        )}
-                        <input
-                          type="color"
-                          value={sessionPlanColor || '#F59E0B'}
-                          onChange={(e) =>
-                            onChangeSessionPlanColor(e.target.value.toUpperCase())
-                          }
-                          title="사용자 지정 표시색"
-                          aria-label="오늘의 관측목록 사용자 지정 표시색"
-                          className="w-4 h-4 p-0 border-0 bg-transparent cursor-pointer rounded"
-                        />
-                      </div>
+                      <ColorCirclePopover
+                        theme={theme}
+                        targetName="오늘의 관측목록"
+                        currentHex={sessionPlanColor || '#F59E0B'}
+                        defaultHex="#F59E0B"
+                        resetLabel="기본색"
+                        resetValue="#F59E0B"
+                        onPick={onChangeSessionPlanColor}
+                      />
                     </div>
 
                     {highlightSessionPlan && (
@@ -1000,6 +1214,164 @@ export function ObjectInspector({
                   </button>
                 </div>
 
+                {/* Tonight Observation Time Planner Card */}
+                <div
+                  className={`border px-2 py-1.5 space-y-1.5 ${ui.border} ${
+                    theme === 'white'
+                      ? 'bg-[#FAF8F4]/85'
+                      : theme === 'red'
+                      ? 'bg-[#160405]/85'
+                      : 'bg-[var(--ui-bg-main)]/75'
+                  }`}
+                  style={{ borderRadius: '6px' }}
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <span
+                      className={`text-[10px] font-semibold tracking-[-0.04em] flex items-center gap-1 min-w-0 ${ui.textPrimary}`}
+                    >
+                      <Clock className={`w-3 h-3 shrink-0 ${tonightPlanTime.enabled ? ui.accentText : ui.textMuted}`} />
+                      <span className="truncate">오늘 밤 관측시간</span>
+                    </span>
+                    <div className="flex items-center gap-1 shrink-0">
+                      {tonightPlanTime.enabled && onChangeObserver && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onChangeObserver((p) => ({
+                              ...p,
+                              useLiveTime: false,
+                              isPlaying: false,
+                              timestampMs: tonightWindow.startMs,
+                            }))
+                          }
+                          title={`성도 시각을 ${tonightWindow.startLabel}로 맞추기`}
+                          className={`px-1.5 py-0.5 border text-[9px] tracking-[-0.04em] font-medium whitespace-nowrap cursor-pointer ${ui.buttonIdle}`}
+                          style={{ borderRadius: '4px' }}
+                        >
+                          차트적용
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setTonightPlanTime((p) => ({ ...p, enabled: !p.enabled }))
+                        }
+                        aria-pressed={tonightPlanTime.enabled}
+                        title={
+                          tonightPlanTime.enabled
+                            ? '설정한 오늘 밤 관측시간 기준으로 판별 중 (클릭 시 현재 차트시각 기준)'
+                            : '현재 차트시각 기준 (클릭 시 오늘 밤 관측시간 지정)'
+                        }
+                        className={`px-1.5 py-0.5 border text-[9px] tracking-[-0.04em] font-semibold whitespace-nowrap cursor-pointer ${
+                          tonightPlanTime.enabled ? ui.buttonActive : ui.buttonIdle
+                        }`}
+                        style={{ borderRadius: '4px' }}
+                      >
+                        {tonightPlanTime.enabled ? '시간지정 ON' : '차트시각 기준'}
+                      </button>
+                    </div>
+                  </div>
+
+                  {tonightPlanTime.enabled && (
+                    <>
+                      <div className="flex items-center gap-1">
+                        <input
+                          type="time"
+                          value={tonightPlanTime.startTime}
+                          onChange={(e) => {
+                            const v = e.target.value;
+                            if (/^\d{2}:\d{2}$/.test(v)) {
+                              setTonightPlanTime((p) => ({ ...p, startTime: v }));
+                            }
+                          }}
+                          aria-label="오늘 밤 관측 시작 시간"
+                          className={`flex-1 min-w-0 px-1.5 py-0.5 border text-[10px] font-mono tabular-nums ${ui.input}`}
+                          style={{ borderRadius: '4px' }}
+                        />
+                        <span className={`text-[10px] font-mono shrink-0 ${ui.textMuted}`}>~</span>
+                        <input
+                          type="time"
+                          value={tonightPlanTime.endTime}
+                          onChange={(e) => {
+                            const v = e.target.value;
+                            if (/^\d{2}:\d{2}$/.test(v)) {
+                              setTonightPlanTime((p) => ({ ...p, endTime: v }));
+                            }
+                          }}
+                          aria-label="오늘 밤 관측 종료 시간"
+                          className={`flex-1 min-w-0 px-1.5 py-0.5 border text-[10px] font-mono tabular-nums ${ui.input}`}
+                          style={{ borderRadius: '4px' }}
+                        />
+                        <span
+                          className={`text-[9px] font-mono tabular-nums whitespace-nowrap shrink-0 px-1 ${ui.accentText}`}
+                        >
+                          {tonightWindow.isSingleInstant
+                            ? '단일'
+                            : formatObsDuration(tonightWindow.durationMinutes)}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-1">
+                        <div className="flex items-center gap-1 min-w-0">
+                          {(
+                            [
+                              { label: '19~23', s: '19:00', e: '23:00' },
+                              { label: '21~02', s: '21:00', e: '02:00' },
+                              { label: '00~05', s: '00:00', e: '05:00' },
+                            ] as const
+                          ).map((preset) => {
+                            const isPreset =
+                              tonightPlanTime.startTime === preset.s &&
+                              tonightPlanTime.endTime === preset.e;
+                            return (
+                              <button
+                                key={preset.label}
+                                type="button"
+                                onClick={() =>
+                                  setTonightPlanTime((p) => ({
+                                    ...p,
+                                    startTime: preset.s,
+                                    endTime: preset.e,
+                                  }))
+                                }
+                                className={`px-1 py-0.5 border text-[8.5px] font-mono tabular-nums whitespace-nowrap cursor-pointer ${
+                                  isPreset ? ui.buttonActive : ui.buttonIdle
+                                }`}
+                                style={{ borderRadius: '3px' }}
+                              >
+                                {preset.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <label className="flex items-center gap-1 cursor-pointer shrink-0 select-none">
+                          <input
+                            type="checkbox"
+                            checked={tonightPlanTime.onlyObservable}
+                            onChange={(e) =>
+                              setTonightPlanTime((p) => ({
+                                ...p,
+                                onlyObservable: e.target.checked,
+                              }))
+                            }
+                            className="w-3 h-3 accent-cyan-500 cursor-pointer"
+                          />
+                          <span
+                            className={`text-[9.5px] tracking-[-0.04em] whitespace-nowrap ${
+                              tonightPlanTime.onlyObservable ? ui.accentText : ui.textMuted
+                            }`}
+                          >
+                            볼 수 있는 것만
+                          </span>
+                        </label>
+                      </div>
+                    </>
+                  )}
+                </div>
+                    </div>
+                  )}
+                </div>
+
                 {resolvedSessionItems.length === 0 ? (
                   <div
                     className={`border p-4 text-center space-y-1.5 ${ui.border} ${ui.textMuted}`}
@@ -1016,14 +1388,22 @@ export function ObjectInspector({
                       entry,
                       item,
                       hz,
+                      windowEval,
                     }: {
                       entry: ObservingSessionEntry;
                       item: SelectedItem;
                       hz: { altDeg: number; azDeg: number };
+                      windowEval: TargetWindowEvaluation;
                     },
                     highlightRecommended = false
                   ) => {
-                    const isBelowHorizon = hz.altDeg < 0;
+                    const displayAltDeg = tonightPlanTime.enabled
+                      ? windowEval.peakAltDeg
+                      : hz.altDeg;
+                    const displayAzDeg = tonightPlanTime.enabled
+                      ? windowEval.peakAzDeg
+                      : hz.azDeg;
+                    const isBelowHorizon = displayAltDeg < 0;
                     const isManual = manualEntryIdSet.has(entry.id);
                     const title =
                       item.kind === 'dso'
@@ -1213,11 +1593,48 @@ export function ObjectInspector({
                                   : ''
                               }
                             >
-                              고도 {hz.altDeg.toFixed(1)}°({getCompassDirection(hz.azDeg)})
+                              {tonightPlanTime.enabled && !tonightWindow.isSingleInstant
+                                ? `최고 ${displayAltDeg.toFixed(1)}°(${getCompassDirection(displayAzDeg)})`
+                                : `고도 ${displayAltDeg.toFixed(1)}°(${getCompassDirection(displayAzDeg)})`}
                             </span>
-                            {isBelowHorizon && ' · 지평 아래'}
+                            {tonightPlanTime.enabled
+                              ? isBelowHorizon
+                                ? ' · 관측시간 지평 아래'
+                                : ` @${formatTimeHHMM(windowEval.peakTimeMs)}`
+                              : isBelowHorizon
+                              ? ' · 지평 아래'
+                              : ''}
                           </div>
+                          {tonightPlanTime.enabled && !isBelowHorizon && !tonightWindow.isSingleInstant && windowEval.visibleStartMs !== null && windowEval.visibleEndMs !== null && (
+                            <div
+                              className={`text-[9px] font-mono tracking-[-0.04em] tabular-nums truncate ${metaColorClass}`}
+                            >
+                              가능 {formatTimeHHMM(windowEval.visibleStartMs)}~
+                              {formatTimeHHMM(windowEval.visibleEndMs)} (
+                              {formatObsDuration(windowEval.observableMinutes)}) ·{' '}
+                              {Math.round(windowEval.startAltDeg)}°→{Math.round(windowEval.endAltDeg)}°
+                            </div>
+                          )}
                         </button>
+                        {tonightPlanTime.enabled && !isBelowHorizon && onChangeObserver && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              jumpToSessionObject(item);
+                              onChangeObserver((p) => ({
+                                ...p,
+                                useLiveTime: false,
+                                isPlaying: false,
+                                timestampMs: windowEval.peakTimeMs,
+                              }));
+                            }}
+                            title={`성도 시각을 최적 고도 시각(${formatTimeHHMM(windowEval.peakTimeMs)})으로 맞추고 대상 보기`}
+                            aria-label={`${title} 최적 시각 보기`}
+                            className={`p-0.5 ${metaColorClass} hover:opacity-100 shrink-0 cursor-pointer`}
+                          >
+                            <Clock className="w-3 h-3" />
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={async () => {
@@ -1283,38 +1700,90 @@ export function ObjectInspector({
                   };
 
                   if (!recommend25Active) {
+                    const filteredTonightItems =
+                      tonightPlanTime.enabled && tonightPlanTime.onlyObservable
+                        ? resolvedSessionItems.filter((x) => x.windowEval.canObserve)
+                        : resolvedSessionItems;
+                    const sortedTonightItems =
+                      tonightPlanTime.enabled && tonightPlanTime.sortBy === 'alt'
+                        ? [...filteredTonightItems].sort(
+                            (a, b) => b.windowEval.peakAltDeg - a.windowEval.peakAltDeg
+                          )
+                        : tonightPlanTime.enabled && tonightPlanTime.sortBy === 'peakTime'
+                        ? [...filteredTonightItems].sort((a, b) => {
+                            if (a.windowEval.canObserve !== b.windowEval.canObserve) {
+                              return a.windowEval.canObserve ? -1 : 1;
+                            }
+                            return a.windowEval.peakTimeMs - b.windowEval.peakTimeMs;
+                          })
+                        : filteredTonightItems;
                     const tonightListContainerCls =
                       theme === 'white'
                         ? 'border-emerald-300/75 divide-emerald-200/80'
                         : theme === 'red'
                         ? 'border-[#6E1620] divide-[#4B0E16]'
                         : 'border-emerald-500/30 divide-emerald-500/20';
+                    const canShowEditBtn =
+                      sortedTonightItems.length > 1 &&
+                      (!tonightPlanTime.enabled ||
+                        (!tonightPlanTime.onlyObservable && tonightPlanTime.sortBy === 'order'));
                     return (
                       <div className="space-y-1">
-                        {resolvedSessionItems.length > 1 && (
-                          <div className="flex items-center justify-between gap-1 px-0.5">
-                            <span className={`text-[9.5px] font-medium ${ui.textMuted}`}>
-                              관측 대상 ({resolvedSessionItems.length})
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => setReorderEditMode((v) => !v)}
-                              title={reorderEditMode ? '순서 편집 종료' : '대상 순서 편집 (위/아래 이동)'}
-                              className={`px-1.5 py-0.5 border text-[9.5px] font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                                reorderEditMode ? ui.buttonActive : ui.buttonIdle
-                              }`}
-                              style={{ borderRadius: '4px' }}
-                            >
-                              <span>{reorderEditMode ? '완료' : '편집'}</span>
-                            </button>
+                        <div className="flex items-center justify-between gap-1 px-0.5">
+                          <span className={`text-[9.5px] font-medium truncate ${ui.textMuted}`}>
+                            {tonightPlanTime.enabled && tonightPlanTime.onlyObservable
+                              ? `관측 가능 (${sortedTonightItems.length}/${resolvedSessionItems.length})`
+                              : `관측 대상 (${sortedTonightItems.length})`}
+                          </span>
+                          <div className="flex items-center gap-1 shrink-0">
+                            {tonightPlanTime.enabled && sortedTonightItems.length > 1 && (
+                              <select
+                                value={tonightPlanTime.sortBy}
+                                onChange={(e) =>
+                                  setTonightPlanTime((p) => ({
+                                    ...p,
+                                    sortBy: e.target.value as 'order' | 'alt' | 'peakTime',
+                                  }))
+                                }
+                                aria-label="관측목록 정렬 기준"
+                                className={`px-1 py-0.5 border text-[9px] cursor-pointer ${ui.input}`}
+                                style={{ borderRadius: '4px' }}
+                              >
+                                <option value="order">목록순</option>
+                                <option value="alt">최고고도순</option>
+                                <option value="peakTime">최적시각순</option>
+                              </select>
+                            )}
+                            {canShowEditBtn && (
+                              <button
+                                type="button"
+                                onClick={() => setReorderEditMode((v) => !v)}
+                                title={reorderEditMode ? '순서 편집 종료' : '대상 순서 편집 (위/아래 이동)'}
+                                className={`px-1.5 py-0.5 border text-[9.5px] font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                                  reorderEditMode ? ui.buttonActive : ui.buttonIdle
+                                }`}
+                                style={{ borderRadius: '4px' }}
+                              >
+                                <span>{reorderEditMode ? '완료' : '편집'}</span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                        {sortedTonightItems.length === 0 ? (
+                          <div
+                            className={`border p-3 text-center text-[10px] tracking-[-0.04em] ${ui.border} ${ui.textMuted}`}
+                            style={{ borderRadius: '6px' }}
+                          >
+                            지정한 관측시간({tonightWindow.startLabel}~{tonightWindow.endLabel})에 지평선 위로 뜨는 대상이 없습니다.
+                          </div>
+                        ) : (
+                          <div
+                            className={`border divide-y overflow-hidden ${tonightListContainerCls}`}
+                            style={{ borderRadius: '6px' }}
+                          >
+                            {sortedTonightItems.map((row) => renderTonightRow(row, false))}
                           </div>
                         )}
-                        <div
-                          className={`border divide-y overflow-hidden ${tonightListContainerCls}`}
-                          style={{ borderRadius: '6px' }}
-                        >
-                          {resolvedSessionItems.map((row) => renderTonightRow(row, false))}
-                        </div>
                       </div>
                     );
                   }
@@ -1423,7 +1892,7 @@ export function ObjectInspector({
                       )}
 
                       {/* Section 3: Below-horizon targets (< 0°) */}
-                      {groupedTonightItems.belowHorizon.length > 0 && (
+                      {!tonightPlanTime.onlyObservable && groupedTonightItems.belowHorizon.length > 0 && (
                         <div
                           className={`border overflow-hidden ${belowCardBorder}`}
                           style={{ borderRadius: '6px' }}
@@ -1431,7 +1900,11 @@ export function ObjectInspector({
                           <div
                             className={`px-2 py-1.5 flex items-center justify-between gap-1 text-[10px] font-semibold tracking-[-0.04em] ${belowHeaderCls}`}
                           >
-                            <span>현재 뜨지 않은 대상 (지평 아래)</span>
+                            <span>
+                              {tonightPlanTime.enabled
+                                ? '관측시간 중 지평 아래'
+                                : '현재 뜨지 않은 대상 (지평 아래)'}
+                            </span>
                             <span className="font-mono tabular-nums shrink-0">
                               {groupedTonightItems.belowHorizon.length}개
                             </span>
@@ -1455,7 +1928,9 @@ export function ObjectInspector({
                 const isRenaming = renamingListId === list.id;
                 const detailItems = resolveEntriesList(list.entries);
                 const observedCount = list.entries.filter((e) => e.observed).length;
-                const risenCount = detailItems.filter((x) => x.hz.altDeg >= 0).length;
+                const risenCount = detailItems.filter((x) =>
+                  tonightPlanTime.enabled ? x.windowEval.canObserve : x.hz.altDeg >= 0
+                ).length;
                 const detailDividerCls =
                   theme === 'white'
                     ? 'border-emerald-300/75 divide-emerald-200/80'
@@ -1693,8 +2168,14 @@ export function ObjectInspector({
                           className={`border divide-y overflow-hidden ${detailDividerCls}`}
                           style={{ borderRadius: '6px' }}
                         >
-                        {detailItems.map(({ entry, item, hz }, entryIdx) => {
-                          const isBelowHorizon = hz.altDeg < 0;
+                        {detailItems.map(({ entry, item, hz, windowEval }, entryIdx) => {
+                          const displayAltDeg = tonightPlanTime.enabled
+                            ? windowEval.peakAltDeg
+                            : hz.altDeg;
+                          const displayAzDeg = tonightPlanTime.enabled
+                            ? windowEval.peakAzDeg
+                            : hz.azDeg;
+                          const isBelowHorizon = displayAltDeg < 0;
                           const isSelectedRow = Boolean(
                             selected &&
                               selected.kind === item.kind &&
@@ -1866,9 +2347,17 @@ export function ObjectInspector({
                                 <div
                                   className={`text-[9.5px] font-mono tracking-[-0.04em] tabular-nums truncate ${metaColorClass}`}
                                 >
-                                  {item.data.mag.toFixed(1)}m · 고도 {hz.altDeg.toFixed(1)}°(
-                                  {getCompassDirection(hz.azDeg)})
-                                  {isBelowHorizon ? ' · 지평 아래' : ''}
+                                  {item.data.mag.toFixed(1)}m ·{' '}
+                                  {tonightPlanTime.enabled && !tonightWindow.isSingleInstant
+                                    ? `최고 ${displayAltDeg.toFixed(1)}°(${getCompassDirection(displayAzDeg)})`
+                                    : `고도 ${displayAltDeg.toFixed(1)}°(${getCompassDirection(displayAzDeg)})`}
+                                  {tonightPlanTime.enabled
+                                    ? isBelowHorizon
+                                      ? ' · 지평 아래'
+                                      : ` @${formatTimeHHMM(windowEval.peakTimeMs)}`
+                                    : isBelowHorizon
+                                    ? ' · 지평 아래'
+                                    : ''}
                                 </div>
                               </button>
                               <button

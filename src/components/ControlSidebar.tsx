@@ -86,6 +86,7 @@ import {
   computeAtmosphericExtinctionMag,
   createProjectionParams,
   equatorialToHorizontal,
+  evaluateMagLinkedHips,
   formatCardinalLabel,
   getDsoLimitingMagnitude,
   getLimitingMagnitude,
@@ -174,6 +175,7 @@ import {
   syncMpcComets,
 } from '../utils/solarSystem';
 import { getUiTheme, UI_THEME_PRESETS } from '../utils/themeClasses';
+import { ColorCirclePopover } from './ColorCirclePopover';
 import { EquipmentLockerPanel } from './EquipmentLockerPanel';
 
 type SidebarTab = 'explore' | 'layers' | 'optics' | 'observer' | 'settings';
@@ -408,7 +410,7 @@ export function ControlSidebar({
   selected,
   equipmentLocker,
   savedSites,
-  sessionPlanCount,
+  sessionPlanCount: _sessionPlanCount,
   onChangeView,
   onChangeLayers,
   onChangeOptics,
@@ -1201,6 +1203,23 @@ export function ControlSidebar({
     void mpcRev;
     return getSolarSystemBodies(obsTimeMs);
   }, [obsTimeMs, mpcRev]);
+
+  const solarSkyPhase = useMemo(() => {
+    const sun = solarBodies.find((b) => b.id === 'Sun');
+    if (!sun) return { altDeg: -90, label: '천문 밤' };
+    const { altDeg } = equatorialToHorizontal(sun.ra, sun.dec, lstDeg, observer.lat);
+    const label =
+      altDeg >= 0
+        ? '낮'
+        : altDeg >= -6
+        ? '시민 박명'
+        : altDeg >= -12
+        ? '항해 박명'
+        : altDeg >= -18
+        ? '천문 박명'
+        : '천문 밤';
+    return { altDeg, label };
+  }, [solarBodies, lstDeg, observer.lat]);
 
   const cometFilterCounts = useMemo(() => {
     let total = 0;
@@ -4010,187 +4029,630 @@ export function ControlSidebar({
 
         {tab === 'layers' && (
           <>
-            {/* 0. 관측 목록 강조 모드 (Observing List Highlight Mode) */}
-            <div
-              className={`p-1.5 border space-y-1.5 transition-colors ${
-                layers.highlightSessionPlan
-                  ? theme === 'white'
-                    ? 'bg-amber-50 border-amber-300'
-                    : theme === 'red'
-                    ? 'bg-[#1D0404] border-[#7F1D1D]'
-                    : 'bg-[#1A1408] border-[#784A12]'
-                  : isSectionOpen('layers_highlight')
-                  ? theme === 'white'
-                    ? 'bg-sky-50/55 border-sky-200/80'
-                    : theme === 'red'
-                    ? 'bg-[#130202]/90 border-[#450A0A]'
-                    : 'bg-[#0F1728]/85 border-cyan-500/25'
-                  : ui.border
-              }`}
-              style={{ borderRadius: '6px' }}
-            >
+            {/* 0. 한계등급 기준 (Star & DSO Limiting Magnitude Baseline) */}
+            <div className="space-y-1.5">
               <div
-                className={`flex items-center justify-between gap-1.5 px-1.5 py-1 rounded-md border transition-colors ${
-                  layers.highlightSessionPlan
-                    ? isSectionOpen('layers_highlight')
-                      ? theme === 'white'
-                        ? 'bg-amber-200/75 border-amber-400 border-l-2 border-l-amber-600 hover:bg-amber-200'
-                        : theme === 'red'
-                        ? 'bg-[#360707] border-[#991B1B] border-l-2 border-l-[#FF5252] hover:bg-[#490A0A]'
-                        : 'bg-amber-500/20 border-amber-500/50 border-l-2 border-l-amber-400 hover:bg-amber-500/30'
-                      : theme === 'white'
-                      ? 'bg-transparent border-transparent hover:bg-amber-100/90 hover:border-amber-300'
-                      : theme === 'red'
-                      ? 'bg-transparent border-transparent hover:bg-[#290505] hover:border-[#6B1414]'
-                      : 'bg-transparent border-transparent hover:bg-amber-500/15 hover:border-amber-500/35'
-                    : sectionHeaderCls(isSectionOpen('layers_highlight'))
-                }`}
+                className={`flex items-center justify-between gap-1 px-2 py-1.5 rounded-md border transition-colors ${sectionHeaderCls(
+                  isSectionOpen('layers_mag')
+                )}`}
               >
                 <button
                   type="button"
-                  onClick={() => toggleSection('layers_highlight')}
-                  aria-expanded={isSectionOpen('layers_highlight')}
-                  className="flex-1 flex items-center gap-1 min-w-0 text-left cursor-pointer"
+                  onClick={() => toggleSection('layers_mag')}
+                  aria-expanded={isSectionOpen('layers_mag')}
+                  className={`flex-1 flex items-center gap-1 min-w-0 text-left font-semibold whitespace-nowrap tracking-[-0.05em] cursor-pointer ${ui.textPrimary}`}
                 >
                   <ChevronDown
-                    className={`w-3.5 h-3.5 shrink-0 transition-transform duration-150 ${
-                      layers.highlightSessionPlan && isSectionOpen('layers_highlight')
-                        ? theme === 'red'
-                          ? 'text-[#FF5252]'
-                          : theme === 'white'
-                          ? 'text-amber-700'
-                          : 'text-amber-400'
-                        : sectionChevronCls(isSectionOpen('layers_highlight'))
-                    } ${isSectionOpen('layers_highlight') ? '' : '-rotate-90'}`}
+                    className={`w-3.5 h-3.5 shrink-0 transition-transform duration-150 ${sectionChevronCls(
+                      isSectionOpen('layers_mag')
+                    )} ${isSectionOpen('layers_mag') ? '' : '-rotate-90'}`}
                   />
-                  <Target
-                    className={`w-3.5 h-3.5 shrink-0 ${
-                      layers.highlightSessionPlan
-                        ? theme === 'red'
-                          ? 'text-[#FF3B3B]'
-                          : 'text-amber-400'
-                        : ui.textMuted
-                    }`}
-                  />
-                  <span className={`font-semibold whitespace-nowrap tracking-[-0.05em] ${ui.textPrimary}`}>
-                    관측 목록 강조 모드
-                  </span>
+                  <span>한계등급 기준 (60°: 6.0 / 10.0)</span>
                 </button>
-                <label className="flex items-center gap-1.5 shrink-0 cursor-pointer">
-                  <span
-                    className={`font-mono text-[9.5px] tabular-nums whitespace-nowrap ${
-                      layers.highlightSessionPlan
-                        ? theme === 'red'
-                          ? 'text-[#FF4D4D]'
-                          : theme === 'white'
-                          ? 'text-amber-700'
-                          : 'text-amber-400'
-                        : ui.textMuted
-                    }`}
-                  >
-                    {sessionPlanCount}개
-                  </span>
-                  <input
-                    type="checkbox"
-                    checked={layers.highlightSessionPlan}
-                    onChange={(e) =>
-                      onChangeLayers((p) => ({
-                        ...p,
-                        highlightSessionPlan: e.target.checked,
-                      }))
+                {(layers.magOffset !== 0 || layers.dsoMagOffset !== 0) && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onChangeLayers((p) => ({ ...p, magOffset: 0, dsoMagOffset: 0 }))
                     }
-                    className={`w-3.5 h-3.5 shrink-0 ${
-                      theme === 'red' ? 'accent-red-600' : 'accent-amber-500'
-                    }`}
-                  />
-                </label>
+                    className={`text-[9.5px] tracking-[-0.05em] whitespace-nowrap opacity-80 hover:opacity-100 shrink-0 ${ui.accentText}`}
+                  >
+                    초기화
+                  </button>
+                )}
               </div>
-              {(isSectionOpen('layers_highlight') || layers.highlightSessionPlan) && (
-                <div className={`px-1 pt-1 pb-0.5 space-y-2 border-t ${ui.divider}`}>
-                  {/* 진하기 슬라이더 */}
-                  <div className="space-y-0.5">
-                    <div className="flex items-center justify-between text-[10px]">
-                      <span className={`whitespace-nowrap tracking-[-0.05em] ${ui.textMuted}`}>
-                        강조 표시 진하기
-                      </span>
-                      <span className={`font-mono tabular-nums ${ui.textSecondary}`}>
-                        {Math.round((layers.sessionPlanOpacity ?? 1) * 100)}%
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0.1}
-                      max={1}
-                      step={0.05}
-                      value={layers.sessionPlanOpacity ?? 1}
-                      onChange={(e) =>
-                        onChangeLayers((p) => ({
-                          ...p,
-                          sessionPlanOpacity: Number(e.target.value),
-                        }))
-                      }
-                      aria-label="관측 목록 강조 모드 진하기"
-                      className={`w-full h-1.5 cursor-pointer ${
-                        theme === 'red' ? 'accent-red-600' : 'accent-amber-500'
-                      }`}
-                    />
-                  </div>
 
-                  {/* 표시색 */}
-                  <div className="flex items-center justify-between gap-1.5">
-                    <span className={`text-[10px] whitespace-nowrap tracking-[-0.05em] ${ui.textMuted}`}>
-                      표시색
+              {isSectionOpen('layers_mag') && (
+              <div className={`space-y-2 ${sectionBodyCls}`}>
+
+              {/* 항성 한계등급 기준 슬라이드바 */}
+              <div className="space-y-0.5">
+                <div className="flex items-center justify-between text-[10px]">
+                  <span className={`whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
+                    항성 한계등급
+                  </span>
+                  <span className={`font-mono tabular-nums whitespace-nowrap ${ui.textPrimary}`}>
+                    {getLimitingMagnitude(view.fsz, layers.magOffset).toFixed(1)}m{' '}
+                    <span className={ui.textMuted}>
+                      ({layers.magOffset >= 0 ? `+${layers.magOffset.toFixed(1)}` : layers.magOffset.toFixed(1)})
                     </span>
-                    <div className="flex items-center gap-1">
-                      {['#F59E0B', '#38BDF8', '#34D399', '#A78BFA', '#FB7185', '#F97316'].map(
-                        (hex) => {
-                          const active =
-                            (layers.sessionPlanColor || '#F59E0B').toUpperCase() === hex;
-                          return (
-                            <button
-                              key={hex}
-                              type="button"
-                              onClick={() =>
-                                onChangeLayers((p) => ({ ...p, sessionPlanColor: hex }))
-                              }
-                              title={`표시색 ${hex}`}
-                              aria-label={`관측 목록 표시색 ${hex}`}
-                              className={`w-3.5 h-3.5 rounded-full border transition-transform cursor-pointer ${
-                                active
-                                  ? 'scale-115 ring-1 ring-offset-1 ring-white/80 border-white'
-                                  : 'border-white/25 hover:scale-110'
-                              }`}
-                              style={{ backgroundColor: hex }}
-                            />
-                          );
-                        }
-                      )}
-                      <input
-                        type="color"
-                        value={layers.sessionPlanColor || '#F59E0B'}
-                        onChange={(e) =>
-                          onChangeLayers((p) => ({
-                            ...p,
-                            sessionPlanColor: e.target.value.toUpperCase(),
-                          }))
-                        }
-                        title="사용자 지정 표시색"
-                        aria-label="관측 목록 사용자 지정 표시색"
-                        className="w-4 h-4 p-0 border-0 bg-transparent cursor-pointer rounded"
-                      />
-                    </div>
-                  </div>
-
-                  {isSectionOpen('layers_highlight') && (
-                    <p className={`text-[9.5px] tracking-[-0.04em] leading-snug break-keep ${ui.textMuted}`}>
-                      {sessionPlanCount > 0
-                        ? '오늘 밤 관측목록에 담긴 천체(별·행성·이중성·DSO)를 성도 위에 깔끔한 원으로 표시합니다.'
-                        : '활성화 후 관측 목록에 대상을 추가하거나 .skylist를 불러오면 성도 위에 원으로 표시됩니다.'}
-                    </p>
-                  )}
+                  </span>
                 </div>
+                <input
+                  type="range"
+                  min={-3.0}
+                  max={4.0}
+                  step={0.2}
+                  value={layers.magOffset}
+                  onChange={(e) =>
+                    onChangeLayers((p) => ({ ...p, magOffset: Number(e.target.value) }))
+                  }
+                  aria-label="항성 한계등급 기준"
+                  className={`w-full h-1.5 cursor-pointer ${
+                    theme === 'red' ? 'accent-red-600' : 'accent-cyan-500'
+                  }`}
+                />
+              </div>
+
+              {/* DSO 한계등급 기준 슬라이드바 */}
+              <div
+                className={`space-y-0.5 transition-opacity ${
+                  layers.showDso ? '' : 'opacity-45 cursor-not-allowed'
+                }`}
+              >
+                <div className="flex items-center justify-between text-[10px]">
+                  <span className={`whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
+                    DSO 한계등급
+                  </span>
+                  <span className={`font-mono tabular-nums whitespace-nowrap ${ui.textPrimary}`}>
+                    {layers.showDso ? (
+                      <>
+                        {getDsoLimitingMagnitude(view.fsz, layers.dsoMagOffset).toFixed(1)}m{' '}
+                        <span className={ui.textMuted}>
+                          ({layers.dsoMagOffset >= 0 ? `+${layers.dsoMagOffset.toFixed(1)}` : layers.dsoMagOffset.toFixed(1)})
+                        </span>
+                      </>
+                    ) : (
+                      <span className={ui.textMuted}>OFF</span>
+                    )}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={-4.0}
+                  max={4.0}
+                  step={0.2}
+                  disabled={!layers.showDso}
+                  value={layers.dsoMagOffset}
+                  onChange={(e) =>
+                    onChangeLayers((p) => ({ ...p, dsoMagOffset: Number(e.target.value) }))
+                  }
+                  aria-label="DSO 한계등급 기준"
+                  className={`w-full h-1.5 ${
+                    theme === 'red' ? 'accent-red-600' : 'accent-emerald-500'
+                  } ${layers.showDso ? 'cursor-pointer' : 'cursor-not-allowed'}`}
+                />
+              </div>
+              </div>
               )}
             </div>
+
+            {/* 0.5. 성도 표기 설정 (Constellations · Stars · DSOs · Cardinals) */}
+            {(() => {
+              const conStyle: ConstellationNameStyle = layers.constellationNameStyle ?? 'name_abbr';
+              const conProjMode: ConstellationProjectionMode =
+                layers.constellationProjectionMode ??
+                (layers.showConstellationArt ? 'classical' : 'modern');
+              const conArtLayerEnabled =
+                layers.showConstellationArt ?? conProjMode === 'classical';
+              const conArtScope = layers.constellationArtScope ?? 'all';
+              const conArtOpacity = layers.constellationArtOpacity ?? 0.45;
+              const starStyle: StarNameStyle = layers.starNameStyle ?? 'traditional';
+              const dsoStyle: DsoNameStyle = layers.dsoNameStyle ?? 'code_name';
+
+              const batchPresets: Array<{
+                id: 'traditional' | 'abbr' | 'catalog' | 'name';
+                label: string;
+                title: string;
+                con: ConstellationNameStyle;
+                star: StarNameStyle;
+                dso: DsoNameStyle;
+              }> = [
+                {
+                  id: 'traditional',
+                  label: '전통',
+                  title: '별자리 전통 라틴명 · 항성 고유명 · 성운/은하 고유명 중심',
+                  con: 'traditional',
+                  star: 'traditional',
+                  dso: 'name',
+                },
+                {
+                  id: 'abbr',
+                  label: '약어',
+                  title: '별자리 IAU 3자 약어 · 항성 바이어 기호 · 심우주 분류 약어 중심',
+                  con: 'abbr',
+                  star: 'bayer',
+                  dso: 'abbr',
+                },
+                {
+                  id: 'catalog',
+                  label: '번호',
+                  title: '별자리 약어 · 항성 HIP/Gaia 번호 · 심우주 M/NGC/IC 번호 중심',
+                  con: 'abbr',
+                  star: 'catalog',
+                  dso: 'code',
+                },
+                {
+                  id: 'name',
+                  label: '이름',
+                  title: '별자리 이름+약어 · 항성 이름+바이어 · 심우주 번호+이름 병기',
+                  con: 'name_abbr',
+                  star: 'full',
+                  dso: 'code_name',
+                },
+              ];
+
+              const previewCon = formatConstellationDisplayName(
+                { koName: '오리온자리', name: 'Orion', abbr: 'Ori' },
+                nameLang,
+                conStyle === 'name_abbr',
+                conStyle
+              );
+              const previewStar =
+                formatStarLabelByStyle(
+                  {
+                    id: 'Betelgeuse',
+                    hip: 27989,
+                    koName: '베텔게우스',
+                    name: 'Betelgeuse',
+                    bayer: 'α Ori',
+                  },
+                  nameLang,
+                  starStyle,
+                  30
+                ) ?? '베텔게우스';
+              const previewDso = formatDsoChartLabel(
+                'M42',
+                '오리온 대성운',
+                'Orion Nebula',
+                nameLang,
+                true,
+                dsoStyle,
+                'DN'
+              );
+              const previewDir = `${formatCardinalLabel(0, nameLang)}/${formatCardinalLabel(90, nameLang)}`;
+
+              return (
+                <div
+                  id="layers-notation-section"
+                  className={`pt-2 border-t ${ui.divider} space-y-1.5`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => toggleSection('settings_notation')}
+                    aria-expanded={isSectionOpen('settings_notation')}
+                    className={`w-full font-semibold text-[11px] flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-md border whitespace-nowrap tracking-[-0.04em] text-left transition-colors cursor-pointer ${ui.textPrimary} ${sectionHeaderCls(
+                      isSectionOpen('settings_notation')
+                    )}`}
+                  >
+                    <span className="flex items-center gap-1.5 min-w-0">
+                      <ChevronDown
+                        className={`w-3.5 h-3.5 shrink-0 transition-transform duration-150 ${sectionChevronCls(
+                          isSectionOpen('settings_notation')
+                        )} ${isSectionOpen('settings_notation') ? '' : '-rotate-90'}`}
+                      />
+                      <Type className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate">성도 표기 설정</span>
+                    </span>
+                    <span className={`text-[9.5px] font-normal shrink-0 tracking-[-0.04em] ${ui.textMuted}`}>
+                      별자리 · 항성 · 성운
+                    </span>
+                  </button>
+
+                  {isSectionOpen('settings_notation') && (
+                    <div className={`space-y-2.5 ${sectionBodyCls}`}>
+                      {/* Quick Visibility Toggles (별자리 이름 / 항성 이름 / 성운·DSO 이름) */}
+                      <div className="grid grid-cols-3 gap-1">
+                        {(
+                          [
+                            { key: 'showConstellationNames', label: '별자리 이름' },
+                            { key: 'showStarLabels', label: '항성 이름' },
+                            { key: 'showDsoLabels', label: '성운·DSO' },
+                          ] as const
+                        ).map((item) => {
+                          const checked = Boolean(layers[item.key]);
+                          return (
+                            <button
+                              key={item.key}
+                              type="button"
+                              onClick={() =>
+                                onChangeLayers((p) => ({ ...p, [item.key]: !p[item.key] }))
+                              }
+                              aria-pressed={checked}
+                              className={`py-1 px-1 border rounded text-[9.5px] font-medium whitespace-nowrap tracking-[-0.04em] transition-colors cursor-pointer ${
+                                checked ? ui.buttonActive : ui.buttonIdle
+                              }`}
+                            >
+                              {item.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {/* Batch Presets (전통 / 약어 / 번호 / 이름) */}
+                      <div className={`pt-2 border-t space-y-1 ${ui.divider}`}>
+                        <div className="flex items-center justify-between text-[10px]">
+                          <span className={`font-medium ${ui.textSecondary}`}>일괄 표기법</span>
+                          <span className={`text-[9px] ${ui.textMuted}`}>전체 천체 한번에 적용</span>
+                        </div>
+                        <div className="grid grid-cols-4 gap-1">
+                          {batchPresets.map((preset) => {
+                            const isMatch =
+                              conStyle === preset.con &&
+                              starStyle === preset.star &&
+                              dsoStyle === preset.dso;
+                            return (
+                              <button
+                                key={preset.id}
+                                type="button"
+                                title={preset.title}
+                                onClick={() =>
+                                  onChangeLayers((p) => ({
+                                    ...p,
+                                    constellationNameStyle: preset.con,
+                                    starNameStyle: preset.star,
+                                    dsoNameStyle: preset.dso,
+                                  }))
+                                }
+                                aria-pressed={isMatch}
+                                className={`py-1.5 px-1 border rounded text-[10px] font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+                                  isMatch ? ui.buttonActive : ui.buttonIdle
+                                }`}
+                              >
+                                {preset.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {/* Global Language Notation (한글 / 영어 / 한글(영어)) */}
+                      <div className={`pt-2 border-t space-y-1 ${ui.divider}`}>
+                        <div className="flex items-center justify-between text-[10px]">
+                          <span className={`font-medium ${ui.textSecondary}`}>표기 언어</span>
+                          <span className={`text-[9px] ${ui.textMuted}`}>천체 · 동서남북 방위</span>
+                        </div>
+                        <div className="grid grid-cols-3 gap-1">
+                          {(
+                            [
+                              { id: 'ko', label: '한글' },
+                              { id: 'en', label: '영어' },
+                              { id: 'ko_en', label: '한글(영어)' },
+                            ] as const
+                          ).map((opt) => {
+                            const active = nameLang === opt.id;
+                            return (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                onClick={() =>
+                                  onChangeLayers((p) => ({ ...p, starLabelLanguage: opt.id }))
+                                }
+                                aria-pressed={active}
+                                className={`py-1 px-1 border rounded text-[10px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                                  active ? ui.buttonActive : ui.buttonIdle
+                                }`}
+                              >
+                                {opt.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {/* Per-Category Detailed Notation Controls */}
+                      <div className={`pt-2 border-t space-y-2 ${ui.divider}`}>
+                        {/* 1. 별자리 섹션 (이름 표기 + 투영 모드 현대/고전 도안 + 독립 렌더링 레이어) */}
+                        <div className="space-y-2">
+                          <div className="space-y-1">
+                            <div className={`text-[10px] font-medium ${ui.textSecondary}`}>
+                              별자리 이름 표기
+                            </div>
+                            <div className="grid grid-cols-4 gap-1">
+                              {(
+                                [
+                                  { id: 'traditional', label: '전통' },
+                                  { id: 'abbr', label: '약어' },
+                                  { id: 'name', label: '이름' },
+                                  { id: 'name_abbr', label: '이름+약어' },
+                                ] as const
+                              ).map((opt) => (
+                                <button
+                                  key={opt.id}
+                                  type="button"
+                                  onClick={() =>
+                                    onChangeLayers((p) => ({
+                                      ...p,
+                                      constellationNameStyle: opt.id,
+                                    }))
+                                  }
+                                  aria-pressed={conStyle === opt.id}
+                                  className={`py-1 px-0.5 border rounded text-[9.5px] font-medium whitespace-nowrap tracking-[-0.05em] transition-colors cursor-pointer ${
+                                    conStyle === opt.id ? ui.buttonActive : ui.buttonIdle
+                                  }`}
+                                >
+                                  {opt.label}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+
+                          {/* 투영 모드 (현대 / 고전 도안) */}
+                          <div className="space-y-1">
+                            <div className="flex items-center justify-between gap-1 text-[10px]">
+                              <span className={`font-medium ${ui.textSecondary}`}>
+                                별자리 투영 모드
+                              </span>
+                              <span className={`text-[9px] tracking-[-0.03em] ${ui.textMuted}`}>
+                                IAU 경계선 내부 투영
+                              </span>
+                            </div>
+                            <div className="grid grid-cols-2 gap-1">
+                              {(
+                                [
+                                  {
+                                    id: 'modern' as ConstellationProjectionMode,
+                                    label: '현대',
+                                    title: '현대 기하학 성도 (별자리선 및 경계선 중심)',
+                                  },
+                                  {
+                                    id: 'classical' as ConstellationProjectionMode,
+                                    label: '고전 도안',
+                                    title: 'IAU 별자리 경계선 내부에 고전 성도 도안을 연하게 투영',
+                                  },
+                                ] as const
+                              ).map((opt) => {
+                                const active = conProjMode === opt.id;
+                                return (
+                                  <button
+                                    key={opt.id}
+                                    type="button"
+                                    title={opt.title}
+                                    onClick={() =>
+                                      onChangeLayers((p) => ({
+                                        ...p,
+                                        constellationProjectionMode: opt.id,
+                                        showConstellationArt: opt.id === 'classical',
+                                      }))
+                                    }
+                                    aria-pressed={active}
+                                    className={`py-1 px-1.5 border rounded text-[10px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                                      active ? ui.buttonActive : ui.buttonIdle
+                                    }`}
+                                  >
+                                    {opt.label}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+
+                          {/* 독립 렌더링 레이어: 고전 도안 레이어 ON/OFF + 투영 진하기 */}
+                          <div className={`rounded border px-2 py-1.5 space-y-1.5 ${ui.panelMuted} ${ui.border}`}>
+                            <div className="flex items-center justify-between gap-1.5">
+                              <label className="flex items-center gap-1.5 cursor-pointer min-w-0">
+                                <input
+                                  type="checkbox"
+                                  checked={conArtLayerEnabled}
+                                  onChange={(e) => {
+                                    const checked = e.target.checked;
+                                    onChangeLayers((p) => ({
+                                      ...p,
+                                      showConstellationArt: checked,
+                                      ...(checked
+                                        ? {
+                                            constellationProjectionMode:
+                                              'classical' as ConstellationProjectionMode,
+                                          }
+                                        : {}),
+                                    }));
+                                  }}
+                                  className="w-3.5 h-3.5 shrink-0 accent-cyan-500 cursor-pointer"
+                                />
+                                <span
+                                  className={`text-[10px] font-medium whitespace-nowrap tracking-[-0.04em] ${ui.textSecondary}`}
+                                >
+                                  고전 도안 렌더링 레이어
+                                </span>
+                              </label>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onChangeLayers((p) => ({
+                                    ...p,
+                                    showConstellationBoundaries: !p.showConstellationBoundaries,
+                                  }))
+                                }
+                                aria-pressed={layers.showConstellationBoundaries}
+                                title="별자리 IAU 경계선 함께 표시/숨김"
+                                className={`px-1.5 py-0.5 border rounded text-[9px] font-medium whitespace-nowrap tracking-[-0.04em] transition-colors cursor-pointer ${
+                                  layers.showConstellationBoundaries
+                                    ? ui.buttonActive
+                                    : ui.buttonIdle
+                                }`}
+                              >
+                                경계선 {layers.showConstellationBoundaries ? 'ON' : 'OFF'}
+                              </button>
+                            </div>
+
+                            {/* 표시 범위: 전체 / 중심 */}
+                            <div
+                              className={`space-y-1 transition-opacity ${
+                                conArtLayerEnabled ? '' : 'opacity-45 cursor-not-allowed'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between text-[9.5px]">
+                                <span className={ui.textMuted}>표시 범위</span>
+                                <span className={`text-[9px] tracking-[-0.03em] ${ui.textMuted}`}>
+                                  {conArtScope === 'center' ? '화면 중심 별자리만' : '모든 별자리 표시'}
+                                </span>
+                              </div>
+                              <div className="grid grid-cols-2 gap-1">
+                                {(
+                                  [
+                                    {
+                                      id: 'all' as const,
+                                      label: '전체',
+                                      title: '화면에 보이는 모든 별자리 도안을 표시합니다',
+                                    },
+                                    {
+                                      id: 'center' as const,
+                                      label: '중심',
+                                      title: '현재 화면 중심에 해당하는 별자리 도안만 표시합니다',
+                                    },
+                                  ] as const
+                                ).map((opt) => {
+                                  const active = conArtScope === opt.id;
+                                  return (
+                                    <button
+                                      key={opt.id}
+                                      type="button"
+                                      disabled={!conArtLayerEnabled}
+                                      title={opt.title}
+                                      onClick={() =>
+                                        onChangeLayers((p) => ({
+                                          ...p,
+                                          constellationArtScope: opt.id,
+                                        }))
+                                      }
+                                      aria-pressed={active}
+                                      className={`py-1 px-1.5 border rounded text-[10px] font-medium whitespace-nowrap transition-colors ${
+                                        conArtLayerEnabled ? 'cursor-pointer' : 'cursor-not-allowed'
+                                      } ${active ? ui.buttonActive : ui.buttonIdle}`}
+                                    >
+                                      {opt.label}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+
+                            <div
+                              className={`space-y-0.5 transition-opacity ${
+                                conArtLayerEnabled ? '' : 'opacity-45 cursor-not-allowed'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between text-[9.5px]">
+                                <span className={ui.textMuted}>도안 투영 진하기</span>
+                                <span className={`font-mono tabular-nums ${ui.textSecondary}`}>
+                                  {Math.round(conArtOpacity * 100)}%
+                                </span>
+                              </div>
+                              <input
+                                type="range"
+                                min={0.05}
+                                max={1}
+                                step={0.05}
+                                disabled={!conArtLayerEnabled}
+                                value={conArtOpacity}
+                                onChange={(e) =>
+                                  onChangeLayers((p) => ({
+                                    ...p,
+                                    constellationArtOpacity: Number(e.target.value),
+                                  }))
+                                }
+                                aria-label="고전 도안 투영 진하기"
+                                className={`w-full h-1.5 [accent-color:var(--ui-accent)] ${
+                                  conArtLayerEnabled ? 'cursor-pointer' : 'cursor-not-allowed'
+                                }`}
+                              />
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* 2. 항성 이름 표기 */}
+                        <div className="space-y-1">
+                          <div className={`text-[10px] font-medium ${ui.textSecondary}`}>
+                            항성 이름 표기
+                          </div>
+                          <div className="grid grid-cols-4 gap-1">
+                            {(
+                              [
+                                { id: 'traditional', label: '전통' },
+                                { id: 'bayer', label: '약어' },
+                                { id: 'catalog', label: '번호' },
+                                { id: 'full', label: '이름+약어' },
+                              ] as const
+                            ).map((opt) => (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                onClick={() =>
+                                  onChangeLayers((p) => ({
+                                    ...p,
+                                    starNameStyle: opt.id,
+                                  }))
+                                }
+                                aria-pressed={starStyle === opt.id}
+                                className={`py-1 px-0.5 border rounded text-[9.5px] font-medium whitespace-nowrap tracking-[-0.05em] transition-colors cursor-pointer ${
+                                  starStyle === opt.id ? ui.buttonActive : ui.buttonIdle
+                                }`}
+                              >
+                                {opt.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        {/* 3. 성운·심우주(DSO) 표기 */}
+                        <div className="space-y-1">
+                          <div className={`text-[10px] font-medium ${ui.textSecondary}`}>
+                            성운·심우주 표기
+                          </div>
+                          <div className="grid grid-cols-4 gap-1">
+                            {(
+                              [
+                                { id: 'name', label: '전통·이름' },
+                                { id: 'abbr', label: '약어' },
+                                { id: 'code', label: '번호' },
+                                { id: 'code_name', label: '번호+이름' },
+                              ] as const
+                            ).map((opt) => (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                onClick={() =>
+                                  onChangeLayers((p) => ({
+                                    ...p,
+                                    dsoNameStyle: opt.id,
+                                  }))
+                                }
+                                aria-pressed={dsoStyle === opt.id}
+                                className={`py-1 px-0.5 border rounded text-[9.5px] font-medium whitespace-nowrap tracking-[-0.05em] transition-colors cursor-pointer ${
+                                  dsoStyle === opt.id ? ui.buttonActive : ui.buttonIdle
+                                }`}
+                              >
+                                {opt.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Live Preview */}
+                      <div
+                        className={`px-2 py-1.5 rounded border text-[9.5px] space-y-0.5 tracking-[-0.03em] ${ui.panelMuted} ${ui.border} ${ui.textSecondary}`}
+                      >
+                        <div className={`text-[9px] font-medium ${ui.textMuted}`}>성도 표기 미리보기</div>
+                        <div className="truncate font-mono text-[9.5px]">
+                          {previewCon} · {previewStar} · {previewDso} · {previewDir}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
 
             {/* 1. 별자리 (Constellations) */}
             <div className={`pt-2 border-t ${ui.divider} space-y-1.5`}>
@@ -4257,19 +4719,42 @@ export function ControlSidebar({
                 </button>
               </div>
 
-              <label className="flex items-center justify-between gap-1.5 py-0.5 cursor-pointer">
-                <span className={`whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
-                  별자리 선 (Stick Figures)
-                </span>
-                <input
-                  type="checkbox"
-                  checked={layers.showConstellationLines}
-                  onChange={(e) =>
-                    onChangeLayers((p) => ({ ...p, showConstellationLines: e.target.checked }))
-                  }
-                  className="w-3.5 h-3.5 shrink-0 accent-cyan-500"
-                />
-              </label>
+              <div className="flex items-center justify-between gap-1.5 py-0.5">
+                <label
+                  htmlFor="layers-chk-constellation-lines"
+                  className="flex-1 min-w-0 cursor-pointer"
+                >
+                  <span className={`whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
+                    별자리 선 (Stick Figures)
+                  </span>
+                </label>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <ColorCirclePopover
+                    theme={theme}
+                    targetName="별자리 선"
+                    currentHex={layers.constellationLineColor || ''}
+                    defaultHex={
+                      theme === 'white' ? '#1E3A8A' : theme === 'red' ? '#DC2626' : '#6495ED'
+                    }
+                    onPick={(hex) =>
+                      onChangeLayers((p) => ({
+                        ...p,
+                        constellationLineColor: hex,
+                        ...(hex ? { showConstellationLines: true } : {}),
+                      }))
+                    }
+                  />
+                  <input
+                    id="layers-chk-constellation-lines"
+                    type="checkbox"
+                    checked={layers.showConstellationLines}
+                    onChange={(e) =>
+                      onChangeLayers((p) => ({ ...p, showConstellationLines: e.target.checked }))
+                    }
+                    className="w-3.5 h-3.5 shrink-0 accent-cyan-500 cursor-pointer"
+                  />
+                </div>
+              </div>
 
               <label className="flex items-center justify-between gap-1.5 py-0.5 cursor-pointer">
                 <span className={`whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
@@ -4297,8 +4782,13 @@ export function ControlSidebar({
                 <div className="flex items-center gap-1.5 shrink-0">
                   <button
                     type="button"
-                    onClick={() => setTab('settings')}
-                    title="설정 탭의 성도 표기 설정에서 표기법(전통·약어·이름) 변경"
+                    onClick={() => {
+                      openSection('settings_notation');
+                      document
+                        .getElementById('layers-notation-section')
+                        ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    }}
+                    title="표시 탭 상단의 성도 표기 설정에서 표기법(전통·약어·이름) 변경"
                     className={`px-1.5 py-0.5 border rounded text-[9.5px] tracking-[-0.04em] cursor-pointer ${ui.buttonIdle}`}
                   >
                     표기 설정
@@ -4372,8 +4862,13 @@ export function ControlSidebar({
                       <div className="flex items-center gap-1.5 shrink-0">
                         <button
                           type="button"
-                          onClick={() => setTab('settings')}
-                          title="설정 탭의 성도 표기 설정 > 별자리 투영 모드 열기"
+                          onClick={() => {
+                            openSection('settings_notation');
+                            document
+                              .getElementById('layers-notation-section')
+                              ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                          }}
+                          title="표시 탭 상단의 성도 표기 설정 > 별자리 투영 모드 열기"
                           className={`px-1.5 py-0.5 border rounded text-[9.5px] tracking-[-0.04em] cursor-pointer ${ui.buttonIdle}`}
                         >
                           투영 모드
@@ -4860,19 +5355,42 @@ export function ControlSidebar({
               {isSectionOpen('layers_stars') && (
               <div className={`space-y-1.5 ${sectionBodyCls}`}>
 
-              <label className="flex items-center justify-between gap-1.5 py-0.5 cursor-pointer">
-                <span className={`whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
-                  항성표시
-                </span>
-                <input
-                  type="checkbox"
-                  checked={layers.showStarOutlines}
-                  onChange={(e) =>
-                    onChangeLayers((p) => ({ ...p, showStarOutlines: e.target.checked }))
-                  }
-                  className="w-3.5 h-3.5 shrink-0 accent-cyan-500"
-                />
-              </label>
+              <div className="flex items-center justify-between gap-1.5 py-0.5">
+                <label
+                  htmlFor="layers-chk-star-outlines"
+                  className="flex-1 min-w-0 cursor-pointer"
+                >
+                  <span className={`whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
+                    항성표시
+                  </span>
+                </label>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <ColorCirclePopover
+                    theme={theme}
+                    targetName="항성표시"
+                    currentHex={layers.starOutlineColor || ''}
+                    defaultHex={
+                      theme === 'white' ? '#334155' : theme === 'red' ? '#EF4444' : '#E2E8F0'
+                    }
+                    onPick={(hex) =>
+                      onChangeLayers((p) => ({
+                        ...p,
+                        starOutlineColor: hex,
+                        ...(hex ? { showStarOutlines: true } : {}),
+                      }))
+                    }
+                  />
+                  <input
+                    id="layers-chk-star-outlines"
+                    type="checkbox"
+                    checked={layers.showStarOutlines}
+                    onChange={(e) =>
+                      onChangeLayers((p) => ({ ...p, showStarOutlines: e.target.checked }))
+                    }
+                    className="w-3.5 h-3.5 shrink-0 accent-cyan-500 cursor-pointer"
+                  />
+                </div>
+              </div>
 
               {layers.showStarOutlines && (
                 <div className="pl-2 pb-0.5 space-y-0.5">
@@ -4923,8 +5441,13 @@ export function ControlSidebar({
                 <div className="flex items-center gap-1.5 shrink-0">
                   <button
                     type="button"
-                    onClick={() => setTab('settings')}
-                    title="설정 탭의 성도 표기 설정에서 항성 표기법 변경"
+                    onClick={() => {
+                      openSection('settings_notation');
+                      document
+                        .getElementById('layers-notation-section')
+                        ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    }}
+                    title="표시 탭 상단의 성도 표기 설정에서 항성 표기법 변경"
                     className={`px-1.5 py-0.5 border rounded text-[9.5px] tracking-[-0.04em] cursor-pointer ${ui.buttonIdle}`}
                   >
                     표기 설정
@@ -5222,19 +5745,42 @@ export function ControlSidebar({
               {isSectionOpen('layers_doubles') && (
               <div className={`space-y-1.5 ${sectionBodyCls}`}>
 
-              <label className="flex items-center justify-between gap-1.5 py-0.5 cursor-pointer">
-                <span className={`whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
-                  이중성 · 다중성 표기
-                </span>
-                <input
-                  type="checkbox"
-                  checked={layers.showDoubleStars}
-                  onChange={(e) =>
-                    onChangeLayers((p) => ({ ...p, showDoubleStars: e.target.checked }))
-                  }
-                  className="w-3.5 h-3.5 shrink-0 accent-cyan-500"
-                />
-              </label>
+              <div className="flex items-center justify-between gap-1.5 py-0.5">
+                <label
+                  htmlFor="layers-chk-double-stars"
+                  className="flex-1 min-w-0 cursor-pointer"
+                >
+                  <span className={`whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
+                    이중성 · 다중성 표기
+                  </span>
+                </label>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <ColorCirclePopover
+                    theme={theme}
+                    targetName="이중성 · 다중성"
+                    currentHex={layers.doubleStarColor || ''}
+                    defaultHex={
+                      theme === 'white' ? '#B45309' : theme === 'red' ? '#EF4444' : '#FCD34D'
+                    }
+                    onPick={(hex) =>
+                      onChangeLayers((p) => ({
+                        ...p,
+                        doubleStarColor: hex,
+                        ...(hex ? { showDoubleStars: true } : {}),
+                      }))
+                    }
+                  />
+                  <input
+                    id="layers-chk-double-stars"
+                    type="checkbox"
+                    checked={layers.showDoubleStars}
+                    onChange={(e) =>
+                      onChangeLayers((p) => ({ ...p, showDoubleStars: e.target.checked }))
+                    }
+                    className="w-3.5 h-3.5 shrink-0 accent-cyan-500 cursor-pointer"
+                  />
+                </div>
+              </div>
 
               {layers.showDoubleStars && (
                 <div className="space-y-2 pt-0.5">
@@ -5495,19 +6041,42 @@ export function ControlSidebar({
 
               {isSectionOpen('layers_dso') && (
               <div className={`space-y-1 ${sectionBodyCls}`}>
-                <label className="flex items-center justify-between gap-1.5 py-0.5 cursor-pointer">
-                  <span className={`whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
-                    심우주 천체 (DSO 심볼)
-                  </span>
-                  <input
-                    type="checkbox"
-                    checked={layers.showDso}
-                    onChange={(e) =>
-                      onChangeLayers((p) => ({ ...p, showDso: e.target.checked }))
-                    }
-                    className="w-3.5 h-3.5 shrink-0 accent-cyan-500"
-                  />
-                </label>
+                <div className="flex items-center justify-between gap-1.5 py-0.5">
+                  <label
+                    htmlFor="layers-chk-dso"
+                    className="flex-1 min-w-0 cursor-pointer"
+                  >
+                    <span className={`whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
+                      심우주 천체 (DSO 심볼)
+                    </span>
+                  </label>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <ColorCirclePopover
+                      theme={theme}
+                      targetName="심우주 천체"
+                      currentHex={layers.dsoColor || ''}
+                      defaultHex={
+                        theme === 'white' ? '#B91C1C' : theme === 'red' ? '#EF4444' : '#FB7185'
+                      }
+                      onPick={(hex) =>
+                        onChangeLayers((p) => ({
+                          ...p,
+                          dsoColor: hex,
+                          ...(hex ? { showDso: true } : {}),
+                        }))
+                      }
+                    />
+                    <input
+                      id="layers-chk-dso"
+                      type="checkbox"
+                      checked={layers.showDso}
+                      onChange={(e) =>
+                        onChangeLayers((p) => ({ ...p, showDso: e.target.checked }))
+                      }
+                      className="w-3.5 h-3.5 shrink-0 accent-cyan-500 cursor-pointer"
+                    />
+                  </div>
+                </div>
 
                 {layers.showDso && (
                   <div className="pl-2 pb-0.5 space-y-0.5">
@@ -5668,7 +6237,7 @@ export function ControlSidebar({
 
                 {/* 알려진 심우주 천체 (심우주 천체 비활성화 시에도 독립 표시) */}
                 <div
-                  className={`my-1.5 px-2 py-1.5 border space-y-1 ${ui.border}`}
+                  className={`my-1.5 px-2 py-1.5 border space-y-1.5 ${ui.border}`}
                   style={{ borderRadius: '5px' }}
                 >
                   <div className="flex items-center justify-between gap-1">
@@ -5684,39 +6253,123 @@ export function ControlSidebar({
                     </span>
                   </div>
 
-                  <label className="flex items-center justify-between gap-1.5 py-0.5 cursor-pointer">
-                    <span className={`text-[10.5px] whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
-                      메시에 천체 (M1–M110)
-                    </span>
+                  <div className="flex items-center justify-between gap-1 py-0.5">
+                    <label
+                      htmlFor="layers-chk-messier"
+                      className="cursor-pointer shrink-0"
+                    >
+                      <span className={`text-[10px] whitespace-nowrap tracking-[-0.06em] ${ui.textSecondary}`}>
+                        메시에 천체 (M1–M110)
+                      </span>
+                    </label>
                     <input
-                      type="checkbox"
-                      checked={layers.showMessierCatalog}
+                      type="range"
+                      min={0.05}
+                      max={1}
+                      step={0.05}
+                      value={layers.messierLabelOpacity ?? layers.dsoLabelOpacity ?? 1}
                       onChange={(e) =>
                         onChangeLayers((p) => ({
                           ...p,
-                          showMessierCatalog: e.target.checked,
+                          messierLabelOpacity: Number(e.target.value),
                         }))
                       }
-                      className="w-3.5 h-3.5 shrink-0 accent-cyan-500"
+                      title={`메시에 천체 라벨 진하기: ${Math.round(
+                        (layers.messierLabelOpacity ?? layers.dsoLabelOpacity ?? 1) * 100
+                      )}%`}
+                      aria-label="메시에 천체 라벨 진하기"
+                      className="flex-1 min-w-[32px] max-w-[78px] h-1 accent-cyan-500 cursor-pointer"
                     />
-                  </label>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <ColorCirclePopover
+                        theme={theme}
+                        targetName="메시에 천체"
+                        currentHex={layers.messierColor || ''}
+                        defaultHex={
+                          theme === 'white' ? '#B91C1C' : theme === 'red' ? '#EF4444' : '#FB7185'
+                        }
+                        onPick={(hex) =>
+                          onChangeLayers((p) => ({
+                            ...p,
+                            messierColor: hex,
+                            ...(hex ? { showMessierCatalog: true } : {}),
+                          }))
+                        }
+                      />
+                      <input
+                        id="layers-chk-messier"
+                        type="checkbox"
+                        checked={layers.showMessierCatalog}
+                        onChange={(e) =>
+                          onChangeLayers((p) => ({
+                            ...p,
+                            showMessierCatalog: e.target.checked,
+                          }))
+                        }
+                        className="w-3.5 h-3.5 shrink-0 accent-cyan-500 cursor-pointer"
+                      />
+                    </div>
+                  </div>
 
-                  <label className="flex items-center justify-between gap-1.5 py-0.5 cursor-pointer">
-                    <span className={`text-[10.5px] whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
-                      콜드웰 천체 (C1–C109)
-                    </span>
-                    <input
-                      type="checkbox"
-                      checked={layers.showCaldwellCatalog}
-                      onChange={(e) =>
-                        onChangeLayers((p) => ({
-                          ...p,
-                          showCaldwellCatalog: e.target.checked,
-                        }))
-                      }
-                      className="w-3.5 h-3.5 shrink-0 accent-cyan-500"
-                    />
-                  </label>
+                  <div className={`pt-1 border-t ${ui.divider}`}>
+                    <div className="flex items-center justify-between gap-1 py-0.5">
+                      <label
+                        htmlFor="layers-chk-caldwell"
+                        className="cursor-pointer shrink-0"
+                      >
+                        <span className={`text-[10px] whitespace-nowrap tracking-[-0.06em] ${ui.textSecondary}`}>
+                          콜드웰 천체 (C1–C109)
+                        </span>
+                      </label>
+                      <input
+                        type="range"
+                        min={0.05}
+                        max={1}
+                        step={0.05}
+                        value={layers.caldwellLabelOpacity ?? layers.dsoLabelOpacity ?? 1}
+                        onChange={(e) =>
+                          onChangeLayers((p) => ({
+                            ...p,
+                            caldwellLabelOpacity: Number(e.target.value),
+                          }))
+                        }
+                        title={`콜드웰 천체 라벨 진하기: ${Math.round(
+                          (layers.caldwellLabelOpacity ?? layers.dsoLabelOpacity ?? 1) * 100
+                        )}%`}
+                        aria-label="콜드웰 천체 라벨 진하기"
+                        className="flex-1 min-w-[32px] max-w-[78px] h-1 accent-cyan-500 cursor-pointer"
+                      />
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <ColorCirclePopover
+                          theme={theme}
+                          targetName="콜드웰 천체"
+                          currentHex={layers.caldwellColor || ''}
+                          defaultHex={
+                            theme === 'white' ? '#B91C1C' : theme === 'red' ? '#EF4444' : '#FB7185'
+                          }
+                          onPick={(hex) =>
+                            onChangeLayers((p) => ({
+                              ...p,
+                              caldwellColor: hex,
+                              ...(hex ? { showCaldwellCatalog: true } : {}),
+                            }))
+                          }
+                        />
+                        <input
+                          id="layers-chk-caldwell"
+                          type="checkbox"
+                          checked={layers.showCaldwellCatalog}
+                          onChange={(e) =>
+                            onChangeLayers((p) => ({
+                              ...p,
+                              showCaldwellCatalog: e.target.checked,
+                            }))
+                          }
+                          className="w-3.5 h-3.5 shrink-0 accent-cyan-500 cursor-pointer"
+                        />
+                      </div>
+                    </div>
+                  </div>
                 </div>
 
                 <label className="flex items-center justify-between gap-1.5 py-0.5 cursor-pointer">
@@ -5750,114 +6403,6 @@ export function ControlSidebar({
               )}
             </div>
 
-            {/* 3.5. 한계등급 기준 (Star & DSO Limiting Magnitude Baseline) */}
-            <div className={`pt-2 border-t ${ui.divider} space-y-1.5`}>
-              <div
-                className={`flex items-center justify-between gap-1 px-2 py-1.5 rounded-md border transition-colors ${sectionHeaderCls(
-                  isSectionOpen('layers_mag')
-                )}`}
-              >
-                <button
-                  type="button"
-                  onClick={() => toggleSection('layers_mag')}
-                  aria-expanded={isSectionOpen('layers_mag')}
-                  className={`flex-1 flex items-center gap-1 min-w-0 text-left font-semibold whitespace-nowrap tracking-[-0.05em] cursor-pointer ${ui.textPrimary}`}
-                >
-                  <ChevronDown
-                    className={`w-3.5 h-3.5 shrink-0 transition-transform duration-150 ${sectionChevronCls(
-                      isSectionOpen('layers_mag')
-                    )} ${isSectionOpen('layers_mag') ? '' : '-rotate-90'}`}
-                  />
-                  <span>한계등급 기준 (60°: 6.0 / 10.0)</span>
-                </button>
-                {(layers.magOffset !== 0 || layers.dsoMagOffset !== 0) && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onChangeLayers((p) => ({ ...p, magOffset: 0, dsoMagOffset: 0 }))
-                    }
-                    className={`text-[9.5px] tracking-[-0.05em] whitespace-nowrap opacity-80 hover:opacity-100 shrink-0 ${ui.accentText}`}
-                  >
-                    초기화
-                  </button>
-                )}
-              </div>
-
-              {isSectionOpen('layers_mag') && (
-              <div className={`space-y-2 ${sectionBodyCls}`}>
-
-              {/* 항성 한계등급 기준 슬라이드바 */}
-              <div className="space-y-0.5">
-                <div className="flex items-center justify-between text-[10px]">
-                  <span className={`whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
-                    항성 한계등급
-                  </span>
-                  <span className={`font-mono tabular-nums whitespace-nowrap ${ui.textPrimary}`}>
-                    {getLimitingMagnitude(view.fsz, layers.magOffset).toFixed(1)}m{' '}
-                    <span className={ui.textMuted}>
-                      ({layers.magOffset >= 0 ? `+${layers.magOffset.toFixed(1)}` : layers.magOffset.toFixed(1)})
-                    </span>
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={-3.0}
-                  max={4.0}
-                  step={0.2}
-                  value={layers.magOffset}
-                  onChange={(e) =>
-                    onChangeLayers((p) => ({ ...p, magOffset: Number(e.target.value) }))
-                  }
-                  aria-label="항성 한계등급 기준"
-                  className={`w-full h-1.5 cursor-pointer ${
-                    theme === 'red' ? 'accent-red-600' : 'accent-cyan-500'
-                  }`}
-                />
-              </div>
-
-              {/* DSO 한계등급 기준 슬라이드바 */}
-              <div
-                className={`space-y-0.5 transition-opacity ${
-                  layers.showDso ? '' : 'opacity-45 cursor-not-allowed'
-                }`}
-              >
-                <div className="flex items-center justify-between text-[10px]">
-                  <span className={`whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
-                    DSO 한계등급
-                  </span>
-                  <span className={`font-mono tabular-nums whitespace-nowrap ${ui.textPrimary}`}>
-                    {layers.showDso ? (
-                      <>
-                        {getDsoLimitingMagnitude(view.fsz, layers.dsoMagOffset).toFixed(1)}m{' '}
-                        <span className={ui.textMuted}>
-                          ({layers.dsoMagOffset >= 0 ? `+${layers.dsoMagOffset.toFixed(1)}` : layers.dsoMagOffset.toFixed(1)})
-                        </span>
-                      </>
-                    ) : (
-                      <span className={ui.textMuted}>OFF</span>
-                    )}
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={-4.0}
-                  max={4.0}
-                  step={0.2}
-                  disabled={!layers.showDso}
-                  value={layers.dsoMagOffset}
-                  onChange={(e) =>
-                    onChangeLayers((p) => ({ ...p, dsoMagOffset: Number(e.target.value) }))
-                  }
-                  aria-label="DSO 한계등급 기준"
-                  className={`w-full h-1.5 ${
-                    theme === 'red' ? 'accent-red-600' : 'accent-emerald-500'
-                  } ${layers.showDso ? 'cursor-pointer' : 'cursor-not-allowed'}`}
-                />
-              </div>
-              </div>
-              )}
-            </div>
-
             {/* 4. 좌표 그리드 & 기준선 (Grids & Reference Lines) */}
             <div className={`pt-2 border-t ${ui.divider} space-y-1.5`}>
               <button
@@ -5877,34 +6422,93 @@ export function ControlSidebar({
               </button>
               {isSectionOpen('layers_grids') && (
               <div className={`space-y-1.5 ${sectionBodyCls}`}>
-              {(
-                [
-                  ['showGridEq', '적도 좌표 그리드 (RA/Dec)'],
-                  ['showGridAltAz', '지평 좌표 그리드 (Alt/Az)'],
-                  ['showGridLabels', '그리드 숫자 표시 (적경·적위·방위·고도)'],
-                ] as [keyof LayerSettings, string][]
-              ).map(([key, label]) => (
+              <div className="flex items-center justify-between gap-1.5 py-0.5">
                 <label
-                  key={key}
-                  className="flex items-center justify-between gap-1.5 py-0.5 cursor-pointer"
+                  htmlFor="layers-chk-grid-eq"
+                  className="flex-1 min-w-0 cursor-pointer"
                 >
                   <span className={`whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
-                    {label}
+                    적도 좌표 그리드 (RA/Dec)
                   </span>
-                  <input
-                    type="checkbox"
-                    checked={
-                      key === 'showGridLabels'
-                        ? layers.showGridLabels !== false
-                        : Boolean(layers[key])
-                    }
-                    onChange={(e) =>
-                      onChangeLayers((p) => ({ ...p, [key]: e.target.checked }))
-                    }
-                    className="w-3.5 h-3.5 shrink-0 accent-cyan-500"
-                  />
                 </label>
-              ))}
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <ColorCirclePopover
+                    theme={theme}
+                    targetName="적도 좌표 그리드"
+                    currentHex={layers.gridEqColor || ''}
+                    defaultHex={
+                      theme === 'white' ? '#64748B' : theme === 'red' ? '#DC2626' : '#94A3B8'
+                    }
+                    onPick={(hex) =>
+                      onChangeLayers((p) => ({
+                        ...p,
+                        gridEqColor: hex,
+                        ...(hex ? { showGridEq: true } : {}),
+                      }))
+                    }
+                  />
+                  <input
+                    id="layers-chk-grid-eq"
+                    type="checkbox"
+                    checked={Boolean(layers.showGridEq)}
+                    onChange={(e) =>
+                      onChangeLayers((p) => ({ ...p, showGridEq: e.target.checked }))
+                    }
+                    className="w-3.5 h-3.5 shrink-0 accent-cyan-500 cursor-pointer"
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-1.5 py-0.5">
+                <label
+                  htmlFor="layers-chk-grid-altaz"
+                  className="flex-1 min-w-0 cursor-pointer"
+                >
+                  <span className={`whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
+                    지평 좌표 그리드 (Alt/Az)
+                  </span>
+                </label>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <ColorCirclePopover
+                    theme={theme}
+                    targetName="지평 좌표 그리드"
+                    currentHex={layers.gridAltAzColor || ''}
+                    defaultHex={
+                      theme === 'white' ? '#2563EB' : theme === 'red' ? '#EF4444' : '#06B6D4'
+                    }
+                    onPick={(hex) =>
+                      onChangeLayers((p) => ({
+                        ...p,
+                        gridAltAzColor: hex,
+                        ...(hex ? { showGridAltAz: true } : {}),
+                      }))
+                    }
+                  />
+                  <input
+                    id="layers-chk-grid-altaz"
+                    type="checkbox"
+                    checked={Boolean(layers.showGridAltAz)}
+                    onChange={(e) =>
+                      onChangeLayers((p) => ({ ...p, showGridAltAz: e.target.checked }))
+                    }
+                    className="w-3.5 h-3.5 shrink-0 accent-cyan-500 cursor-pointer"
+                  />
+                </div>
+              </div>
+
+              <label className="flex items-center justify-between gap-1.5 py-0.5 cursor-pointer">
+                <span className={`whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
+                  그리드 숫자 표시 (적경·적위·방위·고도)
+                </span>
+                <input
+                  type="checkbox"
+                  checked={layers.showGridLabels !== false}
+                  onChange={(e) =>
+                    onChangeLayers((p) => ({ ...p, showGridLabels: e.target.checked }))
+                  }
+                  className="w-3.5 h-3.5 shrink-0 accent-cyan-500"
+                />
+              </label>
               {(() => {
                 const anyGridActive = layers.showGridEq || layers.showGridAltAz;
                 const gridLabelsActive = anyGridActive && layers.showGridLabels !== false;
@@ -6143,90 +6747,181 @@ export function ControlSidebar({
             </div>
 
             {/* 5. 실사 배경 서베이 (Aladin Lite v3 HiPS) */}
-            <div className={`pt-2 border-t ${ui.divider} space-y-1.5`}>
-              <div
-                className={`flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-md border transition-colors ${sectionHeaderCls(
-                  isSectionOpen('layers_hips')
-                )}`}
-              >
-                <button
-                  type="button"
-                  onClick={() => toggleSection('layers_hips')}
-                  aria-expanded={isSectionOpen('layers_hips')}
-                  className={`flex-1 flex items-center gap-1 min-w-0 text-left font-semibold whitespace-nowrap tracking-[-0.05em] cursor-pointer ${ui.textPrimary}`}
-                >
-                  <ChevronDown
-                    className={`w-3.5 h-3.5 shrink-0 transition-transform duration-150 ${sectionChevronCls(
+            {(() => {
+              const viewCenterAltDeg =
+                view.coordSystem === 'horizontal'
+                  ? view.dec
+                  : equatorialToHorizontal(view.ra * 15, view.dec, lstDeg, observer.lat).altDeg;
+              const magLinkedEval = evaluateMagLinkedHips({
+                baseOpacity: hips.opacity,
+                fszDeg: view.fsz,
+                magOffset: layers.magOffset,
+                bortleEnabled: Boolean(observer.bortleEnabled),
+                bortleClass: observer.bortleClass ?? 4,
+                twilightEnabled: Boolean(layers.showDayNightTwilight),
+                sunAltDeg: solarSkyPhase.altDeg,
+                extinctionEnabled: Boolean(layers.showAtmosphericExtinction),
+                extinctionCoeff: layers.extinctionCoeff ?? 0.25,
+                viewCenterAltDeg,
+              });
+              const currentMagLimit = magLinkedEval.effectiveMagLimit;
+              const isMagLinked = Boolean(hips.linkToMagLimit);
+              const linkedOpacity = isMagLinked ? magLinkedEval.effectiveOpacity : hips.opacity;
+              const linkedPct = Math.round(linkedOpacity * 100);
+              const linkedFactors = [
+                observer.bortleEnabled
+                  ? `보틀 ${clampBortleClass(observer.bortleClass ?? 4)}등급`
+                  : null,
+                layers.showDayNightTwilight ? solarSkyPhase.label : null,
+                layers.showAtmosphericExtinction
+                  ? `대기소광 ${Math.round(viewCenterAltDeg)}°`
+                  : null,
+              ].filter((v): v is string => Boolean(v));
+
+              return (
+                <div className={`pt-2 border-t ${ui.divider} space-y-1.5`}>
+                  <div
+                    className={`flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-md border transition-colors ${sectionHeaderCls(
                       isSectionOpen('layers_hips')
-                    )} ${isSectionOpen('layers_hips') ? '' : '-rotate-90'}`}
-                  />
-                  <Image className="w-3.5 h-3.5 shrink-0" />
-                  <span>하이브리드 실사 배경 (HiPS)</span>
-                </button>
-                <input
-                  type="checkbox"
-                  checked={hips.enabled}
-                  onChange={(e) => {
-                    const checked = e.target.checked;
-                    onChangeHips((p) => ({ ...p, enabled: checked }));
-                    if (checked) openSection('layers_hips');
-                  }}
-                  aria-label="하이브리드 실사 배경 활성화"
-                  className="w-3.5 h-3.5 shrink-0 accent-cyan-500 cursor-pointer"
-                />
-              </div>
-
-              {isSectionOpen('layers_hips') && (
-              <div className={`space-y-2 ${sectionBodyCls}`}>
-
-              {hips.enabled && (
-                <div className="space-y-2 pt-0.5">
-                  <div className="grid grid-cols-3 gap-1">
-                    {HIPS_SURVEY_OPTIONS.map((opt) => (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => onChangeHips((p) => ({ ...p, survey: opt.id }))}
-                        className={`py-1.5 px-0.5 border text-[9.5px] tracking-[-0.06em] font-medium whitespace-nowrap shrink-0 ${
-                          hips.survey === opt.id ? ui.buttonActive : ui.buttonIdle
-                        }`}
-                        style={{ borderRadius: '4px' }}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
-                  <div>
-                    <div className="flex justify-between mb-1">
-                      <span className={`whitespace-nowrap tracking-[-0.05em] ${ui.textMuted}`}>
-                        실사 배경 불투명도
-                      </span>
-                      <span className="font-mono tabular-nums whitespace-nowrap">
-                        {Math.round(hips.opacity * 100)}%
-                      </span>
+                    )}`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => toggleSection('layers_hips')}
+                      aria-expanded={isSectionOpen('layers_hips')}
+                      className={`flex-1 flex items-center gap-1 min-w-0 text-left font-semibold whitespace-nowrap tracking-[-0.05em] cursor-pointer ${ui.textPrimary}`}
+                    >
+                      <ChevronDown
+                        className={`w-3.5 h-3.5 shrink-0 transition-transform duration-150 ${sectionChevronCls(
+                          isSectionOpen('layers_hips')
+                        )} ${isSectionOpen('layers_hips') ? '' : '-rotate-90'}`}
+                      />
+                      <Image className="w-3.5 h-3.5 shrink-0" />
+                      <span>하이브리드 실사 배경 (HiPS)</span>
+                    </button>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {hips.enabled && isMagLinked && (
+                        <span
+                          className={`font-mono text-[9.5px] tracking-[-0.04em] tabular-nums whitespace-nowrap ${ui.accentText}`}
+                        >
+                          {linkedPct}%
+                        </span>
+                      )}
+                      <input
+                        type="checkbox"
+                        checked={hips.enabled}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          onChangeHips((p) => ({ ...p, enabled: checked }));
+                          if (checked) openSection('layers_hips');
+                        }}
+                        aria-label="하이브리드 실사 배경 활성화"
+                        className="w-3.5 h-3.5 shrink-0 accent-cyan-500 cursor-pointer"
+                      />
                     </div>
-                    <input
-                      type="range"
-                      min={0.1}
-                      max={1.0}
-                      step={0.05}
-                      value={hips.opacity}
-                      onChange={(e) =>
-                        onChangeHips((p) => ({ ...p, opacity: Number(e.target.value) }))
-                      }
-                      className="w-full accent-cyan-500"
-                    />
                   </div>
-                </div>
-              )}
-              <p className={`text-[10px] tracking-[-0.04em] leading-snug ${ui.textMuted}`}>
-                ESA 천구 실사 서베이(DSS2/2MASS/AllWISE)를 벡터 성도 아래 실시간 투영·정합합니다.
-              </p>
-              </div>
-              )}
-            </div>
 
-            {/* 5.5. 대기 소광 효과 (Atmospheric Extinction) */}
+                  {isSectionOpen('layers_hips') && (
+                    <div className={`space-y-2 ${sectionBodyCls}`}>
+                      {hips.enabled && (
+                        <div className="space-y-2 pt-0.5">
+                          <div className="grid grid-cols-3 gap-1">
+                            {HIPS_SURVEY_OPTIONS.map((opt) => (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                onClick={() => onChangeHips((p) => ({ ...p, survey: opt.id }))}
+                                className={`py-1.5 px-0.5 border text-[9.5px] tracking-[-0.06em] font-medium whitespace-nowrap shrink-0 ${
+                                  hips.survey === opt.id ? ui.buttonActive : ui.buttonIdle
+                                }`}
+                                style={{ borderRadius: '4px' }}
+                              >
+                                {opt.label}
+                              </button>
+                            ))}
+                          </div>
+                          <div>
+                            <div className="flex justify-between mb-1">
+                              <span className={`whitespace-nowrap tracking-[-0.05em] ${ui.textMuted}`}>
+                                {isMagLinked ? '최대 불투명도' : '실사 배경 불투명도'}
+                              </span>
+                              <span className="font-mono tabular-nums whitespace-nowrap">
+                                {Math.round(hips.opacity * 100)}%
+                                {isMagLinked && (
+                                  <span className={`ml-1 text-[9.5px] ${ui.accentText}`}>
+                                    (적용 {linkedPct}%)
+                                  </span>
+                                )}
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={0.1}
+                              max={1.0}
+                              step={0.05}
+                              value={hips.opacity}
+                              onChange={(e) =>
+                                onChangeHips((p) => ({ ...p, opacity: Number(e.target.value) }))
+                              }
+                              className="w-full accent-cyan-500"
+                            />
+                          </div>
+                        </div>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onChangeHips((p) => {
+                            const nextLinked = !p.linkToMagLimit;
+                            return {
+                              ...p,
+                              enabled: nextLinked ? true : p.enabled,
+                              linkToMagLimit: nextLinked,
+                            };
+                          })
+                        }
+                        aria-pressed={isMagLinked}
+                        className={`w-full py-1.5 px-2 border text-[10px] tracking-[-0.04em] font-medium flex items-center justify-between gap-1.5 transition-colors cursor-pointer ${
+                          isMagLinked ? ui.buttonActive : ui.buttonIdle
+                        }`}
+                        style={{ borderRadius: '5px' }}
+                      >
+                        <span className="flex items-center gap-1.5 min-w-0">
+                          <Link2 className="w-3.5 h-3.5 shrink-0" />
+                          <span className="whitespace-nowrap">한계등급 연동</span>
+                        </span>
+                        <span className="font-mono text-[9.5px] tabular-nums whitespace-nowrap shrink-0">
+                          {isMagLinked
+                            ? `ON · ${currentMagLimit.toFixed(1)}m → ${linkedPct}%`
+                            : 'OFF'}
+                        </span>
+                      </button>
+
+                      {isMagLinked && (
+                        <div
+                          className={`text-[9.5px] tracking-[-0.04em] flex flex-wrap items-center gap-x-1.5 gap-y-0.5 px-0.5 ${ui.textMuted}`}
+                        >
+                          <span className={ui.accentText}>연동:</span>
+                          <span>화각·한계등급</span>
+                          {linkedFactors.map((label) => (
+                            <span key={label}>· {label}</span>
+                          ))}
+                        </div>
+                      )}
+
+                      <p className={`text-[10px] tracking-[-0.04em] leading-snug ${ui.textMuted}`}>
+                        {isMagLinked
+                          ? '현재 시야각·한계등급과 보틀 등급, 낮·박명 효과, 대기 소광(고도) 상태에 맞춰 실사 배경 밝기·불투명도를 자동 조절합니다.'
+                          : 'ESA 천구 실사 서베이(DSS2/2MASS/AllWISE)를 벡터 성도 아래 실시간 투영·정합합니다.'}
+                      </p>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
+            {/* 5.5. 대기 · 박명 효과 (Day/Night Twilight & Atmospheric Extinction) */}
             <div className={`pt-2 border-t ${ui.divider} space-y-1.5`}>
               <div
                 className={`flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-md border transition-colors ${sectionHeaderCls(
@@ -6245,24 +6940,88 @@ export function ControlSidebar({
                     )} ${isSectionOpen('layers_extinction') ? '' : '-rotate-90'}`}
                   />
                   <CloudFog className="w-3.5 h-3.5 shrink-0" />
-                  <span>대기 소광 효과</span>
+                  <span>대기 · 박명 효과</span>
                 </button>
-                <input
-                  type="checkbox"
-                  checked={Boolean(layers.showAtmosphericExtinction)}
-                  onChange={(e) => {
-                    const checked = e.target.checked;
-                    onChangeLayers((p) => ({ ...p, showAtmosphericExtinction: checked }));
-                    if (checked) openSection('layers_extinction');
-                  }}
-                  aria-label="대기 소광 효과 활성화"
-                  className="w-3.5 h-3.5 shrink-0 accent-cyan-500 cursor-pointer"
-                />
+                <label className="flex items-center gap-1.5 shrink-0 cursor-pointer">
+                  <span className={`font-mono text-[9.5px] tracking-[-0.04em] whitespace-nowrap ${
+                    layers.showDayNightTwilight || layers.showAtmosphericExtinction
+                      ? ui.accentText
+                      : ui.textMuted
+                  }`}>
+                    {solarSkyPhase.label}
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(
+                      layers.showAtmosphericExtinction || layers.showDayNightTwilight
+                    )}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      onChangeLayers((p) => ({
+                        ...p,
+                        showDayNightTwilight: checked,
+                        showAtmosphericExtinction: checked,
+                      }));
+                      if (checked) openSection('layers_extinction');
+                    }}
+                    aria-label="대기 소광 및 낮·밤 박명 효과 함께 활성화"
+                    className="w-3.5 h-3.5 shrink-0 accent-cyan-500 cursor-pointer"
+                  />
+                </label>
               </div>
 
               {isSectionOpen('layers_extinction') && (
-              <div className={`space-y-2 ${sectionBodyCls}`}>
-                <div className="space-y-1.5 pt-0.5">
+              <div className={`space-y-2.5 ${sectionBodyCls}`}>
+                {/* 낮과 밤 · 박명 효과 */}
+                <div className="space-y-1">
+                  <label className="flex items-center justify-between gap-1.5 py-0.5 cursor-pointer">
+                    <span className={`font-medium whitespace-nowrap tracking-[-0.05em] ${ui.textPrimary}`}>
+                      낮 · 밤 박명 효과
+                    </span>
+                    <span className="flex items-center gap-1.5 shrink-0">
+                      <span className={`font-mono text-[9.5px] tabular-nums ${ui.textMuted}`}>
+                        태양 {solarSkyPhase.altDeg >= 0 ? '+' : ''}
+                        {solarSkyPhase.altDeg.toFixed(1)}°
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={Boolean(layers.showDayNightTwilight)}
+                        onChange={(e) =>
+                          onChangeLayers((p) => ({
+                            ...p,
+                            showDayNightTwilight: e.target.checked,
+                          }))
+                        }
+                        aria-label="낮과 밤 박명 효과 활성화"
+                        className="w-3.5 h-3.5 shrink-0 accent-cyan-500 cursor-pointer"
+                      />
+                    </span>
+                  </label>
+                  <p className={`text-[10px] tracking-[-0.04em] leading-snug ${ui.textMuted}`}>
+                    태양 고도에 따라 낮의 푸른 하늘, 시민·항해·천문 박명의 노을빛과 밤하늘 전환 및 별·은하수 감광을 실시간 표현합니다.
+                  </p>
+                </div>
+
+                {/* 대기 소광 효과 */}
+                <div className={`pt-2 border-t space-y-1.5 ${ui.divider}`}>
+                  <label className="flex items-center justify-between gap-1.5 py-0.5 cursor-pointer">
+                    <span className={`font-medium whitespace-nowrap tracking-[-0.05em] ${ui.textPrimary}`}>
+                      대기 소광 효과
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(layers.showAtmosphericExtinction)}
+                      onChange={(e) =>
+                        onChangeLayers((p) => ({
+                          ...p,
+                          showAtmosphericExtinction: e.target.checked,
+                        }))
+                      }
+                      aria-label="대기 소광 효과 활성화"
+                      className="w-3.5 h-3.5 shrink-0 accent-cyan-500 cursor-pointer"
+                    />
+                  </label>
+
                   <div className="grid grid-cols-4 gap-1">
                     {EXTINCTION_PRESETS.map((preset) => {
                       const active = Math.abs((layers.extinctionCoeff ?? 0.25) - preset.k) < 0.01;
@@ -6326,10 +7085,11 @@ export function ControlSidebar({
                       30° +{computeAtmosphericExtinctionMag(30, layers.extinctionCoeff ?? 0.25).toFixed(2)}m · 10° +{computeAtmosphericExtinctionMag(10, layers.extinctionCoeff ?? 0.25).toFixed(2)}m · 5° +{computeAtmosphericExtinctionMag(5, layers.extinctionCoeff ?? 0.25).toFixed(2)}m
                     </span>
                   </div>
+
+                  <p className={`text-[10px] tracking-[-0.04em] leading-snug ${ui.textMuted}`}>
+                    지평선 근처의 두꺼운 대기를 지나는 천체의 밝기 감소(감광)와 적색화 현상을 고도에 따라 실시간 반영합니다.
+                  </p>
                 </div>
-                <p className={`text-[10px] tracking-[-0.04em] leading-snug ${ui.textMuted}`}>
-                  지평선 근처의 두꺼운 대기를 지나는 천체의 밝기 감소(감광)와 적색화 현상을 고도에 따라 실시간 반영합니다.
-                </p>
               </div>
               )}
             </div>
@@ -6477,10 +7237,10 @@ export function ControlSidebar({
               {isSectionOpen('optics_rings') && (
               <div className={`space-y-2 ${sectionBodyCls}`}>
 
-              <div className="space-y-1">
+              <div className="space-y-1.5">
                 {/* 1. 중앙 십자선 */}
-                <label
-                  className={`flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-md cursor-pointer transition-colors border ${
+                <div
+                  className={`relative rounded-md transition-colors border ${
                     optics.showCrosshair
                       ? theme === 'white'
                         ? 'bg-sky-50 border-sky-200'
@@ -6490,29 +7250,57 @@ export function ControlSidebar({
                       : 'border-transparent hover:bg-white/5'
                   }`}
                 >
-                  <span className="flex items-center gap-1.5 min-w-0">
-                    <Crosshair
-                      className={`w-3.5 h-3.5 shrink-0 ${
-                        theme === 'red' ? 'text-[#EF4444]' : 'text-cyan-400'
-                      }`}
-                    />
-                    <span className={`truncate tracking-[-0.05em] ${ui.textPrimary}`}>
-                      중앙 십자선
-                    </span>
-                  </span>
-                  <input
-                    type="checkbox"
-                    checked={optics.showCrosshair}
-                    onChange={(e) =>
-                      onChangeOptics((p) => ({ ...p, showCrosshair: e.target.checked }))
-                    }
-                    className="w-3.5 h-3.5 shrink-0 accent-cyan-500"
-                  />
-                </label>
+                  <div className="flex items-center justify-between gap-1.5 px-2 py-1.5">
+                    <label
+                      htmlFor="reticle-chk-crosshair"
+                      className="flex items-center gap-1.5 min-w-0 flex-1 cursor-pointer"
+                    >
+                      <Crosshair
+                        className={`w-3.5 h-3.5 shrink-0 ${
+                          optics.crosshairColor
+                            ? ''
+                            : theme === 'red'
+                            ? 'text-[#EF4444]'
+                            : 'text-cyan-400'
+                        }`}
+                        style={optics.crosshairColor ? { color: optics.crosshairColor } : undefined}
+                      />
+                      <span className={`truncate tracking-[-0.05em] ${ui.textPrimary}`}>
+                        중앙 십자선
+                      </span>
+                    </label>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <ColorCirclePopover
+                        theme={theme}
+                        targetName="중앙 십자선"
+                        currentHex={optics.crosshairColor || ''}
+                        defaultHex={
+                          theme === 'white' ? '#0369A1' : theme === 'red' ? '#EF4444' : '#06B6D4'
+                        }
+                        onPick={(hex) =>
+                          onChangeOptics((p) => ({
+                            ...p,
+                            crosshairColor: hex || undefined,
+                            ...(hex ? { showCrosshair: true } : {}),
+                          }))
+                        }
+                      />
+                      <input
+                        id="reticle-chk-crosshair"
+                        type="checkbox"
+                        checked={optics.showCrosshair}
+                        onChange={(e) =>
+                          onChangeOptics((p) => ({ ...p, showCrosshair: e.target.checked }))
+                        }
+                        className="w-3.5 h-3.5 shrink-0 accent-cyan-500 cursor-pointer"
+                      />
+                    </div>
+                  </div>
+                </div>
 
                 {/* 2. Telrad */}
-                <label
-                  className={`flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-md cursor-pointer transition-colors border ${
+                <div
+                  className={`relative rounded-md transition-colors border ${
                     optics.showTelrad
                       ? theme === 'white'
                         ? 'bg-rose-50 border-rose-200'
@@ -6522,26 +7310,54 @@ export function ControlSidebar({
                       : 'border-transparent hover:bg-white/5'
                   }`}
                 >
-                  <span className="flex items-center gap-1.5 min-w-0">
-                    <span
-                      className={`w-3 h-3 rounded-full border-2 shrink-0 inline-block ${
-                        theme === 'red' ? 'border-[#DC2626]' : 'border-rose-500'
-                      }`}
-                      aria-hidden="true"
-                    />
-                    <span className={`truncate tracking-[-0.05em] ${ui.textSecondary}`}>
-                      Telrad (0.5°·2°·4°)
-                    </span>
-                  </span>
-                  <input
-                    type="checkbox"
-                    checked={optics.showTelrad}
-                    onChange={(e) =>
-                      onChangeOptics((p) => ({ ...p, showTelrad: e.target.checked }))
-                    }
-                    className="w-3.5 h-3.5 shrink-0 accent-rose-500"
-                  />
-                </label>
+                  <div className="flex items-center justify-between gap-1.5 px-2 py-1.5">
+                    <label
+                      htmlFor="reticle-chk-telrad"
+                      className="flex items-center gap-1.5 min-w-0 flex-1 cursor-pointer"
+                    >
+                      <span
+                        className={`w-3 h-3 rounded-full border-2 shrink-0 inline-block ${
+                          optics.telradColor
+                            ? ''
+                            : theme === 'red'
+                            ? 'border-[#DC2626]'
+                            : 'border-rose-500'
+                        }`}
+                        style={optics.telradColor ? { borderColor: optics.telradColor } : undefined}
+                        aria-hidden="true"
+                      />
+                      <span className={`truncate tracking-[-0.05em] ${ui.textSecondary}`}>
+                        Telrad (0.5°·2°·4°)
+                      </span>
+                    </label>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <ColorCirclePopover
+                        theme={theme}
+                        targetName="Telrad"
+                        currentHex={optics.telradColor || ''}
+                        defaultHex={
+                          theme === 'white' ? '#E11D48' : theme === 'red' ? '#DC2626' : '#F43F5E'
+                        }
+                        onPick={(hex) =>
+                          onChangeOptics((p) => ({
+                            ...p,
+                            telradColor: hex || undefined,
+                            ...(hex ? { showTelrad: true } : {}),
+                          }))
+                        }
+                      />
+                      <input
+                        id="reticle-chk-telrad"
+                        type="checkbox"
+                        checked={optics.showTelrad}
+                        onChange={(e) =>
+                          onChangeOptics((p) => ({ ...p, showTelrad: e.target.checked }))
+                        }
+                        className="w-3.5 h-3.5 shrink-0 accent-rose-500 cursor-pointer"
+                      />
+                    </div>
+                  </div>
+                </div>
 
                 {/* 3. 내 파인더 (미등록 시 7×50 파인더 7.0° 기본 표시 · 여러 개면 기본 1개 선택) */}
                 {(() => {
@@ -6555,14 +7371,16 @@ export function ControlSidebar({
                     activeFinder?.fovDeg && activeFinder.fovDeg > 0 ? activeFinder.fovDeg : 7.0;
                   const finderTitle = activeFinder ? activeFinder.name : '7×50 파인더';
                   const finderCustomColor =
-                    activeFinder?.finderColor && /^#[0-9a-fA-F]{6}$/.test(activeFinder.finderColor)
+                    optics.finderColor && /^#[0-9a-fA-F]{6}$/.test(optics.finderColor)
+                      ? optics.finderColor
+                      : activeFinder?.finderColor && /^#[0-9a-fA-F]{6}$/.test(activeFinder.finderColor)
                       ? activeFinder.finderColor
                       : undefined;
                   const finderCrosshair = Boolean(activeFinder?.finderCrosshair);
 
                   return (
                     <div
-                      className={`rounded-md transition-colors border ${
+                      className={`relative rounded-md transition-colors border ${
                         optics.showFinder7x50
                           ? theme === 'white'
                             ? 'bg-sky-50 border-sky-200'
@@ -6572,8 +7390,11 @@ export function ControlSidebar({
                           : 'border-transparent hover:bg-white/5'
                       }`}
                     >
-                      <label className="flex items-center justify-between gap-1.5 px-2 py-1.5 cursor-pointer">
-                        <span className="flex items-center gap-1.5 min-w-0">
+                      <div className="flex items-center justify-between gap-1.5 px-2 py-1.5">
+                        <label
+                          htmlFor="reticle-chk-finder"
+                          className="flex items-center gap-1.5 min-w-0 flex-1 cursor-pointer"
+                        >
                           <span
                             className={`w-3 h-3 rounded-full border-2 shrink-0 inline-flex items-center justify-center relative ${
                               finderCustomColor
@@ -6609,23 +7430,44 @@ export function ControlSidebar({
                           <span className={`truncate tracking-[-0.05em] ${ui.textSecondary}`}>
                             {finderTitle} ({finderFov.toFixed(1)}°)
                           </span>
-                        </span>
-                        <input
-                          type="checkbox"
-                          checked={optics.showFinder7x50}
-                          onChange={(e) =>
-                            onChangeOptics((p) => ({
-                              ...p,
-                              showFinder7x50: e.target.checked,
-                              finderFovDeg: finderFov,
-                              finderLabel: finderTitle,
-                              finderColor: finderCustomColor,
-                              finderCrosshair,
-                            }))
-                          }
-                          className="w-3.5 h-3.5 shrink-0 accent-cyan-500"
-                        />
-                      </label>
+                        </label>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <ColorCirclePopover
+                            theme={theme}
+                            targetName="파인더"
+                            currentHex={finderCustomColor || ''}
+                            defaultHex={
+                              theme === 'white' ? '#0284C7' : theme === 'red' ? '#EF4444' : '#22D3EE'
+                            }
+                            onPick={(hex) =>
+                              onChangeOptics((p) => ({
+                                ...p,
+                                finderFovDeg: finderFov,
+                                finderLabel: finderTitle,
+                                finderCrosshair,
+                                finderColor: hex || undefined,
+                                ...(hex ? { showFinder7x50: true } : {}),
+                              }))
+                            }
+                          />
+                          <input
+                            id="reticle-chk-finder"
+                            type="checkbox"
+                            checked={optics.showFinder7x50}
+                            onChange={(e) =>
+                              onChangeOptics((p) => ({
+                                ...p,
+                                showFinder7x50: e.target.checked,
+                                finderFovDeg: finderFov,
+                                finderLabel: finderTitle,
+                                finderColor: p.finderColor ?? finderCustomColor,
+                                finderCrosshair,
+                              }))
+                            }
+                            className="w-3.5 h-3.5 shrink-0 accent-cyan-500 cursor-pointer"
+                          />
+                        </div>
+                      </div>
                       {myFinders.length > 1 && activeFinder && (
                         <div className="px-2 pb-1.5">
                           <select
@@ -6643,13 +7485,86 @@ export function ControlSidebar({
                           </select>
                         </div>
                       )}
+                      <div
+                        className={`px-2 pb-2 pt-1.5 border-t space-y-1.5 ${
+                          theme === 'white'
+                            ? 'border-sky-200/70'
+                            : theme === 'red'
+                            ? 'border-[#4A1010]'
+                            : 'border-[#163447]/80'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <span className={`text-[10px] font-medium tracking-[-0.04em] ${ui.textSecondary}`}>
+                            파인더 상 반전 (원 내부)
+                          </span>
+                          <span className={`text-[9.5px] font-mono tracking-[-0.04em] ${ui.textMuted}`}>
+                            {optics.finderFlipH && optics.finderFlipV
+                              ? '상하·좌우'
+                              : optics.finderFlipH
+                              ? '좌우반전'
+                              : optics.finderFlipV
+                              ? '상하반전'
+                              : '정립'}
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-2 gap-1">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onChangeOptics((p) => {
+                                const nextFlipH = !p.finderFlipH;
+                                return {
+                                  ...p,
+                                  finderFovDeg: finderFov,
+                                  finderLabel: finderTitle,
+                                  finderCrosshair,
+                                  finderFlipH: nextFlipH,
+                                  ...(nextFlipH ? { showFinder7x50: true } : {}),
+                                };
+                              })
+                            }
+                            className={`py-1 px-1 border text-[10px] tracking-[-0.05em] font-medium whitespace-nowrap transition-colors ${
+                              optics.finderFlipH ? ui.buttonActive : ui.buttonIdle
+                            }`}
+                            style={{ borderRadius: '4px' }}
+                          >
+                            좌우 반전 (미러)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onChangeOptics((p) => {
+                                const nextFlipV = !p.finderFlipV;
+                                return {
+                                  ...p,
+                                  finderFovDeg: finderFov,
+                                  finderLabel: finderTitle,
+                                  finderCrosshair,
+                                  finderFlipV: nextFlipV,
+                                  ...(nextFlipV ? { showFinder7x50: true } : {}),
+                                };
+                              })
+                            }
+                            className={`py-1 px-1 border text-[10px] tracking-[-0.05em] font-medium whitespace-nowrap transition-colors ${
+                              optics.finderFlipV ? ui.buttonActive : ui.buttonIdle
+                            }`}
+                            style={{ borderRadius: '4px' }}
+                          >
+                            상하 반전 (도립)
+                          </button>
+                        </div>
+                        <p className={`text-[9.5px] tracking-[-0.04em] leading-snug ${ui.textMuted}`}>
+                          직시형(도립)·천정미러 등 파인더 원 내부의 성도·HiPS 사진만 반전합니다.
+                        </p>
+                      </div>
                     </div>
                   );
                 })()}
 
                 {/* 4. 망원경 아이피스 */}
-                <label
-                  className={`flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-md cursor-pointer transition-colors border ${
+                <div
+                  className={`relative rounded-md transition-colors border ${
                     optics.showEyepiece
                       ? theme === 'white'
                         ? 'bg-amber-50 border-amber-300'
@@ -6659,30 +7574,151 @@ export function ControlSidebar({
                       : 'border-transparent hover:bg-white/5'
                   }`}
                 >
-                  <span className="flex items-center gap-1.5 min-w-0">
-                    <span
-                      className={`w-3 h-3 rounded-full border-2 shrink-0 inline-block ${
-                        theme === 'red' ? 'border-[#B91C1C]' : 'border-amber-400'
-                      }`}
-                      aria-hidden="true"
-                    />
-                    <span className={`truncate tracking-[-0.05em] ${ui.textSecondary}`}>
-                      망원경 아이피스 ({optics.eyepieceFovDeg.toFixed(2)}°)
-                    </span>
-                  </span>
-                  <input
-                    type="checkbox"
-                    checked={optics.showEyepiece}
-                    onChange={(e) =>
-                      onChangeOptics((p) => ({ ...p, showEyepiece: e.target.checked }))
-                    }
-                    className="w-3.5 h-3.5 shrink-0 accent-amber-500"
-                  />
-                </label>
+                  <div className="flex items-center justify-between gap-1.5 px-2 py-1.5">
+                    <label
+                      htmlFor="reticle-chk-eyepiece"
+                      className="flex items-center gap-1.5 min-w-0 flex-1 cursor-pointer"
+                    >
+                      <span
+                        className={`w-3 h-3 rounded-full border-2 shrink-0 inline-block ${
+                          optics.eyepieceColor
+                            ? ''
+                            : theme === 'red'
+                            ? 'border-[#B91C1C]'
+                            : 'border-amber-400'
+                        }`}
+                        style={optics.eyepieceColor ? { borderColor: optics.eyepieceColor } : undefined}
+                        aria-hidden="true"
+                      />
+                      <span className={`truncate tracking-[-0.05em] ${ui.textSecondary}`}>
+                        망원경 아이피스 ({optics.eyepieceFovDeg.toFixed(2)}°)
+                      </span>
+                    </label>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <ColorCirclePopover
+                        theme={theme}
+                        targetName="망원경 아이피스"
+                        currentHex={optics.eyepieceColor || ''}
+                        defaultHex={
+                          theme === 'white' ? '#D97706' : theme === 'red' ? '#DC2626' : '#F59E0B'
+                        }
+                        onPick={(hex) =>
+                          onChangeOptics((p) => ({
+                            ...p,
+                            eyepieceColor: hex || undefined,
+                            ...(hex ? { showEyepiece: true } : {}),
+                          }))
+                        }
+                      />
+                      <input
+                        id="reticle-chk-eyepiece"
+                        type="checkbox"
+                        checked={optics.showEyepiece}
+                        onChange={(e) =>
+                          onChangeOptics((p) => ({ ...p, showEyepiece: e.target.checked }))
+                        }
+                        className="w-3.5 h-3.5 shrink-0 accent-amber-500 cursor-pointer"
+                      />
+                    </div>
+                  </div>
+                  {(() => {
+                    const activeScope = equipmentLocker.activeIds.telescope
+                      ? equipmentLocker.items.find(
+                          (it) =>
+                            it.id === equipmentLocker.activeIds.telescope &&
+                            it.category === 'telescope'
+                        )
+                      : null;
+                    const isReflector =
+                      activeScope !== null &&
+                      activeScope !== undefined &&
+                      normalizeTelescopeOpticalType(activeScope.opticalType) === '반사';
+                    const epStatus =
+                      optics.showEyepiece &&
+                      isReflector &&
+                      optics.eyepieceFlipH &&
+                      optics.eyepieceFlipV
+                        ? '반사 도립 자동'
+                        : optics.eyepieceFlipH && optics.eyepieceFlipV
+                        ? '상하·좌우'
+                        : optics.eyepieceFlipH
+                        ? '좌우반전'
+                        : optics.eyepieceFlipV
+                        ? '상하반전'
+                        : '정립';
+                    return (
+                      <div
+                        className={`px-2 pb-2 pt-1.5 border-t space-y-1.5 ${
+                          theme === 'white'
+                            ? 'border-amber-200/80'
+                            : theme === 'red'
+                            ? 'border-[#4A1010]'
+                            : 'border-[#543410]/80'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <span className={`text-[10px] font-medium tracking-[-0.04em] ${ui.textSecondary}`}>
+                            아이피스 상 반전 (원 내부)
+                          </span>
+                          <span
+                            className={`text-[9.5px] font-mono tracking-[-0.04em] ${
+                              epStatus === '반사 도립 자동' ? ui.accentText : ui.textMuted
+                            }`}
+                          >
+                            {epStatus}
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-2 gap-1">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onChangeOptics((p) => {
+                                const nextFlipH = !p.eyepieceFlipH;
+                                return {
+                                  ...p,
+                                  eyepieceFlipH: nextFlipH,
+                                  ...(nextFlipH ? { showEyepiece: true } : {}),
+                                };
+                              })
+                            }
+                            className={`py-1 px-1 border text-[10px] tracking-[-0.05em] font-medium whitespace-nowrap transition-colors ${
+                              optics.eyepieceFlipH ? ui.buttonActive : ui.buttonIdle
+                            }`}
+                            style={{ borderRadius: '4px' }}
+                          >
+                            좌우 반전 (미러)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onChangeOptics((p) => {
+                                const nextFlipV = !p.eyepieceFlipV;
+                                return {
+                                  ...p,
+                                  eyepieceFlipV: nextFlipV,
+                                  ...(nextFlipV ? { showEyepiece: true } : {}),
+                                };
+                              })
+                            }
+                            className={`py-1 px-1 border text-[10px] tracking-[-0.05em] font-medium whitespace-nowrap transition-colors ${
+                              optics.eyepieceFlipV ? ui.buttonActive : ui.buttonIdle
+                            }`}
+                            style={{ borderRadius: '4px' }}
+                          >
+                            상하 반전 (반사)
+                          </button>
+                        </div>
+                        <p className={`text-[9.5px] tracking-[-0.04em] leading-snug ${ui.textMuted}`}>
+                          아이피스 원 내부만 반전되며, 반사 경통 선택 시 상하+좌우 반전(도립상)이 자동 적용됩니다.
+                        </p>
+                      </div>
+                    );
+                  })()}
+                </div>
 
                 {/* 5. 촬영 센서 화각 프레임 */}
-                <label
-                  className={`flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-md cursor-pointer transition-colors border ${
+                <div
+                  className={`relative rounded-md transition-colors border ${
                     optics.showSensorBox
                       ? theme === 'white'
                         ? 'bg-emerald-50 border-emerald-300'
@@ -6692,34 +7728,62 @@ export function ControlSidebar({
                       : 'border-transparent hover:bg-white/5'
                   }`}
                 >
-                  <span className="flex items-center gap-1.5 min-w-0">
-                    <span
-                      className={`w-3 h-2.5 rounded-[2px] border-2 shrink-0 inline-block ${
-                        theme === 'red' ? 'border-[#EF4444]' : 'border-emerald-400'
-                      }`}
-                      aria-hidden="true"
-                    />
-                    <span className={`truncate tracking-[-0.05em] ${ui.textSecondary}`}>
-                      {(() => {
-                        const mOn = Boolean(optics.sensorMosaicSupported);
-                        const sw = mOn ? Math.max(1, optics.sensorMosaicScaleW ?? 1) : 1;
-                        const sh = mOn ? Math.max(1, optics.sensorMosaicScaleH ?? 1) : 1;
-                        const ew = optics.sensorWidthDeg * sw;
-                        const eh = optics.sensorHeightDeg * sh;
-                        return `촬영 센서 화각 프레임 (${ew.toFixed(2)}°×${eh.toFixed(2)}°)`;
-                      })()}
-                    </span>
-                  </span>
-                  <input
-                    type="checkbox"
-                    checked={optics.showSensorBox}
-                    onChange={(e) => {
-                      const checked = e.target.checked;
-                      onChangeOptics((p) => ({ ...p, showSensorBox: checked }));
-                    }}
-                    className="w-3.5 h-3.5 shrink-0 accent-emerald-500"
-                  />
-                </label>
+                  <div className="flex items-center justify-between gap-1.5 px-2 py-1.5">
+                    <label
+                      htmlFor="reticle-chk-sensor"
+                      className="flex items-center gap-1.5 min-w-0 flex-1 cursor-pointer"
+                    >
+                      <span
+                        className={`w-3 h-2.5 rounded-[2px] border-2 shrink-0 inline-block ${
+                          optics.sensorBoxColor
+                            ? ''
+                            : theme === 'red'
+                            ? 'border-[#EF4444]'
+                            : 'border-emerald-400'
+                        }`}
+                        style={optics.sensorBoxColor ? { borderColor: optics.sensorBoxColor } : undefined}
+                        aria-hidden="true"
+                      />
+                      <span className={`truncate tracking-[-0.05em] ${ui.textSecondary}`}>
+                        {(() => {
+                          const mOn = Boolean(optics.sensorMosaicSupported);
+                          const sw = mOn ? Math.max(1, optics.sensorMosaicScaleW ?? 1) : 1;
+                          const sh = mOn ? Math.max(1, optics.sensorMosaicScaleH ?? 1) : 1;
+                          const ew = optics.sensorWidthDeg * sw;
+                          const eh = optics.sensorHeightDeg * sh;
+                          return `촬영 센서 화각 프레임 (${ew.toFixed(2)}°×${eh.toFixed(2)}°)`;
+                        })()}
+                      </span>
+                    </label>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <ColorCirclePopover
+                        theme={theme}
+                        targetName="촬영 센서 화각"
+                        currentHex={optics.sensorBoxColor || ''}
+                        defaultHex={
+                          theme === 'white' ? '#059669' : theme === 'red' ? '#EF4444' : '#34D399'
+                        }
+                        onPick={(hex) =>
+                          onChangeOptics((p) => ({
+                            ...p,
+                            sensorBoxColor: hex || undefined,
+                            ...(hex ? { showSensorBox: true } : {}),
+                          }))
+                        }
+                      />
+                      <input
+                        id="reticle-chk-sensor"
+                        type="checkbox"
+                        checked={optics.showSensorBox}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          onChangeOptics((p) => ({ ...p, showSensorBox: checked }));
+                        }}
+                        className="w-3.5 h-3.5 shrink-0 accent-emerald-500 cursor-pointer"
+                      />
+                    </div>
+                  </div>
+                </div>
               </div>
 
               {/* FOV Ring Label Toggle */}
@@ -6773,7 +7837,7 @@ export function ControlSidebar({
               )}
             </div>
 
-            {/* Mirror / Reflector Flip */}
+            {/* Full Star Chart Flip (성도 반전 · 하단 성도 화각 메뉴와 연동) */}
             <div className={`pt-2 border-t ${ui.divider} space-y-1.5`}>
               <button
                 type="button"
@@ -6789,30 +7853,20 @@ export function ControlSidebar({
                       isSectionOpen('optics_flip')
                     )} ${isSectionOpen('optics_flip') ? '' : '-rotate-90'}`}
                   />
-                  <span>광학계 상 반전 (Flip)</span>
+                  <span>성도 반전 (Flip)</span>
                 </span>
                 <span
                   className={`font-mono text-[9.5px] tracking-[-0.05em] whitespace-nowrap shrink-0 ${
-                    optics.showEyepiece ? ui.accentText : ui.textMuted
+                    view.flipH || view.flipV ? ui.accentText : ui.textMuted
                   }`}
                 >
-                  {(() => {
-                    const activeScope = equipmentLocker.activeIds.telescope
-                      ? equipmentLocker.items.find(
-                          (it) =>
-                            it.id === equipmentLocker.activeIds.telescope &&
-                            it.category === 'telescope'
-                        )
-                      : null;
-                    const isReflector =
-                      activeScope !== null &&
-                      activeScope !== undefined &&
-                      normalizeTelescopeOpticalType(activeScope.opticalType) === '반사';
-                    if (optics.showEyepiece && isReflector && view.flipH && view.flipV) {
-                      return '반사 도립 자동';
-                    }
-                    return optics.showEyepiece ? '아이피스 내부만' : '전체 성도';
-                  })()}
+                  {view.flipH && view.flipV
+                    ? '좌우·상하'
+                    : view.flipH
+                    ? '좌우 반전'
+                    : view.flipV
+                    ? '상하 반전'
+                    : '전체 성도'}
                 </span>
               </button>
               {isSectionOpen('optics_flip') && (
@@ -6826,7 +7880,7 @@ export function ControlSidebar({
                   }`}
                   style={{ borderRadius: '5px' }}
                 >
-                  좌우 반전 (미러)
+                  좌우 반전 (전체)
                 </button>
                 <button
                   type="button"
@@ -6836,14 +7890,12 @@ export function ControlSidebar({
                   }`}
                   style={{ borderRadius: '5px' }}
                 >
-                  상하 반전 (반사)
+                  상하 반전 (전체)
                 </button>
               </div>
 
               <p className={`text-[10px] tracking-[-0.04em] leading-snug ${ui.textMuted}`}>
-                {optics.showEyepiece
-                  ? '망원경 아이피스가 켜져 있어 원 내부의 성도·HiPS 사진만 반전됩니다. 반사 경통 선택 시 상하+좌우 반전(도립상)이 자동 적용됩니다.'
-                  : '아이피스를 켜면 원 내부만 반전되고, 반사 경통이 선택된 경우 상하+좌우 반전(도립상)이 자동으로 반영됩니다.'}
+                하단 성도 화각(FOV) 메뉴의 반전 아이콘과 함께 성도 전체를 좌우·상하 반전합니다. 파인더·아이피스 원 내부 반전은 위 각 시야 링 항목에서 설정하세요.
               </p>
               </div>
               )}
@@ -9571,521 +10623,7 @@ export function ControlSidebar({
                 })()}
               </div>
 
-              {/* 3. Dedicated Independent Section: 성도 표기 설정 (Constellations · Stars · DSOs · Cardinals) */}
-              {(() => {
-                const conStyle: ConstellationNameStyle = layers.constellationNameStyle ?? 'name_abbr';
-                const conProjMode: ConstellationProjectionMode =
-                  layers.constellationProjectionMode ??
-                  (layers.showConstellationArt ? 'classical' : 'modern');
-                const conArtLayerEnabled =
-                  layers.showConstellationArt ?? conProjMode === 'classical';
-                const conArtScope = layers.constellationArtScope ?? 'all';
-                const conArtOpacity = layers.constellationArtOpacity ?? 0.45;
-                const starStyle: StarNameStyle = layers.starNameStyle ?? 'traditional';
-                const dsoStyle: DsoNameStyle = layers.dsoNameStyle ?? 'code_name';
-
-                const batchPresets: Array<{
-                  id: 'traditional' | 'abbr' | 'catalog' | 'name';
-                  label: string;
-                  title: string;
-                  con: ConstellationNameStyle;
-                  star: StarNameStyle;
-                  dso: DsoNameStyle;
-                }> = [
-                  {
-                    id: 'traditional',
-                    label: '전통',
-                    title: '별자리 전통 라틴명 · 항성 고유명 · 성운/은하 고유명 중심',
-                    con: 'traditional',
-                    star: 'traditional',
-                    dso: 'name',
-                  },
-                  {
-                    id: 'abbr',
-                    label: '약어',
-                    title: '별자리 IAU 3자 약어 · 항성 바이어 기호 · 심우주 분류 약어 중심',
-                    con: 'abbr',
-                    star: 'bayer',
-                    dso: 'abbr',
-                  },
-                  {
-                    id: 'catalog',
-                    label: '번호',
-                    title: '별자리 약어 · 항성 HIP/Gaia 번호 · 심우주 M/NGC/IC 번호 중심',
-                    con: 'abbr',
-                    star: 'catalog',
-                    dso: 'code',
-                  },
-                  {
-                    id: 'name',
-                    label: '이름',
-                    title: '별자리 이름+약어 · 항성 이름+바이어 · 심우주 번호+이름 병기',
-                    con: 'name_abbr',
-                    star: 'full',
-                    dso: 'code_name',
-                  },
-                ];
-
-                const previewCon = formatConstellationDisplayName(
-                  { koName: '오리온자리', name: 'Orion', abbr: 'Ori' },
-                  nameLang,
-                  conStyle === 'name_abbr',
-                  conStyle
-                );
-                const previewStar =
-                  formatStarLabelByStyle(
-                    {
-                      id: 'Betelgeuse',
-                      hip: 27989,
-                      koName: '베텔게우스',
-                      name: 'Betelgeuse',
-                      bayer: 'α Ori',
-                    },
-                    nameLang,
-                    starStyle,
-                    30
-                  ) ?? '베텔게우스';
-                const previewDso = formatDsoChartLabel(
-                  'M42',
-                  '오리온 대성운',
-                  'Orion Nebula',
-                  nameLang,
-                  true,
-                  dsoStyle,
-                  'DN'
-                );
-                const previewDir = `${formatCardinalLabel(0, nameLang)}/${formatCardinalLabel(90, nameLang)}`;
-
-                return (
-                  <div className="space-y-1.5">
-                    <button
-                      type="button"
-                      onClick={() => toggleSection('settings_notation')}
-                      aria-expanded={isSectionOpen('settings_notation')}
-                      className={`w-full font-semibold text-[11px] flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-md border whitespace-nowrap tracking-[-0.04em] text-left transition-colors cursor-pointer ${ui.textPrimary} ${sectionHeaderCls(
-                        isSectionOpen('settings_notation')
-                      )}`}
-                    >
-                      <span className="flex items-center gap-1.5 min-w-0">
-                        <ChevronDown
-                          className={`w-3.5 h-3.5 shrink-0 transition-transform duration-150 ${sectionChevronCls(
-                            isSectionOpen('settings_notation')
-                          )} ${isSectionOpen('settings_notation') ? '' : '-rotate-90'}`}
-                        />
-                        <Type className="w-3.5 h-3.5 shrink-0" />
-                        <span className="truncate">성도 표기 설정</span>
-                      </span>
-                      <span className={`text-[9.5px] font-normal shrink-0 tracking-[-0.04em] ${ui.textMuted}`}>
-                        별자리 · 항성 · 성운
-                      </span>
-                    </button>
-
-                    {isSectionOpen('settings_notation') && (
-                      <div className={`space-y-2.5 ${sectionBodyCls}`}>
-                        {/* Quick Visibility Toggles (별자리 이름 / 항성 이름 / 성운·DSO 이름) */}
-                        <div className="grid grid-cols-3 gap-1">
-                          {(
-                            [
-                              { key: 'showConstellationNames', label: '별자리 이름' },
-                              { key: 'showStarLabels', label: '항성 이름' },
-                              { key: 'showDsoLabels', label: '성운·DSO' },
-                            ] as const
-                          ).map((item) => {
-                            const checked = Boolean(layers[item.key]);
-                            return (
-                              <button
-                                key={item.key}
-                                type="button"
-                                onClick={() =>
-                                  onChangeLayers((p) => ({ ...p, [item.key]: !p[item.key] }))
-                                }
-                                aria-pressed={checked}
-                                className={`py-1 px-1 border rounded text-[9.5px] font-medium whitespace-nowrap tracking-[-0.04em] transition-colors cursor-pointer ${
-                                  checked ? ui.buttonActive : ui.buttonIdle
-                                }`}
-                              >
-                                {item.label}
-                              </button>
-                            );
-                          })}
-                        </div>
-
-                        {/* Batch Presets (전통 / 약어 / 번호 / 이름) */}
-                        <div className={`pt-2 border-t space-y-1 ${ui.divider}`}>
-                          <div className="flex items-center justify-between text-[10px]">
-                            <span className={`font-medium ${ui.textSecondary}`}>일괄 표기법</span>
-                            <span className={`text-[9px] ${ui.textMuted}`}>전체 천체 한번에 적용</span>
-                          </div>
-                          <div className="grid grid-cols-4 gap-1">
-                            {batchPresets.map((preset) => {
-                              const isMatch =
-                                conStyle === preset.con &&
-                                starStyle === preset.star &&
-                                dsoStyle === preset.dso;
-                              return (
-                                <button
-                                  key={preset.id}
-                                  type="button"
-                                  title={preset.title}
-                                  onClick={() =>
-                                    onChangeLayers((p) => ({
-                                      ...p,
-                                      constellationNameStyle: preset.con,
-                                      starNameStyle: preset.star,
-                                      dsoNameStyle: preset.dso,
-                                    }))
-                                  }
-                                  aria-pressed={isMatch}
-                                  className={`py-1.5 px-1 border rounded text-[10px] font-semibold whitespace-nowrap transition-colors cursor-pointer ${
-                                    isMatch ? ui.buttonActive : ui.buttonIdle
-                                  }`}
-                                >
-                                  {preset.label}
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </div>
-
-                        {/* Global Language Notation (한글 / 영어 / 한글(영어)) */}
-                        <div className={`pt-2 border-t space-y-1 ${ui.divider}`}>
-                          <div className="flex items-center justify-between text-[10px]">
-                            <span className={`font-medium ${ui.textSecondary}`}>표기 언어</span>
-                            <span className={`text-[9px] ${ui.textMuted}`}>천체 · 동서남북 방위</span>
-                          </div>
-                          <div className="grid grid-cols-3 gap-1">
-                            {(
-                              [
-                                { id: 'ko', label: '한글' },
-                                { id: 'en', label: '영어' },
-                                { id: 'ko_en', label: '한글(영어)' },
-                              ] as const
-                            ).map((opt) => {
-                              const active = nameLang === opt.id;
-                              return (
-                                <button
-                                  key={opt.id}
-                                  type="button"
-                                  onClick={() =>
-                                    onChangeLayers((p) => ({ ...p, starLabelLanguage: opt.id }))
-                                  }
-                                  aria-pressed={active}
-                                  className={`py-1 px-1 border rounded text-[10px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
-                                    active ? ui.buttonActive : ui.buttonIdle
-                                  }`}
-                                >
-                                  {opt.label}
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </div>
-
-                        {/* Per-Category Detailed Notation Controls */}
-                        <div className={`pt-2 border-t space-y-2 ${ui.divider}`}>
-                          {/* 1. 별자리 섹션 (이름 표기 + 투영 모드 현대/고전 도안 + 독립 렌더링 레이어) */}
-                          <div className="space-y-2">
-                            <div className="space-y-1">
-                              <div className={`text-[10px] font-medium ${ui.textSecondary}`}>
-                                별자리 이름 표기
-                              </div>
-                              <div className="grid grid-cols-4 gap-1">
-                                {(
-                                  [
-                                    { id: 'traditional', label: '전통' },
-                                    { id: 'abbr', label: '약어' },
-                                    { id: 'name', label: '이름' },
-                                    { id: 'name_abbr', label: '이름+약어' },
-                                  ] as const
-                                ).map((opt) => (
-                                  <button
-                                    key={opt.id}
-                                    type="button"
-                                    onClick={() =>
-                                      onChangeLayers((p) => ({
-                                        ...p,
-                                        constellationNameStyle: opt.id,
-                                      }))
-                                    }
-                                    aria-pressed={conStyle === opt.id}
-                                    className={`py-1 px-0.5 border rounded text-[9.5px] font-medium whitespace-nowrap tracking-[-0.05em] transition-colors cursor-pointer ${
-                                      conStyle === opt.id ? ui.buttonActive : ui.buttonIdle
-                                    }`}
-                                  >
-                                    {opt.label}
-                                  </button>
-                                ))}
-                              </div>
-                            </div>
-
-                            {/* 투영 모드 (현대 / 고전 도안) */}
-                            <div className="space-y-1">
-                              <div className="flex items-center justify-between gap-1 text-[10px]">
-                                <span className={`font-medium ${ui.textSecondary}`}>
-                                  별자리 투영 모드
-                                </span>
-                                <span className={`text-[9px] tracking-[-0.03em] ${ui.textMuted}`}>
-                                  IAU 경계선 내부 투영
-                                </span>
-                              </div>
-                              <div className="grid grid-cols-2 gap-1">
-                                {(
-                                  [
-                                    {
-                                      id: 'modern' as ConstellationProjectionMode,
-                                      label: '현대',
-                                      title: '현대 기하학 성도 (별자리선 및 경계선 중심)',
-                                    },
-                                    {
-                                      id: 'classical' as ConstellationProjectionMode,
-                                      label: '고전 도안',
-                                      title: 'IAU 별자리 경계선 내부에 고전 성도 도안을 연하게 투영',
-                                    },
-                                  ] as const
-                                ).map((opt) => {
-                                  const active = conProjMode === opt.id;
-                                  return (
-                                    <button
-                                      key={opt.id}
-                                      type="button"
-                                      title={opt.title}
-                                      onClick={() =>
-                                        onChangeLayers((p) => ({
-                                          ...p,
-                                          constellationProjectionMode: opt.id,
-                                          showConstellationArt: opt.id === 'classical',
-                                        }))
-                                      }
-                                      aria-pressed={active}
-                                      className={`py-1 px-1.5 border rounded text-[10px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
-                                        active ? ui.buttonActive : ui.buttonIdle
-                                      }`}
-                                    >
-                                      {opt.label}
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                            </div>
-
-                            {/* 독립 렌더링 레이어: 고전 도안 레이어 ON/OFF + 투영 진하기 */}
-                            <div className={`rounded border px-2 py-1.5 space-y-1.5 ${ui.panelMuted} ${ui.border}`}>
-                              <div className="flex items-center justify-between gap-1.5">
-                                <label className="flex items-center gap-1.5 cursor-pointer min-w-0">
-                                  <input
-                                    type="checkbox"
-                                    checked={conArtLayerEnabled}
-                                    onChange={(e) => {
-                                      const checked = e.target.checked;
-                                      onChangeLayers((p) => ({
-                                        ...p,
-                                        showConstellationArt: checked,
-                                        ...(checked
-                                          ? {
-                                              constellationProjectionMode:
-                                                'classical' as ConstellationProjectionMode,
-                                            }
-                                          : {}),
-                                      }));
-                                    }}
-                                    className="w-3.5 h-3.5 shrink-0 accent-cyan-500 cursor-pointer"
-                                  />
-                                  <span
-                                    className={`text-[10px] font-medium whitespace-nowrap tracking-[-0.04em] ${ui.textSecondary}`}
-                                  >
-                                    고전 도안 렌더링 레이어
-                                  </span>
-                                </label>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    onChangeLayers((p) => ({
-                                      ...p,
-                                      showConstellationBoundaries: !p.showConstellationBoundaries,
-                                    }))
-                                  }
-                                  aria-pressed={layers.showConstellationBoundaries}
-                                  title="별자리 IAU 경계선 함께 표시/숨김"
-                                  className={`px-1.5 py-0.5 border rounded text-[9px] font-medium whitespace-nowrap tracking-[-0.04em] transition-colors cursor-pointer ${
-                                    layers.showConstellationBoundaries
-                                      ? ui.buttonActive
-                                      : ui.buttonIdle
-                                  }`}
-                                >
-                                  경계선 {layers.showConstellationBoundaries ? 'ON' : 'OFF'}
-                                </button>
-                              </div>
-
-                              {/* 표시 범위: 전체 / 중심 */}
-                              <div
-                                className={`space-y-1 transition-opacity ${
-                                  conArtLayerEnabled ? '' : 'opacity-45 cursor-not-allowed'
-                                }`}
-                              >
-                                <div className="flex items-center justify-between text-[9.5px]">
-                                  <span className={ui.textMuted}>표시 범위</span>
-                                  <span className={`text-[9px] tracking-[-0.03em] ${ui.textMuted}`}>
-                                    {conArtScope === 'center' ? '화면 중심 별자리만' : '모든 별자리 표시'}
-                                  </span>
-                                </div>
-                                <div className="grid grid-cols-2 gap-1">
-                                  {(
-                                    [
-                                      {
-                                        id: 'all' as const,
-                                        label: '전체',
-                                        title: '화면에 보이는 모든 별자리 도안을 표시합니다',
-                                      },
-                                      {
-                                        id: 'center' as const,
-                                        label: '중심',
-                                        title: '현재 화면 중심에 해당하는 별자리 도안만 표시합니다',
-                                      },
-                                    ] as const
-                                  ).map((opt) => {
-                                    const active = conArtScope === opt.id;
-                                    return (
-                                      <button
-                                        key={opt.id}
-                                        type="button"
-                                        disabled={!conArtLayerEnabled}
-                                        title={opt.title}
-                                        onClick={() =>
-                                          onChangeLayers((p) => ({
-                                            ...p,
-                                            constellationArtScope: opt.id,
-                                          }))
-                                        }
-                                        aria-pressed={active}
-                                        className={`py-1 px-1.5 border rounded text-[10px] font-medium whitespace-nowrap transition-colors ${
-                                          conArtLayerEnabled ? 'cursor-pointer' : 'cursor-not-allowed'
-                                        } ${active ? ui.buttonActive : ui.buttonIdle}`}
-                                      >
-                                        {opt.label}
-                                      </button>
-                                    );
-                                  })}
-                                </div>
-                              </div>
-
-                              <div
-                                className={`space-y-0.5 transition-opacity ${
-                                  conArtLayerEnabled ? '' : 'opacity-45 cursor-not-allowed'
-                                }`}
-                              >
-                                <div className="flex items-center justify-between text-[9.5px]">
-                                  <span className={ui.textMuted}>도안 투영 진하기</span>
-                                  <span className={`font-mono tabular-nums ${ui.textSecondary}`}>
-                                    {Math.round(conArtOpacity * 100)}%
-                                  </span>
-                                </div>
-                                <input
-                                  type="range"
-                                  min={0.05}
-                                  max={1}
-                                  step={0.05}
-                                  disabled={!conArtLayerEnabled}
-                                  value={conArtOpacity}
-                                  onChange={(e) =>
-                                    onChangeLayers((p) => ({
-                                      ...p,
-                                      constellationArtOpacity: Number(e.target.value),
-                                    }))
-                                  }
-                                  aria-label="고전 도안 투영 진하기"
-                                  className={`w-full h-1.5 [accent-color:var(--ui-accent)] ${
-                                    conArtLayerEnabled ? 'cursor-pointer' : 'cursor-not-allowed'
-                                  }`}
-                                />
-                              </div>
-                            </div>
-                          </div>
-
-                          {/* 2. 항성 이름 표기 */}
-                          <div className="space-y-1">
-                            <div className={`text-[10px] font-medium ${ui.textSecondary}`}>
-                              항성 이름 표기
-                            </div>
-                            <div className="grid grid-cols-4 gap-1">
-                              {(
-                                [
-                                  { id: 'traditional', label: '전통' },
-                                  { id: 'bayer', label: '약어' },
-                                  { id: 'catalog', label: '번호' },
-                                  { id: 'full', label: '이름+약어' },
-                                ] as const
-                              ).map((opt) => (
-                                <button
-                                  key={opt.id}
-                                  type="button"
-                                  onClick={() =>
-                                    onChangeLayers((p) => ({
-                                      ...p,
-                                      starNameStyle: opt.id,
-                                    }))
-                                  }
-                                  aria-pressed={starStyle === opt.id}
-                                  className={`py-1 px-0.5 border rounded text-[9.5px] font-medium whitespace-nowrap tracking-[-0.05em] transition-colors cursor-pointer ${
-                                    starStyle === opt.id ? ui.buttonActive : ui.buttonIdle
-                                  }`}
-                                >
-                                  {opt.label}
-                                </button>
-                              ))}
-                            </div>
-                          </div>
-
-                          {/* 3. 성운·심우주(DSO) 표기 */}
-                          <div className="space-y-1">
-                            <div className={`text-[10px] font-medium ${ui.textSecondary}`}>
-                              성운·심우주 표기
-                            </div>
-                            <div className="grid grid-cols-4 gap-1">
-                              {(
-                                [
-                                  { id: 'name', label: '전통·이름' },
-                                  { id: 'abbr', label: '약어' },
-                                  { id: 'code', label: '번호' },
-                                  { id: 'code_name', label: '번호+이름' },
-                                ] as const
-                              ).map((opt) => (
-                                <button
-                                  key={opt.id}
-                                  type="button"
-                                  onClick={() =>
-                                    onChangeLayers((p) => ({
-                                      ...p,
-                                      dsoNameStyle: opt.id,
-                                    }))
-                                  }
-                                  aria-pressed={dsoStyle === opt.id}
-                                  className={`py-1 px-0.5 border rounded text-[9.5px] font-medium whitespace-nowrap tracking-[-0.05em] transition-colors cursor-pointer ${
-                                    dsoStyle === opt.id ? ui.buttonActive : ui.buttonIdle
-                                  }`}
-                                >
-                                  {opt.label}
-                                </button>
-                              ))}
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* Live Preview */}
-                        <div
-                          className={`px-2 py-1.5 rounded border text-[9.5px] space-y-0.5 tracking-[-0.03em] ${ui.panelMuted} ${ui.border} ${ui.textSecondary}`}
-                        >
-                          <div className={`text-[9px] font-medium ${ui.textMuted}`}>성도 표기 미리보기</div>
-                          <div className="truncate font-mono text-[9.5px]">
-                            {previewCon} · {previewStar} · {previewDso} · {previewDir}
-                          </div>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                );
-              })()}
-
-              {/* 4. Font Family & Font Size +/- with Auto Single-Line Condensation */}
+              {/* 3. Font Family & Font Size +/- with Auto Single-Line Condensation */}
               {(() => {
                 const fontMetrics = getUiFontSizeMetrics(uiFontSizeStep);
                 const canDec = fontMetrics.step > UI_FONT_SIZE_MIN_STEP;
@@ -10265,7 +10803,7 @@ export function ControlSidebar({
                   <div className={sectionBodyCls}>
                     <p className={`text-[10px] leading-relaxed break-keep ${ui.textMuted}`}>
                       {sidebarsPinned
-                        ? '고정 활성화됨: 좌우 사이드바 손잡이를 직접 클릭해야 열리거나 닫힙니다.'
+                        ? '고정 활성화됨: 평소에는 탭이 숨겨져 있으며, 화면 좌우 가장자리에 마우스를 가까이 대면 나타나는 탭을 클릭해 메뉴를 여닫습니다.'
                         : '비활성화됨: 화면 양끝에 마우스를 올리면 자동으로 열리고 벗어나면 닫힙니다.'}
                     </p>
                   </div>

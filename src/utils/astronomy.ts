@@ -9,6 +9,7 @@ import {
   StarHopGuide,
   ThemeMode,
 } from '../types/astronomy';
+import { clampBortleClass, computeBortleMagPenalty, getBortleInfo } from './bortle';
 
 export const DEG2RAD = Math.PI / 180;
 export const RAD2DEG = 180 / Math.PI;
@@ -879,6 +880,142 @@ export function getDsoLimitingMagnitude(fszDeg: number, dsoMagOffset: number): n
   return Math.max(4.0, Math.min(19.0, base + dsoMagOffset));
 }
 
+/**
+ * Compute effective HiPS real-sky opacity when linked to current limiting magnitude.
+ * Smoothly fades from 0 at bright limits (<= 5.0m) up to full baseOpacity at deep limits (>= 10.5m).
+ */
+export function computeMagLinkedHipsOpacity(
+  baseOpacity: number,
+  effectiveMagLimit: number
+): number {
+  const clampedBase = Math.max(0, Math.min(1, baseOpacity));
+  if (effectiveMagLimit <= 5.0) return 0;
+  if (effectiveMagLimit >= 10.5) return clampedBase;
+  const t = (effectiveMagLimit - 5.0) / (10.5 - 5.0);
+  const smooth = t * t * (3 - 2 * t);
+  return clampedBase * smooth;
+}
+
+function smoothstepRange(edge0: number, edge1: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
+/**
+ * Continuous sky-brightness limiting magnitude penalty (mag) from solar altitude:
+ *  <= -18° : Astronomical night (0.0m)
+ *  -18..-12°: Astronomical twilight (0 -> 1.8m)
+ *  -12..-6° : Nautical twilight (1.8 -> 4.6m)
+ *  -6..0°   : Civil twilight (4.6 -> 8.6m)
+ *  0..+12°  : Daytime brightening (8.6 -> 13.8m)
+ */
+export function computeTwilightMagPenalty(sunAltDeg: number): number {
+  if (sunAltDeg <= -18) return 0;
+  const astro = smoothstepRange(-18, -12, sunAltDeg);
+  const naut = smoothstepRange(-12, -6, sunAltDeg);
+  const civil = smoothstepRange(-6, 0, sunAltDeg);
+  const day = smoothstepRange(0, 12, sunAltDeg);
+  return astro * 1.8 + naut * 2.8 + civil * 4.0 + day * 5.2;
+}
+
+export function computeTwilightMilkyWayAlpha(sunAltDeg: number): number {
+  if (sunAltDeg <= -18) return 1.0;
+  if (sunAltDeg >= -8) return 0.0;
+  return 1.0 - smoothstepRange(-18, -8, sunAltDeg);
+}
+
+export function computeTwilightDsoAlpha(sunAltDeg: number): number {
+  if (sunAltDeg <= -18) return 1.0;
+  if (sunAltDeg >= 1) return 0.14;
+  return 1.0 - 0.86 * smoothstepRange(-18, 1, sunAltDeg);
+}
+
+/**
+ * Daytime/civil-twilight washout multiplier (0..1) for real-sky survey imagery.
+ * Atmospheric scattering washes out faint survey background during twilight/daylight.
+ */
+export function computeTwilightHipsWashout(sunAltDeg: number): number {
+  if (sunAltDeg <= -12) return 1.0;
+  if (sunAltDeg >= 2) return 0.0;
+  if (sunAltDeg < -6) {
+    return 1.0 - 0.28 * smoothstepRange(-12, -6, sunAltDeg);
+  }
+  if (sunAltDeg < 0) {
+    return 0.72 * (1.0 - 0.88 * smoothstepRange(-6, 0, sunAltDeg));
+  }
+  return 0.0864 * (1.0 - smoothstepRange(0, 2, sunAltDeg));
+}
+
+export interface MagLinkedHipsParams {
+  baseOpacity: number;
+  fszDeg: number;
+  magOffset: number;
+  bortleEnabled: boolean;
+  bortleClass: number;
+  twilightEnabled: boolean;
+  sunAltDeg: number;
+  extinctionEnabled: boolean;
+  extinctionCoeff: number;
+  viewCenterAltDeg: number;
+}
+
+export interface MagLinkedHipsEvaluation {
+  baseMagLimit: number;
+  effectiveMagLimit: number;
+  effectiveOpacity: number;
+  bortlePenalty: number;
+  twilightPenalty: number;
+  extinctionPenalty: number;
+  bortleContrast: number;
+  twilightWashout: number;
+}
+
+export function evaluateMagLinkedHips(
+  params: MagLinkedHipsParams
+): MagLinkedHipsEvaluation {
+  const baseMagLimit = getLimitingMagnitude(params.fszDeg, params.magOffset);
+  const bortleClass = clampBortleClass(params.bortleClass);
+  const bortlePenalty = params.bortleEnabled
+    ? computeBortleMagPenalty(bortleClass, params.fszDeg)
+    : 0;
+  const twilightPenalty = params.twilightEnabled
+    ? computeTwilightMagPenalty(params.sunAltDeg)
+    : 0;
+  const extinctionPenalty = params.extinctionEnabled
+    ? computeAtmosphericExtinctionMag(params.viewCenterAltDeg, params.extinctionCoeff)
+    : 0;
+
+  const skyBrightnessPenalty = Math.max(bortlePenalty, twilightPenalty);
+  const minFloor = params.twilightEnabled && params.sunAltDeg > -4 ? -2.0 : 2.2;
+  const effectiveMagLimit = Math.max(
+    minFloor,
+    baseMagLimit - skyBrightnessPenalty - extinctionPenalty
+  );
+
+  const magOpacity = computeMagLinkedHipsOpacity(params.baseOpacity, effectiveMagLimit);
+  const bortleContrast = params.bortleEnabled
+    ? 0.42 + 0.58 * getBortleInfo(bortleClass).milkyWayAlpha
+    : 1.0;
+  const twilightWashout = params.twilightEnabled
+    ? computeTwilightHipsWashout(params.sunAltDeg)
+    : 1.0;
+  const effectiveOpacity = Math.max(
+    0,
+    Math.min(1, magOpacity * bortleContrast * twilightWashout)
+  );
+
+  return {
+    baseMagLimit,
+    effectiveMagLimit,
+    effectiveOpacity,
+    bortlePenalty,
+    twilightPenalty,
+    extinctionPenalty,
+    bortleContrast,
+    twilightWashout,
+  };
+}
+
 export function getDsoTypeLabel(type: DsoType): string {
   switch (type) {
     case 'GX':
@@ -1476,5 +1613,215 @@ export function computeAltitudeDegFast(
   const sinAlt =
     sinLat * Math.sin(decRad) + cosLat * Math.cos(decRad) * Math.cos(haRad);
   return Math.asin(Math.max(-1, Math.min(1, sinAlt))) * RAD2DEG;
+}
+
+export function formatTimeHHMM(ms: number): string {
+  const d = new Date(ms);
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
+function parseTimeHHMM(raw: string): { hour: number; minute: number } | null {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(raw.trim());
+  if (!m) return null;
+  const hour = Number(m[1]);
+  const minute = Number(m[2]);
+  if (!Number.isInteger(hour) || !Number.isInteger(minute)) return null;
+  if (hour < 0 || hour > 23 || minute < 0 || minute > 59) return null;
+  return { hour, minute };
+}
+
+export interface TonightTimeWindow {
+  startMs: number;
+  endMs: number;
+  isSingleInstant: boolean;
+  durationMinutes: number;
+  spansNextDay: boolean;
+  startLabel: string;
+  endLabel: string;
+}
+
+/**
+ * Resolves a local "tonight" observing time window (startHHMM ~ endHHMM) anchored around anchorMs.
+ * Supports overnight wrap (e.g. 21:00 ~ 02:00) and single-instant mode (start === end).
+ */
+export function resolveTonightTimeWindow(
+  anchorMs: number,
+  startHHMM: string,
+  endHHMM: string
+): TonightTimeWindow {
+  const parsedStart = parseTimeHHMM(startHHMM) ?? { hour: 21, minute: 0 };
+  const parsedEnd = parseTimeHHMM(endHHMM) ?? { hour: 2, minute: 0 };
+
+  const anchor = new Date(anchorMs);
+  const startDate = new Date(
+    anchor.getFullYear(),
+    anchor.getMonth(),
+    anchor.getDate(),
+    parsedStart.hour,
+    parsedStart.minute,
+    0,
+    0
+  );
+  // If chart clock is early post-midnight (00:00..05:59) and start is afternoon/evening, anchor session to the ongoing night.
+  if (anchor.getHours() < 6 && parsedStart.hour >= 12) {
+    startDate.setDate(startDate.getDate() - 1);
+  }
+
+  const startMins = parsedStart.hour * 60 + parsedStart.minute;
+  const endMins = parsedEnd.hour * 60 + parsedEnd.minute;
+  const isSingleInstant = startMins === endMins;
+  const spansNextDay = !isSingleInstant && endMins < startMins;
+
+  const endDate = new Date(startDate.getTime());
+  if (spansNextDay) {
+    endDate.setDate(endDate.getDate() + 1);
+  }
+  endDate.setHours(parsedEnd.hour, parsedEnd.minute, 0, 0);
+
+  const startMs = startDate.getTime();
+  const endMs = endDate.getTime();
+  const durationMinutes = Math.max(0, Math.round((endMs - startMs) / 60000));
+
+  return {
+    startMs,
+    endMs,
+    isSingleInstant,
+    durationMinutes,
+    spansNextDay,
+    startLabel: formatTimeHHMM(startMs),
+    endLabel: formatTimeHHMM(endMs),
+  };
+}
+
+export interface TargetWindowEvaluation {
+  startAltDeg: number;
+  startAzDeg: number;
+  endAltDeg: number;
+  endAzDeg: number;
+  peakAltDeg: number;
+  peakAzDeg: number;
+  peakTimeMs: number;
+  minAltDeg: number;
+  visibleStartMs: number | null;
+  visibleEndMs: number | null;
+  observableMinutes: number;
+  above25Minutes: number;
+  canObserve: boolean;
+  isOptimal25: boolean;
+}
+
+export function evaluateTargetObservingWindow(
+  raDeg: number,
+  decDeg: number,
+  startMs: number,
+  endMs: number,
+  latDeg: number,
+  lonDeg: number,
+  coordsAtTimeFn?: (tMs: number) => { ra: number; dec: number } | null
+): TargetWindowEvaluation {
+  const spanMs = Math.max(0, endMs - startMs);
+  if (spanMs < 60000) {
+    const coords = coordsAtTimeFn?.(startMs);
+    const r = coords ? coords.ra : raDeg;
+    const d = coords ? coords.dec : decDeg;
+    const hz = equatorialToHorizontal(r, d, getLSTDeg(startMs, lonDeg), latDeg);
+    return {
+      startAltDeg: hz.altDeg,
+      startAzDeg: hz.azDeg,
+      endAltDeg: hz.altDeg,
+      endAzDeg: hz.azDeg,
+      peakAltDeg: hz.altDeg,
+      peakAzDeg: hz.azDeg,
+      peakTimeMs: startMs,
+      minAltDeg: hz.altDeg,
+      visibleStartMs: hz.altDeg >= 0 ? startMs : null,
+      visibleEndMs: hz.altDeg >= 0 ? startMs : null,
+      observableMinutes: hz.altDeg >= 0 ? 1 : 0,
+      above25Minutes: hz.altDeg >= 25 ? 1 : 0,
+      canObserve: hz.altDeg >= 0,
+      isOptimal25: hz.altDeg >= 25,
+    };
+  }
+
+  const targetStepMs = 10 * 60000;
+  const steps = Math.max(2, Math.min(120, Math.ceil(spanMs / targetStepMs)));
+  const dtMs = spanMs / steps;
+  const dtMinutes = dtMs / 60000;
+
+  let startAltDeg = -90;
+  let startAzDeg = 0;
+  let endAltDeg = -90;
+  let endAzDeg = 0;
+  let peakAltDeg = -91;
+  let peakAzDeg = 0;
+  let peakTimeMs = startMs;
+  let minAltDeg = 91;
+  let visibleStartMs: number | null = null;
+  let visibleEndMs: number | null = null;
+  let observableSteps = 0;
+  let above25Steps = 0;
+
+  for (let i = 0; i <= steps; i++) {
+    const tMs = i === steps ? endMs : startMs + i * dtMs;
+    const coords = coordsAtTimeFn?.(tMs);
+    const r = coords ? coords.ra : raDeg;
+    const d = coords ? coords.dec : decDeg;
+    const hz = equatorialToHorizontal(r, d, getLSTDeg(tMs, lonDeg), latDeg);
+
+    if (i === 0) {
+      startAltDeg = hz.altDeg;
+      startAzDeg = hz.azDeg;
+    }
+    if (i === steps) {
+      endAltDeg = hz.altDeg;
+      endAzDeg = hz.azDeg;
+    }
+    if (hz.altDeg > peakAltDeg) {
+      peakAltDeg = hz.altDeg;
+      peakAzDeg = hz.azDeg;
+      peakTimeMs = tMs;
+    }
+    if (hz.altDeg < minAltDeg) {
+      minAltDeg = hz.altDeg;
+    }
+    if (hz.altDeg >= 0) {
+      if (visibleStartMs === null) visibleStartMs = tMs;
+      visibleEndMs = tMs;
+      const weight = i === 0 || i === steps ? 0.5 : 1.0;
+      observableSteps += weight;
+    }
+    if (hz.altDeg >= 25) {
+      const weight = i === 0 || i === steps ? 0.5 : 1.0;
+      above25Steps += weight;
+    }
+  }
+
+  const observableMinutes = Math.min(
+    Math.round(spanMs / 60000),
+    Math.round(observableSteps * dtMinutes)
+  );
+  const above25Minutes = Math.min(
+    Math.round(spanMs / 60000),
+    Math.round(above25Steps * dtMinutes)
+  );
+
+  return {
+    startAltDeg,
+    startAzDeg,
+    endAltDeg,
+    endAzDeg,
+    peakAltDeg,
+    peakAzDeg,
+    peakTimeMs,
+    minAltDeg,
+    visibleStartMs,
+    visibleEndMs,
+    observableMinutes,
+    above25Minutes,
+    canObserve: peakAltDeg >= 0,
+    isOptimal25: peakAltDeg >= 25,
+  };
 }
 
