@@ -25,6 +25,7 @@ import {
   AsterismLayer,
   AsterismObject,
   AsterismStoreState,
+  ChartHoverPreview,
   ThemeMode,
 } from '../types/astronomy';
 import {
@@ -55,7 +56,8 @@ interface AsterismPanelProps {
   onSetActiveAsterism: (asterismId: string | null) => void;
   onOpenAsterismLayers: (asterismId: string) => void;
   onOpenShapeProperties: (asterismId: string, objectId: string) => void;
-  onCreateAsterismGroup: (name?: string, layerId?: string) => string;
+  onCreateAsterismGroup: (name?: string, layerId?: string, category?: AsterismCategory) => string;
+  onRequestNewAsterism?: (defaultLayerId?: string) => void;
   onUpdateAsterismGroup: (asterismId: string, patch: Partial<AsterismGroup>) => void;
   onDeleteAsterismGroup: (asterismId: string) => void;
   onToggleAsterismGroupVisible: (asterismId: string) => void;
@@ -68,6 +70,7 @@ interface AsterismPanelProps {
     asterisms: AsterismGroup[],
     objects: AsterismObject[]
   ) => { addedCount: number };
+  onHoverPreview?: (preview: ChartHoverPreview | null) => void;
 }
 
 type AsterismSortMode =
@@ -103,6 +106,7 @@ function getShapeTypeLabel(obj: AsterismObject): string {
   if (obj.type === 'circle') return '원';
   if (obj.type === 'arrow') return '방향선';
   if (obj.type === 'divider') return '등분선';
+  if (obj.type === 'note') return '메모상자';
   return '텍스트';
 }
 
@@ -121,9 +125,10 @@ export function AsterismPanel({
   onRenameLayer,
   onDeleteLayer,
   onSetActiveAsterism,
-  onOpenAsterismLayers,
+  onOpenAsterismLayers: _onOpenAsterismLayers,
   onOpenShapeProperties,
   onCreateAsterismGroup,
+  onRequestNewAsterism,
   onUpdateAsterismGroup,
   onDeleteAsterismGroup,
   onToggleAsterismGroupVisible,
@@ -132,6 +137,7 @@ export function AsterismPanel({
   onReorderAsterismGroups,
   onReorderAsterismObjects,
   onImportBundle,
+  onHoverPreview,
 }: AsterismPanelProps) {
   const ui = getUiTheme(theme);
   const [newLayerName, setNewLayerName] = useState('');
@@ -162,7 +168,8 @@ export function AsterismPanel({
       if (raw) {
         const parsed = JSON.parse(raw) as { openLayers?: Record<string, boolean> };
         if (parsed.openLayers && typeof parsed.openLayers === 'object') {
-          return parsed.openLayers;
+          const firstOpenId = Object.keys(parsed.openLayers).find((k) => parsed.openLayers?.[k]);
+          return firstOpenId ? { [firstOpenId]: true } : {};
         }
       }
     } catch {
@@ -231,7 +238,9 @@ export function AsterismPanel({
     setRenamingLayerId(null);
     if (!activeAsterismGroup) return;
     setOpenLayers((prev) =>
-      prev[activeAsterismGroup.layerId] ? prev : { ...prev, [activeAsterismGroup.layerId]: true }
+      prev[activeAsterismGroup.layerId] && Object.keys(prev).length === 1
+        ? prev
+        : { [activeAsterismGroup.layerId]: true }
     );
     setOpenAsterisms((prev) =>
       prev[activeAsterismGroup.id] ? prev : { ...prev, [activeAsterismGroup.id]: true }
@@ -399,22 +408,40 @@ export function AsterismPanel({
           <button
             type="button"
             onClick={() => {
-              const newId = onCreateAsterismGroup();
-              setOpenLayers((prev) => ({ ...prev, [store.activeLayerId]: true }));
-              setOpenAsterisms((prev) => ({ ...prev, [newId]: true }));
-              if (!asterismMode) onToggleAsterismMode();
-              setNotice('새 그리기를 만들고 그리기 모드를 켰습니다.');
+              if (onRequestNewAsterism) {
+                onRequestNewAsterism(store.activeLayerId);
+              } else {
+                const newId = onCreateAsterismGroup();
+                setOpenLayers({ [store.activeLayerId]: true });
+                setOpenAsterisms((prev) => ({ ...prev, [newId]: true }));
+                if (!asterismMode) onToggleAsterismMode();
+              }
             }}
-            className={`px-3 py-1.5 border text-[11.5px] font-semibold flex items-center gap-1 shrink-0 transition-colors cursor-pointer ${ui.buttonIdle}`}
+            className={`px-3 py-1.5 border text-[11.5px] font-semibold flex items-center gap-1 shrink-0 transition-colors cursor-pointer ${
+              theme === 'white'
+                ? 'bg-emerald-600 border-emerald-700 text-white hover:bg-emerald-700'
+                : theme === 'red'
+                ? 'bg-[#3D080A] border-[#FF5C5C] text-[#FFD4D4] hover:bg-[#520B0E]'
+                : 'bg-emerald-500/22 border-emerald-400/80 text-emerald-200 hover:bg-emerald-500/32'
+            }`}
             style={{ borderRadius: '6px' }}
-            title="새 그리기 생성 후 그리기 시작"
+            title="이름·분류·그룹을 선택하여 새 그리기 생성"
           >
-            <Plus className="w-3.5 h-3.5 shrink-0" />
+            <Plus
+              className={`w-3.5 h-3.5 shrink-0 ${
+                theme === 'white'
+                  ? 'text-white'
+                  : theme === 'red'
+                  ? 'text-[#FF8585]'
+                  : 'text-emerald-300'
+              }`}
+              strokeWidth={2.5}
+            />
             <span>새 그리기</span>
           </button>
         </div>
 
-        {/* Dedicated Full-Width Start Drawing Action Row */}
+        {/* Dedicated Full-Width Start Drawing Edit Action Row */}
         <button
           type="button"
           onClick={onToggleAsterismMode}
@@ -422,10 +449,10 @@ export function AsterismPanel({
             asterismMode ? ui.buttonActive : ui.buttonIdle
           }`}
           style={{ borderRadius: '6px' }}
-          title="성도 우측 플로팅 그리기 도구 열기/닫기"
+          title="선택한 그리기의 편집 도구 열기/닫기"
         >
           <PenTool className={`w-4 h-4 shrink-0 ${asterismMode ? '' : ui.accentText}`} />
-          <span>{asterismMode ? '그리기 중 (종료)' : '그리기 시작'}</span>
+          <span>{asterismMode ? '그리기 편집 종료' : '그리기 편집 시작'}</span>
         </button>
       </div>
 
@@ -506,18 +533,21 @@ export function AsterismPanel({
                 setShowOnlyChartVisible((prev) => {
                   const next = !prev;
                   if (next) {
-                    setOpenLayers((openPrev) => {
-                      const updated = { ...openPrev };
-                      for (const l of store.layers) {
-                        if (
+                    const firstVisibleLayer =
+                      store.layers.find(
+                        (l) =>
+                          l.id === store.activeLayerId &&
                           l.visible &&
                           store.asterisms.some((g) => g.layerId === l.id && g.visible)
-                        ) {
-                          updated[l.id] = true;
-                        }
-                      }
-                      return updated;
-                    });
+                      ) ||
+                      store.layers.find(
+                        (l) =>
+                          l.visible &&
+                          store.asterisms.some((g) => g.layerId === l.id && g.visible)
+                      );
+                    if (firstVisibleLayer) {
+                      setOpenLayers({ [firstVisibleLayer.id]: true });
+                    }
                   }
                   return next;
                 });
@@ -768,7 +798,6 @@ export function AsterismPanel({
                   : 'text-cyan-400/40'
                 : ui.textMuted;
 
-            const layerIdx = store.layers.findIndex((l) => l.id === layer.id);
             return (
               <div
                 key={layer.id}
@@ -781,22 +810,52 @@ export function AsterismPanel({
                   e.dataTransfer.setData('text/plain', layer.id);
                 }}
                 onDragOver={(e) => {
-                  if (!dragState || dragState.kind !== 'layer' || dragState.id === layer.id) return;
-                  e.preventDefault();
-                  e.stopPropagation();
-                  setDragOverKey(`layer:${layer.id}`);
+                  if (!dragState) return;
+                  if (dragState.kind === 'layer' && dragState.id !== layer.id) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    e.dataTransfer.dropEffect = 'move';
+                    setDragOverKey(`layer:${layer.id}`);
+                    return;
+                  }
+                  if (dragState.kind === 'asterism' && dragState.parentId !== layer.id) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    e.dataTransfer.dropEffect = 'move';
+                    setDragOverKey(`layer-drop:${layer.id}`);
+                  }
                 }}
-                onDragLeave={() => {
-                  if (dragOverKey === `layer:${layer.id}`) setDragOverKey(null);
+                onDragLeave={(e) => {
+                  if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+                  if (
+                    dragOverKey === `layer:${layer.id}` ||
+                    dragOverKey === `layer-drop:${layer.id}`
+                  ) {
+                    setDragOverKey(null);
+                  }
                 }}
                 onDrop={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  if (dragState && dragState.kind === 'layer' && dragState.id !== layer.id) {
+                  if (!dragState) return;
+                  if (dragState.kind === 'layer' && dragState.id !== layer.id) {
+                    e.preventDefault();
+                    e.stopPropagation();
                     onReorderLayers(dragState.id, layer.id);
+                    setDragState(null);
+                    setDragOverKey(null);
+                    return;
                   }
-                  setDragState(null);
-                  setDragOverKey(null);
+                  if (dragState.kind === 'asterism' && dragState.parentId !== layer.id) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    const movedGrp = store.asterisms.find((g) => g.id === dragState.id);
+                    onUpdateAsterismGroup(dragState.id, { layerId: layer.id });
+                    setOpenLayers({ [layer.id]: true });
+                    setNotice(
+                      `‘${movedGrp?.name ?? '그리기'}’을(를) ‘${layer.name}’ 그룹으로 이동했습니다.`
+                    );
+                    setDragState(null);
+                    setDragOverKey(null);
+                  }
                 }}
                 onDragEnd={() => {
                   setDragState(null);
@@ -805,7 +864,19 @@ export function AsterismPanel({
                 className={`border transition-colors overflow-hidden ${groupContainerTone(
                   isActiveLayer
                 )} ${isLockedOtherLayer ? 'opacity-50' : ''} ${
-                  dragOverKey === `layer:${layer.id}` ? 'ring-1 ring-cyan-400' : ''
+                  reorderEditMode && store.layers.length > 1
+                    ? 'cursor-grab active:cursor-grabbing'
+                    : ''
+                } ${
+                  dragOverKey === `layer:${layer.id}`
+                    ? 'ring-1 ring-cyan-400'
+                    : dragOverKey === `layer-drop:${layer.id}`
+                    ? theme === 'white'
+                      ? 'ring-2 ring-emerald-500 bg-emerald-50/70'
+                      : theme === 'red'
+                      ? 'ring-2 ring-[#FF5C5C] bg-[#3B080A]'
+                      : 'ring-2 ring-emerald-400 bg-emerald-500/15'
+                    : ''
                 }`}
                 style={{ borderRadius: '6px' }}
               >
@@ -820,7 +891,7 @@ export function AsterismPanel({
                     disabled={isLockedOpenLayer || isLockedOtherLayer}
                     onClick={() => {
                       if (isLockedOpenLayer || isLockedOtherLayer) return;
-                      setOpenLayers((prev) => ({ ...prev, [layer.id]: !prev[layer.id] }));
+                      setOpenLayers((prev) => (prev[layer.id] ? {} : { [layer.id]: true }));
                     }}
                     title={
                       isLockedOpenLayer
@@ -928,29 +999,53 @@ export function AsterismPanel({
                     </button>
                   )}
 
-                  <span className={`font-mono text-[9px] tabular-nums shrink-0 ${ui.textMuted}`}>
-                    {layerAsterisms.length}
-                  </span>
+                  {dragOverKey === `layer-drop:${layer.id}` ? (
+                    <span
+                      className={`px-1.5 py-0.5 text-[9px] font-semibold rounded shrink-0 ${
+                        theme === 'white'
+                          ? 'bg-emerald-600 text-white'
+                          : theme === 'red'
+                          ? 'bg-[#DC2626] text-white'
+                          : 'bg-emerald-500/85 text-slate-950'
+                      }`}
+                    >
+                      여기로 이동
+                    </span>
+                  ) : (
+                    <span className={`font-mono text-[9px] tabular-nums shrink-0 ${ui.textMuted}`}>
+                      {layerAsterisms.length}
+                    </span>
+                  )}
 
                   <button
                     type="button"
                     disabled={asterismMode}
                     onClick={() => {
                       if (asterismMode) return;
-                      const newId = onCreateAsterismGroup(undefined, layer.id);
-                      setOpenLayers((prev) => ({ ...prev, [layer.id]: true }));
-                      setOpenAsterisms((prev) => ({ ...prev, [newId]: true }));
+                      if (onRequestNewAsterism) {
+                        onRequestNewAsterism(layer.id);
+                      } else {
+                        const newId = onCreateAsterismGroup(undefined, layer.id);
+                        setOpenLayers({ [layer.id]: true });
+                        setOpenAsterisms((prev) => ({ ...prev, [newId]: true }));
+                      }
                     }}
                     title={
                       asterismMode
                         ? '그리기 중에는 그룹에서 그리기를 추가할 수 없습니다'
                         : '이 그룹에 새 그리기 추가'
                     }
-                    className={`p-0.5 ${ui.textMuted} shrink-0 ${
-                      asterismMode ? 'opacity-35 cursor-not-allowed' : 'hover:opacity-100'
+                    className={`p-0.5 rounded border shrink-0 transition-colors ${
+                      asterismMode
+                        ? `${ui.textMuted} border-transparent opacity-35 cursor-not-allowed`
+                        : theme === 'white'
+                        ? 'bg-emerald-50 border-emerald-400/80 text-emerald-700 hover:bg-emerald-100 cursor-pointer'
+                        : theme === 'red'
+                        ? 'bg-[#36080A] border-[#FF5C5C]/70 text-[#FF8585] hover:bg-[#4A0B0E] cursor-pointer'
+                        : 'bg-emerald-500/18 border-emerald-400/65 text-emerald-300 hover:bg-emerald-500/30 cursor-pointer'
                     }`}
                   >
-                    <Plus className="w-3 h-3" />
+                    <Plus className="w-3 h-3" strokeWidth={2.5} />
                   </button>
 
                   <button
@@ -993,36 +1088,12 @@ export function AsterismPanel({
                       <Trash2 className="w-2.5 h-2.5" />
                     </button>
                   )}
-                  {reorderEditMode && store.layers.length > 1 && (
-                    <div className="flex flex-col shrink-0 ml-0.5">
-                      <button
-                        type="button"
-                        disabled={layerIdx <= 0}
-                        onClick={() => onReorderLayers(layer.id, store.layers[layerIdx - 1].id)}
-                        title="그룹 위로 이동"
-                        aria-label={`${layer.name} 위로 이동`}
-                        className={`p-0 leading-none disabled:opacity-25 ${ui.textMuted} hover:opacity-100`}
-                      >
-                        <ChevronUp className="w-3 h-3" />
-                      </button>
-                      <button
-                        type="button"
-                        disabled={layerIdx >= store.layers.length - 1}
-                        onClick={() => onReorderLayers(layer.id, store.layers[layerIdx + 1].id)}
-                        title="그룹 아래로 이동"
-                        aria-label={`${layer.name} 아래로 이동`}
-                        className={`p-0 leading-none disabled:opacity-25 ${ui.textMuted} hover:opacity-100`}
-                      >
-                        <ChevronDown className="w-3 h-3" />
-                      </button>
-                    </div>
-                  )}
                 </div>
 
                 {/* Level 2: Asterisms inside this Group */}
                 {!isLayerCollapsed && layerAsterisms.length > 0 && (
                   <div className={`border-t p-1.5 space-y-1.5 ${ui.divider}`}>
-                    {layerAsterisms.map((grp, grpIdx) => {
+                    {layerAsterisms.map((grp) => {
                       const shapes = store.objects.filter((o) => o.asterismId === grp.id);
                       const isActiveGrp = store.activeAsterismId === grp.id;
                       const isLockedOpenGrp = asterismMode && isActiveGrp;
@@ -1033,40 +1104,50 @@ export function AsterismPanel({
                       return (
                         <div
                           key={grp.id}
-                          draggable={reorderEditMode && !asterismMode && layerAsterisms.length > 1}
+                          draggable={
+                            reorderEditMode &&
+                            !asterismMode &&
+                            (layerAsterisms.length > 1 || store.layers.length > 1)
+                          }
                           onDragStart={(e) => {
-                            if (!reorderEditMode) return;
+                            if (!reorderEditMode || asterismMode) return;
                             e.stopPropagation();
                             setDragState({ kind: 'asterism', parentId: layer.id, id: grp.id });
                             e.dataTransfer.effectAllowed = 'move';
                             e.dataTransfer.setData('text/plain', grp.id);
                           }}
                           onDragOver={(e) => {
-                            if (
-                              !dragState ||
-                              dragState.kind !== 'asterism' ||
-                              dragState.parentId !== layer.id ||
-                              dragState.id === grp.id
-                            ) {
+                            if (!dragState || dragState.kind !== 'asterism' || dragState.id === grp.id) {
                               return;
                             }
                             e.preventDefault();
                             e.stopPropagation();
-                            setDragOverKey(`asterism:${grp.id}`);
+                            e.dataTransfer.dropEffect = 'move';
+                            if (dragState.parentId === layer.id) {
+                              setDragOverKey(`asterism:${grp.id}`);
+                            } else {
+                              setDragOverKey(`layer-drop:${layer.id}`);
+                            }
                           }}
-                          onDragLeave={() => {
+                          onDragLeave={(e) => {
+                            if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
                             if (dragOverKey === `asterism:${grp.id}`) setDragOverKey(null);
                           }}
                           onDrop={(e) => {
+                            if (!dragState || dragState.kind !== 'asterism' || dragState.id === grp.id) {
+                              return;
+                            }
                             e.preventDefault();
                             e.stopPropagation();
-                            if (
-                              dragState &&
-                              dragState.kind === 'asterism' &&
-                              dragState.parentId === layer.id &&
-                              dragState.id !== grp.id
-                            ) {
+                            if (dragState.parentId === layer.id) {
                               onReorderAsterismGroups(layer.id, dragState.id, grp.id);
+                            } else {
+                              const movedGrp = store.asterisms.find((g) => g.id === dragState.id);
+                              onUpdateAsterismGroup(dragState.id, { layerId: layer.id });
+                              setOpenLayers({ [layer.id]: true });
+                              setNotice(
+                                `‘${movedGrp?.name ?? '그리기'}’을(를) ‘${layer.name}’ 그룹으로 이동했습니다.`
+                              );
                             }
                             setDragState(null);
                             setDragOverKey(null);
@@ -1080,6 +1161,8 @@ export function AsterismPanel({
                           )} ${
                             isLockedOtherGrp
                               ? 'opacity-40 grayscale-[35%] cursor-not-allowed select-none'
+                              : reorderEditMode && (layerAsterisms.length > 1 || store.layers.length > 1)
+                              ? 'cursor-grab active:cursor-grabbing'
                               : ''
                           } ${
                             dragOverKey === `asterism:${grp.id}` ? 'ring-1 ring-cyan-400' : ''
@@ -1088,11 +1171,17 @@ export function AsterismPanel({
                           title={
                             isLockedOtherGrp
                               ? '그리기 중에는 다른 그리기를 선택할 수 없습니다'
+                              : reorderEditMode && store.layers.length > 1
+                              ? '드래그하여 순서를 바꾸거나 다른 그룹으로 이동'
                               : undefined
                           }
                         >
                           {/* Asterism Header Row (Warm Amber Color) — HAS Quick-Jump Navigation Icon! */}
                           <div
+                            onMouseEnter={() =>
+                              onHoverPreview?.({ kind: 'asterism_group', asterismId: grp.id })
+                            }
+                            onMouseLeave={() => onHoverPreview?.(null)}
                             className={`px-1.5 py-1.5 flex items-center gap-1 ${
                               isLockedOtherGrp ? 'pointer-events-none' : ''
                             }`}
@@ -1234,7 +1323,13 @@ export function AsterismPanel({
                                 disabled={isLockedOtherGrp}
                                 onClick={() => {
                                   if (isLockedOtherGrp) return;
-                                  onOpenAsterismLayers(grp.id);
+                                  onSetActiveAsterism(grp.id);
+                                  onSelectObject(null);
+                                }}
+                                onDoubleClick={() => {
+                                  if (isLockedOtherGrp) return;
+                                  onSetActiveAsterism(grp.id);
+                                  onFocusAsterismGroup(grp);
                                 }}
                                 className={`flex-1 text-left min-w-0 ${
                                   isLockedOtherGrp ? 'cursor-not-allowed' : 'cursor-pointer'
@@ -1242,7 +1337,7 @@ export function AsterismPanel({
                                 title={
                                   isLockedOtherGrp
                                     ? '그리기 중에는 다른 그리기를 선택할 수 없습니다'
-                                    : grp.name
+                                    : `${grp.name} (클릭: 선택 · 더블클릭: 바로가기 · 상단 '그리기 편집 시작'으로 편집)`
                                 }
                               >
                                 <div className="flex items-center gap-1 min-w-0">
@@ -1286,10 +1381,44 @@ export function AsterismPanel({
                                   ? '저장된 위치·시야로 바로가기'
                                   : '그리기 위치로 바로가기'
                               }
-                              className={`p-1 border shrink-0 ${ui.buttonIdle}`}
+                              className={`p-1 border shrink-0 cursor-pointer ${ui.buttonIdle}`}
                               style={{ borderRadius: '4px' }}
                             >
                               <Navigation className="w-2.5 h-2.5" />
+                            </button>
+
+                            {/* Quick Drawing Edit Icon right next to Quick-Jump */}
+                            <button
+                              type="button"
+                              disabled={isLockedOtherGrp}
+                              onClick={() => {
+                                if (isLockedOtherGrp) return;
+                                if (isLockedOpenGrp) {
+                                  onToggleAsterismMode();
+                                } else {
+                                  onSetActiveAsterism(grp.id);
+                                  onSelectObject(null);
+                                  if (!asterismMode) onToggleAsterismMode();
+                                }
+                              }}
+                              title={
+                                isLockedOpenGrp
+                                  ? '그리기 편집 종료'
+                                  : isLockedOtherGrp
+                                  ? '현재 다른 그리기를 편집 중입니다'
+                                  : '이 그리기 바로 편집'
+                              }
+                              aria-label={isLockedOpenGrp ? '그리기 편집 종료' : `${grp.name} 그리기 편집`}
+                              className={`p-1 border shrink-0 transition-colors ${
+                                isLockedOpenGrp
+                                  ? `${ui.buttonActive} cursor-pointer`
+                                  : isLockedOtherGrp
+                                  ? `${ui.buttonIdle} opacity-35 cursor-not-allowed`
+                                  : `${ui.buttonIdle} cursor-pointer`
+                              }`}
+                              style={{ borderRadius: '4px' }}
+                            >
+                              <PenTool className="w-2.5 h-2.5" />
                             </button>
 
                             {/* Individual Asterism Backup Button */}
@@ -1325,42 +1454,6 @@ export function AsterismPanel({
                             >
                               <Trash2 className="w-2.5 h-2.5" />
                             </button>
-                            {reorderEditMode && layerAsterisms.length > 1 && (
-                              <div className="flex flex-col shrink-0 ml-0.5">
-                                <button
-                                  type="button"
-                                  disabled={grpIdx === 0}
-                                  onClick={() =>
-                                    onReorderAsterismGroups(
-                                      layer.id,
-                                      grp.id,
-                                      layerAsterisms[grpIdx - 1].id
-                                    )
-                                  }
-                                  title="그리기 위로 이동"
-                                  aria-label={`${grp.name} 위로 이동`}
-                                  className={`p-0 leading-none disabled:opacity-25 ${ui.textMuted} hover:opacity-100`}
-                                >
-                                  <ChevronUp className="w-3 h-3" />
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={grpIdx === layerAsterisms.length - 1}
-                                  onClick={() =>
-                                    onReorderAsterismGroups(
-                                      layer.id,
-                                      grp.id,
-                                      layerAsterisms[grpIdx + 1].id
-                                    )
-                                  }
-                                  title="그리기 아래로 이동"
-                                  aria-label={`${grp.name} 아래로 이동`}
-                                  className={`p-0 leading-none disabled:opacity-25 ${ui.textMuted} hover:opacity-100`}
-                                >
-                                  <ChevronDown className="w-3 h-3" />
-                                </button>
-                              </div>
-                            )}
                           </div>
 
                           {/* Level 3: Shapes nested inside this Asterism (Cool Sky/Cyan Color — NO Navigation icon!) */}
@@ -1379,7 +1472,9 @@ export function AsterismPanel({
                                   const isSelected = obj.id === selectedObjectId;
                                   const isExpanded = Boolean(expandedShapeIds[obj.id]);
                                   const hasVerticesDetail =
-                                    obj.type !== 'label' && obj.vertices.length > 0;
+                                    obj.type !== 'label' &&
+                                    obj.type !== 'note' &&
+                                    obj.vertices.length > 0;
                                   return (
                                     <div
                                       key={obj.id}
@@ -1439,8 +1534,23 @@ export function AsterismPanel({
                                       style={{ borderRadius: '4px' }}
                                     >
                                       <div
+                                        onMouseEnter={() =>
+                                          onHoverPreview?.({
+                                            kind: 'asterism_object',
+                                            objectId: obj.id,
+                                          })
+                                        }
+                                        onMouseLeave={() => onHoverPreview?.(null)}
                                         className="px-1.5 py-1 flex items-center gap-1 text-[10px]"
-                                        onDoubleClick={() => onOpenShapeProperties(grp.id, obj.id)}
+                                        onDoubleClick={() => {
+                                          if (asterismMode) {
+                                            onOpenShapeProperties(grp.id, obj.id);
+                                          } else {
+                                            onSetActiveAsterism(grp.id);
+                                            onSelectObject(obj.id);
+                                            onFocusAsterismGroup(grp);
+                                          }
+                                        }}
                                       >
                                         {hasVerticesDetail && (
                                           <button
@@ -1498,6 +1608,10 @@ export function AsterismPanel({
                                               )}`
                                             : obj.type === 'label'
                                             ? '텍스트'
+                                            : obj.type === 'note'
+                                            ? obj.noteCollapsed
+                                              ? '접힘'
+                                              : '메모'
                                             : `${obj.vertices.length}꼭짓점`}
                                         </span>
                                         <button

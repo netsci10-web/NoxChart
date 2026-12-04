@@ -15,11 +15,14 @@ import {
   DEG2RAD,
   getHorizonSensorScreenAngleDeg,
   getLSTDeg,
+  getProjectionPerspectiveD,
   getStereographicRadiusPx,
+  projectRadialFactor,
   projectStereographic,
   projectStereographicRaw,
   ProjectionParams,
   RAD2DEG,
+  unprojectRadialAngle,
   unprojectStereographic,
 } from '../utils/astronomy';
 import { formatCatalogCode } from '../utils/catalogNames';
@@ -149,13 +152,14 @@ export const WideFieldInset: React.FC<WideFieldInsetProps> = ({
     const mw = Math.max(1, mainSize.width);
     const mh = Math.max(1, mainSize.height);
     const minDim = Math.min(mw, mh);
-    const halfShortTan = Math.tan((view.fsz * DEG2RAD) / 4);
-    const vertFovDeg = 4 * Math.atan(halfShortTan * (mh / minDim)) * RAD2DEG;
-    const horizFovDeg = 4 * Math.atan(halfShortTan * (mw / minDim)) * RAD2DEG;
+    const projD = getProjectionPerspectiveD(view.fsz);
+    const halfShortRho = projectRadialFactor((view.fsz * DEG2RAD) / 2, projD);
+    const vertFovDeg = 2 * unprojectRadialAngle(halfShortRho * (mh / minDim), projD) * RAD2DEG;
+    const horizFovDeg = 2 * unprojectRadialAngle(halfShortRho * (mw / minDim), projD) * RAD2DEG;
     return { vertFovDeg, horizFovDeg };
   }, [mainSize.width, mainSize.height, view.fsz]);
 
-  // Compute constellation-centered wide-field inset FOV (short-axis FOV, exact match to stereographic projection)
+  // Compute constellation-centered wide-field inset FOV (short-axis FOV, exact match to hybrid projection)
   const effectiveInsetFov = useMemo(() => {
     if (customFovDeg !== null) {
       return clamp(customFovDeg, 10, 145);
@@ -392,7 +396,7 @@ export const WideFieldInset: React.FC<WideFieldInsetProps> = ({
       for (let i = 0; i < asterismStore.objects.length; i++) {
         const obj = asterismStore.objects[i];
         if (!visibleLayers.has(obj.layerId) || !visibleGroups.has(obj.asterismId)) continue;
-        if (obj.type === 'label' || obj.vertices.length === 0) continue;
+        if (obj.type === 'label' || obj.type === 'note' || obj.vertices.length === 0) continue;
 
         ctx.strokeStyle = theme === 'red' ? '#EF4444' : obj.color || '#38BDF8';
         ctx.globalAlpha = clamp((obj.opacity ?? 0.8) * 0.72, 0.28, 0.85);

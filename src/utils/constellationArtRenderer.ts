@@ -1,5 +1,11 @@
 import { Constellation, ThemeMode } from '../types/astronomy';
-import { DEG2RAD, ProjectionParams, projectStereographicRaw, RAD2DEG } from './astronomy';
+import {
+  DEG2RAD,
+  projectRadialFactor,
+  ProjectionParams,
+  projectStereographicRaw,
+  RAD2DEG,
+} from './astronomy';
 import {
   CONSTELLATION_ART_ALIGNMENTS,
   DEFAULT_CONSTELLATION_ART_ALIGNMENT,
@@ -392,7 +398,11 @@ export function renderClassicalConstellationArtLayer(
 
     const align = CONSTELLATION_ART_ALIGNMENTS[art.abbr] ?? DEFAULT_CONSTELLATION_ART_ALIGNMENT;
     const approxRadPx =
-      2 * proj.scale * Math.tan(Math.min(Math.PI * 0.48, art.boundRadiusRad * Math.max(1, align.scale)) / 2) +
+      proj.scale *
+        projectRadialFactor(
+          Math.min(Math.PI * 0.48, art.boundRadiusRad * Math.max(1, align.scale)),
+          proj.projD
+        ) +
       110;
     if (
       centerPt.x + approxRadPx < 0 ||

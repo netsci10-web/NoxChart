@@ -42,11 +42,13 @@ import { CatalogSnapshot, ensureDeepDsos } from '../data/catalogLoader';
 import {
   getBayerBaseSearchAliases,
   getBayerExpandedNames,
+  getFlamsteedExpandedNames,
   normalizeSuperscriptDigits,
 } from '../utils/catalogNames';
 import {
   ChallengeCheckpoint,
   ChallengeTrack,
+  ChartHoverPreview,
   ObserverConfig,
   SelectedItem,
   ThemeMode,
@@ -124,6 +126,7 @@ interface ChallengePanelProps {
   onStopTour: () => void;
   onJumpTourStop: (index: number) => void;
   onChangeTourDwellSec: (sec: number) => void;
+  onHoverPreview?: (preview: ChartHoverPreview | null) => void;
 }
 
 const SEASON_LABELS: Record<NonNullable<ChallengeTrack['season']>, string> = {
@@ -271,6 +274,7 @@ export function ChallengePanel({
   onToggleTourPlay,
   onStopTour,
   onChangeTourDwellSec,
+  onHoverPreview,
 }: ChallengePanelProps) {
   const ui = getUiTheme(theme);
   const confirmDialog = useConfirmDialog();
@@ -493,13 +497,18 @@ export function ChallengePanel({
     }
 
     const qNorm = normalizeSuperscriptDigits(q);
-    const matchesBayer = (bayer?: string): boolean => {
-      if (!bayer) return false;
-      if (normalizeSuperscriptDigits(bayer).toLowerCase().includes(qNorm)) return true;
-      for (const alias of getBayerExpandedNames(bayer)) {
+    const qCompact = qNorm.replace(/\s+/g, '');
+    const matchesDesignation = (desig?: string): boolean => {
+      if (!desig) return false;
+      const dLow = normalizeSuperscriptDigits(desig).toLowerCase();
+      if (dLow.includes(qNorm) || dLow.replace(/\s+/g, '').includes(qCompact)) return true;
+      for (const alias of getBayerExpandedNames(desig)) {
         if (alias.toLowerCase().includes(qNorm)) return true;
       }
-      for (const alias of getBayerBaseSearchAliases(bayer)) {
+      for (const alias of getFlamsteedExpandedNames(desig)) {
+        if (alias.toLowerCase().includes(qNorm)) return true;
+      }
+      for (const alias of getBayerBaseSearchAliases(desig)) {
         if (alias.toLowerCase().includes(qNorm)) return true;
       }
       return false;
@@ -512,7 +521,8 @@ export function ChallengePanel({
       if (
         (s.koName && s.koName.toLowerCase().includes(q)) ||
         (s.name && s.name.toLowerCase().includes(q)) ||
-        matchesBayer(s.bayer) ||
+        matchesDesignation(s.bayer) ||
+        matchesDesignation(s.flamsteed) ||
         s.id.toLowerCase().includes(q)
       ) {
         seen.add(key);
@@ -536,7 +546,7 @@ export function ChallengePanel({
       if (
         (dbl.koName && dbl.koName.toLowerCase().includes(q)) ||
         (dbl.name && dbl.name.toLowerCase().includes(q)) ||
-        matchesBayer(dbl.bayer) ||
+        matchesDesignation(dbl.bayer) ||
         dbl.disc.toLowerCase().includes(q)
       ) {
         results.push({
@@ -1763,6 +1773,14 @@ export function ChallengePanel({
                           setDragCpId(null);
                           setDragOverCpId(null);
                         }}
+                        onMouseEnter={() =>
+                          onHoverPreview?.({
+                            kind: 'challenge_checkpoint',
+                            trackId: selectedTrack.id,
+                            checkpointId: cp.id,
+                          })
+                        }
+                        onMouseLeave={() => onHoverPreview?.(null)}
                         className={`p-1.5 space-y-1 transition-colors ${cpRowHover} ${
                           dragOverCpId === cp.id ? 'ring-1 ring-inset ring-cyan-400' : ''
                         }`}
@@ -2377,6 +2395,10 @@ export function ChallengePanel({
                 setDragTrackId(null);
                 setDragOverTrackId(null);
               }}
+              onMouseEnter={() =>
+                onHoverPreview?.({ kind: 'challenge_track', trackId: track.id })
+              }
+              onMouseLeave={() => onHoverPreview?.(null)}
               className={`border p-2 space-y-1.5 transition-colors ${
                 selectedTrackId === track.id
                   ? theme === 'white'

@@ -1,5 +1,6 @@
 import express from 'express';
 import fs from 'fs';
+import type http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import zlib from 'zlib';
@@ -8,9 +9,14 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
+const HOST = process.env.NOXCHART_HOST || '0.0.0.0';
 const IS_PROD = process.env.NODE_ENV === 'production';
-const PUBLIC_DATA_DIR = path.resolve(__dirname, 'public', 'data');
-const DOWNLOADS_ROOT_DIR = path.resolve(PUBLIC_DATA_DIR, 'downloads');
+const PUBLIC_DATA_DIR = process.env.NOXCHART_PUBLIC_DATA_DIR
+  ? path.resolve(process.env.NOXCHART_PUBLIC_DATA_DIR)
+  : path.resolve(__dirname, 'public', 'data');
+const DOWNLOADS_ROOT_DIR = process.env.NOXCHART_DOWNLOADS_DIR
+  ? path.resolve(process.env.NOXCHART_DOWNLOADS_DIR)
+  : path.resolve(PUBLIC_DATA_DIR, 'downloads');
 const DOWNLOADS_STARS_DIR = path.join(DOWNLOADS_ROOT_DIR, 'stars');
 const DOWNLOADS_ASTEROIDS_DIR = path.join(DOWNLOADS_ROOT_DIR, 'asteroids');
 const DOWNLOADS_COMETS_DIR = path.join(DOWNLOADS_ROOT_DIR, 'comets');
@@ -89,8 +95,8 @@ let coreBundleAsset: GzippedAsset | null = null;
 
 function getGzippedDataFile(relPath: string): GzippedAsset | null {
   const safeRel = path.normalize(relPath).replace(/^(\.\.(\/|\\|$))+/, '');
-  const fullPath = path.join(PUBLIC_DATA_DIR, safeRel);
-  if (!fullPath.startsWith(PUBLIC_DATA_DIR)) return null;
+  const fullPath = path.resolve(PUBLIC_DATA_DIR, safeRel);
+  if (!fullPath.startsWith(PUBLIC_DATA_DIR + path.sep)) return null;
 
   const cached = DATA_ASSET_CACHE.get(safeRel);
   if (cached) return cached;
@@ -139,7 +145,8 @@ type HipIndexTuple = [
   string, // name
   string, // koName
   string, // bayer
-  string  // con
+  string, // con
+  string? // flamsteed
 ];
 
 let hipAllIndex: { byHip: Map<number, HipIndexTuple>; list: HipIndexTuple[] } | null = null;
@@ -160,7 +167,7 @@ function getHipIndex() {
   for (const r of readArr('stars-bright.json')) {
     const hip = Number(r[0]);
     if (!Number.isFinite(hip)) continue;
-    byHip.set(hip, [
+    const tuple: HipIndexTuple = [
       hip,
       Number(r[1]),
       Number(r[2]),
@@ -170,26 +177,49 @@ function getHipIndex() {
       String(r[6] ?? ''),
       String(r[7] ?? ''),
       String(r[8] ?? ''),
-    ]);
+    ];
+    if (r[9]) tuple.push(String(r[9]));
+    byHip.set(hip, tuple);
   }
-  const addCompact = (rows: unknown[][]) => {
+  const addCompact = (rows: unknown[][], hasExtendedMeta = false) => {
     for (const r of rows) {
       const hip = Number(r[0]);
       if (!Number.isFinite(hip) || byHip.has(hip)) continue;
-      byHip.set(hip, [
-        hip,
-        Number(r[1]),
-        Number(r[2]),
-        Number(r[3]),
-        Number(r[4]),
-        '',
-        '',
-        '',
-        '',
-      ]);
+      if (hasExtendedMeta && r.length > 5) {
+        const flam = String(r[5] ?? '');
+        const con = String(r[6] ?? '');
+        const bayer = String(r[7] ?? '') || flam;
+        const name = String(r[8] ?? '');
+        const koName = String(r[9] ?? '');
+        const tuple: HipIndexTuple = [
+          hip,
+          Number(r[1]),
+          Number(r[2]),
+          Number(r[3]),
+          Number(r[4]),
+          name,
+          koName,
+          bayer,
+          con,
+        ];
+        if (flam && flam !== bayer) tuple.push(flam);
+        byHip.set(hip, tuple);
+      } else {
+        byHip.set(hip, [
+          hip,
+          Number(r[1]),
+          Number(r[2]),
+          Number(r[3]),
+          Number(r[4]),
+          '',
+          '',
+          '',
+          '',
+        ]);
+      }
     }
   };
-  addCompact(readArr('stars-deep.json'));
+  addCompact(readArr('stars-deep.json'), true);
   const ultraDir = path.join(PUBLIC_DATA_DIR, 'stars-ultra');
   if (fs.existsSync(ultraDir)) {
     for (const file of fs.readdirSync(ultraDir)) {
@@ -624,7 +654,29 @@ async function queryGaiaTap(adql: string, timeoutMs = 15000): Promise<GaiaStarTu
   return queryGaiaEsaTap(adql, Math.min(timeoutMs, 8000), true);
 }
 
-async function createServer() {
+export interface StartNoxChartServerOptions {
+  port?: number;
+  host?: string;
+  isProd?: boolean;
+  distDir?: string;
+}
+
+export async function startNoxChartServer(options: StartNoxChartServerOptions = {}): Promise<{
+  app: express.Express;
+  server: http.Server;
+  port: number;
+  host: string;
+  downloadsDir: string;
+}> {
+  const effectivePort = options.port ?? PORT;
+  const effectiveHost = options.host ?? HOST;
+  const effectiveIsProd = options.isProd ?? IS_PROD;
+  const effectiveDistDir = options.distDir
+    ? path.resolve(options.distDir)
+    : process.env.NOXCHART_DIST_DIR
+    ? path.resolve(process.env.NOXCHART_DIST_DIR)
+    : path.resolve(__dirname, 'dist');
+
   const app = express();
 
   app.get('/api/health', (_req, res) => {
@@ -639,6 +691,257 @@ async function createServer() {
         process.env.GOOGLE_MAPS_API_KEY ||
         '',
     });
+  });
+
+  // Tonight's Astronomical Observing Weather via Open-Meteo Public Open Weather API (no API key required)
+  interface ObservingWeatherResponse {
+    locationName: string;
+    cloudCoverPct: number | null;
+    humidityPct: number | null;
+    tempC: number | null;
+    precipProbPct: number | null;
+    windowLabel: string;
+    condition: 'clear' | 'partly_cloudy' | 'cloudy' | 'rain' | 'fog';
+    grade: '최적' | '양호' | '보통' | '불량';
+    summary: string;
+    updatedAt: number;
+    sources: { title: string; uri: string }[];
+  }
+
+  const WEATHER_CACHE = new Map<string, ObservingWeatherResponse>();
+  const WEATHER_CACHE_TTL_MS = 20 * 60 * 1000; // 20 minutes
+
+  app.get('/api/observing-weather', async (req, res) => {
+    const rawLat = Number(req.query.lat);
+    const rawLon = Number(req.query.lon);
+    if (
+      !Number.isFinite(rawLat) ||
+      !Number.isFinite(rawLon) ||
+      rawLat < -90 ||
+      rawLat > 90 ||
+      rawLon < -180 ||
+      rawLon > 180
+    ) {
+      res.status(400).json({ error: '유효한 관측지 위도/경도 좌표가 필요합니다.' });
+      return;
+    }
+
+    const rawSiteName =
+      typeof req.query.siteName === 'string'
+        ? req.query.siteName.replace(/[\r\n\t<>"{}]/g, ' ').trim().slice(0, 60)
+        : '';
+    const force = req.query.force === '1';
+
+    const qLat = Math.round(rawLat * 20) / 20;
+    const qLon = Math.round(rawLon * 20) / 20;
+    const cacheKey = `${qLat.toFixed(2)}_${qLon.toFixed(2)}`;
+    const cached = WEATHER_CACHE.get(cacheKey);
+    if (!force && cached && Date.now() - cached.updatedAt < WEATHER_CACHE_TTL_MS) {
+      res.setHeader('Cache-Control', 'public, max-age=600');
+      res.json(cached);
+      return;
+    }
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 10000);
+    try {
+      const apiUrl =
+        'https://api.open-meteo.com/v1/forecast?' +
+        new URLSearchParams({
+          latitude: rawLat.toFixed(4),
+          longitude: rawLon.toFixed(4),
+          hourly: 'temperature_2m,relative_humidity_2m,cloud_cover,precipitation_probability,weather_code',
+          forecast_days: '2',
+          timezone: 'auto',
+        }).toString();
+
+      const upstream = await fetch(apiUrl, {
+        method: 'GET',
+        signal: controller.signal,
+        headers: { Accept: 'application/json' },
+      });
+      clearTimeout(timeout);
+
+      if (!upstream.ok) {
+        throw new Error(`Open-Meteo HTTP ${upstream.status}`);
+      }
+
+      const payload = (await upstream.json()) as {
+        utc_offset_seconds?: number;
+        timezone?: string;
+        hourly?: {
+          time?: string[];
+          temperature_2m?: (number | null)[];
+          relative_humidity_2m?: (number | null)[];
+          cloud_cover?: (number | null)[];
+          precipitation_probability?: (number | null)[];
+          weather_code?: (number | null)[];
+        };
+      };
+
+      const times = payload.hourly?.time ?? [];
+      if (times.length === 0) {
+        throw new Error('Open-Meteo 시간별 예보 데이터가 비어 있습니다.');
+      }
+
+      const utcOffsetSec = Number.isFinite(Number(payload.utc_offset_seconds))
+        ? Number(payload.utc_offset_seconds)
+        : 0;
+      const localNow = new Date(Date.now() + utcOffsetSec * 1000);
+      const todayDateStr = localNow.toISOString().slice(0, 10);
+      const localHour = localNow.getUTCHours();
+      const tomorrowDateStr = new Date(localNow.getTime() + 86400_000).toISOString().slice(0, 10);
+
+      const isLateNightNow = localHour >= 0 && localHour < 5;
+      const windowLabel = isLateNightNow
+        ? `${String(localHour).padStart(2, '0')}:00~05:00`
+        : '20:00~04:00';
+
+      const selectedIndices: number[] = [];
+      for (let i = 0; i < times.length; i++) {
+        const t = times[i];
+        if (!t || t.length < 13) continue;
+        const dStr = t.slice(0, 10);
+        const h = Number(t.slice(11, 13));
+        if (!Number.isInteger(h)) continue;
+        if (isLateNightNow) {
+          if (dStr === todayDateStr && h >= localHour && h <= 5) {
+            selectedIndices.push(i);
+          }
+        } else {
+          if (
+            (dStr === todayDateStr && h >= 20 && h <= 23) ||
+            (dStr === tomorrowDateStr && h >= 0 && h <= 4)
+          ) {
+            selectedIndices.push(i);
+          }
+        }
+      }
+
+      const idxs = selectedIndices.length > 0 ? selectedIndices : [0, 1, 2, 3].filter((i) => i < times.length);
+      const avgOf = (arr?: (number | null)[]): number | null => {
+        if (!arr) return null;
+        let sum = 0;
+        let cnt = 0;
+        for (const i of idxs) {
+          const v = arr[i];
+          if (typeof v === 'number' && Number.isFinite(v)) {
+            sum += v;
+            cnt++;
+          }
+        }
+        return cnt > 0 ? sum / cnt : null;
+      };
+      const maxOf = (arr?: (number | null)[]): number | null => {
+        if (!arr) return null;
+        let m: number | null = null;
+        for (const i of idxs) {
+          const v = arr[i];
+          if (typeof v === 'number' && Number.isFinite(v)) {
+            m = m === null ? v : Math.max(m, v);
+          }
+        }
+        return m;
+      };
+
+      const avgCloud = avgOf(payload.hourly?.cloud_cover);
+      const avgHum = avgOf(payload.hourly?.relative_humidity_2m);
+      const avgTemp = avgOf(payload.hourly?.temperature_2m);
+      const maxPrecip = maxOf(payload.hourly?.precipitation_probability);
+
+      const cloudCoverPct = avgCloud !== null ? Math.max(0, Math.min(100, Math.round(avgCloud))) : null;
+      const humidityPct = avgHum !== null ? Math.max(0, Math.min(100, Math.round(avgHum))) : null;
+      const tempC = avgTemp !== null ? Math.round(avgTemp * 10) / 10 : null;
+      const precipProbPct = maxPrecip !== null ? Math.max(0, Math.min(100, Math.round(maxPrecip))) : null;
+
+      let hasRain = (precipProbPct ?? 0) >= 55;
+      let hasFog = false;
+      const codes = payload.hourly?.weather_code ?? [];
+      for (const i of idxs) {
+        const code = codes[i];
+        if (typeof code !== 'number') continue;
+        if (code >= 51) hasRain = true;
+        if (code === 45 || code === 48) hasFog = true;
+      }
+
+      let condition: ObservingWeatherResponse['condition'];
+      let grade: ObservingWeatherResponse['grade'];
+      let summary: string;
+
+      if (hasRain) {
+        condition = 'rain';
+        grade = '불량';
+        summary =
+          precipProbPct !== null
+            ? `오늘 밤(${windowLabel}) 강수 예보(최대 ${precipProbPct}%)로 야간 관측이 어렵습니다.`
+            : `오늘 밤(${windowLabel}) 비 또는 눈 예보로 야간 관측이 어렵습니다.`;
+      } else if (hasFog) {
+        condition = 'fog';
+        grade = '불량';
+        summary = `오늘 밤(${windowLabel}) 안개·박무가 예상되어 시야 확보가 어렵습니다.`;
+      } else if (cloudCoverPct !== null && cloudCoverPct <= 20) {
+        condition = 'clear';
+        grade = (humidityPct ?? 0) >= 88 ? '양호' : '최적';
+        summary =
+          (humidityPct ?? 0) >= 85
+            ? `오늘 밤(${windowLabel}) 맑고 관측에 좋으나 습도가 높아 결로에 유의하세요.`
+            : `오늘 밤(${windowLabel}) 구름이 거의 없어 천체 관측에 매우 좋은 하늘입니다.`;
+      } else if (cloudCoverPct !== null && cloudCoverPct <= 45) {
+        condition = 'partly_cloudy';
+        grade = '양호';
+        summary =
+          (humidityPct ?? 0) >= 85
+            ? `오늘 밤(${windowLabel}) 구름이 약간 있으나 관측 가능합니다 (결로 주의).`
+            : `오늘 밤(${windowLabel}) 구름이 다소 지나가나 대체로 관측 가능합니다.`;
+      } else if (cloudCoverPct !== null && cloudCoverPct <= 75) {
+        condition = 'cloudy';
+        grade = '보통';
+        summary = `오늘 밤(${windowLabel}) 구름이 많아 간헐적으로 관측할 수 있습니다.`;
+      } else {
+        condition = 'cloudy';
+        grade = '불량';
+        summary = `오늘 밤(${windowLabel}) 구름이 짙어 천체 관측이 어렵습니다.`;
+      }
+
+      const tzLabel =
+        typeof payload.timezone === 'string' && payload.timezone.includes('/')
+          ? payload.timezone.split('/').pop()?.replace(/_/g, ' ') || ''
+          : '';
+      const locationName =
+        rawSiteName ||
+        (tzLabel
+          ? `${tzLabel} (${rawLat.toFixed(2)}°, ${rawLon.toFixed(2)}°)`
+          : `${rawLat.toFixed(2)}°, ${rawLon.toFixed(2)}°`);
+
+      const result: ObservingWeatherResponse = {
+        locationName,
+        cloudCoverPct,
+        humidityPct,
+        tempC,
+        precipProbPct,
+        windowLabel,
+        condition,
+        grade,
+        summary,
+        updatedAt: Date.now(),
+        sources: [{ title: 'Open-Meteo 기상 예보', uri: 'https://open-meteo.com/' }],
+      };
+
+      if (WEATHER_CACHE.size >= 120) {
+        const oldestKey = WEATHER_CACHE.keys().next().value;
+        if (oldestKey) WEATHER_CACHE.delete(oldestKey);
+      }
+      WEATHER_CACHE.set(cacheKey, result);
+
+      res.setHeader('Cache-Control', 'public, max-age=600');
+      res.json(result);
+    } catch (err) {
+      clearTimeout(timeout);
+      console.error('[api/observing-weather] Open-Meteo lookup failed:', err);
+      res.status(502).json({
+        error: '공개 기상 API(Open-Meteo)에서 오늘 밤 날씨를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.',
+      });
+    }
   });
 
   // IAU Minor Planet Center (MPC) Bright Minor Planets (Soft00Bright.txt) live orbital elements proxy
@@ -890,10 +1193,11 @@ async function createServer() {
     });
   });
 
-  // IAU Minor Planet Center (MPC) Observable Comets (Soft00Cmt.txt / cometels.json.gz) live proxy
+  // IAU Minor Planet Center (MPC) Observable Comets (official cometels.json.gz primary + Soft00Cmt.txt fallback)
   interface ParsedMpcComet {
     id: string;
     packedId: string;
+    cometNum?: number;
     name: string;
     orbitType: string;
     tpJd: number;
@@ -906,6 +1210,7 @@ async function createServer() {
     H0: number;
     K0: number;
     epochIso?: string;
+    ref?: string;
   }
 
   let mpcCometCache: {
@@ -954,10 +1259,10 @@ async function createServer() {
         day > 32 ||
         !Number.isFinite(q) ||
         q <= 0.001 ||
-        q > 100 ||
+        q > 120 ||
         !Number.isFinite(e) ||
         e < 0 ||
-        e > 15 ||
+        e > 25 ||
         !Number.isFinite(w0) ||
         !Number.isFinite(N0) ||
         !Number.isFinite(i0)
@@ -1019,7 +1324,17 @@ async function createServer() {
       const w0 = Number(r.Peri);
       const N0 = Number(r.Node);
       const i0 = Number(r.i);
-      const name = String(r.Designation_and_name || r.Name || '').trim();
+      const cometNumRaw = Number(r.Comet_num);
+      const cometNum = Number.isInteger(cometNumRaw) && cometNumRaw > 0 ? cometNumRaw : undefined;
+      const rawOrbitType = String(r.Orbit_type || '').trim().toUpperCase();
+      const rawName = String(r.Designation_and_name || r.Name || '').trim();
+      const inferredMatch = rawName.match(/^(\d+[PD]|[CPADI]\b)/i);
+      const orbitType =
+        rawOrbitType || (inferredMatch ? inferredMatch[1].slice(-1).toUpperCase() : 'C');
+      const name =
+        rawName ||
+        (cometNum !== undefined ? `${cometNum}${orbitType}` : String(r.Provisional_packed_desig || '').trim());
+
       if (
         !name ||
         !Number.isInteger(year) ||
@@ -1027,10 +1342,14 @@ async function createServer() {
         month < 1 ||
         month > 12 ||
         !Number.isFinite(day) ||
+        day < 0 ||
+        day > 32 ||
         !Number.isFinite(q) ||
         q <= 0.001 ||
+        q > 120 ||
         !Number.isFinite(e) ||
         e < 0 ||
+        e > 25 ||
         !Number.isFinite(w0) ||
         !Number.isFinite(N0) ||
         !Number.isFinite(i0)
@@ -1039,12 +1358,14 @@ async function createServer() {
       }
       const tpJd = gregorianDateToJd(year, month, day);
       if (!Number.isFinite(tpJd)) continue;
-      // For huge full-catalog JSON dumps, prioritize comets with perihelion within ±8 years or periodic
-      const orbitType = String(r.Orbit_type || 'C').trim().toUpperCase() || 'C';
       if (orbitType === 'D' || /^(?:\d+)?D\//i.test(name)) continue;
-      if (Math.abs(tpJd - nowJd) > 365.25 * 10 && orbitType !== 'P') continue;
 
-      const packedId = String(r.Provisional_packed_desig || r.Number || name).trim();
+      const packedId = String(
+        r.Provisional_packed_desig ||
+          (cometNum !== undefined ? `${String(cometNum).padStart(4, '0')}${orbitType}` : '') ||
+          r.Number ||
+          name
+      ).trim();
       const slug = packedId.replace(/[^A-Za-z0-9/_-]/g, '_');
       const id = `COMET_${slug}`;
       if (seenIds.has(id)) continue;
@@ -1053,9 +1374,19 @@ async function createServer() {
       const H0 = Number.isFinite(Number(r.H)) ? Number(r.H) : 10.0;
       const K0 = Number.isFinite(Number(r.G)) ? Number(r.G) : 4.0;
       const tpIso = `${year}-${String(month).padStart(2, '0')}-${String(Math.floor(day)).padStart(2, '0')}`;
+      const epochY = Number(r.Epoch_year);
+      const epochM = Number(r.Epoch_month);
+      const epochD = Number(r.Epoch_day);
+      const epochIso =
+        Number.isInteger(epochY) && Number.isInteger(epochM) && Number.isFinite(epochD)
+          ? `${epochY}-${String(epochM).padStart(2, '0')}-${String(Math.floor(epochD)).padStart(2, '0')}`
+          : undefined;
+      const ref = typeof r.Ref === 'string' && r.Ref.trim() ? r.Ref.trim() : undefined;
+
       out.push({
         id,
         packedId,
+        cometNum,
         name,
         orbitType,
         tpJd,
@@ -1067,8 +1398,17 @@ async function createServer() {
         i0,
         H0,
         K0,
+        epochIso,
+        ref,
       });
-      if (out.length >= 900) break;
+    }
+    if (out.length > 1500) {
+      out.sort((a, b) => {
+        const sA = Math.abs(a.tpJd - nowJd) * (a.orbitType === 'P' ? 0.55 : 1);
+        const sB = Math.abs(b.tpJd - nowJd) * (b.orbitType === 'P' ? 0.55 : 1);
+        return sA - sB;
+      });
+      return out.slice(0, 1500);
     }
     return out;
   };
@@ -1082,49 +1422,18 @@ async function createServer() {
       return;
     }
 
-    const textCandidateUrls = [
-      'https://www.minorplanetcenter.net/iau/Ephemerides/Comets/Soft00Cmt.txt',
-      'https://minorplanetcenter.net/iau/Ephemerides/Comets/Soft00Cmt.txt',
-      'https://www.minorplanetcenter.net/iau/MPCORB/CometEls.txt',
-    ];
-
     let comets: ParsedMpcComet[] = [];
     let resolvedUrl = '';
 
-    for (const url of textCandidateUrls) {
+    // Primary: MPC official gzipped JSON orbital elements dataset (cometels.json.gz)
+    const jsonCandidateUrls = [
+      'https://minorplanetcenter.net/Extended_Files/cometels.json.gz',
+      'https://www.minorplanetcenter.net/Extended_Files/cometels.json.gz',
+    ];
+
+    for (const gzUrl of jsonCandidateUrls) {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 14000);
-      try {
-        const upstream = await fetch(url, {
-          method: 'GET',
-          signal: controller.signal,
-          headers: {
-            Accept: 'text/plain,*/*;q=0.8',
-            'User-Agent': 'NoxChart-StarAtlas/1.0 (+https://noxchart.app)',
-          },
-        });
-        clearTimeout(timer);
-        if (upstream.ok) {
-          const text = await upstream.text();
-          if (text.length > 120 && !text.trimStart().startsWith('<')) {
-            const parsed = parseMpcCometText(text);
-            if (parsed.length > 0) {
-              comets = parsed;
-              resolvedUrl = url;
-              break;
-            }
-          }
-        }
-      } catch {
-        clearTimeout(timer);
-      }
-    }
-
-    // Fallback: MPC official gzipped JSON dataset (cometels.json.gz)
-    if (comets.length === 0) {
-      const gzUrl = 'https://data.minorplanetcenter.net/data/cometels.json.gz';
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 16000);
       try {
         const upstream = await fetch(gzUrl, {
           method: 'GET',
@@ -1150,11 +1459,49 @@ async function createServer() {
             if (parsed.length > 0) {
               comets = parsed;
               resolvedUrl = gzUrl;
+              break;
             }
           }
         }
       } catch {
         clearTimeout(timer);
+      }
+    }
+
+    // Fallback: MPC fixed-width text datasets (Soft00Cmt.txt / CometEls.txt)
+    if (comets.length === 0) {
+      const textCandidateUrls = [
+        'https://www.minorplanetcenter.net/iau/Ephemerides/Comets/Soft00Cmt.txt',
+        'https://minorplanetcenter.net/iau/Ephemerides/Comets/Soft00Cmt.txt',
+        'https://www.minorplanetcenter.net/iau/MPCORB/CometEls.txt',
+      ];
+      for (const url of textCandidateUrls) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 14000);
+        try {
+          const upstream = await fetch(url, {
+            method: 'GET',
+            signal: controller.signal,
+            headers: {
+              Accept: 'text/plain,*/*;q=0.8',
+              'User-Agent': 'NoxChart-StarAtlas/1.0 (+https://noxchart.app)',
+            },
+          });
+          clearTimeout(timer);
+          if (upstream.ok) {
+            const text = await upstream.text();
+            if (text.length > 120 && !text.trimStart().startsWith('<')) {
+              const parsed = parseMpcCometText(text);
+              if (parsed.length > 0) {
+                comets = parsed;
+                resolvedUrl = url;
+                break;
+              }
+            }
+          }
+        } catch {
+          clearTimeout(timer);
+        }
       }
     }
 
@@ -1170,7 +1517,7 @@ async function createServer() {
         return;
       }
       res.status(502).json({
-        error: 'IAU MPC 서버에서 최신 혜성 궤도 목록(Soft00Cmt.txt)을 불러오지 못했습니다.',
+        error: 'IAU MPC 서버에서 최신 혜성 궤도 JSON(cometels.json.gz) 목록을 불러오지 못했습니다.',
       });
       return;
     }
@@ -1923,7 +2270,11 @@ async function createServer() {
     res.json({ tier, source, stars: compact, count: compact.length, cached: false, mirror: usedMirror });
   });
 
-  // Dedicated local download folders API (public/data/downloads/{stars,asteroids,comets})
+  // Dedicated unified local download folders API (downloads/{stars,asteroids,comets})
+  const downloadsRootLabel = process.env.NOXCHART_DOWNLOADS_DIR
+    ? DOWNLOADS_ROOT_DIR
+    : 'public/data/downloads';
+
   app.get('/api/local-data/status', (_req, res) => {
     ensureDownloadDirs();
     const listDirFiles = (dir: string) => {
@@ -1942,10 +2293,10 @@ async function createServer() {
     };
     res.setHeader('Cache-Control', 'no-store');
     res.json({
-      rootDir: 'public/data/downloads',
-      stars: { dir: 'public/data/downloads/stars', files: listDirFiles(DOWNLOADS_STARS_DIR) },
-      asteroids: { dir: 'public/data/downloads/asteroids', files: listDirFiles(DOWNLOADS_ASTEROIDS_DIR) },
-      comets: { dir: 'public/data/downloads/comets', files: listDirFiles(DOWNLOADS_COMETS_DIR) },
+      rootDir: downloadsRootLabel,
+      stars: { dir: `${downloadsRootLabel}/stars`, files: listDirFiles(DOWNLOADS_STARS_DIR) },
+      asteroids: { dir: `${downloadsRootLabel}/asteroids`, files: listDirFiles(DOWNLOADS_ASTEROIDS_DIR) },
+      comets: { dir: `${downloadsRootLabel}/comets`, files: listDirFiles(DOWNLOADS_COMETS_DIR) },
     });
   });
 
@@ -1967,9 +2318,9 @@ async function createServer() {
           };
         });
       res.setHeader('Cache-Control', 'no-store');
-      res.json({ dir: 'public/data/downloads/stars', files });
+      res.json({ dir: `${downloadsRootLabel}/stars`, files });
     } catch {
-      res.json({ dir: 'public/data/downloads/stars', files: [] });
+      res.json({ dir: `${downloadsRootLabel}/stars`, files: [] });
     }
   });
 
@@ -1979,9 +2330,9 @@ async function createServer() {
       res.status(400).json({ error: 'Invalid star pack filename' });
       return;
     }
-    const fullPath = path.join(DOWNLOADS_STARS_DIR, fileName);
-    if (!fullPath.startsWith(DOWNLOADS_STARS_DIR) || !fs.existsSync(fullPath)) {
-      res.status(404).json({ error: 'Star pack file not found' });
+    const fullPath = path.resolve(DOWNLOADS_STARS_DIR, fileName);
+    if (!fullPath.startsWith(DOWNLOADS_STARS_DIR + path.sep) || !fs.existsSync(fullPath)) {
+      res.status(404).json({ error: 'Star pack not found' });
       return;
     }
     res.setHeader('Content-Type', 'application/octet-stream');
@@ -2003,8 +2354,8 @@ async function createServer() {
         res.status(400).json({ error: 'Empty or invalid binary star pack payload' });
         return;
       }
-      const fullPath = path.join(DOWNLOADS_STARS_DIR, fileName);
-      if (!fullPath.startsWith(DOWNLOADS_STARS_DIR)) {
+      const fullPath = path.resolve(DOWNLOADS_STARS_DIR, fileName);
+      if (!fullPath.startsWith(DOWNLOADS_STARS_DIR + path.sep)) {
         res.status(400).json({ error: 'Invalid target path' });
         return;
       }
@@ -2019,7 +2370,7 @@ async function createServer() {
         ok: true,
         fileName,
         byteLength: buf.length,
-        savedPath: `public/data/downloads/stars/${fileName}`,
+        savedPath: `${downloadsRootLabel}/stars/${fileName}`,
       });
     }
   );
@@ -2030,8 +2381,8 @@ async function createServer() {
       res.status(400).json({ error: 'Invalid star pack filename' });
       return;
     }
-    const fullPath = path.join(DOWNLOADS_STARS_DIR, fileName);
-    if (!fullPath.startsWith(DOWNLOADS_STARS_DIR)) {
+    const fullPath = path.resolve(DOWNLOADS_STARS_DIR, fileName);
+    if (!fullPath.startsWith(DOWNLOADS_STARS_DIR + path.sep)) {
       res.status(400).json({ error: 'Invalid target path' });
       return;
     }
@@ -2046,7 +2397,7 @@ async function createServer() {
     }
   });
 
-  if (!IS_PROD) {
+  if (!effectiveIsProd) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
@@ -2054,23 +2405,38 @@ async function createServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distDir = path.resolve(__dirname, 'dist');
-    app.use(express.static(distDir));
+    app.use(express.static(effectiveDistDir));
     app.get('*', (_req, res) => {
-      res.sendFile(path.join(distDir, 'index.html'));
+      res.sendFile(path.join(effectiveDistDir, 'index.html'));
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Sidereal Atlas server running at http://0.0.0.0:${PORT}`);
+  const server = await new Promise<http.Server>((resolve, reject) => {
+    const srv = app.listen(effectivePort, effectiveHost, () => {
+      resolve(srv);
+    });
+    srv.on('error', reject);
   });
+
+  const addr = server.address();
+  const boundPort = typeof addr === 'object' && addr ? addr.port : effectivePort;
+  console.log(`Sidereal Atlas server running at http://${effectiveHost}:${boundPort}`);
+  return {
+    app,
+    server,
+    port: boundPort,
+    host: effectiveHost,
+    downloadsDir: DOWNLOADS_ROOT_DIR,
+  };
 }
 
 process.on('unhandledRejection', (reason) => {
   console.error('[server] Unhandled rejection:', reason);
 });
 
-createServer().catch((err) => {
-  console.error('Failed to start server:', err);
-  process.exit(1);
-});
+if (process.env.NOXCHART_EMBEDDED !== '1') {
+  startNoxChartServer().catch((err) => {
+    console.error('Failed to start server:', err);
+    process.exit(1);
+  });
+}

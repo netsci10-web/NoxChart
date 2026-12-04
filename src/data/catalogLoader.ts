@@ -36,7 +36,8 @@ type BrightStarTuple = [
   string, // name
   string, // koName
   string, // bayer
-  string  // con
+  string, // con
+  string? // flamsteed (when distinct from bayer)
 ];
 
 type DeepStarTuple = [
@@ -44,7 +45,12 @@ type DeepStarTuple = [
   number, // ra
   number, // dec
   number, // mag
-  number  // bv
+  number, // bv
+  string?, // flamsteed
+  string?, // con
+  string?, // bayer
+  string?, // name
+  string? // koName
 ];
 
 type GaiaStarTuple = [
@@ -235,7 +241,8 @@ if (typeof window !== 'undefined') {
 }
 
 function mapBrightStar(t: BrightStarTuple): Star {
-  const [hip, ra, dec, mag, bv, name, koName, bayer, con] = t;
+  const [hip, ra, dec, mag, bv, name, koName, bayer, con, flam] = t;
+  const resolvedFlam = flam || (bayer && /^\d/.test(bayer) ? bayer : undefined);
   return {
     id: name || `HIP ${hip}`,
     hip,
@@ -246,12 +253,14 @@ function mapBrightStar(t: BrightStarTuple): Star {
     name: name || undefined,
     koName: koName || undefined,
     bayer: bayer || undefined,
+    flamsteed: resolvedFlam,
     con,
   };
 }
 
 function mapDeepStar(t: DeepStarTuple): Star {
-  const [hip, ra, dec, mag, bv] = t;
+  const [hip, ra, dec, mag, bv, flam, con, bayer, name, koName] = t;
+  const resolvedBayer = bayer || flam || undefined;
   return {
     id: `HIP ${hip}`,
     hip,
@@ -259,7 +268,11 @@ function mapDeepStar(t: DeepStarTuple): Star {
     dec,
     mag,
     bv,
-    con: '',
+    name: name || undefined,
+    koName: koName || undefined,
+    bayer: resolvedBayer,
+    flamsteed: flam || undefined,
+    con: con || '',
   };
 }
 

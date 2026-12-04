@@ -2148,15 +2148,49 @@ export function getLocalStarsInFrame(
   };
 }
 
-async function writePackToDirectory(
-  dir: FsDirectoryHandleLike,
+const unifiedFolderListeners = new Set<() => void | Promise<void>>();
+
+function notifyUnifiedFolderListeners(): void {
+  for (const cb of unifiedFolderListeners) {
+    try {
+      void Promise.resolve(cb()).catch(() => {
+        // Ignore individual listener errors
+      });
+    } catch {
+      // Ignore sync errors
+    }
+  }
+}
+
+export function registerUnifiedFolderSyncCallback(
+  cb: () => void | Promise<void>
+): () => void {
+  unifiedFolderListeners.add(cb);
+  if (activeDirHandle && currentState.folderStatus === 'connected') {
+    try {
+      void Promise.resolve(cb()).catch(() => {});
+    } catch {
+      // Ignore
+    }
+  }
+  return () => {
+    unifiedFolderListeners.delete(cb);
+  };
+}
+
+export async function writeUnifiedSubfolderJson(
+  subfolder: 'stars' | 'asteroids' | 'comets',
   fileName: string,
-  buffer: ArrayBuffer
+  data: unknown
 ): Promise<boolean> {
+  if (!activeDirHandle || currentState.folderStatus !== 'connected') return false;
   try {
-    const fileHandle = await dir.getFileHandle(fileName, { create: true });
+    const subDir = await activeDirHandle.getDirectoryHandle(subfolder, { create: true });
+    const fileHandle = await subDir.getFileHandle(fileName, { create: true });
     const writable = await fileHandle.createWritable();
-    await writable.write(buffer);
+    await writable.write(
+      new Blob([JSON.stringify(data)], { type: 'application/json' })
+    );
     await writable.close();
     return true;
   } catch {
@@ -2164,10 +2198,66 @@ async function writePackToDirectory(
   }
 }
 
+export async function readUnifiedSubfolderJson<T>(
+  subfolder: 'stars' | 'asteroids' | 'comets',
+  fileName: string
+): Promise<T | null> {
+  if (!activeDirHandle || currentState.folderStatus !== 'connected') return null;
+  try {
+    const subDir = await activeDirHandle.getDirectoryHandle(subfolder, { create: false });
+    const fileHandle = await subDir.getFileHandle(fileName, { create: false });
+    const file = await fileHandle.getFile();
+    const text = await file.text();
+    return JSON.parse(text) as T;
+  } catch {
+    return null;
+  }
+}
+
+export async function deleteUnifiedSubfolderFile(
+  subfolder: 'stars' | 'asteroids' | 'comets',
+  fileName: string
+): Promise<void> {
+  if (!activeDirHandle || currentState.folderStatus !== 'connected') return;
+  try {
+    const subDir = await activeDirHandle.getDirectoryHandle(subfolder, { create: false });
+    await subDir.removeEntry(fileName);
+  } catch {
+    // Ignore if file or subfolder does not exist
+  }
+}
+
+async function writePackToDirectory(
+  dir: FsDirectoryHandleLike,
+  fileName: string,
+  buffer: ArrayBuffer
+): Promise<boolean> {
+  try {
+    const starsSubDir = await dir.getDirectoryHandle('stars', { create: true });
+    const fileHandle = await starsSubDir.getFileHandle(fileName, { create: true });
+    const writable = await fileHandle.createWritable();
+    await writable.write(buffer);
+    await writable.close();
+    return true;
+  } catch {
+    try {
+      const fileHandle = await dir.getFileHandle(fileName, { create: true });
+      const writable = await fileHandle.createWritable();
+      await writable.write(buffer);
+      await writable.close();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+}
+
 async function writeManifestToDirectory(dir: FsDirectoryHandleLike): Promise<void> {
   try {
     const manifest = {
       app: 'NoxChart',
+      unifiedStorage: true,
+      subfolders: { stars: 'stars', asteroids: 'asteroids', comets: 'comets' },
       formatVersion: PACK_VERSION,
       updatedAt: new Date().toISOString(),
       packs: Array.from(installedMetaByTier.values()).sort((a, b) => a.tier - b.tier),
@@ -2188,11 +2278,21 @@ async function syncDirectoryWithMemory(dir: FsDirectoryHandleLike): Promise<numb
   const recordsToPut: StoredPackRecord[] = [];
   let metaChanged = false;
 
-  // 1. Scan directory in parallel, reading only the 28-byte header first to skip unchanged multi-MB files!
-  if (typeof dir.values === 'function') {
+  // 1. Scan unified folder (both stars/ subfolder and legacy root) in parallel, reading only 28-byte headers first
+  const scanDirs: FsDirectoryHandleLike[] = [];
+  try {
+    const starsSub = await dir.getDirectoryHandle('stars', { create: false });
+    scanDirs.push(starsSub);
+  } catch {
+    // stars/ subfolder not created yet
+  }
+  scanDirs.push(dir);
+
+  for (const targetScanDir of scanDirs) {
+    if (typeof targetScanDir.values !== 'function') continue;
     try {
       const fileNames: string[] = [];
-      for await (const entry of dir.values()) {
+      for await (const entry of targetScanDir.values()) {
         if (entry.kind === 'file' && entry.name.toLowerCase().endsWith('.noxstars')) {
           fileNames.push(entry.name);
         }
@@ -2201,7 +2301,7 @@ async function syncDirectoryWithMemory(dir: FsDirectoryHandleLike): Promise<numb
       await Promise.all(
         fileNames.map(async (name) => {
           try {
-            const fh = await dir.getFileHandle(name);
+            const fh = await targetScanDir.getFileHandle(name);
             const file = await fh.getFile();
             if (file.size < PACK_HEADER_BYTES) return;
             const headerBuf = await file.slice(0, PACK_HEADER_BYTES).arrayBuffer();
@@ -2489,6 +2589,7 @@ export async function initLocalStarCatalogs(): Promise<void> {
             if (imported > 0) {
               updateStateSummary({ folderStatus: 'connected', folderDisplayName });
             }
+            notifyUnifiedFolderListeners();
           } else {
             activeDirHandle = savedFolder.handle;
             updateStateSummary({ folderStatus: 'needs-permission', folderDisplayName });
@@ -2529,12 +2630,13 @@ export async function connectNoxchartFolder(): Promise<{
           folderStatus: 'connected',
           lastError: null,
         });
+        notifyUnifiedFolderListeners();
         return {
           ok: true,
           message:
             importedCount > 0
-              ? `${currentState.folderDisplayName || '문서/noxchart'} 폴더에 다시 연결하여 별 목록 ${importedCount}개를 불러왔습니다.`
-              : `${currentState.folderDisplayName || '문서/noxchart'} 폴더에 다시 연결했습니다.`,
+              ? `${currentState.folderDisplayName || '문서/noxchart'} 통합 폴더에 다시 연결하여 별 목록 ${importedCount}개를 불러왔습니다.`
+              : `${currentState.folderDisplayName || '문서/noxchart'} 통합 폴더에 다시 연결했습니다.`,
           importedCount,
         };
       }
@@ -2571,13 +2673,14 @@ export async function connectNoxchartFolder(): Promise<{
       folderDisplayName: displayName,
       lastError: null,
     });
+    notifyUnifiedFolderListeners();
 
     return {
       ok: true,
       message:
         importedCount > 0
-          ? `${displayName} 폴더를 연결하고 기존 별 목록 ${importedCount}개를 자동으로 불러왔습니다.`
-          : `${displayName} 폴더를 연결했습니다. 내려받는 별 목록이 이곳에 영구 저장됩니다.`,
+          ? `${displayName} 통합 저장 폴더를 연결하고 별 목록 ${importedCount}개와 소행성·혜성 데이터를 동기화했습니다.`
+          : `${displayName} 통합 저장 폴더를 연결했습니다. 별 목록·소행성·혜성 데이터가 이곳(stars/asteroids/comets)에 함께 보관됩니다.`,
       importedCount,
     };
   } catch (err) {
@@ -3175,11 +3278,17 @@ export async function removeStarCatalogTier(tierNum: number): Promise<void> {
   const targetFileName = existingMeta?.fileName || getTierFileName(tierNum);
   if (activeDirHandle && currentState.folderStatus === 'connected') {
     try {
+      const starsSub = await activeDirHandle.getDirectoryHandle('stars', { create: false });
+      await starsSub.removeEntry(targetFileName);
+    } catch {
+      // Ignore if not in stars/
+    }
+    try {
       await activeDirHandle.removeEntry(targetFileName);
-      void writeManifestToDirectory(activeDirHandle);
     } catch {
       // Ignore if file already missing on disk
     }
+    void writeManifestToDirectory(activeDirHandle);
   }
   void deleteStarPackFromServerFolder(targetFileName);
 

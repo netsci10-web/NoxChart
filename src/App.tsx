@@ -39,6 +39,7 @@ import {
 import { auth, signInWithGoogle, signOutUser } from './firebase';
 import { CelestialInfoWindow } from './components/CelestialInfoWindow';
 import { ControlSidebar } from './components/ControlSidebar';
+import { NewAsterismModal } from './components/NewAsterismModal';
 import { ObjectInspector } from './components/ObjectInspector';
 import { ObservingSiteMapModal } from './components/ObservingSiteMapModal';
 import { StarChartCanvas, StarChartCanvasHandle } from './components/StarChartCanvas';
@@ -65,6 +66,7 @@ import {
 } from './data/catalogLoader';
 import { findLocalStarById } from './utils/localStarCatalogs';
 import {
+  AsterismCategory,
   AsterismDraftState,
   AsterismGroup,
   AsterismLayer,
@@ -75,6 +77,7 @@ import {
   AsterismVertex,
   ChallengeCheckpoint,
   ChallengeTrack,
+  ChartHoverPreview,
   ChartViewState,
   CoordSystem,
   DEFAULT_SENSOR_EXPORT_CAPTION,
@@ -1109,6 +1112,11 @@ export default function App() {
   const [inspectorTab, setInspectorTab] = useState<
     'session' | 'challenge' | 'asterism' | 'log'
   >('session');
+  const [chartHoverPreview, setChartHoverPreview] = useState<ChartHoverPreview | null>(null);
+
+  useEffect(() => {
+    setChartHoverPreview(null);
+  }, [rightOpen, inspectorTab]);
 
   // Auto-collapse left & right drawers when mouse leaves them (with drag & native-picker guards)
   const leftHideTimerRef = useRef<number | null>(null);
@@ -5848,6 +5856,15 @@ export default function App() {
   }, []);
 
   const handleSetActiveAsterism = useCallback((asterismId: string | null) => {
+    const cur = asterismStoreRef.current;
+    if (asterismId === null || cur.asterisms.some((g) => g.id === asterismId)) {
+      const grp = asterismId ? cur.asterisms.find((g) => g.id === asterismId) : null;
+      asterismStoreRef.current = {
+        ...cur,
+        activeAsterismId: asterismId,
+        activeLayerId: grp ? grp.layerId : cur.activeLayerId,
+      };
+    }
     setAsterismStore((prev) => {
       if (asterismId !== null && !prev.asterisms.some((g) => g.id === asterismId)) return prev;
       const grp = asterismId ? prev.asterisms.find((g) => g.id === asterismId) : null;
@@ -5887,8 +5904,10 @@ export default function App() {
     [handleSetActiveAsterism]
   );
 
+  const [newAsterismModalLayerId, setNewAsterismModalLayerId] = useState<string | null>(null);
+
   const handleCreateAsterismGroup = useCallback(
-    (name?: string, layerId?: string): string => {
+    (name?: string, layerId?: string, category?: AsterismCategory): string => {
       const cur = asterismStoreRef.current;
       const resolvedLayerId =
         layerId && cur.layers.some((l) => l.id === layerId) ? layerId : cur.activeLayerId;
@@ -5896,6 +5915,7 @@ export default function App() {
         id: makeAsterismId('grp'),
         layerId: resolvedLayerId,
         name: name?.trim() || getNextAsterismGroupName(cur.asterisms),
+        category: category ?? 'asterism',
         visible: true,
         visibleFovRange: [
           cur.settings.defaultVisibleFovRange[0],
@@ -5917,6 +5937,28 @@ export default function App() {
       return newGrp.id;
     },
     [commitAsterismMutation]
+  );
+
+  const handleRequestNewAsterism = useCallback((defaultLayerId?: string) => {
+    const cur = asterismStoreRef.current;
+    const resolved =
+      defaultLayerId && cur.layers.some((l) => l.id === defaultLayerId)
+        ? defaultLayerId
+        : cur.activeLayerId;
+    setNewAsterismModalLayerId(resolved);
+  }, []);
+
+  const handleConfirmNewAsterismModal = useCallback(
+    (payload: { name: string; category: AsterismCategory; layerId: string }) => {
+      handleCreateAsterismGroup(payload.name, payload.layerId, payload.category);
+      setNewAsterismModalLayerId(null);
+      setDetailWindowOpen(false);
+      setAsterismDraft(null);
+      setAsterismTool('select');
+      setAsterismPopover('none');
+      setAsterismMode(true);
+    },
+    [handleCreateAsterismGroup]
   );
 
   const handleStartNewAsterismFromStar = useCallback(
@@ -5942,6 +5984,10 @@ export default function App() {
             : prev.objects;
         return {
           ...prev,
+          activeLayerId:
+            patch.layerId !== undefined && prev.activeAsterismId === asterismId
+              ? patch.layerId
+              : prev.activeLayerId,
           asterisms: nextAsterisms,
           objects: nextObjects,
         };
@@ -6290,6 +6336,96 @@ export default function App() {
     [commitAsterismMutation]
   );
 
+  const handleCreateAsterismNote = useCallback(
+    (vertex: AsterismVertex): string => {
+      let createdId = '';
+      commitAsterismMutation((prev) => {
+        const { state: base, asterism } = ensureWorkingAsterism(prev);
+        const s = base.settings;
+        const defaultTitle = vertex.starName
+          ? `${vertex.starName}`
+          : getNextShapeName('note', false, base.objects, asterism.id);
+        const newObj: AsterismObject = {
+          id: makeAsterismId('note'),
+          layerId: asterism.layerId,
+          asterismId: asterism.id,
+          type: 'note',
+          vertices: [vertex],
+          color: s.defaultColor,
+          lineWidth: s.defaultLineWidth,
+          opacity: s.defaultOpacity,
+          textOpacity: s.defaultTextOpacity,
+          textSize: Math.min(24, Math.max(8, Math.round(s.defaultTextSize ?? 11))),
+          noteBgColor: s.defaultNoteBgColor ?? '#1E293B',
+          noteBgOpacity: s.defaultNoteBgOpacity ?? 0.92,
+          noteWidthPx: s.defaultNoteWidthPx ?? 185,
+          noteRefFovDeg: Number(Math.max(0.02, Math.min(180, viewRef.current.fsz)).toFixed(4)),
+          noteCollapsed: false,
+          lineStyle: 'solid',
+          smooth: false,
+          visibleFovRange: [asterism.visibleFovRange[0], asterism.visibleFovRange[1]],
+          label: defaultTitle,
+          memo: '',
+          labelAnchor: s.defaultLabelAnchor,
+          createdAt: Date.now(),
+        };
+        createdId = newObj.id;
+        return {
+          ...base,
+          layers: base.layers.map((l) =>
+            l.id === asterism.layerId ? { ...l, visible: true } : l
+          ),
+          asterisms: base.asterisms.map((g) =>
+            g.id === asterism.id ? { ...g, visible: true } : g
+          ),
+          objects: [...base.objects, newObj],
+        };
+      });
+      if (createdId) {
+        setAsterismSelectedId(createdId);
+      }
+      setAsterismTool('select');
+      return createdId;
+    },
+    [commitAsterismMutation]
+  );
+
+  const handleLiveEditAsterismNote = useCallback((objectId: string, memo: string) => {
+    const cur = asterismStoreRef.current;
+    if (!asterismDragSnapRef.current) {
+      asterismDragSnapRef.current = {
+        layers: cur.layers,
+        activeLayerId: cur.activeLayerId,
+        asterisms: cur.asterisms,
+        activeAsterismId: cur.activeAsterismId,
+        objects: cur.objects,
+      };
+    }
+    const next: AsterismStoreState = {
+      ...cur,
+      objects: cur.objects.map((o) =>
+        o.id === objectId && o.type === 'note' ? { ...o, memo } : o
+      ),
+    };
+    asterismStoreRef.current = next;
+    setAsterismStore(next);
+  }, []);
+
+  const handleToggleAsterismNoteCollapsed = useCallback((objectId: string) => {
+    setAsterismStore((prev) => {
+      let changed = false;
+      const objects = prev.objects.map((o) => {
+        if (o.id !== objectId || o.type !== 'note') return o;
+        changed = true;
+        return { ...o, noteCollapsed: !o.noteCollapsed };
+      });
+      if (!changed) return prev;
+      const next = { ...prev, objects };
+      asterismStoreRef.current = next;
+      return next;
+    });
+  }, []);
+
   const handleMoveAsterismVertex = useCallback(
     (objectId: string, vertexIndex: number, vertex: AsterismVertex) => {
       const cur = asterismStoreRef.current;
@@ -6372,7 +6508,9 @@ export default function App() {
   const handleDeleteAsterismVertex = useCallback(
     async (objectId: string, vertexIndex: number): Promise<boolean> => {
       const target = asterismStoreRef.current.objects.find((o) => o.id === objectId);
-      if (!target || target.type === 'label' || target.type === 'circle') return false;
+      if (!target || target.type === 'label' || target.type === 'note' || target.type === 'circle') {
+        return false;
+      }
       const minV = target.type === 'polygon' ? 3 : 2;
       if (target.vertices.length <= minV) return false;
       const ok = await requestConfirm({
@@ -6383,7 +6521,14 @@ export default function App() {
       if (!ok) return false;
       commitAsterismMutation((prev) => {
         const curTarget = prev.objects.find((o) => o.id === objectId);
-        if (!curTarget || curTarget.type === 'label' || curTarget.type === 'circle') return prev;
+        if (
+          !curTarget ||
+          curTarget.type === 'label' ||
+          curTarget.type === 'note' ||
+          curTarget.type === 'circle'
+        ) {
+          return prev;
+        }
         const curMinV = curTarget.type === 'polygon' ? 3 : 2;
         if (curTarget.vertices.length <= curMinV) return prev;
         return {
@@ -6839,6 +6984,22 @@ export default function App() {
         setAsterismPopover('none');
       } else {
         setDetailWindowOpen(false);
+        const cur = asterismStoreRef.current;
+        if (!cur.activeAsterismId && cur.asterisms.length > 0) {
+          const fallbackGrp =
+            cur.asterisms.find((g) => g.layerId === cur.activeLayerId) ?? cur.asterisms[0];
+          if (fallbackGrp) {
+            setAsterismStore((s) => {
+              const next = {
+                ...s,
+                activeAsterismId: fallbackGrp.id,
+                activeLayerId: fallbackGrp.layerId,
+              };
+              asterismStoreRef.current = next;
+              return next;
+            });
+          }
+        }
       }
       return !prev;
     });
@@ -8120,35 +8281,61 @@ export default function App() {
                     )}
                   </button>
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setInspectorTab('asterism');
-                      setRightOpen((o) => (inspectorTab === 'asterism' ? !o : true));
-                    }}
-                    title={
-                      asterismMode
-                        ? '그리기 진행 중 (그리기 탭 열기/닫기)'
-                        : '그리기 탭 열기/닫기'
-                    }
-                    aria-label="그리기"
-                    aria-pressed={asterismMode || (rightOpen && inspectorTab === 'asterism')}
-                    className={`relative w-7 h-6 sm:w-7 sm:h-7 rounded-md flex items-center justify-center transition-colors shrink-0 ${
-                      asterismMode || (rightOpen && inspectorTab === 'asterism')
-                        ? activeBoxBtn
-                        : idleBoxBtn
-                    }`}
-                  >
-                    <Waypoints className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-                    {asterismMode && (
-                      <span
-                        className={`absolute top-0.5 right-0.5 w-1.5 h-1.5 rounded-full animate-pulse ${
-                          theme === 'red' ? 'bg-[#FF9999]' : 'bg-amber-300'
+                  {(() => {
+                    const visibleLayerIds = new Set(
+                      asterismStore.layers.filter((l) => l.visible).map((l) => l.id)
+                    );
+                    const visibleAsterismCount = asterismStore.asterisms.filter(
+                      (g) => g.visible && visibleLayerIds.has(g.layerId)
+                    ).length;
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setInspectorTab('asterism');
+                          setRightOpen((o) => (inspectorTab === 'asterism' ? !o : true));
+                        }}
+                        title={
+                          asterismMode
+                            ? `그리기 진행 중 (성도 표시 ${visibleAsterismCount}개 · 전체 ${asterismStore.asterisms.length}개)`
+                            : `그리기 (성도 표시 ${visibleAsterismCount}개 · 전체 ${asterismStore.asterisms.length}개)`
+                        }
+                        aria-label={`그리기 (성도 표시 ${visibleAsterismCount}개)`}
+                        aria-pressed={asterismMode || (rightOpen && inspectorTab === 'asterism')}
+                        className={`relative w-7 h-6 sm:w-7 sm:h-7 rounded-md flex items-center justify-center transition-colors shrink-0 cursor-pointer ${
+                          asterismMode || (rightOpen && inspectorTab === 'asterism')
+                            ? activeBoxBtn
+                            : idleBoxBtn
                         }`}
-                        aria-hidden="true"
-                      />
-                    )}
-                  </button>
+                      >
+                        <Waypoints className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                        {visibleAsterismCount > 0 ? (
+                          <span
+                            className={`absolute -top-0.5 -right-0.5 min-w-[13px] h-[13px] px-0.5 rounded-full text-[8px] font-mono font-bold leading-[13px] text-center ${
+                              asterismMode ? 'animate-pulse' : ''
+                            } ${
+                              theme === 'white'
+                                ? 'bg-amber-600 text-white'
+                                : theme === 'red'
+                                ? 'bg-[#EF4444] text-black'
+                                : 'bg-amber-400 text-slate-950'
+                            }`}
+                          >
+                            {visibleAsterismCount > 99 ? '99' : visibleAsterismCount}
+                          </span>
+                        ) : (
+                          asterismMode && (
+                            <span
+                              className={`absolute top-0.5 right-0.5 w-1.5 h-1.5 rounded-full animate-pulse ${
+                                theme === 'red' ? 'bg-[#FF9999]' : 'bg-amber-300'
+                              }`}
+                              aria-hidden="true"
+                            />
+                          )
+                        )}
+                      </button>
+                    );
+                  })()}
 
                   {(() => {
                     const THREE_DAYS_MS = 3 * 24 * 60 * 60 * 1000;
@@ -8398,6 +8585,7 @@ export default function App() {
               sessionIds={tourState.active ? emptySessionIds : sessionIds}
               sessionPlan={sessionPlan}
               challenges={chartChallenges}
+              hoverPreview={chartHoverPreview}
               leftDrawerOpen={leftOpen}
               rightDrawerOpen={rightOpen}
               challengePickMode={isChallengePicking}
@@ -8433,6 +8621,9 @@ export default function App() {
               onUndoAsterismDraftPoint={handleUndoAsterismDraftPoint}
               onCancelAsterismDraft={handleCancelAsterismDraft}
               onCreateAsterismLabel={handleCreateAsterismLabel}
+              onCreateAsterismNote={handleCreateAsterismNote}
+              onLiveEditAsterismNote={handleLiveEditAsterismNote}
+              onToggleAsterismNoteCollapsed={handleToggleAsterismNoteCollapsed}
               onCreateAsterismCircle={handleCreateAsterismCircle}
               onStartNewAsterismFromStar={handleStartNewAsterismFromStar}
               onMoveAsterismVertex={handleMoveAsterismVertex}
@@ -8452,6 +8643,7 @@ export default function App() {
               onDeleteAsterismLayer={handleDeleteAsterismLayer}
               onSetActiveAsterism={handleSetActiveAsterism}
               onCreateAsterismGroup={handleCreateAsterismGroup}
+              onRequestNewAsterism={handleRequestNewAsterism}
               onUpdateAsterismGroup={handleUpdateAsterismGroup}
               onDeleteAsterismGroup={handleDeleteAsterismGroup}
               onToggleAsterismGroupVisible={handleToggleAsterismGroupVisible}
@@ -8849,6 +9041,7 @@ export default function App() {
             observingLists={observingListsState.lists}
             tonightListId={observingListsState.tonightListId}
             challenges={challenges}
+            onHoverPreview={setChartHoverPreview}
             onTabChange={setInspectorTab}
             onClose={() => setRightOpen(false)}
             onSelect={handleSelect}
@@ -8940,6 +9133,7 @@ export default function App() {
             onOpenAsterismLayers={handleOpenAsterismLayers}
             onOpenAsterismShapeProps={handleOpenAsterismShapeProps}
             onCreateAsterismGroup={handleCreateAsterismGroup}
+            onRequestNewAsterism={handleRequestNewAsterism}
             onUpdateAsterismGroup={handleUpdateAsterismGroup}
             onDeleteAsterismGroup={handleDeleteAsterismGroup}
             onToggleAsterismGroupVisible={handleToggleAsterismGroupVisible}
@@ -9136,6 +9330,15 @@ export default function App() {
           </div>
         </div>
       )}
+      <NewAsterismModal
+        open={newAsterismModalLayerId !== null}
+        theme={theme}
+        layers={asterismStore.layers}
+        defaultName={getNextAsterismGroupName(asterismStore.asterisms)}
+        defaultLayerId={newAsterismModalLayerId ?? asterismStore.activeLayerId}
+        onCancel={() => setNewAsterismModalLayerId(null)}
+        onConfirm={handleConfirmNewAsterismModal}
+      />
       <ConfirmDialogModal
         request={confirmRequest}
         theme={theme}

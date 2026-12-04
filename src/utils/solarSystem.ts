@@ -1,5 +1,17 @@
 import { LayerSettings, SolarSystemBody, SolarSystemGroup } from '../types/astronomy';
 import { DEG2RAD, RAD2DEG } from './astronomy';
+import {
+  deleteUnifiedSubfolderFile,
+  readUnifiedSubfolderJson,
+  registerUnifiedFolderSyncCallback,
+  writeUnifiedSubfolderJson,
+} from './localStarCatalogs';
+import {
+  computeSunCometVectorGeometry,
+  decodePossiblyGzippedText,
+  fetchDirectMpcCometJson,
+  parseMpcCometJsonData,
+} from './cometModule';
 
 const norm360 = (deg: number) => ((deg % 360) + 360) % 360;
 const KM_PER_AU = 149597870.7;
@@ -751,15 +763,16 @@ export async function syncMpcBrightAsteroids(force = true): Promise<MpcAsteroidS
   mpcSyncMeta = meta;
 
   if (typeof window !== 'undefined') {
+    const bundle: StoredMpcAsteroidBundle = {
+      meta,
+      asteroids: payload.asteroids,
+    };
     try {
-      const bundle: StoredMpcAsteroidBundle = {
-        meta,
-        asteroids: payload.asteroids,
-      };
       window.localStorage.setItem(MPC_ASTEROID_STORAGE_KEY, JSON.stringify(bundle));
     } catch {
       // Ignore storage quota errors
     }
+    void writeUnifiedSubfolderJson('asteroids', 'mpc-bright-asteroids.json', bundle);
   }
 
   notifyMpcSubscribers();
@@ -775,6 +788,7 @@ export function clearMpcBrightAsteroids(): void {
     } catch {
       // Ignore
     }
+    void deleteUnifiedSubfolderFile('asteroids', 'mpc-bright-asteroids.json');
   }
   notifyMpcSubscribers();
 }
@@ -787,6 +801,7 @@ export function clearMpcBrightAsteroids(): void {
 export interface MpcCometElement {
   id: string;
   packedId: string;
+  cometNum?: number;
   name: string;
   koName?: string;
   orbitType: string; // 'P' | 'C' | 'D' | 'A' | 'I'
@@ -800,6 +815,7 @@ export interface MpcCometElement {
   H0: number; // Absolute total magnitude (M1)
   K0: number; // Slope parameter (K1 / n; mag = H0 + 5*log10(Δ) + 2.5*K0*log10(r))
   epochIso?: string;
+  ref?: string;
 }
 
 export interface MpcCometSyncMeta {
@@ -1074,84 +1090,13 @@ export function parseMpcCometRawText(rawText: string): MpcCometElement[] {
   const trimmedHead = rawText.trimStart();
   if (!trimmedHead) return [];
 
-  // JSON format (cometels.json)
+  // Official MPC JSON format (cometels.json / normalized bundles)
   if (trimmedHead.startsWith('[') || trimmedHead.startsWith('{')) {
-    try {
-      const parsed = JSON.parse(trimmedHead) as unknown;
-      const rows = Array.isArray(parsed)
-        ? parsed
-        : parsed && typeof parsed === 'object' && Array.isArray((parsed as { comets?: unknown[] }).comets)
-        ? (parsed as { comets: unknown[] }).comets
-        : [];
-      const out: MpcCometElement[] = [];
-      const seen = new Set<string>();
-      for (const row of rows) {
-        if (!row || typeof row !== 'object') continue;
-        const r = row as Record<string, unknown>;
-        const year = Number(r.Year_of_perihelion);
-        const month = Number(r.Month_of_perihelion);
-        const day = Number(r.Day_of_perihelion);
-        const q = Number(r.Perihelion_dist ?? r.q);
-        const e = Number(r.e);
-        const w0 = Number(r.Peri ?? r.w0);
-        const N0 = Number(r.Node ?? r.N0);
-        const i0 = Number(r.i ?? r.i0);
-        const name = String(r.Designation_and_name || r.name || r.Name || '').trim();
-        const tpJd = Number.isFinite(Number(r.tpJd))
-          ? Number(r.tpJd)
-          : Number.isInteger(year) && Number.isInteger(month) && Number.isFinite(day)
-          ? gregorianToJdClient(year, month, day)
-          : NaN;
-        if (
-          !name ||
-          !Number.isFinite(tpJd) ||
-          !Number.isFinite(q) ||
-          q <= 0.001 ||
-          !Number.isFinite(e) ||
-          e < 0 ||
-          !Number.isFinite(w0) ||
-          !Number.isFinite(N0) ||
-          !Number.isFinite(i0)
-        ) {
-          continue;
-        }
-        const packedId = String(r.Provisional_packed_desig || r.packedId || r.Number || name).trim();
-        const slug = packedId.replace(/[^A-Za-z0-9/_-]/g, '_');
-        const id = `COMET_${slug}`;
-        if (seen.has(id)) continue;
-        seen.add(id);
-        const orbitType = String(r.Orbit_type || r.orbitType || 'C').trim().toUpperCase() || 'C';
-        if (isDisappearedComet(name, orbitType)) continue;
-        const H0 = Number.isFinite(Number(r.H ?? r.H0)) ? Number(r.H ?? r.H0) : 10.0;
-        const K0 = Number.isFinite(Number(r.G ?? r.K0)) ? Number(r.G ?? r.K0) : 4.0;
-        const tpIso =
-          typeof r.tpIso === 'string' && r.tpIso
-            ? r.tpIso
-            : Number.isInteger(year) && Number.isInteger(month) && Number.isFinite(day)
-            ? `${year}-${String(month).padStart(2, '0')}-${String(Math.floor(day)).padStart(2, '0')}`
-            : '';
-        out.push({
-          id,
-          packedId,
-          name,
-          koName: resolveCometKoName(name),
-          orbitType,
-          tpJd,
-          tpIso,
-          q,
-          e,
-          w0,
-          N0,
-          i0,
-          H0,
-          K0,
-        });
-        if (out.length >= 1200) break;
-      }
-      return out;
-    } catch {
-      return [];
-    }
+    return parseMpcCometJsonData(trimmedHead, {
+      excludeDisappeared: true,
+      maxCount: 2000,
+      resolveKoName: resolveCometKoName,
+    });
   }
 
   // MPC fixed-width text format (Soft00Cmt.txt / CometEls.txt)
@@ -1284,62 +1229,72 @@ function persistCometBundle(comets: MpcCometElement[], meta: MpcCometSyncMeta) {
   }));
   mpcCometSyncMeta = meta;
   if (typeof window !== 'undefined') {
+    const bundle: StoredMpcCometBundle = {
+      meta,
+      comets: effectiveCometElements,
+    };
     try {
-      const bundle: StoredMpcCometBundle = {
-        meta,
-        comets: effectiveCometElements,
-      };
       window.localStorage.setItem(MPC_COMET_STORAGE_KEY, JSON.stringify(bundle));
     } catch {
       // Ignore storage quota errors
     }
+    void writeUnifiedSubfolderJson('comets', 'mpc-comets.json', bundle);
   }
   notifyMpcCometSubscribers();
 }
 
 export async function syncMpcComets(force = true): Promise<MpcCometSyncMeta> {
-  const res = await fetch(`/api/mpc/comets${force ? '?force=1' : ''}`, {
-    method: 'GET',
-    headers: { Accept: 'application/json' },
-  });
-  const ct = res.headers.get('content-type') || '';
-  if (!ct.includes('application/json')) {
-    throw new Error(
-      '현재 호스팅 환경에서는 MPC 프록시 API를 사용할 수 없습니다. Soft00Cmt.txt 또는 CometEls.txt 파일을 직접 불러와 주세요.'
-    );
-  }
-  const payload = (await res.json().catch(() => ({}))) as {
-    error?: string;
-    sourceUrl?: string;
-    fetchedAt?: number;
-    comets?: MpcCometElement[];
-  };
-  if (!res.ok || !Array.isArray(payload.comets) || payload.comets.length === 0) {
-    throw new Error(
-      payload.error || 'MPC 최신 혜성 목록(Soft00Cmt.txt)을 불러오지 못했습니다.'
-    );
+  try {
+    const res = await fetch(`/api/mpc/comets${force ? '?force=1' : ''}`, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+    });
+    const ct = res.headers.get('content-type') || '';
+    if (ct.includes('application/json')) {
+      const payload = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        sourceUrl?: string;
+        fetchedAt?: number;
+        comets?: MpcCometElement[];
+      };
+      if (res.ok && Array.isArray(payload.comets) && payload.comets.length > 0) {
+        const isJson = Boolean(payload.sourceUrl && payload.sourceUrl.includes('cometels.json'));
+        const meta: MpcCometSyncMeta = {
+          totalCount: payload.comets.length,
+          sourceLabel: isJson ? 'MPC cometels.json.gz' : 'MPC Soft00Cmt.txt',
+          sourceUrl: payload.sourceUrl || '',
+          updatedAt: Date.now(),
+          isLocalFile: false,
+        };
+        persistCometBundle(payload.comets, meta);
+        return meta;
+      }
+    }
+  } catch {
+    // Fall through to direct browser CORS fetch of MPC official cometels.json.gz
   }
 
-  const isGz = Boolean(payload.sourceUrl && payload.sourceUrl.includes('cometels.json'));
+  // Direct CORS fallback for static deployments (MPC serves cometels.json.gz with Access-Control-Allow-Origin: *)
+  const direct = await fetchDirectMpcCometJson(resolveCometKoName);
   const meta: MpcCometSyncMeta = {
-    totalCount: payload.comets.length,
-    sourceLabel: isGz ? 'MPC cometels.json.gz' : 'MPC Soft00Cmt.txt',
-    sourceUrl: payload.sourceUrl || '',
+    totalCount: direct.comets.length,
+    sourceLabel: 'MPC cometels.json.gz',
+    sourceUrl: direct.sourceUrl,
     updatedAt: Date.now(),
     isLocalFile: false,
   };
-  persistCometBundle(payload.comets, meta);
+  persistCometBundle(direct.comets, meta);
   return meta;
 }
 
 export function importMpcCometFileText(
   rawText: string,
-  fileName = 'Soft00Cmt.txt'
+  fileName = 'cometels.json'
 ): MpcCometSyncMeta {
   const parsed = parseMpcCometRawText(rawText);
   if (parsed.length === 0) {
     throw new Error(
-      '혜성 궤도 데이터를 해석하지 못했습니다. MPC Soft00Cmt.txt, CometEls.txt 또는 cometels.json 파일인지 확인해 주세요.'
+      '혜성 궤도 데이터를 해석하지 못했습니다. MPC cometels.json(.gz), Soft00Cmt.txt 또는 CometEls.txt 파일인지 확인해 주세요.'
     );
   }
   const meta: MpcCometSyncMeta = {
@@ -1352,6 +1307,12 @@ export function importMpcCometFileText(
   return meta;
 }
 
+export async function importMpcCometFile(file: File): Promise<MpcCometSyncMeta> {
+  const buf = await file.arrayBuffer();
+  const rawText = await decodePossiblyGzippedText(buf);
+  return importMpcCometFileText(rawText, file.name);
+}
+
 export function clearMpcComets(): void {
   effectiveCometElements = BUILTIN_COMETS;
   mpcCometSyncMeta = null;
@@ -1361,8 +1322,199 @@ export function clearMpcComets(): void {
     } catch {
       // Ignore
     }
+    void deleteUnifiedSubfolderFile('comets', 'mpc-comets.json');
   }
   notifyMpcCometSubscribers();
+}
+
+// ---------------------------------------------------------------------------
+// Unified Download Folder Bidirectional Sync for MPC Asteroids & Comets
+// ---------------------------------------------------------------------------
+async function syncMpcDataWithUnifiedFolder(): Promise<void> {
+  if (typeof window === 'undefined') return;
+  // 1. Asteroids
+  try {
+    const fromFolder = await readUnifiedSubfolderJson<StoredMpcAsteroidBundle>(
+      'asteroids',
+      'mpc-bright-asteroids.json'
+    );
+    const folderUpdatedAt = fromFolder?.meta?.updatedAt ?? 0;
+    const localUpdatedAt = mpcSyncMeta?.updatedAt ?? 0;
+    if (
+      fromFolder &&
+      Array.isArray(fromFolder.asteroids) &&
+      fromFolder.asteroids.length > 0 &&
+      folderUpdatedAt > localUpdatedAt
+    ) {
+      const merged = buildMergedMinorBodyElements(fromFolder.asteroids);
+      effectiveMinorBodyElements = merged.elements;
+      mpcSyncMeta = {
+        ...fromFolder.meta,
+        totalCount: fromFolder.asteroids.length,
+        updatedExistingCount: merged.updatedExistingCount,
+        addedCount: merged.addedCount,
+      };
+      try {
+        window.localStorage.setItem(MPC_ASTEROID_STORAGE_KEY, JSON.stringify(fromFolder));
+      } catch {
+        // Ignore quota errors
+      }
+      notifyMpcSubscribers();
+    } else if (mpcSyncMeta && localUpdatedAt > folderUpdatedAt) {
+      const raw = window.localStorage.getItem(MPC_ASTEROID_STORAGE_KEY);
+      if (raw) {
+        await writeUnifiedSubfolderJson('asteroids', 'mpc-bright-asteroids.json', JSON.parse(raw));
+      }
+    }
+  } catch {
+    // Non-fatal
+  }
+
+  // 2. Comets
+  try {
+    const fromFolder = await readUnifiedSubfolderJson<StoredMpcCometBundle>(
+      'comets',
+      'mpc-comets.json'
+    );
+    const folderUpdatedAt = fromFolder?.meta?.updatedAt ?? 0;
+    const localUpdatedAt = mpcCometSyncMeta?.updatedAt ?? 0;
+    if (
+      fromFolder &&
+      Array.isArray(fromFolder.comets) &&
+      fromFolder.comets.length > 0 &&
+      folderUpdatedAt > localUpdatedAt
+    ) {
+      effectiveCometElements = fromFolder.comets
+        .filter((c) => !isDisappearedComet(c.name, c.orbitType))
+        .map((c) => ({
+          ...c,
+          koName: resolveCometKoName(c.name, c.koName),
+        }));
+      mpcCometSyncMeta = {
+        ...fromFolder.meta,
+        totalCount: effectiveCometElements.length,
+      };
+      try {
+        window.localStorage.setItem(MPC_COMET_STORAGE_KEY, JSON.stringify(fromFolder));
+      } catch {
+        // Ignore quota errors
+      }
+      notifyMpcCometSubscribers();
+    } else if (mpcCometSyncMeta && localUpdatedAt > folderUpdatedAt) {
+      const raw = window.localStorage.getItem(MPC_COMET_STORAGE_KEY);
+      if (raw) {
+        await writeUnifiedSubfolderJson('comets', 'mpc-comets.json', JSON.parse(raw));
+      }
+    }
+  } catch {
+    // Non-fatal
+  }
+}
+
+if (typeof window !== 'undefined') {
+  registerUnifiedFolderSyncCallback(syncMpcDataWithUnifiedFolder);
+}
+
+// ---------------------------------------------------------------------------
+// MPC Auto-Refresh Schedule (Asteroids & Comets: daily / 1w / 1m / 3m / 6m)
+// ---------------------------------------------------------------------------
+export type MpcAutoRefreshInterval = 'daily' | 'weekly' | 'monthly' | 'quarterly' | 'semiannual';
+
+export interface MpcAutoRefreshSetting {
+  enabled: boolean;
+  interval: MpcAutoRefreshInterval;
+}
+
+export interface MpcAutoRefreshConfig {
+  asteroids: MpcAutoRefreshSetting;
+  comets: MpcAutoRefreshSetting;
+}
+
+export const MPC_AUTO_REFRESH_OPTIONS: readonly {
+  id: MpcAutoRefreshInterval;
+  label: string;
+  ms: number;
+}[] = [
+  { id: 'daily', label: '매일', ms: 1 * 24 * 60 * 60 * 1000 },
+  { id: 'weekly', label: '1주', ms: 7 * 24 * 60 * 60 * 1000 },
+  { id: 'monthly', label: '1개월', ms: 30 * 24 * 60 * 60 * 1000 },
+  { id: 'quarterly', label: '3개월', ms: 90 * 24 * 60 * 60 * 1000 },
+  { id: 'semiannual', label: '6개월', ms: 180 * 24 * 60 * 60 * 1000 },
+] as const;
+
+const MPC_AUTO_REFRESH_STORAGE_KEY = 'noxchart_mpc_auto_refresh_v1';
+
+const DEFAULT_MPC_AUTO_REFRESH_CONFIG: MpcAutoRefreshConfig = {
+  asteroids: { enabled: false, interval: 'weekly' },
+  comets: { enabled: false, interval: 'weekly' },
+};
+
+function isValidMpcInterval(val: unknown): val is MpcAutoRefreshInterval {
+  return (
+    val === 'daily' ||
+    val === 'weekly' ||
+    val === 'monthly' ||
+    val === 'quarterly' ||
+    val === 'semiannual'
+  );
+}
+
+export function getMpcAutoRefreshConfig(): MpcAutoRefreshConfig {
+  if (typeof window === 'undefined') return DEFAULT_MPC_AUTO_REFRESH_CONFIG;
+  try {
+    const raw = window.localStorage.getItem(MPC_AUTO_REFRESH_STORAGE_KEY);
+    if (!raw) return DEFAULT_MPC_AUTO_REFRESH_CONFIG;
+    const parsed = JSON.parse(raw) as Partial<MpcAutoRefreshConfig>;
+    return {
+      asteroids: {
+        enabled: Boolean(parsed?.asteroids?.enabled),
+        interval: isValidMpcInterval(parsed?.asteroids?.interval)
+          ? parsed.asteroids.interval
+          : 'weekly',
+      },
+      comets: {
+        enabled: Boolean(parsed?.comets?.enabled),
+        interval: isValidMpcInterval(parsed?.comets?.interval)
+          ? parsed.comets.interval
+          : 'weekly',
+      },
+    };
+  } catch {
+    return DEFAULT_MPC_AUTO_REFRESH_CONFIG;
+  }
+}
+
+export function setMpcAutoRefreshSetting(
+  target: 'asteroids' | 'comets',
+  patch: Partial<MpcAutoRefreshSetting>
+): MpcAutoRefreshConfig {
+  const current = getMpcAutoRefreshConfig();
+  const next: MpcAutoRefreshConfig = {
+    ...current,
+    [target]: {
+      ...current[target],
+      ...patch,
+    },
+  };
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(MPC_AUTO_REFRESH_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore quota errors
+    }
+  }
+  return next;
+}
+
+export function isMpcAutoRefreshDue(target: 'asteroids' | 'comets', nowMs = Date.now()): boolean {
+  const cfg = getMpcAutoRefreshConfig()[target];
+  if (!cfg.enabled) return false;
+  const opt =
+    MPC_AUTO_REFRESH_OPTIONS.find((o) => o.id === cfg.interval) ?? MPC_AUTO_REFRESH_OPTIONS[1];
+  const lastUpdatedAt =
+    target === 'asteroids' ? mpcSyncMeta?.updatedAt ?? 0 : mpcCometSyncMeta?.updatedAt ?? 0;
+  if (!lastUpdatedAt) return true;
+  return nowMs - lastUpdatedAt >= opt.ms;
 }
 
 function stumpffC2C3(z: number): { c2: number; c3: number } {
@@ -1986,87 +2138,30 @@ export function getSolarSystemBodies(timestampMs: number): SolarSystemBody[] {
     }
   }
 
-  // 4. Comets (Built-in notable comets + MPC Soft00Cmt.txt / CometEls.txt / cometels.json)
+  // 4. Comets (Built-in notable comets + MPC cometels.json.gz / Soft00Cmt.txt / CometEls.txt)
   for (const comet of effectiveCometElements) {
     if (isDisappearedComet(comet.name, comet.orbitType)) continue;
     const dtDays = jd - comet.tpJd;
-    const orb = solveCometOrbitalXY(dtDays, comet.q, comet.e);
-    if (!orb || orb.r > 80) continue;
-
-    const NRad = comet.N0 * DEG2RAD;
-    const iRad = comet.i0 * DEG2RAD;
-    const wRad = comet.w0 * DEG2RAD;
-    const cosN = Math.cos(NRad);
-    const sinN = Math.sin(NRad);
-    const cosI = Math.cos(iRad);
-    const sinI = Math.sin(iRad);
-    const cosW = Math.cos(wRad);
-    const sinW = Math.sin(wRad);
-
-    const Px = cosN * cosW - sinN * sinW * cosI;
-    const Py = sinN * cosW + cosN * sinW * cosI;
-    const Pz = sinW * sinI;
-    const Qx = -cosN * sinW - sinN * cosW * cosI;
-    const Qy = -sinN * sinW + cosN * cosW * cosI;
-    const Qz = cosW * sinI;
-
-    const xh = Px * orb.xOrb + Qx * orb.yOrb;
-    const yh = Py * orb.xOrb + Qy * orb.yOrb;
-    const zh = Pz * orb.xOrb + Qz * orb.yOrb;
-
-    const xg = xh + xs;
-    const yg = yh + ys;
-    const zg = zh;
-    const distAu = Math.hypot(xg, yg, zg);
-    if (!Number.isFinite(distAu) || distAu < 0.002) continue;
-
-    const lonGeo = norm360(Math.atan2(yg, xg) * RAD2DEG);
-    const latGeo = Math.atan2(zg, Math.hypot(xg, yg)) * RAD2DEG;
-    const eq = eclipticToEquatorial(lonGeo, latGeo, ecl);
-
-    // 3D anti-solar tail direction on sky (project a step radially outward from Sun)
-    const tailStep = 0.05 / Math.max(0.1, orb.r);
-    const xgt = xh * (1 + tailStep) + xs;
-    const ygt = yh * (1 + tailStep) + ys;
-    const zgt = zh * (1 + tailStep);
-    const eqTail = eclipticToEquatorial(
-      norm360(Math.atan2(ygt, xgt) * RAD2DEG),
-      Math.atan2(zgt, Math.hypot(xgt, ygt)) * RAD2DEG,
+    const vec = computeSunCometVectorGeometry(
+      comet,
+      jd,
+      { xs, ys, zs: 0, rSun },
       ecl
     );
-    const ra1 = eq.ra * DEG2RAD;
-    const dec1 = eq.dec * DEG2RAD;
-    const ra2 = eqTail.ra * DEG2RAD;
-    const dec2 = eqTail.dec * DEG2RAD;
-    const dRa = ra2 - ra1;
-    const tailPaDeg = norm360(
-      Math.atan2(
-        Math.sin(dRa) * Math.cos(dec2),
-        Math.cos(dec1) * Math.sin(dec2) - Math.sin(dec1) * Math.cos(dec2) * Math.cos(dRa)
-      ) * RAD2DEG
-    );
-
-    const cosFv = Math.max(
-      -1,
-      Math.min(1, (orb.r * orb.r + distAu * distAu - rSun * rSun) / (2 * orb.r * distAu))
-    );
-    const phasePct = Math.round(((1 + cosFv) / 2) * 100);
-    const cosElong = Math.max(
-      -1,
-      Math.min(1, (rSun * rSun + distAu * distAu - orb.r * orb.r) / (2 * rSun * distAu))
-    );
-    const elong = Math.acos(cosElong) * RAD2DEG;
+    if (!vec) continue;
 
     // Standard MPC total comet visual magnitude: m1 = H + 5*log10(Δ) + 2.5*K*log10(r)
     const magRaw =
       comet.H0 +
-      5 * Math.log10(Math.max(0.01, distAu)) +
-      2.5 * comet.K0 * Math.log10(Math.max(0.05, orb.r));
+      5 * Math.log10(Math.max(0.01, vec.distAu)) +
+      2.5 * comet.K0 * Math.log10(Math.max(0.05, vec.helioDistAu));
     const mag = Math.max(-5, Math.min(28, Number.isFinite(magRaw) ? magRaw : 18));
 
     const orbitLabel =
       comet.orbitType === 'P'
         ? '주기혜성'
+        : comet.orbitType === 'I'
+        ? '성간혜성'
         : comet.e > 1.0005
         ? '쌍곡선 혜성'
         : '장주기 혜성';
@@ -2079,14 +2174,15 @@ export function getSolarSystemBodies(timestampMs: number): SolarSystemBody[] {
       color: '#67E8F9',
       group: 'comet',
       category: `혜성 (${orbitLabel})`,
-      ra: eq.ra,
-      dec: eq.dec,
+      ra: vec.raDeg,
+      dec: vec.decDeg,
       mag: Number(mag.toFixed(1)),
-      distAu: Number(distAu.toFixed(3)),
-      helioDistAu: Number(orb.r.toFixed(3)),
-      phasePct,
-      elongationDeg: Number(elong.toFixed(1)),
-      tailPaDeg: Number(tailPaDeg.toFixed(1)),
+      distAu: Number(vec.distAu.toFixed(3)),
+      helioDistAu: Number(vec.helioDistAu.toFixed(3)),
+      phasePct: vec.phasePct,
+      elongationDeg: Number(vec.elongationDeg.toFixed(1)),
+      tailPaDeg: Number(vec.tailPaDeg.toFixed(1)),
+      cometVector: vec.cometVector,
       perihelionIso: comet.tpIso,
       perihelionDeltaDays: Math.round(Math.abs(dtDays)),
       cometOrbitType: comet.orbitType,

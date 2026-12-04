@@ -37,6 +37,7 @@ export interface Star {
   name?: string; // Proper name (e.g., Betelgeuse)
   koName?: string; // Korean proper name (e.g., 베텔게우스)
   bayer?: string; // Bayer/Flamsteed (e.g., α Ori)
+  flamsteed?: string; // Flamsteed designation (e.g., 42 Ori)
   con: string; // IAU 3-letter constellation abbreviation
 }
 
@@ -309,6 +310,33 @@ export interface ObserverConfig {
 
 export type SolarSystemGroup = 'star' | 'planet' | 'dwarf' | 'asteroid' | 'comet' | 'moon';
 
+export interface CometVectorData {
+  /** Heliocentric Sun -> Comet anti-solar unit vector in J2000 ecliptic coordinates */
+  antiSolarEcl: [number, number, number];
+  /** Type I Ion/Plasma tail position angle on sky (0..360°, N through E) */
+  ionTailPaDeg: number;
+  /** Type II Dust tail position angle on sky (0..360°, N through E) */
+  dustTailPaDeg: number;
+  /** Projected sky coordinates of the Ion tail tip */
+  ionTailTipRa: number;
+  ionTailTipDec: number;
+  /** Projected sky coordinates of the curved Dust tail control & tip points */
+  dustTailCurveRa: number;
+  dustTailCurveDec: number;
+  dustTailTipRa: number;
+  dustTailTipDec: number;
+  /** Foreshortening sin(ψ) between Sun->Comet vector and Earth->Comet line of sight (0..1) */
+  foreshortening: number;
+  /** Solar outgassing activity index (0..1) */
+  activity: number;
+  /** Estimated angular coma radius in arcminutes */
+  comaRadiusArcmin: number;
+  /** Estimated projected Type I ion tail angular length in degrees */
+  ionTailLengthDeg: number;
+  /** Estimated projected Type II dust tail angular length in degrees */
+  dustTailLengthDeg: number;
+}
+
 export interface SolarSystemBody {
   id: string;
   name: string;
@@ -326,11 +354,45 @@ export interface SolarSystemBody {
   elongationDeg: number; // Solar elongation in degrees
   helioDistAu?: number; // Heliocentric distance in AU (comets)
   tailPaDeg?: number; // Anti-solar comet tail position angle on sky (0..360°, N through E)
+  cometVector?: CometVectorData; // Full 3D Sun-Comet vector & coma/dual-tail geometry
   perihelionIso?: string; // Perihelion passage date YYYY-MM-DD (comets)
   perihelionDeltaDays?: number; // |JD_now - JD_Tp| in days from perihelion (comets)
   cometOrbitType?: string; // 'P' | 'C' | 'D' | 'A' | 'I' (comets)
   eccentricity?: number; // Orbital eccentricity e (comets)
 }
+
+export type ChartHoverPreview =
+  | {
+      kind: 'session_entry';
+      entry: ObservingSessionEntry;
+    }
+  | {
+      kind: 'observing_list';
+      listId: string;
+      listName: string;
+      entries: ObservingSessionEntry[];
+    }
+  | {
+      kind: 'challenge_track';
+      trackId: string;
+    }
+  | {
+      kind: 'challenge_checkpoint';
+      trackId: string;
+      checkpointId: string;
+    }
+  | {
+      kind: 'asterism_layer';
+      layerId: string;
+    }
+  | {
+      kind: 'asterism_group';
+      asterismId: string;
+    }
+  | {
+      kind: 'asterism_object';
+      objectId: string;
+    };
 
 export type SelectedItem =
   | { kind: 'star'; data: Star }
@@ -527,8 +589,9 @@ export type AsterismTool =
   | 'circle'
   | 'arrow'
   | 'divider'
-  | 'label';
-export type AsterismToolboxPopover = 'none' | 'props' | 'layers' | 'optics';
+  | 'label'
+  | 'note';
+export type AsterismToolboxPopover = 'none' | 'props' | 'drawing' | 'layers';
 export type AsterismLineStyle = 'dashed' | 'dashdot' | 'solid';
 export type AsterismLabelAnchor = 'top' | 'bottom' | 'left' | 'right';
 
@@ -583,7 +646,7 @@ export interface AsterismObject {
   layerId: string;
   /** Parent AsterismGroup ID (성군 > 도형요소 계층) */
   asterismId: string;
-  type: 'polyline' | 'polygon' | 'circle' | 'arrow' | 'divider' | 'label';
+  type: 'polyline' | 'polygon' | 'circle' | 'arrow' | 'divider' | 'label' | 'note';
   vertices: AsterismVertex[];
   /** Angular radius in degrees for 'circle' shapes */
   radiusDeg?: number;
@@ -596,8 +659,18 @@ export interface AsterismObject {
   opacity: number; // 0.1..1.0 (stroke opacity)
   /** Dedicated opacity for 'label' text elements (0.1..1.0) */
   textOpacity?: number;
-  /** Dedicated font size in px for 'label' text elements (8..32 px) */
+  /** Dedicated font size in px for 'label' & 'note' text elements (8..32 px) */
   textSize?: number;
+  /** Background fill hex color for 'note' (메모상자) elements */
+  noteBgColor?: string;
+  /** Background opacity for 'note' (메모상자) elements (0.2..1.0) */
+  noteBgOpacity?: number;
+  /** Collapsed state for 'note' (메모상자) toggled by clicking its top header bar */
+  noteCollapsed?: boolean;
+  /** Box width in px for 'note' (메모상자) line wrapping (110..340 px) */
+  noteWidthPx?: number;
+  /** Reference chart FOV (degrees) when the 'note' was created/fitted so box size scales with FOV */
+  noteRefFovDeg?: number;
   /** Polygon / Circle interior fill opacity (0..0.5) */
   fillAlpha?: number;
   /** Optional extension multiplier for direction vector (e.g. 2.5 = extend 2.5x beyond AB) */
@@ -614,9 +687,9 @@ export interface AsterismObject {
   divisionReverseLabels?: boolean;
   /** Legacy/fallback FOV range (rendering inherits parent AsterismGroup.visibleFovRange) */
   visibleFovRange: [number, number];
-  /** Shape display name in manager (NOT rendered on star chart canvas) */
+  /** Shape display name in manager (for 'note', displayed in top header bar) */
   label: string;
-  /** Multiline text content for 'label' shapes (rendered on canvas) */
+  /** Multiline text content for 'label' & 'note' shapes (rendered on canvas) */
   memo?: string;
   /** Legacy optional recommended eyepiece tag */
   eyepieceTag?: string;
@@ -648,6 +721,9 @@ export interface AsterismSettings {
   defaultOpacity: number; // 0.1..1.0
   defaultTextOpacity: number; // 0.1..1.0
   defaultTextSize: number; // 8..32 px
+  defaultNoteBgColor?: string;
+  defaultNoteBgOpacity?: number;
+  defaultNoteWidthPx?: number;
   defaultFillAlpha: number; // 0..0.45
   defaultCircleFillEnabled: boolean;
   circleLinkEyepiece: boolean;

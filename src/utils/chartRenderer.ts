@@ -25,6 +25,7 @@ import {
   AsterismTool,
   ChallengeCheckpoint,
   ChallengeTrack,
+  ChartHoverPreview,
   ChartViewState,
   DeepSkyObject,
   DoubleStarSystem,
@@ -69,6 +70,7 @@ import {
   horizontalToEquatorial,
   positionAngleDeg,
   projectHorizontalRaw,
+  projectRadialFactor,
   projectStereographic,
   projectStereographicRaw,
   ProjectionParams,
@@ -103,12 +105,14 @@ import {
   getSolarSystemOrbitTracks,
   isCometVisibleByFilter,
 } from './solarSystem';
+import { drawCometVisualization } from './cometModule';
 
 export interface AsterismRenderContext {
   store: AsterismStoreState;
   drawingActive: boolean;
   activeTool?: AsterismTool;
   selectedObjectId: string | null;
+  editingNoteId?: string | null;
   draft: AsterismDraftState | null;
   hoverSnap: AsterismSnapPreview | null;
 }
@@ -1086,6 +1090,10 @@ function drawAtmosphericExtinctionBand(
   const data = buf.imageData.data;
   const isWhite = theme === 'white';
   const isRed = theme === 'red';
+  const projD = proj.projD;
+  const aProj = 1 + projD;
+  const invAProj2 = 1 / (aProj * aProj);
+  const oneMinusD2 = 1 - projD * projD;
   let idx = 0;
 
   for (let iy = 0; iy < gh; iy++) {
@@ -1097,8 +1105,12 @@ function drawAtmosphericExtinctionBand(
       const v = hasRot ? -dx * sinRot + dy * cosRot : dy;
       const px = u * invScaleX;
       const py = v * invScaleY;
-      const t2 = 0.25 * (px * px + py * py);
-      const sinAlt = ((1 - t2) * zF + px * zE + py * zN) / (1 + t2);
+      const s = (px * px + py * py) * invAProj2;
+      const root = Math.sqrt(1 + s * oneMinusD2);
+      const invOnePlusS = 1 / (1 + s);
+      const vz = (root - s * projD) * invOnePlusS;
+      const kxy = ((projD + root) * invOnePlusS) / aProj;
+      const sinAlt = vz * zF + px * kxy * zE + py * kxy * zN;
 
       if (sinAlt <= -0.09) {
         data[idx++] = 0;
@@ -1204,6 +1216,10 @@ function drawBortleLightDome(
   const warmB = isRed ? 14 : 84 + 4 * bNorm;
 
   const data = buf.imageData.data;
+  const projD = proj.projD;
+  const aProj = 1 + projD;
+  const invAProj2 = 1 / (aProj * aProj);
+  const oneMinusD2 = 1 - projD * projD;
   let idx = 0;
 
   for (let iy = 0; iy < gh; iy++) {
@@ -1215,8 +1231,12 @@ function drawBortleLightDome(
       const v = hasRot ? -dx * sinRot + dy * cosRot : dy;
       const px = u * invScaleX;
       const py = v * invScaleY;
-      const t2 = 0.25 * (px * px + py * py);
-      const sinAlt = ((1 - t2) * zF + px * zE + py * zN) / (1 + t2);
+      const s = (px * px + py * py) * invAProj2;
+      const root = Math.sqrt(1 + s * oneMinusD2);
+      const invOnePlusS = 1 / (1 + s);
+      const vz = (root - s * projD) * invOnePlusS;
+      const kxy = ((projD + root) * invOnePlusS) / aProj;
+      const sinAlt = vz * zF + px * kxy * zE + py * kxy * zN;
 
       // Gentle Gaussian roll-off below Alt = 0° so there is no hard cut when ground mask is off
       const horizonMask =
@@ -1438,6 +1458,10 @@ function drawDayNightTwilightSky(
   const globalAlphaScale = maxThemeAlpha * Math.max(0.25, Math.min(1.0, hipsOpacityScale));
 
   const data = buf.imageData.data;
+  const projD = proj.projD;
+  const aProj = 1 + projD;
+  const invAProj2 = 1 / (aProj * aProj);
+  const oneMinusD2 = 1 - projD * projD;
   let idx = 0;
 
   for (let iy = 0; iy < gh; iy++) {
@@ -1449,11 +1473,13 @@ function drawDayNightTwilightSky(
       const v = hasRot ? -dx * sinRot + dy * cosRot : dy;
       const px = u * invScaleX;
       const py = v * invScaleY;
-      const t2 = 0.25 * (px * px + py * py);
-      const invDen = 1 / (1 + t2);
-      const vz = (1 - t2) * invDen;
-      const vx = px * invDen;
-      const vy = py * invDen;
+      const s = (px * px + py * py) * invAProj2;
+      const root = Math.sqrt(1 + s * oneMinusD2);
+      const invOnePlusS = 1 / (1 + s);
+      const vz = (root - s * projD) * invOnePlusS;
+      const kxy = ((projD + root) * invOnePlusS) / aProj;
+      const vx = px * kxy;
+      const vy = py * kxy;
 
       const sinAlt = vz * zF + vx * zE + vy * zN;
       if (sinAlt <= -0.14) {
@@ -1655,7 +1681,7 @@ function drawOpticalReticles(
   }
 
   const stereoRadiusPx = (diameterDeg: number) =>
-    2 * proj.scale * Math.tan((diameterDeg * DEG2RAD) / 4);
+    proj.scale * projectRadialFactor((diameterDeg * DEG2RAD) / 2, proj.projD);
 
   const reticleLineWidth = Math.max(0.5, Math.min(6.0, optics.reticleLineWidth ?? 1.4));
   const reticleOpacity = Math.max(0.1, Math.min(1.0, optics.reticleOpacity ?? 0.85));
@@ -2179,7 +2205,8 @@ function renderStarChartPass(
   passOptions?: PassOptions,
   sessionPlan?: ObservingSessionEntry[],
   challenges?: ChallengeTrack[],
-  asterismCtx?: AsterismRenderContext
+  asterismCtx?: AsterismRenderContext,
+  hoverPreview?: ChartHoverPreview | null
 ): RenderResult {
   const palette = getThemePalette(theme);
   const nameLang = layers.starLabelLanguage ?? 'ko';
@@ -2898,16 +2925,32 @@ function renderStarChartPass(
           : con.lines;
 
       for (const [ra1, dec1, ra2, dec2] of activeLines) {
+        // True 3D unit-sphere great-circle interpolation so every stick figure is ruler-straight
+        // in Gnomonic mode (FOV <= 70°) and an accurate geodesic arc in ultra-wide Stereographic mode.
+        const a1 = ra1 * DEG2RAD;
+        const d1 = dec1 * DEG2RAD;
+        const a2 = ra2 * DEG2RAD;
+        const d2 = dec2 * DEG2RAD;
+        const c1 = Math.cos(d1);
+        const c2 = Math.cos(d2);
+        const x1 = c1 * Math.cos(a1);
+        const y1 = c1 * Math.sin(a1);
+        const z1 = Math.sin(d1);
+        const x2 = c2 * Math.cos(a2);
+        const y2 = c2 * Math.sin(a2);
+        const z2 = Math.sin(d2);
+        const steps = 6;
         const pts: { raDeg: number; decDeg: number }[] = [];
-        let dRa = ra2 - ra1;
-        if (dRa > 180) dRa -= 360;
-        if (dRa < -180) dRa += 360;
-        for (let t = 0; t <= 3; t++) {
-          const f = t / 3;
-          pts.push({
-            raDeg: ((ra1 + dRa * f) % 360 + 360) % 360,
-            decDeg: dec1 + (dec2 - dec1) * f,
-          });
+        for (let t = 0; t <= steps; t++) {
+          const f = t / steps;
+          const vx = x1 + (x2 - x1) * f;
+          const vy = y1 + (y2 - y1) * f;
+          const vz = z1 + (z2 - z1) * f;
+          const len = Math.hypot(vx, vy, vz);
+          if (len < 1e-9) continue;
+          const ra = ((Math.atan2(vy, vx) * RAD2DEG) % 360 + 360) % 360;
+          const dec = Math.asin(Math.max(-1, Math.min(1, vz / len))) * RAD2DEG;
+          pts.push({ raDeg: ra, decDeg: dec });
         }
         drawProjectedCurve(ctx, pts, proj, false);
       }
@@ -3152,6 +3195,27 @@ function renderStarChartPass(
       }
     }
 
+    // 7d. Ensure a currently selected DSO (Messier, Caldwell, or faint NGC/IC beyond dsoMagCutoff)
+    // is never dropped by magnitude cutoffs or early loop breaks.
+    if (selected?.kind === 'dso') {
+      const selDso = selected.data;
+      const selCalMatch =
+        caldwellByNormKey.get(normDsoId(selDso.id)) ??
+        (selDso.altId ? caldwellByNormKey.get(normDsoId(selDso.altId)) : undefined);
+      if (!isSeenDso(selDso, selCalMatch?.caldwellId)) {
+        const selIsKnownForced =
+          (showKnownMessier && isMessierId(selDso.id)) ||
+          (showKnownCaldwell && Boolean(selCalMatch));
+        pushPendingDso(
+          selDso,
+          true,
+          selIsKnownForced,
+          showKnownCaldwell && selCalMatch ? selCalMatch.caldwellId : undefined,
+          selCalMatch?.caldwellId
+        );
+      }
+    }
+
     const symPct = Math.max(0, Math.min(100, layers.dsoSymbolDensityPct ?? 100));
     const allowedDsoSet = new Set<PendingDso>();
     if (symPct >= 100) {
@@ -3229,11 +3293,9 @@ function renderStarChartPass(
 
       if (isOnScreen) visibleDsoCount++;
       const hideDsoSymbol = Boolean(layers.hideDsoSymbols) || isSensorPhoto;
-      const hideSelectedOverlay =
-        !isSensorPhoto && !layers.hideDsoSymbols && isSelected && !optics.showSelectionMark;
       let symR = hideDsoSymbol ? 6 : 10;
 
-      if (!hideSelectedOverlay && !hideDsoSymbol) {
+      if (!hideDsoSymbol) {
         const symColor =
           knownColorOverride ||
           dsoCustomColor ||
@@ -3268,10 +3330,9 @@ function renderStarChartPass(
       });
 
       if (
-        (layers.showDsoLabels || isKnownForced) &&
+        (layers.showDsoLabels || isKnownForced || isSelected) &&
         !belowMinAlt &&
-        isOnScreen &&
-        (!hideSelectedOverlay || Boolean(layers.hideDsoSymbols))
+        isOnScreen
       ) {
         const dsoNameStyle = layers.dsoNameStyle ?? 'code_name';
         const showCommon =
@@ -4595,7 +4656,9 @@ function renderStarChartPass(
       const trueRadiusDeg =
         kmRad > 0 ? Math.asin(Math.min(0.99, kmRad / distKm)) * RAD2DEG : 0;
       const trueRadiusPx =
-        trueRadiusDeg > 0 ? 2 * proj.scale * Math.tan((trueRadiusDeg * DEG2RAD) / 2) : 0;
+        trueRadiusDeg > 0
+          ? proj.scale * projectRadialFactor(trueRadiusDeg * DEG2RAD, proj.projD)
+          : 0;
 
       const minIconR =
         body.id === 'Sun'
@@ -4638,91 +4701,18 @@ function renderStarChartPass(
       ctx.globalAlpha = (dimmed ? 0.2 : 1.0) * bodyExtAlpha;
 
       if (isComet) {
-        // Comet coma glow + nucleus + anti-solar tail oriented along true sky PA
-        ctx.save();
-        const epsDeg = Math.min(0.12, Math.max(0.002, view.fsz * 0.006));
-        const pN = projectStereographic(body.ra, Math.min(89.95, body.dec + epsDeg), proj, projMargin + 40);
-        const cosDecSafe = Math.max(0.12, Math.cos(body.dec * DEG2RAD));
-        const pE = projectStereographic(
-          ((body.ra + epsDeg / cosDecSafe) % 360 + 360) % 360,
-          body.dec,
-          proj,
-          projMargin + 40
-        );
-        let tailUx = 0.72;
-        let tailUy = -0.69;
-        if (pN && pE && body.tailPaDeg !== undefined) {
-          const nx = pN.x - pt.x;
-          const ny = pN.y - pt.y;
-          const nLen = Math.hypot(nx, ny) || 1;
-          const ex = pE.x - pt.x;
-          const ey = pE.y - pt.y;
-          const eLen = Math.hypot(ex, ey) || 1;
-          const paRad = body.tailPaDeg * DEG2RAD;
-          const tx = (nx / nLen) * Math.cos(paRad) + (ex / eLen) * Math.sin(paRad);
-          const ty = (ny / nLen) * Math.cos(paRad) + (ey / eLen) * Math.sin(paRad);
-          const tLen = Math.hypot(tx, ty) || 1;
-          tailUx = tx / tLen;
-          tailUy = ty / tLen;
-        }
-
-        const brightnessFactor = Math.max(0.35, Math.min(1.6, (14 - body.mag) / 8));
-        const tailLen = Math.max(12, Math.min(34, (14 + brightnessFactor * 12) * (isSelected ? 1.25 : 1)));
-        const comaR = Math.max(4.5, baseR * 1.45);
-        const tailEndX = pt.x + tailUx * tailLen;
-        const tailEndY = pt.y + tailUy * tailLen;
-        const perpX = -tailUy;
-        const perpY = tailUx;
-        const spread = Math.max(3.2, comaR * 0.85);
-
-        // Translucent wedge tail fading away from nucleus
-        const tailGrad = ctx.createLinearGradient(pt.x, pt.y, tailEndX, tailEndY);
-        if (theme === 'red') {
-          tailGrad.addColorStop(0, 'rgba(239, 68, 68, 0.52)');
-          tailGrad.addColorStop(1, 'rgba(239, 68, 68, 0)');
-        } else if (theme === 'white') {
-          tailGrad.addColorStop(0, 'rgba(14, 116, 144, 0.42)');
-          tailGrad.addColorStop(1, 'rgba(14, 116, 144, 0)');
-        } else {
-          tailGrad.addColorStop(0, 'rgba(103, 232, 249, 0.56)');
-          tailGrad.addColorStop(0.55, 'rgba(56, 189, 248, 0.22)');
-          tailGrad.addColorStop(1, 'rgba(56, 189, 248, 0)');
-        }
-        ctx.fillStyle = tailGrad;
-        ctx.beginPath();
-        ctx.moveTo(pt.x + perpX * (baseR * 0.35), pt.y + perpY * (baseR * 0.35));
-        ctx.lineTo(tailEndX + perpX * spread, tailEndY + perpY * spread);
-        ctx.lineTo(tailEndX - perpX * spread, tailEndY - perpY * spread);
-        ctx.lineTo(pt.x - perpX * (baseR * 0.35), pt.y - perpY * (baseR * 0.35));
-        ctx.closePath();
-        ctx.fill();
-
-        // Fuzzy glowing coma
-        const comaGrad = ctx.createRadialGradient(pt.x, pt.y, 0.6, pt.x, pt.y, comaR);
-        if (theme === 'red') {
-          comaGrad.addColorStop(0, 'rgba(252, 165, 165, 0.95)');
-          comaGrad.addColorStop(0.45, 'rgba(239, 68, 68, 0.55)');
-          comaGrad.addColorStop(1, 'rgba(239, 68, 68, 0)');
-        } else if (theme === 'white') {
-          comaGrad.addColorStop(0, 'rgba(14, 116, 144, 0.92)');
-          comaGrad.addColorStop(0.5, 'rgba(14, 116, 144, 0.32)');
-          comaGrad.addColorStop(1, 'rgba(14, 116, 144, 0)');
-        } else {
-          comaGrad.addColorStop(0, 'rgba(240, 253, 255, 0.98)');
-          comaGrad.addColorStop(0.42, 'rgba(103, 232, 249, 0.58)');
-          comaGrad.addColorStop(1, 'rgba(103, 232, 249, 0)');
-        }
-        ctx.fillStyle = comaGrad;
-        ctx.beginPath();
-        ctx.arc(pt.x, pt.y, comaR, 0, Math.PI * 2);
-        ctx.fill();
-
-        // Crisp nucleus dot
-        ctx.fillStyle = theme === 'white' ? '#0E7490' : theme === 'red' ? '#FCA5A5' : '#ECFEFF';
-        ctx.beginPath();
-        ctx.arc(pt.x, pt.y, isSelected ? 2.1 : 1.6, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
+        drawCometVisualization({
+          ctx,
+          body,
+          pt,
+          baseR,
+          isSelected,
+          theme,
+          fovDeg: view.fsz,
+          pxPerDeg,
+          projectSkyPoint: (raDeg, decDeg) =>
+            projectStereographic(raDeg, decDeg, proj, projMargin + 120),
+        });
       } else if (isMinorBody) {
         // Distinct diamond reticle + core for Dwarf Planets & Asteroids
         const dr = baseR + 1.4;
@@ -5445,8 +5435,14 @@ function renderStarChartPass(
         const scaleH = mosaicSupported
           ? Math.max(1.0, Math.min(mosaicMax, optics.sensorMosaicScaleH ?? 1.0))
           : 1.0;
-        const wPx = 4 * proj.scale * Math.tan((optics.sensorWidthDeg * scaleW * DEG2RAD) / 4);
-        const hPx = 4 * proj.scale * Math.tan((optics.sensorHeightDeg * scaleH * DEG2RAD) / 4);
+        const wPx =
+          2 *
+          proj.scale *
+          projectRadialFactor((optics.sensorWidthDeg * scaleW * DEG2RAD) / 2, proj.projD);
+        const hPx =
+          2 *
+          proj.scale *
+          projectRadialFactor((optics.sensorHeightDeg * scaleH * DEG2RAD) / 2, proj.projD);
         if (wPx >= 20 && hPx >= 20) {
           const left = width / 2 - wPx / 2;
           const top = height / 2 - hPx / 2;
@@ -6143,9 +6139,186 @@ function renderStarChartPass(
     ctx.restore();
   }
 
+  // 11.5b. Temporary Hover Preview Layer for Observing Lists & Individual Entries (마우스 호버 시 일시 표시)
+  if (
+    hoverPreview &&
+    (hoverPreview.kind === 'session_entry' || hoverPreview.kind === 'observing_list') &&
+    !isSensorPhoto
+  ) {
+    const previewEntries =
+      hoverPreview.kind === 'session_entry' ? [hoverPreview.entry] : hoverPreview.entries;
+    if (previewEntries.length > 0) {
+      const allDsos: DeepSkyObject[] = [
+        ...catalogs.dsosBright,
+        ...catalogs.darkNebulae,
+        ...catalogs.dsosDeep,
+        ...catalogs.caldwell,
+      ];
+      const allStars: Star[] = [
+        ...catalogs.brightStars,
+        ...catalogs.deepStars,
+        ...catalogs.gaiaStars,
+      ];
+      for (const tile of catalogs.ultraStarTiles.values()) {
+        for (const st of tile) allStars.push(st);
+      }
+      const previewSolarBodies = getSolarSystemBodies(obsTimeMs);
+      const isSingle = hoverPreview.kind === 'session_entry';
+      const hoverColor =
+        theme === 'red' ? '#FF5C5C' : theme === 'white' ? '#0284C7' : '#38BDF8';
+      const hoverGlow =
+        theme === 'red'
+          ? 'rgba(255, 92, 92, 0.24)'
+          : theme === 'white'
+          ? 'rgba(2, 132, 199, 0.16)'
+          : 'rgba(56, 189, 248, 0.22)';
+      const pillBg =
+        theme === 'white'
+          ? 'rgba(255, 255, 255, 0.94)'
+          : theme === 'red'
+          ? 'rgba(22, 4, 4, 0.92)'
+          : 'rgba(8, 15, 28, 0.9)';
+
+      ctx.save();
+      previewEntries.forEach((entry) => {
+        let ra: number | null = null;
+        let dec: number | null = null;
+        let ringRadius = 10.5;
+        let labelText = entry.id;
+
+        if (entry.kind === 'dso') {
+          const found = allDsos.find((d) => d.id === entry.id);
+          if (found) {
+            ra = found.ra;
+            dec = found.dec;
+            const symR = Math.max(5.5, Math.min(36, (found.majAx / 60) * pxPerDeg * 0.5));
+            ringRadius = symR + 4.5;
+            labelText =
+              formatDsoChartLabel(found.id, found.koName, found.name, nameLang) || found.id;
+          }
+        } else if (entry.kind === 'planet') {
+          const found = previewSolarBodies.find((b) => b.id === entry.id);
+          if (found) {
+            ra = found.ra;
+            dec = found.dec;
+            ringRadius = 11.5;
+            labelText = formatObjectDisplayName(found.koName, found.name, found.id, nameLang);
+          }
+        } else if (entry.kind === 'double') {
+          const found = catalogs.doubleStars.find((d) => d.id === entry.id);
+          if (found) {
+            ra = found.ra;
+            dec = found.dec;
+            ringRadius = 10.5;
+            labelText = formatObjectDisplayName(
+              found.koName,
+              found.name,
+              found.bayer || found.disc,
+              nameLang
+            );
+          }
+        } else {
+          const found =
+            allStars.find((s) => s.id === entry.id) ?? findLocalStarById(entry.id);
+          if (found) {
+            ra = found.ra;
+            dec = found.dec;
+            ringRadius = 10.0;
+            labelText = formatObjectDisplayName(found.koName, found.name, found.id, nameLang);
+          }
+        }
+        if (ra === null || dec === null) return;
+        const pt = projectStereographic(ra, dec, proj, 36);
+        if (!pt) return;
+
+        ctx.save();
+        // Soft preview halo
+        ctx.fillStyle = hoverGlow;
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, ringRadius + (isSingle ? 6 : 3.5), 0, Math.PI * 2);
+        ctx.fill();
+
+        // Main preview ring
+        ctx.strokeStyle = hoverColor;
+        ctx.lineWidth = isSingle ? 1.8 : 1.4;
+        ctx.shadowColor = hoverColor;
+        ctx.shadowBlur = theme === 'white' ? 4 : 10;
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, ringRadius, 0, Math.PI * 2);
+        ctx.stroke();
+
+        if (isSingle) {
+          // Outer dashed ring & 4 crosshair ticks for pinpoint hover focus
+          ctx.shadowBlur = 0;
+          ctx.setLineDash([3, 3]);
+          ctx.lineWidth = 1.0;
+          ctx.globalAlpha = 0.85;
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, ringRadius + 5.5, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          const tickIn = ringRadius + 2;
+          const tickOut = ringRadius + 8.5;
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.moveTo(pt.x - tickOut, pt.y);
+          ctx.lineTo(pt.x - tickIn, pt.y);
+          ctx.moveTo(pt.x + tickIn, pt.y);
+          ctx.lineTo(pt.x + tickOut, pt.y);
+          ctx.moveTo(pt.x, pt.y - tickOut);
+          ctx.lineTo(pt.x, pt.y - tickIn);
+          ctx.moveTo(pt.x, pt.y + tickIn);
+          ctx.lineTo(pt.x, pt.y + tickOut);
+          ctx.stroke();
+
+          // Compact floating preview tag
+          if (pt.x >= 10 && pt.x <= width - 10 && pt.y >= 10 && pt.y <= height - 10) {
+            ctx.globalAlpha = 1;
+            ctx.font = '600 10px "IBM Plex Sans", "Pretendard", sans-serif';
+            const tw = ctx.measureText(labelText).width;
+            const padX = 5.5;
+            const pillH = 16;
+            const pillW = tw + padX * 2;
+            let bx = pt.x + ringRadius + 10;
+            let by = pt.y - pillH / 2;
+            if (bx + pillW > width - 8) bx = pt.x - ringRadius - 10 - pillW;
+            if (by < 8) by = 8;
+            if (by + pillH > height - 8) by = height - 8 - pillH;
+            ctx.fillStyle = pillBg;
+            ctx.strokeStyle = hoverColor;
+            ctx.lineWidth = 1.2;
+            ctx.beginPath();
+            ctx.roundRect(bx, by, pillW, pillH, 4);
+            ctx.fill();
+            ctx.stroke();
+            ctx.fillStyle = hoverColor;
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(labelText, bx + padX, by + pillH / 2 + 0.5);
+          }
+        }
+        ctx.restore();
+      });
+      ctx.restore();
+    }
+  }
+
   // 11.6. Challenge Tracks & Seasonal Observing Tours Overlay (Subway-Map Dashed -> Golden Solid)
+  const hoveredChallengeTrackId =
+    hoverPreview &&
+    (hoverPreview.kind === 'challenge_track' || hoverPreview.kind === 'challenge_checkpoint')
+      ? hoverPreview.trackId
+      : null;
+  const hoveredChallengeCheckpointId =
+    hoverPreview && hoverPreview.kind === 'challenge_checkpoint'
+      ? hoverPreview.checkpointId
+      : null;
+
   const activeChallenges = (challenges ?? []).filter(
-    (t) => t.activeOnChart && t.checkpoints.length > 0
+    (t) =>
+      (t.activeOnChart || (hoveredChallengeTrackId !== null && t.id === hoveredChallengeTrackId)) &&
+      t.checkpoints.length > 0
   );
   if (activeChallenges.length > 0) {
     const allChallengeDsos = [
@@ -6519,7 +6692,41 @@ function renderStarChartPass(
         });
 
         // Station label pill (clutter-controlled for 110-object marathons)
-        const shouldLabel = showAllLabels || cp.observed || isNext || isSelectedCp;
+        const isHoveredCp =
+          hoveredChallengeCheckpointId !== null &&
+          track.id === hoveredChallengeTrackId &&
+          cp.id === hoveredChallengeCheckpointId;
+
+        if (isHoveredCp) {
+          const hoverRingColor =
+            theme === 'red' ? '#FF5C5C' : theme === 'white' ? '#0284C7' : '#38BDF8';
+          ctx.save();
+          ctx.fillStyle =
+            theme === 'red'
+              ? 'rgba(255, 92, 92, 0.24)'
+              : theme === 'white'
+              ? 'rgba(2, 132, 199, 0.16)'
+              : 'rgba(56, 189, 248, 0.25)';
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, 15, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = hoverRingColor;
+          ctx.lineWidth = 1.9;
+          ctx.shadowColor = hoverRingColor;
+          ctx.shadowBlur = theme === 'white' ? 4 : 10;
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, 10.5, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        const shouldLabel =
+          showAllLabels ||
+          cp.observed ||
+          isNext ||
+          isSelectedCp ||
+          isHoveredCp ||
+          (!track.activeOnChart && track.id === hoveredChallengeTrackId && resolvedCps.length <= 36);
         if (
           shouldLabel &&
           pt.x >= 10 &&
@@ -6532,7 +6739,7 @@ function renderStarChartPass(
             : `${cp.code} ${cp.name.slice(0, 10)}`;
           const badgeText = cp.observed ? `✓ ${shortTag}` : shortTag;
           ctx.save();
-          ctx.globalAlpha = challengeAlpha;
+          ctx.globalAlpha = isHoveredCp ? 1 : challengeAlpha;
           ctx.font = '600 9.5px "IBM Plex Mono", "Pretendard", sans-serif';
           const tw = ctx.measureText(badgeText).width;
           const padX = 4.5;
@@ -6543,10 +6750,18 @@ function renderStarChartPass(
           if (bx + pillW > width - 6) bx = pt.x - 9 - pillW;
           if (by < 6) by = pt.y + 8;
 
-          const accent = cp.observed ? goldSolid : baseLineColor;
+          const accent = isHoveredCp
+            ? theme === 'red'
+              ? '#FF5C5C'
+              : theme === 'white'
+              ? '#0284C7'
+              : '#38BDF8'
+            : cp.observed
+            ? goldSolid
+            : baseLineColor;
           ctx.fillStyle = pillBg;
           ctx.strokeStyle = accent;
-          ctx.lineWidth = cp.observed || isNext ? 1.2 : 0.9;
+          ctx.lineWidth = isHoveredCp ? 1.6 : cp.observed || isNext ? 1.2 : 0.9;
           ctx.beginPath();
           ctx.roundRect(bx, by, pillW, pillH, 3.5);
           ctx.fill();
@@ -6609,8 +6824,10 @@ function renderStarChartPass(
       showReticleLabel: optics.showReticleLabel !== false,
       reticleLabelDirection: optics.reticleLabelDirection ?? 'ne',
       selectedObjectId: asterismCtx.selectedObjectId,
+      editingNoteId: asterismCtx.editingNoteId,
       draft: asterismCtx.draft,
       hoverSnap: asterismCtx.hoverSnap,
+      hoverPreview,
       isInnerClip,
       isSensorPhoto,
     });
@@ -7655,7 +7872,8 @@ export function renderStarChart(
   overrideRotationDeg?: number,
   sensorPhotoMode?: boolean,
   asterismCtx?: AsterismRenderContext,
-  rulerCtx?: RulerRenderContext
+  rulerCtx?: RulerRenderContext,
+  hoverPreview?: ChartHoverPreview | null
 ): RenderResult {
   const allowOpticalSplit = overrideRotationDeg === undefined && !sensorPhotoMode;
   const diagHalf = Math.hypot(width / 2, height / 2);
@@ -7759,7 +7977,8 @@ export function renderStarChart(
       },
       sessionPlan,
       challenges,
-      asterismCtx
+      asterismCtx,
+      hoverPreview
     );
     if (rulerCtx && !sensorPhotoMode) {
       const lstDeg = getLSTDeg(observer.timestampMs, observer.lon);
@@ -7806,7 +8025,8 @@ export function renderStarChart(
     { skipReticles: true, isInnerClip: false, rotationDeg: baseRotDeg },
     sessionPlan,
     challenges,
-    asterismCtx
+    asterismCtx,
+    hoverPreview
   );
 
   const cx = width / 2;
@@ -7838,7 +8058,8 @@ export function renderStarChart(
       { skipReticles: true, isInnerClip: true, rotationDeg: zone.rotDeg },
       sessionPlan,
       challenges,
-      asterismCtx
+      asterismCtx,
+      hoverPreview
     );
     ctx.restore();
     renderedZones.push({ clipR, view: zone.view, rotDeg: zone.rotDeg, res: zoneRes });

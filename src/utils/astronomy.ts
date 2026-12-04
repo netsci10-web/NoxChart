@@ -18,6 +18,7 @@ export interface ProjectionParams {
   ra0Deg: number;
   dec0Deg: number;
   fovDeg: number;
+  projD: number; // Perspective parameter d in [0, 1]: 0 = Gnomonic (straight great circles), 1 = Stereographic
   width: number;
   height: number;
   flipH: boolean;
@@ -43,8 +44,45 @@ export interface ProjectedPoint {
 }
 
 /**
+ * FOV-coupled hybrid azimuthal perspective parameter d in [0, 1]:
+ * - fovDeg <= 70° : d = 0 (Pure Gnomonic — every great circle is a ruler-straight line)
+ * - 70° < fovDeg < 115° : C1 smoothstep blend
+ * - fovDeg >= 115° : d = 1 (Pure Stereographic — distortion-safe ultra-wide sky view)
+ */
+export function getProjectionPerspectiveD(fovDeg: number): number {
+  if (fovDeg <= 70) return 0;
+  if (fovDeg >= 115) return 1;
+  const t = (fovDeg - 70) / 45;
+  return t * t * (3 - 2 * t);
+}
+
+/**
+ * Forward radial projection factor r(c, d) = (1 + d) * sin(c) / (d + cos(c)).
+ * Reduces to tan(c) at d=0 (Gnomonic) and 2*tan(c/2) at d=1 (Stereographic),
+ * with exact unit differential scale dr/dc|_{c=0} = 1 for every d in [0, 1].
+ */
+export function projectRadialFactor(angleRad: number, projD: number): number {
+  const clamped = Math.max(0, Math.min(Math.PI * 0.96, angleRad));
+  const denom = projD + Math.cos(clamped);
+  if (denom <= 1e-4) return 1e4;
+  return ((1 + projD) * Math.sin(clamped)) / denom;
+}
+
+/**
+ * Exact closed-form inverse of projectRadialFactor: returns angular radius c (rad) from rho.
+ */
+export function unprojectRadialAngle(rho: number, projD: number): number {
+  if (rho <= 0) return 0;
+  if (projD <= 1e-6) return Math.atan(rho);
+  if (projD >= 1 - 1e-6) return 2 * Math.atan(rho * 0.5);
+  const a = 1 + projD;
+  const sinArg = Math.max(-1, Math.min(1, (rho * projD) / Math.hypot(a, rho)));
+  return Math.atan2(rho, a) + Math.asin(sinArg);
+}
+
+/**
  * Create precomputed ProjectionParams supporting both Equatorial (North-up)
- * and Horizontal (Alt-Az, Zenith-up) stereographic projections.
+ * and Horizontal (Alt-Az, Zenith-up) hybrid Gnomonic-Stereographic projections.
  */
 export function getStereographicRadiusPx(
   diameterDeg: number,
@@ -52,9 +90,10 @@ export function getStereographicRadiusPx(
   width: number,
   height: number
 ): number {
+  const projD = getProjectionPerspectiveD(fovDeg);
   const viewRadiusRad = (fovDeg / 2) * DEG2RAD;
-  const scale = (Math.min(width, height) / 2) / (2 * Math.tan(viewRadiusRad / 2));
-  return 2 * scale * Math.tan((diameterDeg * DEG2RAD) / 4);
+  const scale = (Math.min(width, height) / 2) / projectRadialFactor(viewRadiusRad, projD);
+  return scale * projectRadialFactor((diameterDeg * DEG2RAD) / 2, projD);
 }
 
 export function createProjectionParams(
@@ -67,8 +106,9 @@ export function createProjectionParams(
 ): ProjectionParams {
   const ra0Deg = view.ra * 15;
   const dec0Deg = view.dec;
+  const projD = getProjectionPerspectiveD(view.fsz);
   const viewRadiusRad = (view.fsz / 2) * DEG2RAD;
-  const scale = (Math.min(width, height) / 2) / (2 * Math.tan(viewRadiusRad / 2));
+  const scale = (Math.min(width, height) / 2) / projectRadialFactor(viewRadiusRad, projD);
   const hz0 = equatorialToHorizontal(ra0Deg, dec0Deg, lstDeg, latDeg);
   const normRot = ((rotationDeg % 360) + 360) % 360;
   const rotRad = normRot * DEG2RAD;
@@ -77,6 +117,7 @@ export function createProjectionParams(
     ra0Deg,
     dec0Deg,
     fovDeg: view.fsz,
+    projD,
     width,
     height,
     flipH: view.flipH,
@@ -118,7 +159,7 @@ export function createProjectionParams(
 }
 
 /**
- * Stereographic Projection: J2000 (RA, Dec) in degrees -> 2D screen pixel (x, y).
+ * Hybrid Azimuthal Projection: J2000 (RA, Dec) in degrees -> 2D screen pixel (x, y).
  * Supports both Equatorial (RA/Dec, North up) and Horizontal (Alt/Az, Zenith up).
  */
 export function projectStereographic(
@@ -167,9 +208,10 @@ export function projectStereographicRaw(
   const cosDA = Math.cos(dA);
 
   const cosC = sinD0 * sinD + cosD0 * cosD * cosDA;
-  if (cosC < minCosC) return null;
+  const effMinCosC = Math.max(minCosC, -p.projD + 0.04);
+  if (cosC < effMinCosC) return null;
 
-  const k = 2 / (1 + cosC);
+  const k = (1 + p.projD) / (p.projD + cosC);
   const projX = k * cosD * Math.sin(dA);
   const projY = k * (cosD0 * sinD - sinD0 * cosD * cosDA);
 
@@ -189,7 +231,7 @@ export function projectStereographicRaw(
 }
 
 /**
- * Direct Horizontal (Alt, Az) stereographic projection when Alt/Az are already known.
+ * Direct Horizontal (Alt, Az) hybrid projection when Alt/Az are already known.
  * Increasing azimuth runs clockwise looking outward (+X on screen by default).
  */
 export function projectHorizontalRaw(
@@ -211,9 +253,10 @@ export function projectHorizontalRaw(
   const cosDAz = Math.cos(dAz);
 
   const cosC = sinAlt0 * sinAlt + cosAlt0 * cosAlt * cosDAz;
-  if (cosC < minCosC) return null;
+  const effMinCosC = Math.max(minCosC, -p.projD + 0.04);
+  if (cosC < effMinCosC) return null;
 
-  const k = 2 / (1 + cosC);
+  const k = (1 + p.projD) / (p.projD + cosC);
   const projX = k * cosAlt * Math.sin(dAz);
   const projY = k * (cosAlt0 * sinAlt - sinAlt0 * cosAlt * cosDAz);
 
@@ -234,7 +277,7 @@ export function projectHorizontalRaw(
 }
 
 /**
- * Inverse Stereographic Projection: 2D screen pixel (x, y) -> J2000 (RA deg, Dec deg).
+ * Inverse Hybrid Azimuthal Projection: 2D screen pixel (x, y) -> J2000 (RA deg, Dec deg).
  * Works seamlessly in both Equatorial and Horizontal coordinate systems.
  */
 export function unprojectStereographic(
@@ -259,7 +302,7 @@ export function unprojectStereographic(
       return { raDeg: ((p.ra0Deg % 360) + 360) % 360, decDeg: p.dec0Deg };
     }
 
-    const c = 2 * Math.atan(rho / 2);
+    const c = unprojectRadialAngle(rho, p.projD);
     if (c > Math.PI * 0.85) return null;
 
     const sinC = Math.sin(c);
@@ -289,7 +332,7 @@ export function unprojectStereographic(
     return { raDeg: ((p.ra0Deg % 360) + 360) % 360, decDeg: p.dec0Deg };
   }
 
-  const c = 2 * Math.atan(rho / 2);
+  const c = unprojectRadialAngle(rho, p.projD);
   if (c > Math.PI * 0.85) return null;
 
   const sinC = Math.sin(c);
@@ -312,20 +355,22 @@ export function unprojectStereographic(
 }
 
 /**
- * Exact horizontal FOV (degrees) matching our stereographic scale for Aladin Lite v3 alignment.
+ * Exact horizontal FOV (degrees) matching our hybrid projection scale.
  */
 export function getHorizontalFovDeg(fovMinDimDeg: number, width: number, height: number): number {
   const minDim = Math.min(width, height);
   if (minDim <= 0) return fovMinDimDeg;
+  const projD = getProjectionPerspectiveD(fovMinDimDeg);
   const halfRad = (fovMinDimDeg / 2) * DEG2RAD;
-  const tanQuarterH = (width / minDim) * Math.tan(halfRad / 2);
-  return Math.min(179.5, 4 * Math.atan(tanQuarterH) * RAD2DEG);
+  const rhoH = (width / minDim) * projectRadialFactor(halfRad, projD);
+  return Math.min(179.5, 2 * unprojectRadialAngle(rhoH, projD) * RAD2DEG);
 }
 
 export function getPixelsPerDeg(fovDeg: number, width: number, height: number): number {
+  const projD = getProjectionPerspectiveD(fovDeg);
   const viewRadiusRad = (fovDeg / 2) * DEG2RAD;
-  const scale = (Math.min(width, height) / 2) / (2 * Math.tan(viewRadiusRad / 2));
-  // Exact stereographic differential scale at center: d(2*scale*tan(c/2))/dc |_{c=0} = scale (px/rad)
+  const scale = (Math.min(width, height) / 2) / projectRadialFactor(viewRadiusRad, projD);
+  // Exact differential scale at center: dr/dc |_{c=0} = 1 for all d in [0, 1] -> scale (px/rad)
   return scale * DEG2RAD;
 }
 

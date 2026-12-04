@@ -1,18 +1,24 @@
 {
   "name": "react-example",
   "private": true,
-  "version": "0.0.0",
+  "version": "1.0.0",
   "type": "module",
+  "main": "electron/main.cjs",
   "scripts": {
     "dev": "tsx server.ts",
     "start": "node server.ts",
     "build": "vite build",
     "preview": "vite preview",
-    "clean": "rm -rf dist server.js",
-    "lint": "tsc --noEmit"
+    "clean": "rm -rf dist dist-electron release server.js",
+    "lint": "tsc --noEmit",
+    "electron:build-server": "node scripts/build-electron.mjs",
+    "electron:prepare": "npm run build && npm run electron:build-server",
+    "electron:dev": "npm run electron:prepare && electron .",
+    "electron:dist:win": "npm run electron:prepare && electron-builder --win --x64",
+    "electron:dist:portable": "npm run electron:prepare && electron-builder --win portable --x64"
   },
   "dependencies": {
-    "@google/genai": "^2.4.0",
+    "@google/genai": "^3.7.0",
     "@tailwindcss/vite": "^4.3.3",
     "@types/google.maps": "^3.67.0",
     "@types/leaflet": "^1.9.23",
@@ -35,6 +41,8 @@
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "autoprefixer": "^10.4.21",
+    "electron": "^35.1.5",
+    "electron-builder": "^26.0.12",
     "esbuild": "^0.25.0",
     "tailwindcss": "^4.3.3",
     "tsx": "^4.21.0",

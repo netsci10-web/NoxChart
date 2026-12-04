@@ -17,8 +17,10 @@ import {
   MousePointer2,
   Plus,
   Ruler,
+  Settings2,
   SlidersHorizontal,
   Spline,
+  StickyNote,
   Trash2,
   Type,
   Undo2,
@@ -36,6 +38,7 @@ import {
   AsterismVertex,
   CaldwellEntry,
   ChallengeTrack,
+  ChartHoverPreview,
   ChartViewState,
   DEFAULT_SENSOR_EXPORT_CAPTION,
   DeepSkyObject,
@@ -64,16 +67,22 @@ import {
   getDsoTypeLabel,
   getHorizonSensorScreenAngleDeg,
   getLSTDeg,
+  getProjectionPerspectiveD,
   getStereographicRadiusPx,
   positionAngleDeg,
+  projectRadialFactor,
   projectStereographic,
   RAD2DEG,
+  unprojectRadialAngle,
   unprojectStereographic,
 } from '../utils/astronomy';
 import {
+  computeNoteBoxLayout,
   destinationPointSpherical,
   formatLinkedReticleTitle,
+  hitTestAsterismNote,
   hitTestAsterisms,
+  isLightHexColor,
 } from '../utils/asterismRenderer';
 import { formatCatalogCode, formatObjectDisplayName } from '../utils/catalogNames';
 import { renderStarChart, RenderResult } from '../utils/chartRenderer';
@@ -116,6 +125,7 @@ interface StarChartCanvasProps {
   sessionIds: Set<string>;
   sessionPlan: ObservingSessionEntry[];
   challenges: ChallengeTrack[];
+  hoverPreview?: ChartHoverPreview | null;
   leftDrawerOpen?: boolean;
   rightDrawerOpen?: boolean;
   challengePickMode?: boolean;
@@ -164,6 +174,9 @@ interface StarChartCanvasProps {
   onUndoAsterismDraftPoint: () => void;
   onCancelAsterismDraft: () => void;
   onCreateAsterismLabel: (vertex: AsterismVertex) => void;
+  onCreateAsterismNote: (vertex: AsterismVertex) => string;
+  onLiveEditAsterismNote: (objectId: string, memo: string) => void;
+  onToggleAsterismNoteCollapsed: (objectId: string) => void;
   onCreateAsterismCircle: (
     center: AsterismVertex,
     radiusDeg: number,
@@ -193,6 +206,7 @@ interface StarChartCanvasProps {
   onDeleteAsterismLayer: (layerId: string) => void;
   onSetActiveAsterism: (asterismId: string | null) => void;
   onCreateAsterismGroup: (name?: string) => string;
+  onRequestNewAsterism?: (defaultLayerId?: string) => void;
   onUpdateAsterismGroup: (asterismId: string, patch: Partial<AsterismGroup>) => void;
   onDeleteAsterismGroup: (asterismId: string) => void;
   onToggleAsterismGroupVisible: (asterismId: string) => void;
@@ -468,6 +482,7 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
       sessionIds,
       sessionPlan,
       challenges,
+      hoverPreview = null,
       leftDrawerOpen = false,
       rightDrawerOpen = false,
       challengePickMode = false,
@@ -503,6 +518,9 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
       onUndoAsterismDraftPoint,
       onCancelAsterismDraft,
       onCreateAsterismLabel,
+      onCreateAsterismNote,
+      onLiveEditAsterismNote,
+      onToggleAsterismNoteCollapsed,
       onCreateAsterismCircle,
       onStartNewAsterismFromStar,
       onMoveAsterismVertex,
@@ -522,6 +540,7 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
       onDeleteAsterismLayer,
       onSetActiveAsterism,
       onCreateAsterismGroup,
+      onRequestNewAsterism,
       onUpdateAsterismGroup,
       onDeleteAsterismGroup,
       onToggleAsterismGroupVisible,
@@ -584,6 +603,9 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
 
     const [size, setSize] = useState({ width: 900, height: 680 });
     const [hoveredTarget, setHoveredTarget] = useState<ScreenTarget | null>(null);
+    const [hoverNoteZone, setHoverNoteZone] = useState<'header' | 'body' | null>(null);
+    const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
+    const noteTextareaRef = useRef<HTMLTextAreaElement>(null);
     const [asterismHoverSnap, setAsterismHoverSnap] = useState<AsterismSnapPreview | null>(null);
     const [rulerHoverPoint, setRulerHoverPoint] = useState<RulerPoint | null>(null);
     const [contextMenu, setContextMenu] = useState<
@@ -605,6 +627,27 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
     useEffect(() => {
       setContextMenu(null);
     }, [asterismMode]);
+
+    // Auto-focus inline memo textarea when editing starts; close if note disappears or collapses
+    useEffect(() => {
+      if (!editingNoteId) return;
+      const obj = asterismStore.objects.find(
+        (o) => o.id === editingNoteId && o.type === 'note'
+      );
+      if (!obj || obj.noteCollapsed) {
+        setEditingNoteId(null);
+        return;
+      }
+      const raf = requestAnimationFrame(() => {
+        const el = noteTextareaRef.current;
+        if (el && document.activeElement !== el) {
+          el.focus();
+          const len = el.value.length;
+          el.setSelectionRange(len, len);
+        }
+      });
+      return () => cancelAnimationFrame(raf);
+    }, [editingNoteId, asterismStore.objects]);
     const [pointerEq, setPointerEq] = useState<{ raDeg: number; decDeg: number } | null>(null);
     const [pointerScreen, setPointerScreen] = useState<{ x: number; y: number } | null>(null);
     const [renderStats, setRenderStats] = useState<{
@@ -977,8 +1020,9 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
           mosaicSupported && (mosaicScaleW > 1.001 || mosaicScaleH > 1.001);
         const sensorW = Math.max(0.05, optics.sensorWidthDeg * mosaicScaleW);
         const sensorH = Math.max(0.05, optics.sensorHeightDeg * mosaicScaleH);
-        const tanW = Math.tan((sensorW * DEG2RAD) / 4);
-        const tanH = Math.tan((sensorH * DEG2RAD) / 4);
+        const exportProjD = getProjectionPerspectiveD(Math.min(sensorW, sensorH));
+        const tanW = projectRadialFactor((sensorW * DEG2RAD) / 2, exportProjD);
+        const tanH = projectRadialFactor((sensorH * DEG2RAD) / 2, exportProjD);
         const LONG_SIDE = 1800;
         let outW: number;
         let photoH: number;
@@ -1405,6 +1449,7 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
             drawingActive: asterismMode,
             activeTool: asterismTool,
             selectedObjectId: asterismSelectedId,
+            editingNoteId,
             draft: asterismDraft,
             hoverSnap: asterismHoverSnap,
           },
@@ -1414,7 +1459,8 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
                 measurement: rulerMeasurement,
                 hoverPoint: rulerMode ? rulerHoverPoint : null,
               }
-            : undefined
+            : undefined,
+          hoverPreview
         );
         targetsRef.current = result.targets;
         setRenderStats({
@@ -1444,6 +1490,7 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
       sessionIds,
       sessionPlan,
       challenges,
+      hoverPreview,
       solarTrails,
       planetTexRev,
       mpcCatalogRev,
@@ -1452,6 +1499,7 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
       asterismMode,
       asterismTool,
       asterismSelectedId,
+      editingNoteId,
       asterismDraft,
       asterismHoverSnap,
       rulerMode,
@@ -1920,10 +1968,11 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
         const geom = getActivePinchGeometry();
         if (geom) {
           const ratio = pinch.initialDist / geom.dist;
-          const initTan = Math.tan((pinch.initialView.fsz * DEG2RAD) / 4);
+          const initProjD = getProjectionPerspectiveD(pinch.initialView.fsz);
+          const initRho = projectRadialFactor((pinch.initialView.fsz * DEG2RAD) / 2, initProjD);
           const nextFsz = Math.max(
             MIN_FSZ_DEG,
-            Math.min(180, 4 * Math.atan(initTan * ratio) * RAD2DEG)
+            Math.min(180, 2 * unprojectRadialAngle(initRho * ratio, initProjD) * RAD2DEG)
           );
           const dxMid = geom.midX - pinch.initialMidX;
           const dyMid = geom.midY - pinch.initialMidY;
@@ -2068,6 +2117,39 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
         setAsterismHoverSnap(null);
       }
 
+      if (!rulerMode && !challengePickMode) {
+        const effHover = getEffectiveTransformAtPoint(x, y, view);
+        const projHover = createProjectionParams(
+          effHover.view,
+          size.width,
+          size.height,
+          lstDeg,
+          observer.lat,
+          effHover.rotationDeg
+        );
+        const hitNote = hitTestAsterismNote(
+          x,
+          y,
+          asterismStore,
+          view.fsz,
+          {
+            project: (raDeg, decDeg, margin = 200) =>
+              projectStereographic(raDeg, decDeg, projHover, margin),
+          },
+          editingNoteId
+        );
+        const nextZone = hitNote ? hitNote.zone : null;
+        if (nextZone !== hoverNoteZone) {
+          setHoverNoteZone(nextZone);
+        }
+        if (nextZone) {
+          setHoveredTarget(null);
+          return;
+        }
+      } else if (hoverNoteZone !== null) {
+        setHoverNoteZone(null);
+      }
+
       const hit = findHitTarget(x, y);
       setHoveredTarget(hit);
     };
@@ -2190,6 +2272,18 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
               }
             );
             if (hitAst) {
+              if (hitAst.kind === 'note_header') {
+                if (editingNoteId === hitAst.objectId) {
+                  onCommitAsterismDrag();
+                  setEditingNoteId(null);
+                }
+                onToggleAsterismNoteCollapsed(hitAst.objectId);
+              } else if (hitAst.kind === 'body') {
+                const hitObj = asterismStore.objects.find((o) => o.id === hitAst.objectId);
+                if (hitObj?.type === 'note' && !hitObj.noteCollapsed) {
+                  setEditingNoteId(hitObj.id);
+                }
+              }
               onSelectAsterism(hitAst.objectId);
               return;
             }
@@ -2211,6 +2305,11 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
 
             if (asterismTool === 'label') {
               onCreateAsterismLabel(snapToVertex(snap));
+            } else if (asterismTool === 'note') {
+              const newNoteId = onCreateAsterismNote(snapToVertex(snap));
+              if (newNoteId) {
+                setEditingNoteId(newNoteId);
+              }
             } else if (
               asterismTool === 'circle' &&
               (asterismStore.settings.circleLinkEyepiece || asterismStore.settings.circleLinkFinder)
@@ -2231,6 +2330,42 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
               });
             } else {
               onAddAsterismDraftPoint(snapToVertex(snap));
+            }
+            return;
+          }
+        }
+
+        // Allow collapsing/expanding AND direct inline typing inside pinned Memo Boxes even when Drawing Mode is OFF
+        if (!challengePickMode && !rulerMode) {
+          const effNote = getEffectiveTransformAtPoint(clickX, clickY, view);
+          const projNote = createProjectionParams(
+            effNote.view,
+            size.width,
+            size.height,
+            lstDeg,
+            observer.lat,
+            effNote.rotationDeg
+          );
+          const hitNote = hitTestAsterismNote(
+            clickX,
+            clickY,
+            asterismStore,
+            view.fsz,
+            {
+              project: (raDeg, decDeg, margin = 200) =>
+                projectStereographic(raDeg, decDeg, projNote, margin),
+            },
+            editingNoteId
+          );
+          if (hitNote) {
+            if (hitNote.zone === 'header') {
+              if (editingNoteId === hitNote.objectId) {
+                onCommitAsterismDrag();
+                setEditingNoteId(null);
+              }
+              onToggleAsterismNoteCollapsed(hitNote.objectId);
+            } else {
+              setEditingNoteId(hitNote.objectId);
             }
             return;
           }
@@ -2580,6 +2715,7 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
           onDoubleClick={handleDoubleClick}
           onPointerLeave={() => {
             setHoveredTarget(null);
+            setHoverNoteZone(null);
             setAsterismHoverSnap(null);
             setRulerHoverPoint(null);
             setPointerEq(null);
@@ -2588,12 +2724,114 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
           onContextMenu={handleContextMenu}
           onWheel={handleWheel}
           className={`relative z-10 block w-full h-full touch-none ${
-            !rulerMode && asterismMode && asterismTool === 'select'
+            hoverNoteZone === 'header'
+              ? 'cursor-pointer'
+              : hoverNoteZone === 'body'
+              ? 'cursor-text'
+              : !rulerMode && asterismMode && asterismTool === 'select'
               ? 'cursor-default'
               : 'cursor-crosshair'
           }`}
           style={{ touchAction: 'none' }}
         />
+
+        {/* Direct On-Chart Inline Editor Overlay for Pinned Memo Box ('note') */}
+        {editingNoteId &&
+          (() => {
+            const noteObj = asterismStore.objects.find(
+              (o) => o.id === editingNoteId && o.type === 'note' && !o.noteCollapsed
+            );
+            if (!noteObj || noteObj.vertices.length === 0) return null;
+            const proj = createProjectionParams(view, size.width, size.height, lstDeg, observer.lat, 0);
+            const anchorPt = projectStereographic(
+              noteObj.vertices[0].raDeg,
+              noteObj.vertices[0].decDeg,
+              proj,
+              220
+            );
+            if (!anchorPt) return null;
+            const parentGrp = asterismStore.asterisms.find((g) => g.id === noteObj.asterismId);
+            const fovRange = parentGrp ? parentGrp.visibleFovRange : noteObj.visibleFovRange;
+            const fallbackRefFov =
+              parentGrp?.savedView?.fsz ?? Math.max(0.5, Math.min(15, fovRange[1] * 0.25));
+            const layout = computeNoteBoxLayout(
+              anchorPt,
+              noteObj,
+              null,
+              true,
+              view.fsz,
+              fallbackRefFov
+            );
+            const {
+              boxRect,
+              headerRect,
+              baseWidth,
+              baseBodyH,
+              baseFontSize,
+              baseLineHeight,
+              basePaddingX,
+              baseBodyPadTop,
+              baseBodyPadBottom,
+              baseBorderRadius,
+              scale,
+            } = layout;
+            const bodyHeight = Math.max(
+              baseLineHeight * 3 + baseBodyPadTop + baseBodyPadBottom,
+              baseBodyH
+            );
+            const rawBg =
+              noteObj.noteBgColor && /^#[0-9a-fA-F]{6}$/.test(noteObj.noteBgColor)
+                ? noteObj.noteBgColor
+                : '#1E293B';
+            const isLightBg = theme === 'red' ? false : isLightHexColor(rawBg);
+            const textColor =
+              theme === 'red' ? '#FCA5A5' : isLightBg ? '#1E293B' : '#F8FAFC';
+
+            return (
+              <textarea
+                ref={noteTextareaRef}
+                value={noteObj.memo ?? ''}
+                onChange={(e) => onLiveEditAsterismNote(noteObj.id, e.target.value)}
+                onPointerDown={(e) => e.stopPropagation()}
+                onMouseDown={(e) => e.stopPropagation()}
+                onWheel={(e) => e.stopPropagation()}
+                onKeyDown={(e) => {
+                  e.stopPropagation();
+                  if (e.key === 'Escape' || ((e.ctrlKey || e.metaKey) && e.key === 'Enter')) {
+                    e.preventDefault();
+                    onCommitAsterismDrag();
+                    setEditingNoteId(null);
+                  }
+                }}
+                onBlur={() => {
+                  onCommitAsterismDrag();
+                  setEditingNoteId(null);
+                }}
+                placeholder="메모를 입력하세요... (Enter 줄바꿈 · Esc 완료)"
+                aria-label="메모상자 내용 직접 입력"
+                className="no-print absolute z-20 bg-transparent border-0 outline-none resize-none overflow-hidden"
+                style={{
+                  left: `${boxRect.x}px`,
+                  top: `${headerRect.y + headerRect.h}px`,
+                  width: `${baseWidth}px`,
+                  height: `${bodyHeight}px`,
+                  padding: `${baseBodyPadTop}px ${basePaddingX}px ${baseBodyPadBottom}px ${basePaddingX}px`,
+                  fontSize: `${baseFontSize}px`,
+                  lineHeight: `${baseLineHeight}px`,
+                  fontFamily: '"IBM Plex Sans", "Noto Sans KR", sans-serif',
+                  fontWeight: 500,
+                  color: textColor,
+                  caretColor: textColor,
+                  whiteSpace: 'pre-wrap',
+                  wordBreak: 'break-word',
+                  borderBottomLeftRadius: `${baseBorderRadius}px`,
+                  borderBottomRightRadius: `${baseBorderRadius}px`,
+                  transform: `scale(${scale})`,
+                  transformOrigin: 'top left',
+                }}
+              />
+            );
+          })()}
 
         {/* Custom Star Chart / Asterism Drawing Right-Click Context Menu */}
         {contextMenu && (
@@ -2776,6 +3014,7 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
                     ),
                   },
                   { id: 'label', label: '텍스트', icon: <Type className="w-3.5 h-3.5 shrink-0 opacity-80" /> },
+                  { id: 'note', label: '메모상자', icon: <StickyNote className="w-3.5 h-3.5 shrink-0 opacity-80" /> },
                 ];
                 return (
                   <>
@@ -2803,20 +3042,50 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
                       );
                     })}
                     <div className={`my-1 border-t ${dividerCls}`} />
+                    {(() => {
+                      const propsDisabled = asterismTool === 'select' && !asterismSelectedId;
+                      return (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          disabled={propsDisabled}
+                          onClick={() => {
+                            if (propsDisabled) return;
+                            onChangeAsterismPopover(asterismPopover === 'props' ? 'none' : 'props');
+                            setContextMenu(null);
+                          }}
+                          className={
+                            propsDisabled
+                              ? `${itemCls(false)} opacity-40 cursor-not-allowed`
+                              : itemCls(asterismPopover === 'props')
+                          }
+                        >
+                          <span className="flex items-center gap-2">
+                            <SlidersHorizontal className="w-3.5 h-3.5 shrink-0 opacity-80" />
+                            <span>속성</span>
+                          </span>
+                          {asterismPopover === 'props' && (
+                            <Check className="w-3 h-3 shrink-0 opacity-90" />
+                          )}
+                        </button>
+                      );
+                    })()}
                     <button
                       type="button"
                       role="menuitem"
                       onClick={() => {
-                        onChangeAsterismPopover(asterismPopover === 'props' ? 'none' : 'props');
+                        onChangeAsterismPopover(asterismPopover === 'drawing' ? 'none' : 'drawing');
                         setContextMenu(null);
                       }}
-                      className={itemCls(asterismPopover === 'props')}
+                      className={itemCls(asterismPopover === 'drawing')}
                     >
                       <span className="flex items-center gap-2">
-                        <SlidersHorizontal className="w-3.5 h-3.5 shrink-0 opacity-80" />
-                        <span>속성</span>
+                        <Settings2 className="w-3.5 h-3.5 shrink-0 opacity-80" />
+                        <span>그리기 속성</span>
                       </span>
-                      {asterismPopover === 'props' && <Check className="w-3 h-3 shrink-0 opacity-90" />}
+                      {asterismPopover === 'drawing' && (
+                        <Check className="w-3 h-3 shrink-0 opacity-90" />
+                      )}
                     </button>
                     <button
                       type="button"
@@ -3296,6 +3565,7 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
             onDeleteLayer={onDeleteAsterismLayer}
             onSetActiveAsterism={onSetActiveAsterism}
             onCreateAsterismGroup={onCreateAsterismGroup}
+            onRequestNewAsterism={onRequestNewAsterism}
             onUpdateAsterismGroup={onUpdateAsterismGroup}
             onDeleteAsterismGroup={onDeleteAsterismGroup}
             onToggleAsterismGroupVisible={onToggleAsterismGroupVisible}
@@ -3313,7 +3583,7 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
         {hoveredTarget &&
           pointerScreen &&
           !dragRef.current?.moved &&
-          !(asterismMode && asterismTool !== 'select') && (
+          !asterismMode && (
           <div
             className={`no-print pointer-events-none absolute z-30 border px-2.5 py-1.5 text-xs shadow-sm ${ui.hudOverlay}`}
             style={{

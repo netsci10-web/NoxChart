@@ -46,6 +46,17 @@ export const ASTERISM_COLOR_SWATCHES = [
   { hex: '#A855F7', label: '보라' },
 ];
 
+export const NOTE_BOX_BG_SWATCHES = [
+  { hex: '#1E293B', label: '슬레이트' },
+  { hex: '#FEF3C7', label: '포스트잇 노랑' },
+  { hex: '#0F2942', label: '딥 네이비' },
+  { hex: '#123326', label: '포레스트' },
+  { hex: '#2B1B42', label: '딥 퍼플' },
+  { hex: '#3D1924', label: '버건디' },
+  { hex: '#DCFCE7', label: '민트 메모' },
+  { hex: '#F8FAFC', label: '화이트 페이퍼' },
+];
+
 export const DEFAULT_ASTERISM_SETTINGS: AsterismSettings = {
   snapEnabled: true,
   snapRadiusPx: 18,
@@ -58,6 +69,9 @@ export const DEFAULT_ASTERISM_SETTINGS: AsterismSettings = {
   defaultOpacity: 0.9,
   defaultTextOpacity: 0.95,
   defaultTextSize: 11,
+  defaultNoteBgColor: '#1E293B',
+  defaultNoteBgOpacity: 0.92,
+  defaultNoteWidthPx: 185,
   defaultFillAlpha: 0.12,
   defaultCircleFillEnabled: false,
   circleLinkEyepiece: false,
@@ -241,6 +255,8 @@ export function getNextShapeName(
       ? '방향선'
       : type === 'divider'
       ? '등분선'
+      : type === 'note'
+      ? '메모'
       : '텍스트';
 
   const scope = asterismId
@@ -296,6 +312,7 @@ const VALID_OBJ_TYPES: AsterismObject['type'][] = [
   'arrow',
   'divider',
   'label',
+  'note',
 ];
 
 export function sanitizeAsterismSettings(raw: unknown): AsterismSettings {
@@ -326,6 +343,14 @@ export function sanitizeAsterismSettings(raw: unknown): AsterismSettings {
     defaultOpacity: clamp(o.defaultOpacity, fb.defaultOpacity, 0.1, 1.0),
     defaultTextOpacity: clamp(o.defaultTextOpacity, fb.defaultTextOpacity, 0.1, 1.0),
     defaultTextSize: Math.round(clamp(o.defaultTextSize, fb.defaultTextSize, 8, 32)),
+    defaultNoteBgColor:
+      typeof o.defaultNoteBgColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(o.defaultNoteBgColor)
+        ? o.defaultNoteBgColor
+        : fb.defaultNoteBgColor,
+    defaultNoteBgOpacity: clamp(o.defaultNoteBgOpacity, fb.defaultNoteBgOpacity ?? 0.92, 0.2, 1.0),
+    defaultNoteWidthPx: Math.round(
+      clamp(o.defaultNoteWidthPx, fb.defaultNoteWidthPx ?? 185, 110, 340)
+    ),
     defaultFillAlpha: clamp(o.defaultFillAlpha, fb.defaultFillAlpha, 0.0, 0.45),
     defaultCircleFillEnabled:
       typeof o.defaultCircleFillEnabled === 'boolean'
@@ -434,7 +459,8 @@ export function sanitizeAsterismObject(
   if (!type) return null;
   const rawVerts = Array.isArray(o.vertices) ? o.vertices : [];
   const vertices = rawVerts.map(sanitizeVertex).filter((x): x is AsterismVertex => x !== null);
-  const minVerts = type === 'label' || type === 'circle' ? 1 : type === 'polygon' ? 3 : 2;
+  const minVerts =
+    type === 'label' || type === 'note' || type === 'circle' ? 1 : type === 'polygon' ? 3 : 2;
   if (vertices.length < minVerts) return null;
 
   const rangeRaw = Array.isArray(o.visibleFovRange) ? o.visibleFovRange : null;
@@ -466,6 +492,22 @@ export function sanitizeAsterismObject(
       o.textOpacity !== undefined ? clamp(o.textOpacity, 0.95, 0.1, 1.0) : undefined,
     textSize:
       o.textSize !== undefined ? Math.round(clamp(o.textSize, 11, 8, 32)) : undefined,
+    noteBgColor:
+      type === 'note'
+        ? typeof o.noteBgColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(o.noteBgColor)
+          ? o.noteBgColor
+          : '#1E293B'
+        : undefined,
+    noteBgOpacity:
+      type === 'note' ? clamp(o.noteBgOpacity, 0.92, 0.2, 1.0) : undefined,
+    noteCollapsed:
+      type === 'note' ? Boolean(o.noteCollapsed) : undefined,
+    noteWidthPx:
+      type === 'note' ? Math.round(clamp(o.noteWidthPx, 185, 110, 340)) : undefined,
+    noteRefFovDeg:
+      type === 'note' && o.noteRefFovDeg !== undefined
+        ? Number(clamp(o.noteRefFovDeg, 15, 0.02, 180).toFixed(4))
+        : undefined,
     fillAlpha:
       o.fillAlpha !== undefined
         ? clamp(o.fillAlpha, type === 'polygon' ? 0.08 : 0, 0, 0.45)
@@ -541,7 +583,7 @@ function normalizeHierarchy(
           layerId: resolvedLayerId,
           name: obj.label?.trim() || `성군 ${asterismMap.size + 1}`,
           visible: true,
-          memo: obj.type !== 'label' ? obj.memo : undefined,
+          memo: obj.type !== 'label' && obj.type !== 'note' ? obj.memo : undefined,
           eyepieceTag: obj.eyepieceTag,
           visibleFovRange: [obj.visibleFovRange[0], obj.visibleFovRange[1]],
           createdAt: obj.createdAt,
@@ -556,6 +598,16 @@ function normalizeHierarchy(
     // For legacy label objects, move their title into memo if memo was empty so it renders on canvas
     const migratedMemo =
       obj.type === 'label' && !obj.memo && obj.label?.trim() ? obj.label.trim() : obj.memo;
+    const migratedNoteRefFov =
+      obj.type === 'note'
+        ? obj.noteRefFovDeg ??
+          Number(
+            Math.max(
+              0.5,
+              Math.min(15, parent.savedView?.fsz ?? parent.visibleFovRange[1] * 0.25)
+            ).toFixed(4)
+          )
+        : obj.noteRefFovDeg;
 
     normalizedObjects.push({
       ...obj,
@@ -563,6 +615,7 @@ function normalizeHierarchy(
       asterismId: parentId,
       label: shapeLabel,
       memo: migratedMemo,
+      noteRefFovDeg: migratedNoteRefFov,
     });
   }
 
@@ -806,7 +859,7 @@ interface CompactPayloadV2 {
     string, // id
     string, // layerId
     string, // asterismId
-    'p' | 'g' | 'c' | 'a' | 'd' | 't', // polyline | polygon | circle | arrow | divider | label
+    'p' | 'g' | 'c' | 'a' | 'd' | 't' | 'n', // polyline | polygon | circle | arrow | divider | label | note
     [number, number, string?][], // vertices
     string, // color hex without '#'
     number, // width
@@ -816,21 +869,25 @@ interface CompactPayloadV2 {
     number, // fillAlpha
     number, // extensionFactor
     number, // radiusDeg (for circle)
-    number, // textOpacity (for label)
+    number, // textOpacity (for label/note)
     string, // label (shape name)
-    string, // memo (label canvas text)
-    number?, // optional textSize (label) | divisionCount (divider) | arrowMask (arrow: bit0=start, bit1=end)
-    (0 | 1)?, // optional divisionShowLabels (divider)
+    string, // memo (label/note canvas text)
+    number?, // optional textSize (label/note) | divisionCount (divider) | arrowMask (arrow: bit0=start, bit1=end)
+    (0 | 1 | string)?, // optional divisionShowLabels (divider) | noteBgColor hex without '#' (note)
+    number?, // optional noteWidthPx (note)
+    (0 | 1)?, // optional noteCollapsed (note)
+    number?, // optional noteRefFovDeg (note)
   ][];
 }
 
-const TYPE_TO_SHORT: Record<AsterismObject['type'], 'p' | 'g' | 'c' | 'a' | 'd' | 't'> = {
+const TYPE_TO_SHORT: Record<AsterismObject['type'], 'p' | 'g' | 'c' | 'a' | 'd' | 't' | 'n'> = {
   polyline: 'p',
   polygon: 'g',
   circle: 'c',
   arrow: 'a',
   divider: 'd',
   label: 't',
+  note: 'n',
 };
 const SHORT_TO_TYPE: Record<string, AsterismObject['type']> = {
   p: 'polyline',
@@ -839,6 +896,7 @@ const SHORT_TO_TYPE: Record<string, AsterismObject['type']> = {
   a: 'arrow',
   d: 'divider',
   t: 'label',
+  n: 'note',
 };
 const STYLE_TO_SHORT: Record<AsterismLineStyle, 'd' | 'c' | 's'> = {
   dashed: 'd',
@@ -938,6 +996,14 @@ export function encodeAsterismsToUrlParam(
       ];
       if (obj.type === 'label' && obj.textSize !== undefined) {
         tuple.push(Math.round(obj.textSize));
+      } else if (obj.type === 'note') {
+        tuple.push(Math.round(obj.textSize ?? 11));
+        tuple.push((obj.noteBgColor ?? '#1E293B').replace(/^#/, ''));
+        tuple.push(Math.round(clamp(obj.noteWidthPx, 185, 110, 340)));
+        tuple.push(obj.noteCollapsed ? 1 : 0);
+        if (typeof obj.noteRefFovDeg === 'number' && Number.isFinite(obj.noteRefFovDeg)) {
+          tuple.push(Number(clamp(obj.noteRefFovDeg, 15, 0.02, 180).toFixed(4)));
+        }
       } else if (obj.type === 'arrow') {
         const mask = (obj.arrowStart ? 1 : 0) | (obj.arrowEnd !== false ? 2 : 0);
         if (mask !== 2) tuple.push(mask);
@@ -1008,7 +1074,8 @@ export function decodeAsterismsFromUrlParam(
                 catalogId: typeof v[2] === 'string' && v[2] ? v[2] : undefined,
               }))
           : [];
-        const minV = type === 'label' || type === 'circle' ? 1 : type === 'polygon' ? 3 : 2;
+        const minV =
+          type === 'label' || type === 'note' || type === 'circle' ? 1 : type === 'polygon' ? 3 : 2;
         if (verts.length < minV) continue;
         objects.push({
           id: typeof row[0] === 'string' && row[0] ? row[0] : makeAsterismId('sh'),
@@ -1046,10 +1113,26 @@ export function decodeAsterismsFromUrlParam(
                 : true
               : undefined,
           radiusDeg: type === 'circle' ? clamp(row[12], 0.5, 0.01, 90) : undefined,
-          textOpacity: type === 'label' ? clamp(row[13], 0.95, 0.1, 1.0) : undefined,
+          textOpacity:
+            type === 'label' || type === 'note' ? clamp(row[13], 0.95, 0.1, 1.0) : undefined,
           textSize:
-            type === 'label' && row.length >= 17
+            (type === 'label' || type === 'note') && row.length >= 17
               ? Math.round(clamp(row[16], 11, 8, 32))
+              : undefined,
+          noteBgColor:
+            type === 'note'
+              ? `#${String(row.length >= 18 && row[17] ? row[17] : '1E293B').replace(/^#/, '')}`
+              : undefined,
+          noteBgOpacity: type === 'note' ? clamp(row[13], 0.92, 0.2, 1.0) : undefined,
+          noteWidthPx:
+            type === 'note'
+              ? Math.round(clamp(row.length >= 19 ? row[18] : 185, 185, 110, 340))
+              : undefined,
+          noteCollapsed:
+            type === 'note' ? (row.length >= 20 ? row[19] === 1 : false) : undefined,
+          noteRefFovDeg:
+            type === 'note' && row.length >= 21
+              ? Number(clamp(row[20], 15, 0.02, 180).toFixed(4))
               : undefined,
           visibleFovRange: [0.05, 45],
           label: typeof row[14] === 'string' ? row[14] : '',

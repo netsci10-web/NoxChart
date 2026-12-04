@@ -833,3 +833,54 @@ export function getBayerBaseSearchAliases(raw?: string): string[] {
 
   return [];
 }
+
+/**
+ * Expands a Flamsteed designation into English genitive and Korean genitive forms.
+ * Example: "42 Ori" -> ["42 Orionis", "42 오리오니스"]
+ */
+export function getFlamsteedExpandedNames(raw?: string): string[] {
+  if (!raw) return [];
+  const s = raw.trim();
+  if (!s) return [];
+
+  const match = /^(\d+[A-Za-z]?)\s+([A-Za-z]{3})$/.exec(s);
+  if (!match) return [];
+  const con = IAU_CONSTELLATION_GENITIVES[match[2].toLowerCase()];
+  if (!con) return [];
+
+  return [`${match[1]} ${con.genitive}`, `${match[1]} ${con.koGenitive}`];
+}
+
+/**
+ * Returns all primary searchable designations and names for a star
+ * (Korean/English proper name, Bayer, Flamsteed, expanded genitives, HIP, extra catalog IDs, Gaia).
+ */
+export function getStarSearchPrimaryFields(
+  star: Pick<Star, 'id' | 'hip' | 'gaiaId' | 'koName' | 'name' | 'bayer' | 'flamsteed'>
+): (string | undefined)[] {
+  const flam = star.flamsteed || (star.bayer && /^\d/.test(star.bayer) ? star.bayer : undefined);
+  return [
+    star.koName,
+    star.name,
+    star.bayer,
+    flam,
+    ...getBayerExpandedNames(star.bayer),
+    ...getFlamsteedExpandedNames(flam),
+    star.hip ? `HIP ${star.hip}` : undefined,
+    ...getStarExtraDesignations(star.hip),
+    star.gaiaId ? `Gaia ${star.gaiaId}` : undefined,
+    star.gaiaId ? `Gaia DR3 ${star.gaiaId}` : undefined,
+    star.gaiaId,
+    star.id,
+  ];
+}
+
+/**
+ * Returns secondary searchable fields for a star (constellation abbreviation and base Bayer aliases).
+ */
+export function getStarSearchSecondaryFields(
+  star: Pick<Star, 'con' | 'bayer'>
+): (string | undefined)[] {
+  return [star.con || undefined, ...getBayerBaseSearchAliases(star.bayer)];
+}
+

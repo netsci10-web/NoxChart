@@ -28,6 +28,7 @@ import {
   AsterismStoreState,
   ChallengeCheckpoint,
   ChallengeTrack,
+  ChartHoverPreview,
   ChartViewState,
   EquipmentLockerState,
   ObservationLogEntry,
@@ -63,6 +64,7 @@ import { ChallengePanel } from './ChallengePanel';
 import { ColorCirclePopover } from './ColorCirclePopover';
 import { useConfirmDialog } from './ConfirmDialog';
 import { ObservationLogPanel } from './ObservationLogPanel';
+import { ObservingWeatherCard } from './ObservingWeatherCard';
 
 interface ObjectInspectorProps {
   selected: SelectedItem | null;
@@ -80,6 +82,7 @@ interface ObjectInspectorProps {
   observingLists: ObservingListGroup[];
   tonightListId: string | null;
   challenges: ChallengeTrack[];
+  onHoverPreview?: (preview: ChartHoverPreview | null) => void;
   onTabChange: (tab: 'session' | 'challenge' | 'asterism' | 'log') => void;
   onClose: () => void;
   onSelect: (item: SelectedItem | null) => void;
@@ -174,7 +177,8 @@ interface ObjectInspectorProps {
   onSetActiveAsterism: (asterismId: string | null) => void;
   onOpenAsterismLayers: (asterismId: string) => void;
   onOpenAsterismShapeProps: (asterismId: string, objectId: string) => void;
-  onCreateAsterismGroup: (name?: string, layerId?: string) => string;
+  onCreateAsterismGroup: (name?: string, layerId?: string, category?: AsterismGroup['category']) => string;
+  onRequestNewAsterism?: (defaultLayerId?: string) => void;
   onUpdateAsterismGroup: (asterismId: string, patch: Partial<AsterismGroup>) => void;
   onDeleteAsterismGroup: (asterismId: string) => void;
   onToggleAsterismGroupVisible: (asterismId: string) => void;
@@ -234,6 +238,7 @@ export function ObjectInspector({
   observingLists,
   tonightListId,
   challenges,
+  onHoverPreview,
   onTabChange,
   onClose,
   onSelect,
@@ -313,6 +318,7 @@ export function ObjectInspector({
   onOpenAsterismLayers,
   onOpenAsterismShapeProps,
   onCreateAsterismGroup,
+  onRequestNewAsterism,
   onUpdateAsterismGroup,
   onDeleteAsterismGroup,
   onToggleAsterismGroupVisible,
@@ -818,6 +824,7 @@ export function ObjectInspector({
             onStopTour={onStopTour}
             onJumpTourStop={onJumpTourStop}
             onChangeTourDwellSec={onChangeTourDwellSec}
+            onHoverPreview={onHoverPreview}
           />
         ) : activeTab === 'asterism' ? (
           <AsterismPanel
@@ -838,6 +845,7 @@ export function ObjectInspector({
             onOpenAsterismLayers={onOpenAsterismLayers}
             onOpenShapeProperties={onOpenAsterismShapeProps}
             onCreateAsterismGroup={onCreateAsterismGroup}
+            onRequestNewAsterism={onRequestNewAsterism}
             onUpdateAsterismGroup={onUpdateAsterismGroup}
             onDeleteAsterismGroup={onDeleteAsterismGroup}
             onToggleAsterismGroupVisible={onToggleAsterismGroupVisible}
@@ -846,6 +854,7 @@ export function ObjectInspector({
             onReorderAsterismGroups={onReorderAsterismGroups}
             onReorderAsterismObjects={onReorderAsterismObjects}
             onImportBundle={onImportAsterismBundle}
+            onHoverPreview={onHoverPreview}
           />
         ) : activeTab === 'log' ? (
           <ObservationLogPanel
@@ -866,6 +875,19 @@ export function ObjectInspector({
         ) : (
           /* Observing Session Plan Tab: 오늘 밤 관측목록 / 목록관리 */
           <div className="space-y-2.5">
+            {/* Tonight's Observing Weather Forecast (Open-Meteo public open API) */}
+            <ObservingWeatherCard
+              observer={observer}
+              siteName={
+                savedSites.find(
+                  (s) =>
+                    Math.abs(s.lat - observer.lat) < 0.02 &&
+                    Math.abs(s.lon - observer.lon) < 0.02
+                )?.name
+              }
+              theme={theme}
+            />
+
             {/* Shared hidden .skylist file input */}
             <input
               ref={skylistInputRef}
@@ -1492,6 +1514,8 @@ export function ObjectInspector({
                       <div
                         key={entry.id}
                         draggable={canReorderTonight}
+                        onMouseEnter={() => onHoverPreview?.({ kind: 'session_entry', entry })}
+                        onMouseLeave={() => onHoverPreview?.(null)}
                         onDragStart={(e) => {
                           if (!canReorderTonight) return;
                           setDragSessionState({ kind: 'tonight', id: entry.id });
@@ -2256,6 +2280,10 @@ export function ObjectInspector({
                             <div
                               key={entry.id}
                               draggable={canReorderEntry}
+                              onMouseEnter={() =>
+                                onHoverPreview?.({ kind: 'session_entry', entry })
+                              }
+                              onMouseLeave={() => onHoverPreview?.(null)}
                               onDragStart={(e) => {
                                 if (!canReorderEntry) return;
                                 e.stopPropagation();
@@ -2549,6 +2577,15 @@ export function ObjectInspector({
                         <div
                           key={list.id}
                           draggable={canReorderList}
+                          onMouseEnter={() =>
+                            onHoverPreview?.({
+                              kind: 'observing_list',
+                              listId: list.id,
+                              listName: list.name,
+                              entries: list.entries,
+                            })
+                          }
+                          onMouseLeave={() => onHoverPreview?.(null)}
                           onDragStart={(e) => {
                             if (!canReorderList) return;
                             e.stopPropagation();

@@ -58,6 +58,7 @@ import {
   formatObjectDisplayName,
   getBayerExpandedNames,
   getCatalogDesignationPriority,
+  getFlamsteedExpandedNames,
   getSecondaryDesignations,
   getStarExtraDesignations,
   normalizeCatalogToken,
@@ -479,6 +480,7 @@ export function CelestialInfoWindow({
       pushName(st.koName);
       pushName(st.name);
       pushDesig(st.bayer);
+      pushDesig(st.flamsteed);
 
       let matchedHip = st.hip;
       if (st.hip) {
@@ -505,6 +507,7 @@ export function CelestialInfoWindow({
         pushName(matchBright.koName);
         pushName(matchBright.name);
         pushDesig(matchBright.bayer);
+        pushDesig(matchBright.flamsteed);
         if (matchBright.hip) {
           matchedHip = matchBright.hip;
           pushDesig(`HIP ${matchBright.hip}`);
@@ -521,10 +524,17 @@ export function CelestialInfoWindow({
             Math.abs(d.dec - st.dec) < 0.012 &&
             angularDistanceDeg(d.ra, d.dec, st.ra, st.dec) < 0.006
         );
-        if (matchDeep?.hip) {
-          pushDesig(`HIP ${matchDeep.hip}`);
-          for (const extra of getStarExtraDesignations(matchDeep.hip)) {
-            pushDesig(extra);
+        if (matchDeep) {
+          if (!conAbbr && matchDeep.con) conAbbr = matchDeep.con;
+          pushName(matchDeep.koName);
+          pushName(matchDeep.name);
+          pushDesig(matchDeep.bayer);
+          pushDesig(matchDeep.flamsteed);
+          if (matchDeep.hip) {
+            pushDesig(`HIP ${matchDeep.hip}`);
+            for (const extra of getStarExtraDesignations(matchDeep.hip)) {
+              pushDesig(extra);
+            }
           }
         }
       }
@@ -585,6 +595,7 @@ export function CelestialInfoWindow({
           pushName(st.koName);
           pushName(st.name);
           pushDesig(st.bayer);
+          pushDesig(st.flamsteed);
           if (st.hip) {
             pushDesig(`HIP ${st.hip}`);
             for (const extra of getStarExtraDesignations(st.hip)) {
@@ -709,10 +720,16 @@ export function CelestialInfoWindow({
       for (const expanded of getBayerExpandedNames(item)) {
         pushAllLabel(expanded);
       }
+      for (const expanded of getFlamsteedExpandedNames(item)) {
+        pushAllLabel(expanded);
+      }
     }
     for (const item of names) {
       pushAllLabel(item);
       for (const expanded of getBayerExpandedNames(item)) {
+        pushAllLabel(expanded);
+      }
+      for (const expanded of getFlamsteedExpandedNames(item)) {
         pushAllLabel(expanded);
       }
     }
@@ -1207,13 +1224,27 @@ export function CelestialInfoWindow({
                   {selected.data.eccentricity !== undefined && (
                     <div className="flex items-center justify-between gap-1 px-2 py-1.5">
                       <span className={`whitespace-nowrap tracking-[-0.06em] shrink-0 ${ui.textMuted}`}>
-                        이심률 / 꼬리 PA
+                        이심률 / 이온·먼지 PA
                       </span>
                       <span className="font-mono text-[10px] tracking-[-0.04em] tabular-nums text-right truncate">
                         e={selected.data.eccentricity.toFixed(4)}
-                        {selected.data.tailPaDeg !== undefined
+                        {selected.data.cometVector
+                          ? ` · ${selected.data.cometVector.ionTailPaDeg.toFixed(0)}°/${selected.data.cometVector.dustTailPaDeg.toFixed(0)}°`
+                          : selected.data.tailPaDeg !== undefined
                           ? ` · PA ${selected.data.tailPaDeg.toFixed(0)}°`
                           : ''}
+                      </span>
+                    </div>
+                  )}
+                  {selected.data.cometVector && (
+                    <div className="flex items-center justify-between gap-1 px-2 py-1.5">
+                      <span className={`whitespace-nowrap tracking-[-0.06em] shrink-0 ${ui.textMuted}`}>
+                        코마 / 꼬리 투영
+                      </span>
+                      <span className="font-mono text-[10px] tracking-[-0.04em] tabular-nums text-right truncate">
+                        Ø{(selected.data.cometVector.comaRadiusArcmin * 2).toFixed(1)}′ · 꼬리{' '}
+                        {selected.data.cometVector.ionTailLengthDeg.toFixed(2)}° (sinψ{' '}
+                        {Math.round(selected.data.cometVector.foreshortening * 100)}%)
                       </span>
                     </div>
                   )}

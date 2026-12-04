@@ -421,6 +421,10 @@ export function resolveSkylistObjects(
       const bKey = normalizeCatalogToken(s.bayer);
       if (bKey && !starCatMap.has(bKey)) starCatMap.set(bKey, s);
     }
+    if (s.flamsteed) {
+      const fKey = normalizeCatalogToken(s.flamsteed);
+      if (fKey && !starCatMap.has(fKey)) starCatMap.set(fKey, s);
+    }
     if (s.name) {
       const nKey = normalizeNameToken(s.name);
       if (nKey && !starNameMap.has(nKey)) starNameMap.set(nKey, s);

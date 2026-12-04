@@ -142,7 +142,10 @@ import {
   getBayerExpandedNames,
   getDsoSearchAliases,
   getExtraAliasesForKnownId,
+  getFlamsteedExpandedNames,
   getSecondaryDesignations,
+  getStarSearchPrimaryFields,
+  getStarSearchSecondaryFields,
   normalizeCatalogToken,
   normalizeSuperscriptDigits,
 } from '../utils/catalogNames';
@@ -164,13 +167,19 @@ import {
   clearMpcComets,
   getBuiltinCometCount,
   getMpcAsteroidSyncMeta,
+  getMpcAutoRefreshConfig,
   getMpcCometSyncMeta,
   getSolarSystemBodies,
-  importMpcCometFileText,
+  importMpcCometFile,
   isCometNearSunWarning,
   isCometVisibleByFilter,
+  isMpcAutoRefreshDue,
+  MPC_AUTO_REFRESH_OPTIONS,
   MpcAsteroidSyncMeta,
+  MpcAutoRefreshConfig,
+  MpcAutoRefreshInterval,
   MpcCometSyncMeta,
+  setMpcAutoRefreshSetting,
   subscribeMpcAsteroids,
   subscribeMpcComets,
   syncMpcBrightAsteroids,
@@ -1013,20 +1022,121 @@ export function ControlSidebar({
   const [cometStatusMsg, setCometStatusMsg] = useState<{ text: string; isError?: boolean } | null>(null);
   const cometFileInputRef = useRef<HTMLInputElement>(null);
 
+  const [mpcAutoRefresh, setMpcAutoRefresh] = useState<MpcAutoRefreshConfig>(() =>
+    getMpcAutoRefreshConfig()
+  );
+  const [serverDownloadInfo, setServerDownloadInfo] = useState<{
+    rootDir: string;
+    starsCount: number;
+    asteroidsCount: number;
+    cometsCount: number;
+  } | null>(null);
+
+  const refreshServerDownloadInfo = async () => {
+    try {
+      const res = await fetch('/api/local-data/status', { cache: 'no-store' });
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        rootDir?: string;
+        stars?: { files?: unknown[] };
+        asteroids?: { files?: unknown[] };
+        comets?: { files?: unknown[] };
+      };
+      setServerDownloadInfo({
+        rootDir: data.rootDir || 'downloads',
+        starsCount: Array.isArray(data.stars?.files) ? data.stars!.files!.length : 0,
+        asteroidsCount: Array.isArray(data.asteroids?.files) ? data.asteroids!.files!.length : 0,
+        cometsCount: Array.isArray(data.comets?.files) ? data.comets!.files!.length : 0,
+      });
+    } catch {
+      // Offline / static host without backend
+    }
+  };
+
+  useEffect(() => {
+    void refreshServerDownloadInfo();
+  }, []);
+
   useEffect(() => {
     const unsubAst = subscribeMpcAsteroids(() => {
       setMpcMeta(getMpcAsteroidSyncMeta());
       setMpcRev((r) => r + 1);
+      void refreshServerDownloadInfo();
     });
     const unsubCom = subscribeMpcComets(() => {
       setCometMeta(getMpcCometSyncMeta());
       setMpcRev((r) => r + 1);
+      void refreshServerDownloadInfo();
     });
     return () => {
       unsubAst();
       unsubCom();
     };
   }, []);
+
+  // Periodic automatic MPC orbital elements refresh when enabled & interval elapsed
+  useEffect(() => {
+    let cancelled = false;
+    const runCheck = async () => {
+      if (cancelled) return;
+      if (isMpcAutoRefreshDue('asteroids')) {
+        try {
+          const meta = await syncMpcBrightAsteroids(false);
+          if (!cancelled) {
+            setMpcMeta(meta);
+            setMpcStatusMsg({
+              text: `자동 갱신 완료: 기존 ${meta.updatedExistingCount}개 · 신규 ${meta.addedCount}개`,
+            });
+          }
+        } catch {
+          // Retry on next cycle
+        }
+      }
+      if (cancelled) return;
+      if (isMpcAutoRefreshDue('comets')) {
+        try {
+          const meta = await syncMpcComets(false);
+          if (!cancelled) {
+            setCometMeta(meta);
+            setCometStatusMsg({
+              text: `자동 갱신 완료: 혜성 ${meta.totalCount}개`,
+            });
+          }
+        } catch {
+          // Retry on next cycle
+        }
+      }
+    };
+    const initTimer = window.setTimeout(() => {
+      void runCheck();
+    }, 3500);
+    const intervalId = window.setInterval(() => {
+      void runCheck();
+    }, 30 * 60 * 1000);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(initTimer);
+      window.clearInterval(intervalId);
+    };
+  }, [
+    mpcAutoRefresh.asteroids.enabled,
+    mpcAutoRefresh.asteroids.interval,
+    mpcAutoRefresh.comets.enabled,
+    mpcAutoRefresh.comets.interval,
+  ]);
+
+  const handleToggleMpcAutoRefresh = (target: 'asteroids' | 'comets', enabled: boolean) => {
+    const next = setMpcAutoRefreshSetting(target, { enabled });
+    setMpcAutoRefresh(next);
+  };
+
+  const handleChangeMpcAutoRefreshInterval = (
+    target: 'asteroids' | 'comets',
+    interval: MpcAutoRefreshInterval
+  ) => {
+    const next = setMpcAutoRefreshSetting(target, { interval });
+    setMpcAutoRefresh(next);
+  };
 
   const handleSyncMpcAsteroids = async () => {
     if (mpcSyncing) return;
@@ -1087,8 +1197,7 @@ export function ControlSidebar({
     }
     setCometStatusMsg(null);
     try {
-      const text = await file.text();
-      const meta = importMpcCometFileText(text, file.name);
+      const meta = await importMpcCometFile(file);
       setCometMeta(meta);
       setCometStatusMsg({
         text: `${file.name}에서 혜성 ${meta.totalCount}개를 불러왔습니다.`,
@@ -1590,17 +1699,16 @@ export function ControlSidebar({
       }
     }
 
-    // 3. Stars (Bright + HIP lookup in Deep Stars + Downloaded Local Star Packs)
+    // 3. Stars (Bright + Flamsteed/Bayer/HIP lookup in Deep Stars + Downloaded Local Star Packs)
     const seenStarHip = new Set<number>();
     const seenStarIds = new Set<string>();
     const wantsHip = qCompact.startsWith('hip') || /^\d{2,}$/.test(qCompact);
     for (const star of catalogs.brightStars) {
       if (star.hip) seenStarHip.add(star.hip);
       seenStarIds.add(star.id);
-      const hipLabel = star.hip ? `HIP ${star.hip}` : undefined;
       const score = scoreSearchMatch(
-        [star.koName, star.name, star.bayer, ...getBayerExpandedNames(star.bayer), hipLabel, star.id],
-        [star.con, ...getBayerBaseSearchAliases(star.bayer)],
+        getStarSearchPrimaryFields(star),
+        getStarSearchSecondaryFields(star),
         q,
         qCompact
       );
@@ -1614,13 +1722,18 @@ export function ControlSidebar({
         });
       }
     }
-    if (wantsHip && catalogs.deepStars.length > 0) {
+    if (catalogs.deepStars.length > 0) {
       let deepStarHits = 0;
       for (const star of catalogs.deepStars) {
+        if (!wantsHip && !star.flamsteed && !star.bayer && !star.name && !star.koName) continue;
         if (star.hip && seenStarHip.has(star.hip)) continue;
         if (seenStarIds.has(star.id)) continue;
-        const hipLabel = star.hip ? `HIP ${star.hip}` : star.id;
-        const score = scoreSearchMatch([hipLabel, star.id], [], q, qCompact);
+        const score = scoreSearchMatch(
+          getStarSearchPrimaryFields(star),
+          getStarSearchSecondaryFields(star),
+          q,
+          qCompact
+        );
         if (score > 0) {
           if (star.hip) seenStarHip.add(star.hip);
           seenStarIds.add(star.id);
@@ -1717,18 +1830,8 @@ export function ControlSidebar({
         !(st.gaiaId && seenGaiaIds.has(st.gaiaId))
       ) {
         const score = scoreSearchMatch(
-          [
-            st.id,
-            st.gaiaId ? `Gaia ${st.gaiaId}` : undefined,
-            st.gaiaId ? `Gaia DR3 ${st.gaiaId}` : undefined,
-            st.gaiaId,
-            st.hip ? `HIP ${st.hip}` : undefined,
-            st.koName,
-            st.name,
-            st.bayer,
-            ...getBayerExpandedNames(st.bayer),
-          ],
-          [st.con, ...getBayerBaseSearchAliases(st.bayer)],
+          getStarSearchPrimaryFields(st),
+          getStarSearchSecondaryFields(st),
           q,
           qCompact
         );
@@ -1751,12 +1854,11 @@ export function ControlSidebar({
         if (star.hip && seenStarHip.has(star.hip)) continue;
         if (seenStarIds.has(star.id)) continue;
         registerStarSeen(star);
-        const hipLabel = star.hip ? `HIP ${star.hip}` : star.id;
         const score = Math.max(
           85,
           scoreSearchMatch(
-            [star.koName, star.name, star.bayer, ...getBayerExpandedNames(star.bayer), hipLabel, star.id],
-            [star.con, ...getBayerBaseSearchAliases(star.bayer)],
+            getStarSearchPrimaryFields(star),
+            getStarSearchSecondaryFields(star),
             q,
             qCompact
           )
@@ -1881,7 +1983,16 @@ export function ControlSidebar({
     let doubleHits = 0;
     for (const sys of catalogs.doubleStars) {
       let score = scoreSearchMatch(
-        [sys.disc, sys.id, sys.wdsId, sys.koName, sys.name, sys.bayer, ...getBayerExpandedNames(sys.bayer)],
+        [
+          sys.disc,
+          sys.id,
+          sys.wdsId,
+          sys.koName,
+          sys.name,
+          sys.bayer,
+          ...getBayerExpandedNames(sys.bayer),
+          ...getFlamsteedExpandedNames(sys.bayer),
+        ],
         [sys.con, ...getBayerBaseSearchAliases(sys.bayer), sys.isMultiple ? '다중성 multiple' : '이중성 double'],
         q,
         qCompact
@@ -2159,16 +2270,8 @@ export function ControlSidebar({
         let sc = 100;
         if (textSubFilter) {
           sc = scoreSearchMatch(
-            [
-              star.koName,
-              star.name,
-              star.bayer,
-              ...getBayerExpandedNames(star.bayer),
-              star.hip ? `HIP ${star.hip}` : undefined,
-              star.gaiaId ? `Gaia DR3 ${star.gaiaId}` : undefined,
-              star.id,
-            ],
-            [star.con, ...getBayerBaseSearchAliases(star.bayer)],
+            getStarSearchPrimaryFields(star),
+            getStarSearchSecondaryFields(star),
             textSubFilter,
             subCompact
           );
@@ -2258,7 +2361,7 @@ export function ControlSidebar({
     };
     const matchesSubFilter = (star: Star): boolean => {
       if (starFilter === 'named') return Boolean(star.koName || star.name);
-      if (starFilter === 'bayer') return Boolean(star.bayer);
+      if (starFilter === 'bayer') return Boolean(star.bayer || star.flamsteed);
       return true;
     };
 
@@ -2269,10 +2372,9 @@ export function ControlSidebar({
         entries.push({ key: `star:${star.id}`, star, score: 100 });
         continue;
       }
-      const hipLabel = star.hip ? `HIP ${star.hip}` : undefined;
       const score = scoreSearchMatch(
-        [star.koName, star.name, star.bayer, ...getBayerExpandedNames(star.bayer), hipLabel, star.id],
-        [star.con, ...getBayerBaseSearchAliases(star.bayer)],
+        getStarSearchPrimaryFields(star),
+        getStarSearchSecondaryFields(star),
         q,
         qCompact
       );
@@ -2282,23 +2384,31 @@ export function ControlSidebar({
       }
     }
 
-    if (q && starFilter === 'all') {
-      const wantsHip = qCompact.startsWith('hip') || /^\d{2,}$/.test(qCompact);
-      if (wantsHip && catalogs.deepStars.length > 0) {
-        let deepHits = 0;
-        for (const star of catalogs.deepStars) {
-          if (star.hip && seenHip.has(star.hip)) continue;
-          if (seenIds.has(star.id)) continue;
-          const hipLabel = star.hip ? `HIP ${star.hip}` : star.id;
-          const score = scoreSearchMatch([hipLabel, star.id], [], q, qCompact);
-          if (score > 0) {
-            registerSeen(star);
-            entries.push({ key: `star:${star.id}`, star, score });
-            deepHits++;
-            if (deepHits >= 40) break;
-          }
+    if (q && catalogs.deepStars.length > 0) {
+      const wantsHip = starFilter === 'all' && (qCompact.startsWith('hip') || /^\d{2,}$/.test(qCompact));
+      let deepHits = 0;
+      for (const star of catalogs.deepStars) {
+        if (!wantsHip && !star.flamsteed && !star.bayer && !star.name && !star.koName) continue;
+        if (!matchesSubFilter(star)) continue;
+        if (star.hip && seenHip.has(star.hip)) continue;
+        if (seenIds.has(star.id)) continue;
+        const score = scoreSearchMatch(
+          getStarSearchPrimaryFields(star),
+          getStarSearchSecondaryFields(star),
+          q,
+          qCompact
+        );
+        if (score > 0) {
+          registerSeen(star);
+          entries.push({ key: `star:${star.id}`, star, score });
+          deepHits++;
+          if (deepHits >= 40) break;
         }
       }
+    }
+
+    if (q && starFilter === 'all') {
+      const wantsHip = qCompact.startsWith('hip') || /^\d{2,}$/.test(qCompact);
 
       if (catalogs.localStarCount > 0 || localStarState.totalStars > 0) {
         const localHits = searchLocalStarCatalogs(
@@ -2365,18 +2475,8 @@ export function ControlSidebar({
           !(st.gaiaId && seenGaia.has(st.gaiaId))
         ) {
           const score = scoreSearchMatch(
-            [
-              st.id,
-              st.gaiaId ? `Gaia ${st.gaiaId}` : undefined,
-              st.gaiaId ? `Gaia DR3 ${st.gaiaId}` : undefined,
-              st.gaiaId,
-              st.hip ? `HIP ${st.hip}` : undefined,
-              st.koName,
-              st.name,
-              st.bayer,
-              ...getBayerExpandedNames(st.bayer),
-            ],
-            [st.con, ...getBayerBaseSearchAliases(st.bayer)],
+            getStarSearchPrimaryFields(st),
+            getStarSearchSecondaryFields(st),
             q,
             qCompact
           );
@@ -2397,12 +2497,11 @@ export function ControlSidebar({
           if (star.hip && seenHip.has(star.hip)) continue;
           if (seenIds.has(star.id)) continue;
           registerSeen(star);
-          const hipLabel = star.hip ? `HIP ${star.hip}` : star.id;
           const score = Math.max(
             85,
             scoreSearchMatch(
-              [star.koName, star.name, star.bayer, ...getBayerExpandedNames(star.bayer), hipLabel, star.id],
-              [star.con, ...getBayerBaseSearchAliases(star.bayer)],
+              getStarSearchPrimaryFields(star),
+              getStarSearchSecondaryFields(star),
               q,
               qCompact
             )
@@ -3280,7 +3379,12 @@ export function ControlSidebar({
                       );
                       const subInfo = [
                         item.detail,
-                        star.bayer,
+                        star.bayer && !primaryTitle.includes(star.bayer) ? star.bayer : undefined,
+                        star.flamsteed &&
+                        star.flamsteed !== star.bayer &&
+                        !primaryTitle.includes(star.flamsteed)
+                          ? star.flamsteed
+                          : undefined,
                         star.hip && !primaryTitle.includes(`HIP ${star.hip}`) ? `HIP ${star.hip}` : undefined,
                         star.con || undefined,
                       ]
@@ -3503,6 +3607,11 @@ export function ControlSidebar({
                     const subInfo = [
                       entry.detail,
                       star.bayer && !primaryTitle.includes(star.bayer) ? star.bayer : undefined,
+                      star.flamsteed &&
+                      star.flamsteed !== star.bayer &&
+                      !primaryTitle.includes(star.flamsteed)
+                        ? star.flamsteed
+                        : undefined,
                       star.hip && !primaryTitle.includes(`HIP ${star.hip}`) ? `HIP ${star.hip}` : undefined,
                       star.con || undefined,
                     ]
@@ -10983,6 +11092,109 @@ export function ControlSidebar({
                 )}
               </div>
 
+              {/* 5.5. Unified Download Storage Folder (별 목록 · 소행성 · 혜성 통합 저장) */}
+              <div className={`p-2 rounded-md border space-y-1.5 ${ui.panelMuted} ${ui.border}`}>
+                <div className="flex items-center justify-between gap-1.5 text-[10.5px]">
+                  <span className={`flex items-center gap-1.5 font-semibold ${ui.textPrimary}`}>
+                    <HardDrive className="w-3.5 h-3.5 shrink-0" />
+                    <span>통합 다운로드 저장 폴더</span>
+                  </span>
+                  <span
+                    className={`font-mono text-[9.5px] truncate ${
+                      localStarState.folderStatus === 'connected'
+                        ? ui.accentText
+                        : ui.textMuted
+                    }`}
+                  >
+                    {localStarState.folderStatus === 'connected'
+                      ? localStarState.folderDisplayName || '문서/noxchart'
+                      : localStarState.folderStatus === 'needs-permission'
+                      ? '재연결 필요'
+                      : serverDownloadInfo
+                      ? serverDownloadInfo.rootDir
+                      : '브라우저 영구저장'}
+                  </span>
+                </div>
+                <p className={`text-[9.5px] leading-relaxed break-keep ${ui.textMuted}`}>
+                  별 목록(stars) · 소행성(asteroids) · 혜성(comets) 다운로드 데이터를 하나의 폴더에서 함께 저장·동기화합니다.
+                </p>
+                <div className="grid grid-cols-3 gap-1 text-[9px] font-mono tabular-nums">
+                  <div className={`px-1.5 py-1 rounded border text-center ${ui.border} ${ui.textSecondary}`}>
+                    별 {localStarState.installedTiers.length}/{STAR_CATALOG_TIERS.length}단계
+                  </div>
+                  <div className={`px-1.5 py-1 rounded border text-center ${ui.border} ${ui.textSecondary}`}>
+                    소행성 {mpcMeta ? `${mpcMeta.totalCount}개` : '기본'}
+                  </div>
+                  <div className={`px-1.5 py-1 rounded border text-center ${ui.border} ${ui.textSecondary}`}>
+                    혜성 {cometMeta ? `${cometMeta.totalCount}개` : `${getBuiltinCometCount()}개`}
+                  </div>
+                </div>
+                <div className="flex items-center gap-1">
+                  {localStarState.folderStatus === 'connected' ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={handleConnectNoxchartFolder}
+                        className={`flex-1 py-1 px-1.5 border rounded text-[9.5px] font-medium flex items-center justify-center gap-1 cursor-pointer ${ui.buttonIdle}`}
+                      >
+                        <FolderOpen className="w-3 h-3 shrink-0" />
+                        <span>폴더 변경</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleDisconnectNoxchartFolder}
+                        className={`py-1 px-1.5 border rounded text-[9.5px] cursor-pointer ${ui.buttonIdle}`}
+                      >
+                        해제
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={handleConnectNoxchartFolder}
+                      className={`flex-1 py-1 px-1.5 border rounded text-[9.5px] font-medium flex items-center justify-center gap-1 cursor-pointer ${ui.buttonIdle}`}
+                    >
+                      <FolderOpen className="w-3 h-3 shrink-0" />
+                      <span>
+                        {localStarState.folderStatus === 'needs-permission'
+                          ? '통합 폴더 다시 연결'
+                          : '통합 저장 폴더 연결'}
+                      </span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleOpenStarPackPicker}
+                    title="통합 폴더(문서/noxchart/stars 등)에서 .noxstars 별 파일 불러오기"
+                    className={`py-1 px-1.5 border rounded text-[9.5px] font-medium flex items-center justify-center gap-1 shrink-0 cursor-pointer ${ui.buttonLoad}`}
+                  >
+                    <Upload className="w-3 h-3 shrink-0" />
+                    <span>별 불러오기</span>
+                  </button>
+                  <input
+                    ref={starPackFileInputRef}
+                    type="file"
+                    accept=".noxstars"
+                    multiple
+                    onChange={handleImportStarPackFiles}
+                    className="hidden"
+                  />
+                </div>
+                {starPackNotice && !isSectionOpen('settings_star_catalog') && (
+                  <div
+                    className={`text-[9.5px] leading-snug break-keep ${
+                      starPackNotice.isError
+                        ? theme === 'white'
+                          ? 'text-red-600'
+                          : 'text-red-400'
+                        : ui.accentText
+                    }`}
+                  >
+                    {starPackNotice.text}
+                  </div>
+                )}
+              </div>
+
               {/* 6. Stellarium-Style Tiered Local Star Catalog Downloader */}
               <div className="space-y-1.5">
                 <button
@@ -11012,82 +11224,8 @@ export function ControlSidebar({
                 {isSectionOpen('settings_star_catalog') && (
                   <div className={`space-y-2.5 ${sectionBodyCls}`}>
                     <p className={`text-[10px] leading-relaxed break-keep ${ui.textMuted}`}>
-                      단계별로 별 목록을 로컬에 내려받아 더 어두운 별까지 빠르게 표시합니다. 기본 내장(8.0등급) 외 확장 팩을 영구 보관할 수 있습니다.
+                      단계별로 별 목록을 통합 다운로드 폴더(stars)에 내려받아 더 어두운 별까지 빠르게 표시합니다. 기본 내장(8.0등급) 외 확장 팩을 영구 보관할 수 있습니다.
                     </p>
-
-                    {/* Local Storage / 문서/noxchart Folder Binding */}
-                    <div className={`p-2 rounded border space-y-1.5 ${ui.panelMuted} ${ui.border}`}>
-                      <div className="flex items-center justify-between gap-1.5 text-[10px]">
-                        <span className={`flex items-center gap-1 font-medium ${ui.textSecondary}`}>
-                          <HardDrive className="w-3 h-3 shrink-0" />
-                          <span>로컬 저장 위치</span>
-                        </span>
-                        <span
-                          className={`font-mono text-[9.5px] truncate ${
-                            localStarState.folderStatus === 'connected'
-                              ? ui.accentText
-                              : ui.textMuted
-                          }`}
-                        >
-                          {localStarState.folderStatus === 'connected'
-                            ? localStarState.folderDisplayName || '문서/noxchart'
-                            : localStarState.folderStatus === 'needs-permission'
-                            ? '재연결 필요'
-                            : '브라우저 영구저장'}
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-1">
-                        {localStarState.folderStatus === 'connected' ? (
-                          <>
-                            <button
-                              type="button"
-                              onClick={handleConnectNoxchartFolder}
-                              className={`flex-1 py-1 px-1.5 border rounded text-[9.5px] font-medium flex items-center justify-center gap-1 cursor-pointer ${ui.buttonIdle}`}
-                            >
-                              <FolderOpen className="w-3 h-3 shrink-0" />
-                              <span>폴더 변경</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={handleDisconnectNoxchartFolder}
-                              className={`py-1 px-1.5 border rounded text-[9.5px] cursor-pointer ${ui.buttonIdle}`}
-                            >
-                              해제
-                            </button>
-                          </>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={handleConnectNoxchartFolder}
-                            className={`flex-1 py-1 px-1.5 border rounded text-[9.5px] font-medium flex items-center justify-center gap-1 cursor-pointer ${ui.buttonIdle}`}
-                          >
-                            <FolderOpen className="w-3 h-3 shrink-0" />
-                            <span>
-                              {localStarState.folderStatus === 'needs-permission'
-                                ? '문서/noxchart 다시 연결'
-                                : '문서/noxchart 폴더 연결'}
-                            </span>
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={handleOpenStarPackPicker}
-                          title="별 데이터가 저장된 위치(문서/noxchart 등)에서 .noxstars 파일 불러오기"
-                          className={`py-1 px-1.5 border rounded text-[9.5px] font-medium flex items-center justify-center gap-1 shrink-0 cursor-pointer ${ui.buttonLoad}`}
-                        >
-                          <Upload className="w-3 h-3 shrink-0" />
-                          <span>불러오기</span>
-                        </button>
-                        <input
-                          ref={starPackFileInputRef}
-                          type="file"
-                          accept=".noxstars"
-                          multiple
-                          onChange={handleImportStarPackFiles}
-                          className="hidden"
-                        />
-                      </div>
-                    </div>
 
                     {/* Download Mirror / Route Selector (Server 5-Mirrors + Direct Browser CORS for GitHub Pages) */}
                     <div className="space-y-1">
@@ -11305,30 +11443,76 @@ export function ControlSidebar({
                     <p className={`text-[10px] leading-relaxed break-keep ${ui.textMuted}`}>
                       국제천문연맹 소행성센터(MPC)의 최신 Soft00Bright.txt를 내려받아 기존 소행성 궤도 요소를 갱신하고 밝은 소행성을 일괄 추가합니다.
                     </p>
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-1">
                       <button
                         type="button"
                         disabled={mpcSyncing}
                         onClick={handleSyncMpcAsteroids}
-                        className={`flex-1 py-1.5 px-2 border rounded text-[10.5px] font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60 ${ui.buttonActive}`}
+                        className={`flex-1 min-w-0 py-1.5 px-1.5 border rounded text-[10px] font-semibold flex items-center justify-center gap-1 whitespace-nowrap transition-colors cursor-pointer disabled:opacity-60 ${ui.buttonActive}`}
                       >
                         {mpcSyncing ? (
-                          <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                          <Loader2 className="w-3 h-3 animate-spin shrink-0" />
                         ) : (
                           <RefreshCw className="w-3 h-3 shrink-0" />
                         )}
-                        <span>{mpcSyncing ? 'MPC 목록 내려받는 중...' : '최신 소행성 갱신'}</span>
+                        <span className="truncate">
+                          {mpcSyncing ? '받는 중...' : '최신 소행성 갱신'}
+                        </span>
                       </button>
+                      <label
+                        title="소행성 궤도 자동갱신 사용"
+                        className={`inline-flex items-center gap-1 px-1.5 py-1 border rounded shrink-0 cursor-pointer select-none ${ui.panelMuted} ${ui.border}`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={mpcAutoRefresh.asteroids.enabled}
+                          onChange={(e) =>
+                            handleToggleMpcAutoRefresh('asteroids', e.target.checked)
+                          }
+                          aria-label="소행성 자동갱신"
+                          className="w-3 h-3 accent-cyan-400 cursor-pointer"
+                        />
+                        <select
+                          value={mpcAutoRefresh.asteroids.interval}
+                          onChange={(e) =>
+                            handleChangeMpcAutoRefreshInterval(
+                              'asteroids',
+                              e.target.value as MpcAutoRefreshInterval
+                            )
+                          }
+                          aria-label="소행성 자동갱신 주기"
+                          title="소행성 자동갱신 주기"
+                          className={`bg-transparent text-[9.5px] font-medium focus:outline-none cursor-pointer ${
+                            mpcAutoRefresh.asteroids.enabled ? ui.textPrimary : ui.textMuted
+                          }`}
+                        >
+                          {MPC_AUTO_REFRESH_OPTIONS.map((opt) => (
+                            <option
+                              key={opt.id}
+                              value={opt.id}
+                              className={
+                                theme === 'white'
+                                  ? 'bg-white text-slate-900'
+                                  : theme === 'red'
+                                  ? 'bg-[#1a0506] text-red-100'
+                                  : 'bg-slate-900 text-slate-100'
+                              }
+                            >
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
                       {mpcMeta && (
                         <button
                           type="button"
                           disabled={mpcSyncing}
                           onClick={handleResetMpcAsteroids}
                           title="내장 기본 소행성 궤도로 복원"
-                          className={`py-1.5 px-2 border rounded text-[10px] font-medium flex items-center justify-center gap-1 shrink-0 cursor-pointer disabled:opacity-60 ${ui.buttonIdle}`}
+                          aria-label="소행성 기본 복원"
+                          className={`p-1.5 border rounded shrink-0 cursor-pointer disabled:opacity-60 ${ui.buttonIdle}`}
                         >
                           <RotateCcw className="w-3 h-3 shrink-0" />
-                          <span>복원</span>
                         </button>
                       )}
                     </div>
@@ -11389,31 +11573,77 @@ export function ControlSidebar({
                 {isSectionOpen('settings_mpc_comets') && (
                   <div className={`space-y-2 ${sectionBodyCls}`}>
                     <p className={`text-[10px] leading-relaxed break-keep ${ui.textMuted}`}>
-                      국제천문연맹 소행성센터(MPC)의 최신 혜성 궤도 요소(Soft00Cmt.txt)를 내려받거나 로컬 파일(CometEls.txt · cometels.json)을 불러와 성도에 혜성과 꼬리를 표시합니다.
+                      국제천문연맹 소행성센터(MPC)의 공식 혜성 궤도 요소 JSON(cometels.json.gz)을 내려받거나 로컬 파일(.json · .json.gz · Soft00Cmt.txt)을 불러와 태양-혜성 벡터 기반 코마와 이온·먼지 꼬리를 성도에 표시합니다.
                     </p>
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-1">
                       <button
                         type="button"
                         disabled={cometSyncing}
                         onClick={handleSyncMpcComets}
-                        className={`flex-1 py-1.5 px-2 border rounded text-[10.5px] font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60 ${ui.buttonActive}`}
+                        className={`flex-1 min-w-0 py-1.5 px-1.5 border rounded text-[10px] font-semibold flex items-center justify-center gap-1 whitespace-nowrap transition-colors cursor-pointer disabled:opacity-60 ${ui.buttonActive}`}
                       >
                         {cometSyncing ? (
-                          <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                          <Loader2 className="w-3 h-3 animate-spin shrink-0" />
                         ) : (
                           <RefreshCw className="w-3 h-3 shrink-0" />
                         )}
-                        <span>{cometSyncing ? 'MPC 혜성 내려받는 중...' : '최신 혜성 갱신'}</span>
+                        <span className="truncate">
+                          {cometSyncing ? '받는 중...' : '최신 혜성 갱신'}
+                        </span>
                       </button>
+                      <label
+                        title="혜성 궤도 자동갱신 사용"
+                        className={`inline-flex items-center gap-1 px-1.5 py-1 border rounded shrink-0 cursor-pointer select-none ${ui.panelMuted} ${ui.border}`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={mpcAutoRefresh.comets.enabled}
+                          onChange={(e) =>
+                            handleToggleMpcAutoRefresh('comets', e.target.checked)
+                          }
+                          aria-label="혜성 자동갱신"
+                          className="w-3 h-3 accent-cyan-400 cursor-pointer"
+                        />
+                        <select
+                          value={mpcAutoRefresh.comets.interval}
+                          onChange={(e) =>
+                            handleChangeMpcAutoRefreshInterval(
+                              'comets',
+                              e.target.value as MpcAutoRefreshInterval
+                            )
+                          }
+                          aria-label="혜성 자동갱신 주기"
+                          title="혜성 자동갱신 주기"
+                          className={`bg-transparent text-[9.5px] font-medium focus:outline-none cursor-pointer ${
+                            mpcAutoRefresh.comets.enabled ? ui.textPrimary : ui.textMuted
+                          }`}
+                        >
+                          {MPC_AUTO_REFRESH_OPTIONS.map((opt) => (
+                            <option
+                              key={opt.id}
+                              value={opt.id}
+                              className={
+                                theme === 'white'
+                                  ? 'bg-white text-slate-900'
+                                  : theme === 'red'
+                                  ? 'bg-[#1a0506] text-red-100'
+                                  : 'bg-slate-900 text-slate-100'
+                              }
+                            >
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
                       <button
                         type="button"
                         disabled={cometSyncing}
                         onClick={() => cometFileInputRef.current?.click()}
-                        title="Soft00Cmt.txt / CometEls.txt / cometels.json 파일 직접 불러오기"
-                        className={`py-1.5 px-2 border rounded text-[10px] font-medium flex items-center justify-center gap-1 shrink-0 cursor-pointer disabled:opacity-60 ${ui.buttonLoad}`}
+                        title="cometels.json / cometels.json.gz / Soft00Cmt.txt 파일 직접 불러오기"
+                        aria-label="혜성 파일 불러오기"
+                        className={`p-1.5 border rounded shrink-0 cursor-pointer disabled:opacity-60 ${ui.buttonLoad}`}
                       >
                         <Upload className="w-3 h-3 shrink-0" />
-                        <span>파일</span>
                       </button>
                       {cometMeta && (
                         <button
@@ -11421,10 +11651,10 @@ export function ControlSidebar({
                           disabled={cometSyncing}
                           onClick={handleResetMpcComets}
                           title="내장 기본 혜성 목록으로 복원"
-                          className={`py-1.5 px-2 border rounded text-[10px] font-medium flex items-center justify-center gap-1 shrink-0 cursor-pointer disabled:opacity-60 ${ui.buttonIdle}`}
+                          aria-label="혜성 기본 복원"
+                          className={`p-1.5 border rounded shrink-0 cursor-pointer disabled:opacity-60 ${ui.buttonIdle}`}
                         >
                           <RotateCcw className="w-3 h-3 shrink-0" />
-                          <span>복원</span>
                         </button>
                       )}
                     </div>
@@ -11528,7 +11758,7 @@ export function ControlSidebar({
       <input
         ref={cometFileInputRef}
         type="file"
-        accept=".txt,.json,text/plain,application/json"
+        accept=".json,.gz,.txt,application/json,application/gzip,text/plain"
         onChange={handleImportCometFile}
         className="hidden"
       />

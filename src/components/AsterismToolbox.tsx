@@ -2,8 +2,9 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowUpRight,
   Check,
+  ChevronDown,
+  ChevronRight,
   Circle,
-  Crosshair,
   Download,
   Eye,
   EyeOff,
@@ -15,8 +16,10 @@ import {
   Navigation,
   Plus,
   Redo2,
+  Settings2,
   SlidersHorizontal,
   Spline,
+  StickyNote,
   Trash2,
   Type,
   Undo2,
@@ -40,6 +43,7 @@ import {
 import {
   ASTERISM_CATEGORIES,
   ASTERISM_COLOR_SWATCHES,
+  NOTE_BOX_BG_SWATCHES,
   downloadAsterismsJson,
   downloadSingleAsterismJson,
   getAsterismCategoryLabel,
@@ -47,9 +51,12 @@ import {
   parseAsterismsFromJson,
 } from '../utils/asterismStorage';
 import {
+  computeNoteBoxScale,
   formatAngularSeparation,
+  formatCompactDeg,
   formatLinkedReticleTitle,
   getCircleRadiusDeg,
+  resolveNoteRefFovDeg,
 } from '../utils/asterismRenderer';
 import { getUiTheme } from '../utils/themeClasses';
 
@@ -84,6 +91,7 @@ interface AsterismToolboxProps {
   onDeleteLayer: (layerId: string) => void;
   onSetActiveAsterism: (asterismId: string | null) => void;
   onCreateAsterismGroup: (name?: string) => string;
+  onRequestNewAsterism?: (defaultLayerId?: string) => void;
   onUpdateAsterismGroup: (asterismId: string, patch: Partial<AsterismGroup>) => void;
   onDeleteAsterismGroup: (asterismId: string) => void;
   onToggleAsterismGroupVisible: (asterismId: string) => void;
@@ -178,6 +186,13 @@ const TOOL_BUTTONS: {
     hint: '클릭한 위치에 여러 줄 관측 텍스트 배치',
     icon: Type,
   },
+  {
+    id: 'note',
+    label: '메모상자',
+    shortLabel: '메모상자',
+    hint: '클릭한 위치에 줄바꿈 메모상자 부착 (상단 클릭으로 접기/펼치기)',
+    icon: StickyNote,
+  },
 ];
 
 const FOV_PRESETS: { label: string; range: [number, number] }[] = [
@@ -224,6 +239,7 @@ function getShapeTypeLabel(obj: AsterismObject): string {
   if (obj.type === 'circle') return '원';
   if (obj.type === 'arrow') return '방향선';
   if (obj.type === 'divider') return '등분선';
+  if (obj.type === 'note') return '메모상자';
   return '텍스트';
 }
 
@@ -241,6 +257,8 @@ function getToolPropertiesTitle(tool: AsterismTool): string {
       return '등분선 도구 속성';
     case 'label':
       return '텍스트 도구 속성';
+    case 'note':
+      return '메모상자 도구 속성';
     default:
       return '그리기 속성';
   }
@@ -264,6 +282,7 @@ function formatShortDec(decDeg: number): string {
 export function AsterismToolbox({
   theme,
   rightDrawerOpen,
+  view,
   optics,
   store,
   activeTool,
@@ -286,6 +305,7 @@ export function AsterismToolbox({
   onUpdateSettings,
   onSetActiveAsterism,
   onCreateAsterismGroup,
+  onRequestNewAsterism,
   onUpdateAsterismGroup,
   onDeleteAsterismGroup,
   onToggleAsterismGroupVisible,
@@ -293,7 +313,6 @@ export function AsterismToolbox({
   onSaveAsterismGroupView,
   onFocusAsterismGroup,
   onImportBundle,
-  onChangeOptics,
 }: AsterismToolboxProps) {
   const ui = getUiTheme(theme);
   const [backupOpen, setBackupOpen] = useState(false);
@@ -316,8 +335,8 @@ export function AsterismToolbox({
 
   const schedulePopoverHide = (delayMs = 190) => {
     clearHideTimer();
-    // Properties panel ("속성") opens and closes strictly on click — never auto-hide on hover leave
-    if (popover === 'none' || popover === 'props') return;
+    // Properties panels ("속성", "그리기 속성") open and close strictly on click — never auto-hide on hover leave
+    if (popover === 'none' || popover === 'props' || popover === 'drawing') return;
     hideTimerRef.current = window.setTimeout(() => {
       hideTimerRef.current = null;
       if (
@@ -409,11 +428,18 @@ export function AsterismToolbox({
   };
 
   const finderFovDeg = optics.finderFovDeg ?? 7.0;
-  const finderLabel = optics.finderLabel?.trim() || '7×50 파인더';
 
   const selectedObj = selectedObjectId
     ? store.objects.find((o) => o.id === selectedObjectId) ?? null
     : null;
+
+  const propsBtnDisabled = activeTool === 'select' && !selectedObj;
+
+  useEffect(() => {
+    if (popover === 'props' && propsBtnDisabled) {
+      onChangePopover('none');
+    }
+  }, [popover, propsBtnDisabled, onChangePopover]);
 
   const activeAsterism =
     (selectedObj
@@ -426,11 +452,20 @@ export function AsterismToolbox({
   const activeAsterismShapes = activeAsterism
     ? store.objects.filter((o) => o.asterismId === activeAsterism.id)
     : [];
-  const isPopoverHidden = popover !== 'props' && popoverAutoHidden;
+  const isPinnedPopover = popover === 'props' || popover === 'drawing';
+  const isPopoverHidden = !isPinnedPopover && popoverAutoHidden;
 
   const activeAsterismLayer = activeAsterism
     ? store.layers.find((l) => l.id === activeAsterism.layerId) ?? null
     : null;
+
+  const triggerNewAsterism = () => {
+    if (onRequestNewAsterism) {
+      onRequestNewAsterism(activeAsterism?.layerId ?? store.activeLayerId);
+    } else {
+      onCreateAsterismGroup();
+    }
+  };
 
   useEffect(() => {
     if (!notice) return;
@@ -493,21 +528,21 @@ export function AsterismToolbox({
   })();
 
   const popoverTitle =
-    popover === 'props'
+    popover === 'drawing'
+      ? '그리기 속성'
+      : popover === 'props'
       ? activeTool !== 'select'
         ? getToolPropertiesTitle(activeTool)
-        : selectedObj
-        ? '선택된 도형 속성'
-        : '그리기 속성'
-      : popover === 'layers'
-      ? '그리기 레이어 관리'
-      : '아이피스 · 파인더 시야 연동';
+        : '선택된 도형 속성'
+      : '그리기 레이어 관리';
 
-  const renderColorPalette = (currentColor: string, onPick: (hex: string) => void) => {
+  const renderColorPalette = (
+    currentColor: string,
+    onPick: (hex: string) => void,
+    swatches: { hex: string; label: string }[] = ASTERISM_COLOR_SWATCHES
+  ) => {
     const normalized = (currentColor || '#FFFFFF').toUpperCase();
-    const isPreset = ASTERISM_COLOR_SWATCHES.some(
-      (sw) => sw.hex.toUpperCase() === normalized
-    );
+    const isPreset = swatches.some((sw) => sw.hex.toUpperCase() === normalized);
     const isCustomSelected = !isPreset;
     const pickerValue = /^#[0-9A-F]{6}$/.test(normalized) ? normalized : '#FFFFFF';
     const activeRingCls =
@@ -517,9 +552,10 @@ export function AsterismToolbox({
 
     return (
       <div className="flex items-center gap-1.5 flex-wrap justify-end">
-        {ASTERISM_COLOR_SWATCHES.map((sw) => {
+        {swatches.map((sw) => {
           const isSelected = normalized === sw.hex.toUpperCase();
-          const isWhiteSwatch = sw.hex.toUpperCase() === '#FFFFFF';
+          const isWhiteSwatch =
+            sw.hex.toUpperCase() === '#FFFFFF' || sw.hex.toUpperCase() === '#F8FAFC';
           return (
             <button
               key={sw.hex}
@@ -690,21 +726,29 @@ export function AsterismToolbox({
           <span className="text-[8px] leading-none font-medium">스냅</span>
         </button>
 
-        {/* Properties Popover Toggle ("속성" — strictly click to open/close) */}
+        {/* Properties Popover Toggle ("속성" — disabled in select mode when no shape is selected) */}
         <button
           type="button"
-          onClick={() => handlePopoverTriggerClick('props')}
+          disabled={propsBtnDisabled}
+          onClick={() => {
+            if (propsBtnDisabled) return;
+            handlePopoverTriggerClick('props');
+          }}
           title={
-            popover === 'props'
+            propsBtnDisabled
+              ? '선택 모드에서는 도형을 선택해야 속성을 열 수 있습니다'
+              : popover === 'props'
               ? '속성 창 닫기 (클릭)'
               : activeTool !== 'select'
               ? `${getToolPropertiesTitle(activeTool)} 열기 (클릭)`
-              : selectedObj
-              ? '선택된 도형 속성 열기 (클릭)'
-              : '그리기 속성 열기 (클릭)'
+              : '선택된 도형 속성 열기 (클릭)'
           }
           className={`w-9 h-8 border flex flex-col items-center justify-center gap-0.5 transition-colors ${
-            popover === 'props' ? ui.buttonActive : ui.buttonIdle
+            propsBtnDisabled
+              ? `${ui.buttonIdle} opacity-40 cursor-not-allowed`
+              : popover === 'props'
+              ? ui.buttonActive
+              : ui.buttonIdle
           }`}
           style={{ borderRadius: '5px' }}
         >
@@ -737,28 +781,6 @@ export function AsterismToolbox({
           )}
         </button>
 
-        {/* Optical Eyepiece / Finder Integration Popover Toggle */}
-        <button
-          type="button"
-          onClick={() => handlePopoverTriggerClick('optics')}
-          onMouseEnter={() => handlePopoverTriggerEnter('optics')}
-          onMouseLeave={() => handlePopoverTriggerLeave('optics')}
-          title={
-            popover === 'optics'
-              ? '시야원 창 활성화됨 (마우스를 올리면 표시 · 다시 클릭하면 닫기)'
-              : '아이피스 · 파인더 시야 원 연동'
-          }
-          className={`w-9 h-8 border flex flex-col items-center justify-center gap-0.5 transition-colors ${
-            popover === 'optics' || optics.showEyepiece || optics.showFinder7x50
-              ? ui.buttonActive
-              : ui.buttonIdle
-          }`}
-          style={{ borderRadius: '5px' }}
-        >
-          <Crosshair className="w-3.5 h-3.5 shrink-0" />
-          <span className="text-[8px] leading-none font-medium">시야원</span>
-        </button>
-
         <div className={`w-6 h-px my-0.5 ${ui.divider} border-t`} />
 
         {/* Undo / Redo */}
@@ -789,16 +811,22 @@ export function AsterismToolbox({
           </button>
         </div>
 
-        {/* Backup Modal */}
+        {/* Drawing Properties Popover Toggle ("그리기 속성" — replaces Backup icon) */}
         <button
           type="button"
-          onClick={() => setBackupOpen(true)}
-          title="그리기 백업관리 (개별/전체 JSON 백업 및 불러오기)"
-          className={`w-9 h-8 border flex flex-col items-center justify-center gap-0.5 transition-colors ${ui.buttonIdle}`}
+          onClick={() => handlePopoverTriggerClick('drawing')}
+          title={
+            popover === 'drawing'
+              ? '그리기 속성 창 닫기 (클릭)'
+              : '그리기 속성 (이름·분류·그룹·표시 시야각·기본 스타일·백업)'
+          }
+          className={`w-9 h-8 border flex flex-col items-center justify-center gap-0.5 transition-colors ${
+            popover === 'drawing' ? ui.buttonActive : ui.buttonIdle
+          }`}
           style={{ borderRadius: '5px' }}
         >
-          <Download className="w-3.5 h-3.5 shrink-0" />
-          <span className="text-[8px] leading-none font-medium">백업</span>
+          <Settings2 className="w-3.5 h-3.5 shrink-0" />
+          <span className="text-[7.5px] leading-none font-medium tracking-[-0.04em]">그리기</span>
         </button>
 
         {/* Close Drawing Mode */}
@@ -819,12 +847,12 @@ export function AsterismToolbox({
           ref={popoverRef}
           aria-hidden={isPopoverHidden}
           onMouseEnter={() => {
-            if (popover === 'props' || isPopoverHidden) return;
+            if (isPinnedPopover || isPopoverHidden) return;
             pointerInPopoverRef.current = true;
             clearHideTimer();
           }}
           onMouseLeave={() => {
-            if (popover === 'props') return;
+            if (isPinnedPopover) return;
             pointerInPopoverRef.current = false;
             schedulePopoverHide(180);
           }}
@@ -858,7 +886,7 @@ export function AsterismToolbox({
                 (target.tagName === 'INPUT' && (target as HTMLInputElement).type === 'color'))
             ) {
               nativePickerOpenRef.current = false;
-              if (popover !== 'props' && !pointerInPopoverRef.current && !pointerInActiveTriggerRef.current) {
+              if (!isPinnedPopover && !pointerInPopoverRef.current && !pointerInActiveTriggerRef.current) {
                 schedulePopoverHide(180);
               }
             }
@@ -898,11 +926,8 @@ export function AsterismToolbox({
                     </span>
                     <button
                       type="button"
-                      onClick={() => {
-                        onChangeTool('select');
-                        onSelectObject(null);
-                      }}
-                      title="선택 도구로 전환하여 그리기 속성 보기"
+                      onClick={() => onChangePopover('drawing')}
+                      title="그리기 속성 열기"
                       className={`px-1.5 py-0.5 border text-[9.5px] ${ui.buttonIdle}`}
                       style={{ borderRadius: '4px' }}
                     >
@@ -1242,8 +1267,83 @@ export function AsterismToolbox({
                     </div>
                   )}
 
-                  {/* Stroke properties for non-label drawing tools */}
-                  {activeTool !== 'label' && (
+                  {activeTool === 'note' && (
+                    <div className="space-y-2">
+                      <div className="space-y-1">
+                        <span className={`text-[10px] block ${ui.textSecondary}`}>
+                          텍스트 박스 배경색
+                        </span>
+                        {renderColorPalette(
+                          store.settings.defaultNoteBgColor ?? '#1E293B',
+                          (hex) => onUpdateSettings({ defaultNoteBgColor: hex }),
+                          NOTE_BOX_BG_SWATCHES
+                        )}
+                      </div>
+                      <div>
+                        <div className="flex items-center justify-between text-[10px]">
+                          <span className={ui.textSecondary}>배경 투명도</span>
+                          <span className={`font-mono tabular-nums ${ui.textPrimary}`}>
+                            {Math.round((store.settings.defaultNoteBgOpacity ?? 0.92) * 100)}%
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0.2}
+                          max={1.0}
+                          step={0.05}
+                          value={store.settings.defaultNoteBgOpacity ?? 0.92}
+                          onChange={(e) =>
+                            onUpdateSettings({ defaultNoteBgOpacity: Number(e.target.value) })
+                          }
+                          className={`w-full h-1.5 cursor-pointer ${accentRangeCls}`}
+                        />
+                      </div>
+                      <div>
+                        <div className="flex items-center justify-between text-[10px]">
+                          <span className={ui.textSecondary}>텍스트 크기</span>
+                          <span className={`font-mono tabular-nums ${ui.textPrimary}`}>
+                            {Math.round(store.settings.defaultTextSize)}px
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={8}
+                          max={24}
+                          step={1}
+                          value={Math.min(24, store.settings.defaultTextSize)}
+                          onChange={(e) =>
+                            onUpdateSettings({ defaultTextSize: Number(e.target.value) })
+                          }
+                          className={`w-full h-1.5 cursor-pointer ${accentRangeCls}`}
+                        />
+                      </div>
+                      <div>
+                        <div className="flex items-center justify-between text-[10px]">
+                          <span className={ui.textSecondary}>상자 너비 (자동 줄바꿈)</span>
+                          <span className={`font-mono tabular-nums ${ui.textPrimary}`}>
+                            {Math.round(store.settings.defaultNoteWidthPx ?? 185)}px
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={110}
+                          max={340}
+                          step={5}
+                          value={store.settings.defaultNoteWidthPx ?? 185}
+                          onChange={(e) =>
+                            onUpdateSettings({ defaultNoteWidthPx: Number(e.target.value) })
+                          }
+                          className={`w-full h-1.5 cursor-pointer ${accentRangeCls}`}
+                        />
+                      </div>
+                      <p className={`text-[9.5px] leading-snug ${ui.textMuted}`}>
+                        성도 클릭으로 메모상자를 붙인 뒤, 메모 상단 제목줄을 클릭하면 접기/펼치기 됩니다.
+                      </p>
+                    </div>
+                  )}
+
+                  {/* Stroke properties for non-label/non-note drawing tools */}
+                  {activeTool !== 'label' && activeTool !== 'note' && (
                     <div className={`pt-2 border-t space-y-2 ${ui.divider}`}>
                       <div className="grid grid-cols-3 gap-1">
                         {(
@@ -1311,7 +1411,9 @@ export function AsterismToolbox({
 
                   {/* Color Swatches */}
                   <div className="flex items-center justify-between gap-2 pt-1">
-                    <span className={`text-[10px] shrink-0 ${ui.textSecondary}`}>색상</span>
+                    <span className={`text-[10px] shrink-0 ${ui.textSecondary}`}>
+                      {activeTool === 'note' ? '강조색' : '색상'}
+                    </span>
                     {renderColorPalette(store.settings.defaultColor, (hex) =>
                       onUpdateSettings({ defaultColor: hex })
                     )}
@@ -1352,8 +1454,8 @@ export function AsterismToolbox({
                     <div className="flex items-center gap-1">
                       <button
                         type="button"
-                        onClick={() => onSelectObject(null)}
-                        title="도형 선택 해제 (그리기 속성 보기)"
+                        onClick={() => onChangePopover('drawing')}
+                        title="그리기 속성 열기"
                         className={`px-1.5 py-0.5 border text-[9.5px] ${ui.buttonIdle}`}
                         style={{ borderRadius: '4px' }}
                       >
@@ -1371,70 +1473,58 @@ export function AsterismToolbox({
                     </div>
                   </div>
 
-                  {/* Shape Name (not rendered on chart) */}
+                  {/* Read-only Layer & Parent Drawing summary right below shape type */}
+                  {(() => {
+                    const parentGrp =
+                      store.asterisms.find((g) => g.id === selectedObj.asterismId) ??
+                      activeAsterism;
+                    const parentLayerId = parentGrp?.layerId ?? selectedObj.layerId;
+                    const parentLayer = store.layers.find((l) => l.id === parentLayerId);
+                    return (
+                      <div
+                        className={`px-2 py-1.5 border grid grid-cols-2 gap-2 ${ui.panelMuted} ${ui.border}`}
+                        style={{ borderRadius: '4px' }}
+                      >
+                        <div className="min-w-0">
+                          <div className={`text-[9px] leading-tight ${ui.textMuted}`}>레이어</div>
+                          <div
+                            className={`text-[10.5px] font-medium truncate mt-0.5 ${ui.textPrimary}`}
+                            title={parentLayer?.name ?? '기본'}
+                          >
+                            {parentLayer?.name ?? '기본'}
+                          </div>
+                        </div>
+                        <div className="min-w-0">
+                          <div className={`text-[9px] leading-tight ${ui.textMuted}`}>소속 그리기</div>
+                          <div
+                            className={`text-[10.5px] font-medium truncate mt-0.5 ${ui.textPrimary}`}
+                            title={parentGrp?.name ?? '-'}
+                          >
+                            {parentGrp?.name ?? '-'}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()}
+
+                  {/* Shape Name (rendered in memo header bar for 'note', hidden on chart for others) */}
                   <div className="space-y-1">
                     <div className="flex items-center justify-between">
-                      <label className={`text-[10px] ${ui.textSecondary}`}>도형 이름</label>
-                      <span className={`text-[9px] ${ui.textMuted}`}>성도에 미표시</span>
+                      <label className={`text-[10px] ${ui.textSecondary}`}>
+                        {selectedObj.type === 'note' ? '메모 제목' : '도형 이름'}
+                      </label>
+                      <span className={`text-[9px] ${ui.textMuted}`}>
+                        {selectedObj.type === 'note' ? '메모 상단 표시' : '성도에 미표시'}
+                      </span>
                     </div>
                     <input
                       type="text"
                       value={selectedObj.label}
                       onChange={(e) => onUpdateObject(selectedObj.id, { label: e.target.value })}
-                      placeholder="예: 선 1, 원 2"
+                      placeholder={selectedObj.type === 'note' ? '예: 관측 메모' : '예: 선 1, 원 2'}
                       className={`w-full px-2 py-1 border text-[11px] ${ui.input}`}
                       style={{ borderRadius: '4px' }}
                     />
-                  </div>
-
-                  {/* Layer / Parent Asterism ABOVE memo/text */}
-                  <div className="grid grid-cols-2 gap-1.5">
-                    <div className="space-y-1">
-                      <label className={`text-[10px] block ${ui.textSecondary}`}>레이어 (그룹)</label>
-                      <select
-                        value={activeAsterism?.layerId ?? selectedObj.layerId}
-                        onChange={(e) => {
-                          const nextLayerId = e.target.value;
-                          if (activeAsterism) {
-                            onUpdateAsterismGroup(activeAsterism.id, { layerId: nextLayerId });
-                          } else {
-                            onUpdateObject(selectedObj.id, { layerId: nextLayerId });
-                          }
-                        }}
-                        className={`w-full px-1.5 py-1 border text-[10px] ${ui.input}`}
-                        style={{ borderRadius: '4px' }}
-                      >
-                        {store.layers.map((l) => (
-                          <option key={l.id} value={l.id}>
-                            {l.name}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div className="space-y-1">
-                      <label className={`text-[10px] block ${ui.textSecondary}`}>소속 그리기</label>
-                      <select
-                        value={selectedObj.asterismId}
-                        onChange={(e) => {
-                          const targetGrp = store.asterisms.find((g) => g.id === e.target.value);
-                          if (targetGrp) {
-                            onUpdateObject(selectedObj.id, {
-                              asterismId: targetGrp.id,
-                              layerId: targetGrp.layerId,
-                            });
-                            onSetActiveAsterism(targetGrp.id);
-                          }
-                        }}
-                        className={`w-full px-1.5 py-1 border text-[10px] ${ui.input}`}
-                        style={{ borderRadius: '4px' }}
-                      >
-                        {store.asterisms.map((g) => (
-                          <option key={g.id} value={g.id}>
-                            {g.name}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
                   </div>
 
                   {/* Polyline Mode: 선 (직선) vs 원호 (곡선) */}
@@ -1902,8 +1992,164 @@ export function AsterismToolbox({
                     </div>
                   )}
 
-                  {/* Stroke Style / Width (up to 10px) / Opacity for non-label shapes */}
-                  {selectedObj.type !== 'label' && (
+                  {/* Memo Box ('note'): Multiline auto-wrap content, background color picker, fold toggle */}
+                  {selectedObj.type === 'note' && (
+                    <div className="space-y-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdateObject(selectedObj.id, {
+                            noteCollapsed: !selectedObj.noteCollapsed,
+                          })
+                        }
+                        className={`w-full px-2 py-1 border text-[10px] font-medium flex items-center justify-between ${ui.buttonIdle}`}
+                        style={{ borderRadius: '4px' }}
+                      >
+                        <span className="flex items-center gap-1">
+                          {selectedObj.noteCollapsed ? (
+                            <ChevronRight className="w-3 h-3" />
+                          ) : (
+                            <ChevronDown className="w-3 h-3" />
+                          )}
+                          <span>
+                            {selectedObj.noteCollapsed
+                              ? '접힌 상태 (클릭하여 펼치기)'
+                              : '펼친 상태 (상단 클릭 시 접힘)'}
+                          </span>
+                        </span>
+                        <span className={`text-[9px] font-mono ${ui.textMuted}`}>
+                          {selectedObj.noteCollapsed ? '펼치기' : '접기'}
+                        </span>
+                      </button>
+
+                      <p className={`text-[9.5px] leading-snug ${ui.textMuted}`}>
+                        성도의 메모상자 본문을 클릭하여 내용을 직접 입력·수정할 수 있습니다.
+                      </p>
+
+                      {/* Reference FOV Fit Control (크기 화각 연동) */}
+                      <div
+                        className={`p-1.5 border space-y-1.5 ${ui.panelMuted} ${ui.border}`}
+                        style={{ borderRadius: '5px' }}
+                      >
+                        <div className="flex items-center justify-between text-[10px]">
+                          <span className={ui.textSecondary}>크기 기준 화각</span>
+                          <span className={`font-mono tabular-nums ${ui.textPrimary}`}>
+                            {(() => {
+                              const parentGrp =
+                                store.asterisms.find((g) => g.id === selectedObj.asterismId) ??
+                                activeAsterism;
+                              const fovRange = parentGrp
+                                ? parentGrp.visibleFovRange
+                                : selectedObj.visibleFovRange;
+                              const fbRef =
+                                parentGrp?.savedView?.fsz ??
+                                Math.max(0.5, Math.min(15, fovRange[1] * 0.25));
+                              const effRef = resolveNoteRefFovDeg(selectedObj, fbRef);
+                              const sc = computeNoteBoxScale(selectedObj, view.fsz, fbRef);
+                              return `${formatCompactDeg(effRef)} (${sc.toFixed(2)}×)`;
+                            })()}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdateObject(selectedObj.id, {
+                              noteRefFovDeg: Number(
+                                Math.max(0.02, Math.min(180, view.fsz)).toFixed(4)
+                              ),
+                            })
+                          }
+                          className={`w-full px-2 py-1 border text-[10px] font-medium flex items-center justify-between transition-colors ${ui.buttonActive}`}
+                          style={{ borderRadius: '4px' }}
+                        >
+                          <span>현 화각에 맞추기</span>
+                          <span className="font-mono text-[9.5px] opacity-90">
+                            {formatCompactDeg(view.fsz)}
+                          </span>
+                        </button>
+                      </div>
+
+                      <div className="space-y-1">
+                        <span className={`text-[10px] block ${ui.textSecondary}`}>
+                          텍스트 박스 배경색
+                        </span>
+                        {renderColorPalette(
+                          selectedObj.noteBgColor ?? '#1E293B',
+                          (hex) => onUpdateObject(selectedObj.id, { noteBgColor: hex }),
+                          NOTE_BOX_BG_SWATCHES
+                        )}
+                      </div>
+
+                      <div>
+                        <div className="flex items-center justify-between text-[10px]">
+                          <span className={ui.textSecondary}>배경 투명도</span>
+                          <span className={`font-mono tabular-nums ${ui.textPrimary}`}>
+                            {Math.round((selectedObj.noteBgOpacity ?? 0.92) * 100)}%
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0.2}
+                          max={1.0}
+                          step={0.05}
+                          value={selectedObj.noteBgOpacity ?? 0.92}
+                          onChange={(e) =>
+                            onUpdateObject(selectedObj.id, {
+                              noteBgOpacity: Number(e.target.value),
+                            })
+                          }
+                          className={`w-full h-1.5 cursor-pointer ${accentRangeCls}`}
+                        />
+                      </div>
+
+                      <div>
+                        <div className="flex items-center justify-between text-[10px]">
+                          <span className={ui.textSecondary}>텍스트 크기</span>
+                          <span className={`font-mono tabular-nums ${ui.textPrimary}`}>
+                            {Math.round(selectedObj.textSize ?? 11)}px
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={8}
+                          max={24}
+                          step={1}
+                          value={Math.min(24, selectedObj.textSize ?? 11)}
+                          onChange={(e) =>
+                            onUpdateObject(selectedObj.id, {
+                              textSize: Number(e.target.value),
+                            })
+                          }
+                          className={`w-full h-1.5 cursor-pointer ${accentRangeCls}`}
+                        />
+                      </div>
+
+                      <div>
+                        <div className="flex items-center justify-between text-[10px]">
+                          <span className={ui.textSecondary}>상자 너비 (자동 줄바꿈)</span>
+                          <span className={`font-mono tabular-nums ${ui.textPrimary}`}>
+                            {Math.round(selectedObj.noteWidthPx ?? 185)}px
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={110}
+                          max={340}
+                          step={5}
+                          value={selectedObj.noteWidthPx ?? 185}
+                          onChange={(e) =>
+                            onUpdateObject(selectedObj.id, {
+                              noteWidthPx: Number(e.target.value),
+                            })
+                          }
+                          className={`w-full h-1.5 cursor-pointer ${accentRangeCls}`}
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Stroke Style / Width (up to 10px) / Opacity for non-label/non-note shapes */}
+                  {selectedObj.type !== 'label' && selectedObj.type !== 'note' && (
                     <div className={`pt-2 border-t space-y-2 ${ui.divider}`}>
                       <div className="grid grid-cols-3 gap-1">
                         {(
@@ -1971,15 +2217,21 @@ export function AsterismToolbox({
 
                   {/* Color Swatches + Custom Color Picker */}
                   <div className="flex items-center justify-between gap-2 pt-1">
-                    <span className={`text-[10px] shrink-0 ${ui.textSecondary}`}>색상</span>
+                    <span className={`text-[10px] shrink-0 ${ui.textSecondary}`}>
+                      {selectedObj.type === 'note' ? '강조색' : '색상'}
+                    </span>
                     {renderColorPalette(selectedObj.color, (hex) =>
                       onUpdateObject(selectedObj.id, { color: hex })
                     )}
                   </div>
                 </div>
-              ) : (
-                /* CASE B: NO SHAPE SELECTED -> "성군 속성" */
-                <div className="space-y-3">
+              ) : null}
+            </div>
+          )}
+
+          {/* POPOVER 1B: DRAWING PROPERTIES ("그리기 속성") */}
+          {popover === 'drawing' && (
+            <div className="space-y-3">
                   {activeAsterism ? (
                     <div className="space-y-2">
                       <div className="space-y-1.5">
@@ -2008,11 +2260,8 @@ export function AsterismToolbox({
                             </button>
                             <button
                               type="button"
-                              onClick={() => {
-                                downloadSingleAsterismJson(store, activeAsterism.id);
-                                setNotice(`‘${activeAsterism.name}’ 개별 백업 완료`);
-                              }}
-                              title="이 그리기만 개별 JSON 백업"
+                              onClick={() => setBackupOpen(true)}
+                              title="그리기 백업관리 (개별/전체 JSON 백업 및 불러오기)"
                               className={`p-1 border ${ui.buttonIdle}`}
                               style={{ borderRadius: '4px' }}
                             >
@@ -2020,16 +2269,6 @@ export function AsterismToolbox({
                             </button>
                           </div>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => onCreateAsterismGroup()}
-                          title="새 그리기 만들기"
-                          className={`w-full py-1.5 px-2.5 border text-[11.5px] font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${ui.buttonIdle}`}
-                          style={{ borderRadius: '5px' }}
-                        >
-                          <Plus className="w-3.5 h-3.5 shrink-0" />
-                          <span>새 그리기</span>
-                        </button>
                       </div>
 
                       {/* Asterism Name (NOT rendered on chart) */}
@@ -2260,21 +2499,12 @@ export function AsterismToolbox({
                     </div>
                   ) : (
                     <div
-                      className={`p-2.5 border space-y-2 text-center ${ui.panelMuted} ${ui.border}`}
+                      className={`p-2.5 border text-center ${ui.panelMuted} ${ui.border}`}
                       style={{ borderRadius: '6px' }}
                     >
                       <p className={`text-[10px] leading-snug break-keep ${ui.textSecondary}`}>
-                        현재 선택된 그리기가 없습니다. 성도의 항성을 클릭하거나 아래 버튼으로 새 그리기를 만드세요.
+                        현재 선택된 그리기가 없습니다. 오른쪽 그리기 패널에서 그리기를 선택하거나 성도의 항성을 클릭해 시작하세요.
                       </p>
-                      <button
-                        type="button"
-                        onClick={() => onCreateAsterismGroup()}
-                        className={`w-full py-1.5 px-2 border text-[10.5px] font-semibold flex items-center justify-center gap-1 ${ui.buttonActive}`}
-                        style={{ borderRadius: '4px' }}
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        <span>새 그리기 만들기</span>
-                      </button>
                     </div>
                   )}
 
@@ -2595,8 +2825,6 @@ export function AsterismToolbox({
                         </div>
                       </div>
                     </div>
-                </div>
-              )}
             </div>
           )}
 
@@ -2607,11 +2835,26 @@ export function AsterismToolbox({
                 <span className={`text-[10.5px] ${ui.textSecondary}`}>현재 제작중인 그리기</span>
                 <button
                   type="button"
-                  onClick={() => onCreateAsterismGroup()}
-                  className={`px-2.5 py-1.5 border text-[11px] font-semibold flex items-center gap-1 transition-colors cursor-pointer ${ui.buttonIdle}`}
+                  onClick={triggerNewAsterism}
+                  className={`px-2.5 py-1.5 border text-[11px] font-semibold flex items-center gap-1 transition-colors cursor-pointer ${
+                    theme === 'white'
+                      ? 'bg-emerald-600 border-emerald-700 text-white hover:bg-emerald-700'
+                      : theme === 'red'
+                      ? 'bg-[#3D080A] border-[#FF5C5C] text-[#FFD4D4] hover:bg-[#520B0E]'
+                      : 'bg-emerald-500/22 border-emerald-400/80 text-emerald-200 hover:bg-emerald-500/32'
+                  }`}
                   style={{ borderRadius: '5px' }}
                 >
-                  <Plus className="w-3.5 h-3.5 shrink-0" />
+                  <Plus
+                    className={`w-3.5 h-3.5 shrink-0 ${
+                      theme === 'white'
+                        ? 'text-white'
+                        : theme === 'red'
+                        ? 'text-[#FF8585]'
+                        : 'text-emerald-300'
+                    }`}
+                    strokeWidth={2.5}
+                  />
                   <span>새 그리기</span>
                 </button>
               </div>
@@ -2650,7 +2893,7 @@ export function AsterismToolbox({
                       onClick={() => {
                         onSetActiveAsterism(activeAsterism.id);
                         onSelectObject(null);
-                        onChangePopover('props');
+                        onChangePopover('drawing');
                       }}
                       title="클릭하여 그리기 속성 편집"
                       className="min-w-0 flex-1 text-left rounded px-1 -mx-1 py-0.5 transition-colors hover:bg-black/10 dark:hover:bg-white/10"
@@ -2740,6 +2983,10 @@ export function AsterismToolbox({
                                 ? `Ø${formatAngularSeparation(getCircleRadiusDeg(obj) * 2)}`
                                 : obj.type === 'label'
                                 ? '텍스트'
+                                : obj.type === 'note'
+                                ? obj.noteCollapsed
+                                  ? '메모(접힘)'
+                                  : '메모'
                                 : `${obj.vertices.length}점`}
                             </span>
                             <button
@@ -2766,199 +3013,21 @@ export function AsterismToolbox({
                   </p>
                   <button
                     type="button"
-                    onClick={() => onCreateAsterismGroup()}
-                    className={`w-full py-1.5 border text-[10px] font-semibold flex items-center justify-center gap-1 ${ui.buttonActive}`}
+                    onClick={triggerNewAsterism}
+                    className={`w-full py-1.5 border text-[10px] font-semibold flex items-center justify-center gap-1 transition-colors cursor-pointer ${
+                      theme === 'white'
+                        ? 'bg-emerald-600 border-emerald-700 text-white hover:bg-emerald-700'
+                        : theme === 'red'
+                        ? 'bg-[#3D080A] border-[#FF5C5C] text-[#FFD4D4] hover:bg-[#520B0E]'
+                        : 'bg-emerald-500/22 border-emerald-400/80 text-emerald-200 hover:bg-emerald-500/32'
+                    }`}
                     style={{ borderRadius: '4px' }}
                   >
-                    <Plus className="w-3 h-3" />
+                    <Plus className="w-3 h-3" strokeWidth={2.5} />
                     <span>새 그리기 시작</span>
                   </button>
                 </div>
               )}
-            </div>
-          )}
-
-          {/* POPOVER 3: OPTICAL EYEPIECE / FINDER CIRCLE INTEGRATION */}
-          {popover === 'optics' && (
-            <div className="space-y-2">
-              <p className={`text-[10px] leading-snug break-keep ${ui.textMuted}`}>
-                아이피스·파인더 시야 원을 띄우거나, 원 그리기 도구와 연동하여 시야 크기 그대로 원을 그릴 수 있습니다.
-              </p>
-
-              <div className="space-y-1">
-                <label className="flex items-center justify-between py-0.5 cursor-pointer">
-                  <span className={ui.textSecondary}>
-                    망원경 아이피스 원 ({optics.eyepieceFovDeg.toFixed(2)}°)
-                  </span>
-                  <input
-                    type="checkbox"
-                    checked={optics.showEyepiece}
-                    onChange={(e) =>
-                      onChangeOptics((p) => ({ ...p, showEyepiece: e.target.checked }))
-                    }
-                    className={`w-3.5 h-3.5 ${accentRangeCls}`}
-                  />
-                </label>
-                <label className="flex items-center justify-between py-0.5 cursor-pointer">
-                  <span className={`truncate ${ui.textSecondary}`}>
-                    {finderLabel} ({finderFovDeg.toFixed(1)}°)
-                  </span>
-                  <input
-                    type="checkbox"
-                    checked={optics.showFinder7x50}
-                    onChange={(e) =>
-                      onChangeOptics((p) => ({ ...p, showFinder7x50: e.target.checked }))
-                    }
-                    className={`w-3.5 h-3.5 ${accentRangeCls}`}
-                  />
-                </label>
-                <label className="flex items-center justify-between py-0.5 cursor-pointer">
-                  <span className={ui.textSecondary}>텔라드 동심원 (0.5°/2°/4°)</span>
-                  <input
-                    type="checkbox"
-                    checked={optics.showTelrad}
-                    onChange={(e) =>
-                      onChangeOptics((p) => ({ ...p, showTelrad: e.target.checked }))
-                    }
-                    className={`w-3.5 h-3.5 ${accentRangeCls}`}
-                  />
-                </label>
-              </div>
-
-              <div className={`pt-2 border-t space-y-1 ${ui.divider}`}>
-                <div className={`text-[10px] font-medium ${ui.textSecondary}`}>
-                  원 그리기 시야 연동 (클릭 시 원 생성)
-                </div>
-                <label className="flex items-center justify-between py-0.5 cursor-pointer">
-                  <span className={ui.textSecondary}>아이피스 시야 크기 연동</span>
-                  <input
-                    type="checkbox"
-                    checked={store.settings.circleLinkEyepiece}
-                    onChange={(e) => {
-                      handleToggleCircleLinkEyepiece(e.target.checked);
-                      if (e.target.checked) onChangeTool('circle');
-                    }}
-                    className={`w-3.5 h-3.5 ${accentRangeCls}`}
-                  />
-                </label>
-                <label className="flex items-center justify-between py-0.5 cursor-pointer">
-                  <span className={ui.textSecondary}>파인더 시야 크기 연동</span>
-                  <input
-                    type="checkbox"
-                    checked={store.settings.circleLinkFinder}
-                    onChange={(e) => {
-                      handleToggleCircleLinkFinder(e.target.checked);
-                      if (e.target.checked) onChangeTool('circle');
-                    }}
-                    className={`w-3.5 h-3.5 ${accentRangeCls}`}
-                  />
-                </label>
-              </div>
-
-              <div className={`pt-2 border-t space-y-2 ${ui.divider}`}>
-                <div>
-                  <div className="flex items-center justify-between text-[10px]">
-                    <span className={ui.textSecondary}>시야연동 선 두께</span>
-                    <span className={`font-mono tabular-nums ${ui.textPrimary}`}>
-                      {(optics.reticleLineWidth ?? 1.4).toFixed(1)}px
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0.5}
-                    max={6.0}
-                    step={0.1}
-                    value={optics.reticleLineWidth ?? 1.4}
-                    onChange={(e) =>
-                      onChangeOptics((p) => ({
-                        ...p,
-                        reticleLineWidth: Number(e.target.value),
-                      }))
-                    }
-                    className={`w-full h-1.5 cursor-pointer ${accentRangeCls}`}
-                  />
-                </div>
-
-                <div>
-                  <div className="flex items-center justify-between text-[10px]">
-                    <span className={ui.textSecondary}>시야연동 투명도</span>
-                    <span className={`font-mono tabular-nums ${ui.textPrimary}`}>
-                      {Math.round((optics.reticleOpacity ?? 0.85) * 100)}%
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0.1}
-                    max={1.0}
-                    step={0.05}
-                    value={optics.reticleOpacity ?? 0.85}
-                    onChange={(e) =>
-                      onChangeOptics((p) => ({
-                        ...p,
-                        reticleOpacity: Number(e.target.value),
-                      }))
-                    }
-                    className={`w-full h-1.5 cursor-pointer ${accentRangeCls}`}
-                  />
-                </div>
-
-                <label className="flex items-center justify-between py-0.5 cursor-pointer">
-                  <span className={ui.textSecondary}>
-                    연동 제목 표시 (예: {formatLinkedReticleTitle('finder', finderFovDeg)})
-                  </span>
-                  <input
-                    type="checkbox"
-                    checked={optics.showReticleLabel !== false}
-                    onChange={(e) =>
-                      onChangeOptics((p) => ({
-                        ...p,
-                        showReticleLabel: e.target.checked,
-                      }))
-                    }
-                    className={`w-3.5 h-3.5 ${accentRangeCls}`}
-                  />
-                </label>
-
-                {optics.showReticleLabel !== false && (
-                  <div className="flex items-center justify-between gap-2 pt-0.5">
-                    <span className={`text-[10px] ${ui.textSecondary}`}>제목 위치 (8방향)</span>
-                    <div className="grid grid-cols-3 gap-0.5 w-[84px]">
-                      {LABEL_DIRECTION_GRID.map((cell, idx) =>
-                        cell ? (
-                          <button
-                            key={cell.dir}
-                            type="button"
-                            title={cell.title}
-                            aria-label={cell.title}
-                            onClick={() =>
-                              onChangeOptics((p) => ({
-                                ...p,
-                                reticleLabelDirection: cell.dir,
-                              }))
-                            }
-                            className={`h-6 border text-[11px] leading-none flex items-center justify-center transition-colors ${
-                              (optics.reticleLabelDirection ?? 'ne') === cell.dir
-                                ? ui.buttonActive
-                                : ui.buttonIdle
-                            }`}
-                            style={{ borderRadius: '4px' }}
-                          >
-                            {cell.glyph}
-                          </button>
-                        ) : (
-                          <div
-                            key={`dir-center-${idx}`}
-                            className={`h-6 flex items-center justify-center text-[10px] ${ui.textMuted}`}
-                            aria-hidden="true"
-                          >
-                            ○
-                          </div>
-                        )
-                      )}
-                    </div>
-                  </div>
-                )}
-              </div>
             </div>
           )}
         </div>

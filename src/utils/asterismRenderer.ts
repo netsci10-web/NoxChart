@@ -7,6 +7,7 @@ import {
   AsterismStoreState,
   AsterismTool,
   AsterismVertex,
+  ChartHoverPreview,
   OpticsLabelDirection,
   ThemeMode,
 } from '../types/astronomy';
@@ -18,7 +19,7 @@ export interface AsterismProjector {
 
 export interface AsterismHitResult {
   objectId: string;
-  kind: 'vertex' | 'midpoint' | 'body';
+  kind: 'vertex' | 'midpoint' | 'body' | 'note_header';
   vertexIndex?: number;
   segmentIndex?: number;
   x: number;
@@ -515,6 +516,504 @@ function drawStandaloneTextElement(
   ctx.restore();
 }
 
+interface NoteBoxRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+interface NoteBoxLayout {
+  boxRect: NoteBoxRect;
+  headerRect: NoteBoxRect;
+  lines: string[];
+  baseWidth: number;
+  baseHeight: number;
+  baseHeaderH: number;
+  baseBodyH: number;
+  baseFontSize: number;
+  baseLineHeight: number;
+  baseHeaderFontSize: number;
+  basePaddingX: number;
+  baseBodyPadTop: number;
+  baseBodyPadBottom: number;
+  baseBorderRadius: number;
+  fontSize: number;
+  lineHeight: number;
+  headerFontSize: number;
+  collapsed: boolean;
+  title: string;
+  paddingX: number;
+  bodyPadTop: number;
+  bodyPadBottom: number;
+  bodyTopY: number;
+  borderRadius: number;
+  scale: number;
+}
+
+let cachedNoteMeasureCtx: CanvasRenderingContext2D | null = null;
+function getNoteMeasureCtx(): CanvasRenderingContext2D | null {
+  if (cachedNoteMeasureCtx) return cachedNoteMeasureCtx;
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  c.width = 4;
+  c.height = 4;
+  cachedNoteMeasureCtx = c.getContext('2d');
+  return cachedNoteMeasureCtx;
+}
+
+function parseHexRgb(hex: string): { r: number; g: number; b: number } {
+  const clean = hex.replace(/^#/, '');
+  if (!/^[0-9a-fA-F]{6}$/.test(clean)) return { r: 30, g: 41, b: 59 };
+  return {
+    r: parseInt(clean.slice(0, 2), 16),
+    g: parseInt(clean.slice(2, 4), 16),
+    b: parseInt(clean.slice(4, 6), 16),
+  };
+}
+
+export function isLightHexColor(hex: string): boolean {
+  const { r, g, b } = parseHexRgb(hex);
+  const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  return lum >= 0.58;
+}
+
+function measureTextWidthSafe(
+  text: string,
+  font: string,
+  ctx?: CanvasRenderingContext2D | null
+): number {
+  const mCtx = ctx ?? getNoteMeasureCtx();
+  if (mCtx) {
+    mCtx.font = font;
+    return mCtx.measureText(text).width;
+  }
+  let est = 0;
+  for (let i = 0; i < text.length; i++) {
+    est += text.charCodeAt(i) > 127 ? 10.5 : 6.2;
+  }
+  return est;
+}
+
+function wrapNoteParagraphs(
+  rawText: string,
+  maxContentWidth: number,
+  font: string,
+  ctx?: CanvasRenderingContext2D | null
+): string[] {
+  const normalized = rawText.replace(/\r\n/g, '\n');
+  if (!normalized.trim()) return [];
+  const paragraphs = normalized.split('\n');
+  const out: string[] = [];
+
+  for (const para of paragraphs) {
+    if (para.length === 0) {
+      out.push('');
+      continue;
+    }
+    let current = '';
+    for (let i = 0; i < para.length; i++) {
+      const ch = para[i];
+      const candidate = current + ch;
+      if (current.length > 0 && measureTextWidthSafe(candidate, font, ctx) > maxContentWidth) {
+        // Prefer breaking at last ASCII space if available near end of line
+        const lastSpace = current.lastIndexOf(' ');
+        if (lastSpace > Math.floor(current.length * 0.45)) {
+          out.push(current.slice(0, lastSpace));
+          current = current.slice(lastSpace + 1) + (ch === ' ' ? '' : ch);
+        } else {
+          out.push(current);
+          current = ch === ' ' ? '' : ch;
+        }
+      } else {
+        current = candidate;
+      }
+    }
+    out.push(current);
+  }
+  return out;
+}
+
+function truncateTextToWidth(
+  text: string,
+  maxWidth: number,
+  font: string,
+  ctx?: CanvasRenderingContext2D | null
+): string {
+  if (measureTextWidthSafe(text, font, ctx) <= maxWidth) return text;
+  let lo = 0;
+  let hi = text.length;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (measureTextWidthSafe(text.slice(0, mid) + '…', font, ctx) <= maxWidth) {
+      lo = mid;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return lo > 0 ? text.slice(0, lo) + '…' : '…';
+}
+
+/**
+ * Resolve effective reference FOV for a Memo Box (falling back cleanly for legacy notes).
+ */
+export function resolveNoteRefFovDeg(obj: AsterismObject, fallbackRefFovDeg?: number): number {
+  if (typeof obj.noteRefFovDeg === 'number' && Number.isFinite(obj.noteRefFovDeg) && obj.noteRefFovDeg > 0) {
+    return obj.noteRefFovDeg;
+  }
+  if (typeof fallbackRefFovDeg === 'number' && Number.isFinite(fallbackRefFovDeg) && fallbackRefFovDeg > 0) {
+    return fallbackRefFovDeg;
+  }
+  return 10;
+}
+
+/**
+ * Compute uniform visual scale factor for a 'note' Memo Box relative to the chart FOV
+ * at which it was created (or fitted via "현 화각에 맞추기"), matching stereographic projection scale.
+ */
+export function computeNoteBoxScale(
+  obj: AsterismObject,
+  currentFovDeg?: number,
+  fallbackRefFovDeg?: number
+): number {
+  if (typeof currentFovDeg !== 'number' || !Number.isFinite(currentFovDeg) || currentFovDeg <= 0) {
+    return 1;
+  }
+  const refFov = resolveNoteRefFovDeg(obj, fallbackRefFovDeg);
+  const clampedRef = Math.max(0.02, Math.min(175, refFov));
+  const clampedCur = Math.max(0.02, Math.min(175, currentFovDeg));
+  const ratio = Math.tan((clampedRef * DEG2RAD) / 4) / Math.tan((clampedCur * DEG2RAD) / 4);
+  return Math.max(0.06, Math.min(8.0, ratio));
+}
+
+export function computeNoteBoxLayout(
+  anchorPt: { x: number; y: number },
+  obj: AsterismObject,
+  ctx?: CanvasRenderingContext2D | null,
+  isEditing = false,
+  currentFovDeg?: number,
+  fallbackRefFovDeg?: number
+): NoteBoxLayout {
+  const scale = computeNoteBoxScale(obj, currentFovDeg, fallbackRefFovDeg);
+  const baseFontSize = Math.max(8, Math.min(28, Math.round(obj.textSize ?? 11)));
+  const baseLineHeight = Math.round(baseFontSize * 1.4);
+  const baseMaxWidth = Math.max(110, Math.min(340, Math.round(obj.noteWidthPx ?? 185)));
+  const collapsed = Boolean(obj.noteCollapsed);
+  const title = (obj.label || '').trim() || '메모';
+  const baseHeaderH = 22;
+  const baseHeaderFontSize = 10.5;
+  const basePaddingX = 9;
+  const baseBodyPadTop = 6;
+  const baseBodyPadBottom = 7;
+  const baseBorderRadius = 6;
+
+  const baseHeaderFont = `600 ${baseHeaderFontSize}px "IBM Plex Sans", "Noto Sans KR", sans-serif`;
+  const baseBodyFont = `500 ${baseFontSize}px "IBM Plex Sans", "Noto Sans KR", sans-serif`;
+
+  const bx = anchorPt.x + 11 * scale;
+  const by = anchorPt.y - 11 * scale;
+  const headerH = baseHeaderH * scale;
+  const paddingX = basePaddingX * scale;
+  const bodyPadTop = baseBodyPadTop * scale;
+  const bodyPadBottom = baseBodyPadBottom * scale;
+  const fontSize = baseFontSize * scale;
+  const lineHeight = baseLineHeight * scale;
+  const headerFontSize = baseHeaderFontSize * scale;
+  const borderRadius = baseBorderRadius * scale;
+
+  if (collapsed) {
+    const titleW = measureTextWidthSafe(title, baseHeaderFont, ctx);
+    const baseCompactW = Math.max(88, Math.min(baseMaxWidth, Math.ceil(titleW + 40)));
+    const headerRect: NoteBoxRect = { x: bx, y: by, w: baseCompactW * scale, h: headerH };
+    return {
+      boxRect: headerRect,
+      headerRect,
+      lines: [],
+      baseWidth: baseCompactW,
+      baseHeight: baseHeaderH,
+      baseHeaderH,
+      baseBodyH: 0,
+      baseFontSize,
+      baseLineHeight,
+      baseHeaderFontSize,
+      basePaddingX,
+      baseBodyPadTop,
+      baseBodyPadBottom,
+      baseBorderRadius,
+      fontSize,
+      lineHeight,
+      headerFontSize,
+      collapsed: true,
+      title,
+      paddingX,
+      bodyPadTop,
+      bodyPadBottom,
+      bodyTopY: by + headerH,
+      borderRadius,
+      scale,
+    };
+  }
+
+  // Wrap at base (unscaled) metrics so line breaks stay consistent at every zoom level
+  const baseContentW = Math.max(60, baseMaxWidth - basePaddingX * 2);
+  const rawMemo = obj.memo ?? '';
+  const wrapped = wrapNoteParagraphs(rawMemo, baseContentW, baseBodyFont, ctx);
+  const minLines = isEditing ? 3 : 1;
+  const lineCount = Math.max(minLines, wrapped.length);
+  const baseBodyH = baseBodyPadTop + lineCount * baseLineHeight + baseBodyPadBottom;
+  const baseHeight = baseHeaderH + baseBodyH;
+  const scaledW = baseMaxWidth * scale;
+  const scaledBodyH = baseBodyH * scale;
+  const headerRect: NoteBoxRect = { x: bx, y: by, w: scaledW, h: headerH };
+  const boxRect: NoteBoxRect = { x: bx, y: by, w: scaledW, h: headerH + scaledBodyH };
+
+  return {
+    boxRect,
+    headerRect,
+    lines: wrapped,
+    baseWidth: baseMaxWidth,
+    baseHeight,
+    baseHeaderH,
+    baseBodyH,
+    baseFontSize,
+    baseLineHeight,
+    baseHeaderFontSize,
+    basePaddingX,
+    baseBodyPadTop,
+    baseBodyPadBottom,
+    baseBorderRadius,
+    fontSize,
+    lineHeight,
+    headerFontSize,
+    collapsed: false,
+    title,
+    paddingX,
+    bodyPadTop,
+    bodyPadBottom,
+    bodyTopY: by + headerH + bodyPadTop,
+    borderRadius,
+    scale,
+  };
+}
+
+function drawNoteBoxElement(
+  ctx: CanvasRenderingContext2D,
+  anchorPt: { x: number; y: number },
+  obj: AsterismObject,
+  accentColor: string,
+  theme: ThemeMode,
+  lodAlpha: number,
+  isSelected: boolean,
+  isHoverPreview: boolean,
+  isEditing: boolean,
+  currentFovDeg: number,
+  fallbackRefFovDeg: number,
+  width: number,
+  height: number
+): void {
+  const layout = computeNoteBoxLayout(
+    anchorPt,
+    obj,
+    ctx,
+    isEditing,
+    currentFovDeg,
+    fallbackRefFovDeg
+  );
+  const {
+    boxRect,
+    lines,
+    baseWidth,
+    baseHeight,
+    baseHeaderH,
+    baseFontSize,
+    baseLineHeight,
+    baseHeaderFontSize,
+    basePaddingX,
+    baseBodyPadTop,
+    baseBorderRadius,
+    collapsed,
+    title,
+    scale,
+  } = layout;
+
+  if (
+    boxRect.x > width + 60 ||
+    boxRect.x + boxRect.w < -60 ||
+    boxRect.y > height + 60 ||
+    boxRect.y + boxRect.h < -60
+  ) {
+    return;
+  }
+
+  const rawBg = obj.noteBgColor && /^#[0-9a-fA-F]{6}$/.test(obj.noteBgColor)
+    ? obj.noteBgColor
+    : '#1E293B';
+  const effectiveBgHex = theme === 'red' ? '#240505' : rawBg;
+  const isLightBg = theme === 'red' ? false : isLightHexColor(effectiveBgHex);
+  const bgAlpha = Math.max(0.15, Math.min(1, (obj.noteBgOpacity ?? 0.92) * lodAlpha));
+  const { r, g, b } = parseHexRgb(effectiveBgHex);
+
+  const textColor =
+    theme === 'red'
+      ? '#FCA5A5'
+      : isLightBg
+      ? '#1E293B'
+      : '#F8FAFC';
+  const mutedTextColor =
+    theme === 'red'
+      ? 'rgba(252,165,165,0.62)'
+      : isLightBg
+      ? 'rgba(30,41,59,0.58)'
+      : 'rgba(226,232,240,0.62)';
+  const headerTint =
+    theme === 'red'
+      ? 'rgba(127,29,29,0.45)'
+      : isLightBg
+      ? 'rgba(15,23,42,0.085)'
+      : 'rgba(255,255,255,0.08)';
+  const dividerStroke =
+    theme === 'red'
+      ? 'rgba(239,68,68,0.35)'
+      : isLightBg
+      ? 'rgba(15,23,42,0.14)'
+      : 'rgba(255,255,255,0.14)';
+
+  // Render in base local space with uniform ctx.scale(scale, scale) around anchorPt
+  // so text, card geometry, borders, and pin zoom in exact lockstep with the starfield.
+  const lx = 11;
+  const ly = -11;
+
+  ctx.save();
+  ctx.translate(anchorPt.x, anchorPt.y);
+  ctx.scale(scale, scale);
+  ctx.setLineDash([]);
+
+  // 1. Anchor pin & short leader connector to header
+  ctx.globalAlpha = Math.max(0.2, Math.min(1, lodAlpha));
+  ctx.strokeStyle = accentColor;
+  ctx.fillStyle = accentColor;
+  ctx.lineWidth = isSelected || isHoverPreview ? 1.6 : 1.15;
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.lineTo(lx, ly + baseHeaderH * 0.5);
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(0, 0, isSelected ? 3.5 : 2.6, 0, Math.PI * 2);
+  ctx.fill();
+
+  // 2. Main memo card background & shadow
+  ctx.save();
+  ctx.shadowColor = isHoverPreview
+    ? accentColor
+    : theme === 'white'
+    ? 'rgba(15,23,42,0.18)'
+    : 'rgba(0,0,0,0.52)';
+  ctx.shadowBlur = (isHoverPreview ? 12 : 8) * Math.min(1.6, Math.max(0.35, scale));
+  ctx.shadowOffsetY = isHoverPreview ? 0 : 2 * Math.min(1.6, Math.max(0.35, scale));
+  ctx.fillStyle = `rgba(${r},${g},${b},${bgAlpha.toFixed(3)})`;
+  ctx.beginPath();
+  ctx.roundRect(lx, ly, baseWidth, baseHeight, baseBorderRadius);
+  ctx.fill();
+  ctx.restore();
+
+  // 3. Top header tint strip (clickable fold/unfold zone)
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(lx, ly, baseWidth, baseHeight, baseBorderRadius);
+  ctx.clip();
+
+  ctx.fillStyle = headerTint;
+  ctx.fillRect(lx, ly, baseWidth, baseHeaderH);
+
+  // Left color accent bar inside header
+  ctx.fillStyle = accentColor;
+  ctx.globalAlpha = Math.max(0.3, Math.min(1, lodAlpha));
+  ctx.fillRect(lx, ly, 3.5, baseHeaderH);
+
+  if (!collapsed) {
+    ctx.strokeStyle = dividerStroke;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(lx, ly + baseHeaderH + 0.5);
+    ctx.lineTo(lx + baseWidth, ly + baseHeaderH + 0.5);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // 4. Outer card border
+  ctx.globalAlpha = Math.max(0.25, Math.min(1, lodAlpha));
+  ctx.strokeStyle =
+    isEditing || isSelected || isHoverPreview
+      ? accentColor
+      : theme === 'red'
+      ? 'rgba(239,68,68,0.55)'
+      : isLightBg
+      ? 'rgba(15,23,42,0.28)'
+      : 'rgba(148,163,184,0.42)';
+  ctx.lineWidth = isEditing || isSelected || isHoverPreview ? 1.8 : 1.0;
+  ctx.beginPath();
+  ctx.roundRect(lx, ly, baseWidth, baseHeight, baseBorderRadius);
+  ctx.stroke();
+
+  // 5. Header chevron icon + title + collapse state cue
+  ctx.globalAlpha = Math.max(0.2, Math.min(1, lodAlpha));
+  const chevCx = lx + 11.5;
+  const chevCy = ly + baseHeaderH * 0.5;
+  ctx.fillStyle = textColor;
+  ctx.beginPath();
+  if (collapsed) {
+    // Right-pointing triangle ▸
+    ctx.moveTo(chevCx - 2.2, chevCy - 3.6);
+    ctx.lineTo(chevCx + 3.0, chevCy);
+    ctx.lineTo(chevCx - 2.2, chevCy + 3.6);
+  } else {
+    // Down-pointing triangle ▾
+    ctx.moveTo(chevCx - 3.6, chevCy - 2.0);
+    ctx.lineTo(chevCx + 3.6, chevCy - 2.0);
+    ctx.lineTo(chevCx, chevCy + 3.2);
+  }
+  ctx.closePath();
+  ctx.fill();
+
+  const headerFont = `600 ${baseHeaderFontSize}px "IBM Plex Sans", "Noto Sans KR", sans-serif`;
+  ctx.font = headerFont;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = textColor;
+  const maxTitleW = Math.max(12, baseWidth - 30);
+  const displayTitle = truncateTextToWidth(title, maxTitleW, headerFont, ctx);
+  ctx.fillText(displayTitle, lx + 19, ly + baseHeaderH * 0.5 + 0.5);
+
+  // Subtle folded dot cue on right edge when collapsed and has memo text
+  if (collapsed && (obj.memo ?? '').trim().length > 0) {
+    ctx.fillStyle = accentColor;
+    ctx.beginPath();
+    ctx.arc(lx + baseWidth - 8, ly + baseHeaderH * 0.5, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // 6. Wrapped multiline memo body when expanded (suppressed while inline HTML textarea is active)
+  if (!collapsed && !isEditing) {
+    const bodyFont = `500 ${baseFontSize}px "IBM Plex Sans", "Noto Sans KR", sans-serif`;
+    const localBodyTopY = ly + baseHeaderH + baseBodyPadTop;
+    ctx.font = bodyFont;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    if (lines.length === 0) {
+      ctx.fillStyle = mutedTextColor;
+      ctx.fillText('클릭하여 메모 입력...', lx + basePaddingX, localBodyTopY);
+    } else {
+      ctx.fillStyle = textColor;
+      for (let i = 0; i < lines.length; i++) {
+        ctx.fillText(lines[i], lx + basePaddingX, localBodyTopY + i * baseLineHeight);
+      }
+    }
+  }
+
+  ctx.restore();
+}
+
 export interface RenderAsterismsOptions {
   ctx: CanvasRenderingContext2D;
   width: number;
@@ -532,8 +1031,10 @@ export interface RenderAsterismsOptions {
   showReticleLabel?: boolean;
   reticleLabelDirection?: OpticsLabelDirection;
   selectedObjectId: string | null;
+  editingNoteId?: string | null;
   draft: AsterismDraftState | null;
   hoverSnap: AsterismSnapPreview | null;
+  hoverPreview?: ChartHoverPreview | null;
   isInnerClip?: boolean;
   isSensorPhoto?: boolean;
 }
@@ -561,8 +1062,10 @@ export function renderAsterismsPass(opts: RenderAsterismsOptions): void {
     showReticleLabel = true,
     reticleLabelDirection = 'ne',
     selectedObjectId,
+    editingNoteId = null,
     draft,
     hoverSnap,
+    hoverPreview,
     isInnerClip,
     isSensorPhoto,
   } = opts;
@@ -579,20 +1082,32 @@ export function renderAsterismsPass(opts: RenderAsterismsOptions): void {
     const layerVisible = visibleLayerIds.has(effectiveLayerId);
     const groupVisible = parentGrp ? parentGrp.visible : true;
 
-    if ((!layerVisible || !groupVisible) && !isSelected) continue;
+    const isHoverPreview =
+      Boolean(hoverPreview) &&
+      ((hoverPreview!.kind === 'asterism_layer' && effectiveLayerId === hoverPreview!.layerId) ||
+        (hoverPreview!.kind === 'asterism_group' && obj.asterismId === hoverPreview!.asterismId) ||
+        (hoverPreview!.kind === 'asterism_object' && obj.id === hoverPreview!.objectId));
+
+    if ((!layerVisible || !groupVisible) && !isSelected && !isHoverPreview) continue;
 
     const fovRange = parentGrp ? parentGrp.visibleFovRange : obj.visibleFovRange;
     let lodAlpha = computeLodFadeAlpha(currentFovDeg, fovRange);
     if (lodAlpha <= 0.01) {
       if (isSelected) {
         lodAlpha = 0.4;
+      } else if (isHoverPreview) {
+        lodAlpha = 0.9;
       } else {
         continue;
       }
+    } else if (isHoverPreview) {
+      lodAlpha = Math.max(0.88, lodAlpha);
     }
 
     const color = resolveAsterismColor(obj.color, theme);
-    const effAlpha = Math.max(0.05, Math.min(1, obj.opacity * lodAlpha));
+    const effAlpha = isHoverPreview
+      ? Math.max(0.75, Math.min(1, obj.opacity * lodAlpha))
+      : Math.max(0.05, Math.min(1, obj.opacity * lodAlpha));
 
     const projectedVerts: ({ x: number; y: number } | null)[] = obj.vertices.map((v) =>
       projector.project(v.raDeg, v.decDeg, 260)
@@ -604,7 +1119,15 @@ export function renderAsterismsPass(opts: RenderAsterismsOptions): void {
     ctx.globalAlpha = effAlpha;
     ctx.strokeStyle = color;
     ctx.fillStyle = color;
-    ctx.lineWidth = isSelected ? obj.lineWidth + 0.7 : obj.lineWidth;
+    ctx.lineWidth = isHoverPreview
+      ? obj.lineWidth + 1.0
+      : isSelected
+      ? obj.lineWidth + 0.7
+      : obj.lineWidth;
+    if (isHoverPreview) {
+      ctx.shadowColor = color;
+      ctx.shadowBlur = theme === 'white' ? 4 : 9;
+    }
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
 
@@ -1063,9 +1586,27 @@ export function renderAsterismsPass(opts: RenderAsterismsOptions): void {
 
     ctx.restore();
 
-    // ONLY render text on canvas for explicit 'label' (텍스트) elements (property names never render on chart!)
+    // ONLY render text on canvas for explicit 'label' (텍스트) or 'note' (메모상자) elements
     if (obj.type === 'label' && validPts.length >= 1) {
       drawStandaloneTextElement(ctx, validPts[0], obj, color, theme, lodAlpha, width, height);
+    } else if (obj.type === 'note' && validPts.length >= 1) {
+      const fallbackRefFov =
+        parentGrp?.savedView?.fsz ?? Math.max(0.5, Math.min(15, fovRange[1] * 0.25));
+      drawNoteBoxElement(
+        ctx,
+        validPts[0],
+        obj,
+        color,
+        theme,
+        lodAlpha,
+        isSelected,
+        isHoverPreview,
+        !isInnerClip && editingNoteId === obj.id,
+        currentFovDeg,
+        fallbackRefFov,
+        width,
+        height
+      );
     }
 
     // Interactive vertex & midpoint handles when selected in Drawing Mode (outer pass only)
@@ -1073,6 +1614,7 @@ export function renderAsterismsPass(opts: RenderAsterismsOptions): void {
       ctx.save();
       if (
         obj.type !== 'label' &&
+        obj.type !== 'note' &&
         obj.type !== 'circle' &&
         obj.type !== 'divider' &&
         obj.vertices.length >= 2
@@ -1501,30 +2043,6 @@ export function renderAsterismsPass(opts: RenderAsterismsOptions): void {
         ctx.moveTo(hoverSnap.x, hoverSnap.y + 6);
         ctx.lineTo(hoverSnap.x, hoverSnap.y + 13);
         ctx.stroke();
-
-        const snapLbl = hoverSnap.starName
-          ? `${hoverSnap.starName}${hoverSnap.mag !== undefined ? ` (${hoverSnap.mag.toFixed(1)}m)` : ''}`
-          : hoverSnap.catalogId ?? 'SNAP';
-        ctx.font = '600 9.5px "IBM Plex Mono", "Noto Sans KR", monospace';
-        const tw = ctx.measureText(snapLbl).width;
-        const bx = Math.min(width - tw - 14, hoverSnap.x + 14);
-        const by = Math.max(14, hoverSnap.y - 18);
-        ctx.fillStyle =
-          theme === 'white'
-            ? 'rgba(255,255,255,0.92)'
-            : theme === 'red'
-            ? 'rgba(18,2,2,0.92)'
-            : 'rgba(10,15,28,0.92)';
-        ctx.strokeStyle = activeColor;
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.roundRect(bx, by - 7.5, tw + 8, 15, 3);
-        ctx.fill();
-        ctx.stroke();
-        ctx.fillStyle = activeColor;
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(snapLbl, bx + 4, by + 0.5);
       }
       ctx.restore();
     }
@@ -1604,7 +2122,12 @@ export function hitTestAsterisms(
             };
           }
         }
-        if (sel.type !== 'label' && sel.type !== 'divider' && sel.vertices.length >= 2) {
+        if (
+          sel.type !== 'label' &&
+          sel.type !== 'note' &&
+          sel.type !== 'divider' &&
+          sel.vertices.length >= 2
+        ) {
           const segCount = sel.type === 'polygon' ? sel.vertices.length : sel.vertices.length - 1;
           for (let i = 0; i < segCount; i++) {
             const a = sel.vertices[i];
@@ -1674,6 +2197,54 @@ export function hitTestAsterisms(
       continue;
     }
 
+    if (obj.type === 'note') {
+      const p = pts[0];
+      if (p) {
+        const fallbackRefFov =
+          parentGrp?.savedView?.fsz ?? Math.max(0.5, Math.min(15, fovRange[1] * 0.25));
+        const { headerRect, boxRect } = computeNoteBoxLayout(
+          p,
+          obj,
+          null,
+          false,
+          currentFovDeg,
+          fallbackRefFov
+        );
+        if (
+          px >= headerRect.x &&
+          px <= headerRect.x + headerRect.w &&
+          py >= headerRect.y &&
+          py <= headerRect.y + headerRect.h
+        ) {
+          return {
+            objectId: obj.id,
+            kind: 'note_header',
+            x: headerRect.x + headerRect.w * 0.5,
+            y: headerRect.y + headerRect.h * 0.5,
+            distPx: 0,
+          };
+        }
+        if (
+          px >= boxRect.x &&
+          px <= boxRect.x + boxRect.w &&
+          py >= boxRect.y &&
+          py <= boxRect.y + boxRect.h
+        ) {
+          const d = 1;
+          if (!best || d < best.distPx) {
+            best = {
+              objectId: obj.id,
+              kind: 'body',
+              x: boxRect.x + boxRect.w * 0.5,
+              y: boxRect.y + boxRect.h * 0.5,
+              distPx: d,
+            };
+          }
+        }
+      }
+      continue;
+    }
+
     const segCount = obj.type === 'polygon' ? pts.length : pts.length - 1;
     for (let i = 0; i < segCount; i++) {
       const p1 = pts[i];
@@ -1693,4 +2264,73 @@ export function hitTestAsterisms(
   }
 
   return best;
+}
+
+/**
+ * Hit-test visible 'note' memo boxes distinguishing their top collapsible header bar vs. editable body,
+ * enabling fold/unfold and direct inline editing even when Drawing Mode is OFF.
+ */
+export function hitTestAsterismNote(
+  px: number,
+  py: number,
+  store: AsterismStoreState,
+  currentFovDeg: number,
+  projector: AsterismProjector,
+  editingNoteId: string | null = null
+): { objectId: string; zone: 'header' | 'body' } | null {
+  if (!store || store.objects.length === 0) return null;
+  const visibleLayers = new Set(store.layers.filter((l) => l.visible).map((l) => l.id));
+  const asterismMap = new Map<string, AsterismGroup>(store.asterisms.map((g) => [g.id, g]));
+
+  for (let idx = store.objects.length - 1; idx >= 0; idx--) {
+    const obj = store.objects[idx];
+    if (obj.type !== 'note' || obj.vertices.length === 0) continue;
+    const parentGrp = asterismMap.get(obj.asterismId);
+    const effLayerId = parentGrp ? parentGrp.layerId : obj.layerId;
+    if (!visibleLayers.has(effLayerId) || (parentGrp && !parentGrp.visible)) continue;
+    const fovRange = parentGrp ? parentGrp.visibleFovRange : obj.visibleFovRange;
+    if (computeLodFadeAlpha(currentFovDeg, fovRange) <= 0.01) continue;
+
+    const p = projector.project(obj.vertices[0].raDeg, obj.vertices[0].decDeg, 160);
+    if (!p) continue;
+    const fallbackRefFov =
+      parentGrp?.savedView?.fsz ?? Math.max(0.5, Math.min(15, fovRange[1] * 0.25));
+    const { headerRect, boxRect } = computeNoteBoxLayout(
+      p,
+      obj,
+      null,
+      editingNoteId === obj.id,
+      currentFovDeg,
+      fallbackRefFov
+    );
+    if (
+      px >= headerRect.x &&
+      px <= headerRect.x + headerRect.w &&
+      py >= headerRect.y &&
+      py <= headerRect.y + headerRect.h
+    ) {
+      return { objectId: obj.id, zone: 'header' };
+    }
+    if (
+      !obj.noteCollapsed &&
+      px >= boxRect.x &&
+      px <= boxRect.x + boxRect.w &&
+      py >= boxRect.y &&
+      py <= boxRect.y + boxRect.h
+    ) {
+      return { objectId: obj.id, zone: 'body' };
+    }
+  }
+  return null;
+}
+
+export function hitTestAsterismNoteHeader(
+  px: number,
+  py: number,
+  store: AsterismStoreState,
+  currentFovDeg: number,
+  projector: AsterismProjector
+): string | null {
+  const hit = hitTestAsterismNote(px, py, store, currentFovDeg, projector);
+  return hit?.zone === 'header' ? hit.objectId : null;
 }

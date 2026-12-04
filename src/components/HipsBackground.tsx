@@ -131,6 +131,7 @@ precision highp float;
 uniform sampler2D uAllsky;
 uniform vec2 uResolution;
 uniform float uScale;
+uniform float uProjD;
 uniform float uRa0;
 uniform float uDec0;
 uniform float uAlt0;
@@ -208,7 +209,8 @@ void main() {
   float px = unrot.x / (uScale * dirX);
   float py = unrot.y / (uScale * dirY);
   float rho = length(vec2(px, py));
-  float c = 2.0 * atan(rho * 0.5);
+  float aProj = 1.0 + uProjD;
+  float c = atan(rho, aProj) + asin(clamp((rho * uProjD) / length(vec2(aProj, rho)), -1.0, 1.0));
 
   vec3 bgCol = (uThemeMode > 1.5)
     ? vec3(0.024, 0.0, 0.0)
@@ -980,6 +982,7 @@ export const HipsBackground = forwardRef<HipsBackgroundHandle, HipsBackgroundPro
         gl.uniform1i(gl.getUniformLocation(allskyProg, 'uAllsky'), 0);
         gl.uniform2f(gl.getUniformLocation(allskyProg, 'uResolution'), targetW, targetH);
         gl.uniform1f(gl.getUniformLocation(allskyProg, 'uScale'), baseProj.scale * rDpr);
+        gl.uniform1f(gl.getUniformLocation(allskyProg, 'uProjD'), baseProj.projD);
         gl.uniform1f(gl.getUniformLocation(allskyProg, 'uRa0'), baseProj.ra0Deg * DEG2RAD);
         gl.uniform1f(gl.getUniformLocation(allskyProg, 'uDec0'), baseProj.dec0Deg * DEG2RAD);
         gl.uniform1f(gl.getUniformLocation(allskyProg, 'uAlt0'), baseProj.alt0Deg * DEG2RAD);
