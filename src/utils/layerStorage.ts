@@ -129,9 +129,21 @@ export function sanitizeLayerSettings(
       obj.showConstellationBoundaries,
       fallback.showConstellationBoundaries
     ),
+    constellationBoundaryOpacity: clampNum(
+      obj.constellationBoundaryOpacity ?? obj.constellationLineOpacity,
+      fallback.constellationBoundaryOpacity ?? fallback.constellationLineOpacity,
+      0.05,
+      1.0
+    ),
     showConstellationNames: readBool(
       obj.showConstellationNames,
       fallback.showConstellationNames
+    ),
+    constellationNameOpacity: clampNum(
+      obj.constellationNameOpacity ?? obj.constellationLineOpacity,
+      fallback.constellationNameOpacity ?? fallback.constellationLineOpacity,
+      0.05,
+      1.0
     ),
     showSolarSystem: readBool(obj.showSolarSystem, fallback.showSolarSystem),
     showSolarSun: readBool(
@@ -489,11 +501,15 @@ const RECOGNIZED_LAYER_KEYS: readonly string[] = [
   'showMilkyWay',
   'showConstellationLines',
   'constellationLineColor',
+  'constellationLineOpacity',
   'constellationProjectionMode',
   'showConstellationArt',
   'constellationArtScope',
   'constellationArtOpacity',
+  'showConstellationBoundaries',
+  'constellationBoundaryOpacity',
   'showConstellationNames',
+  'constellationNameOpacity',
   'showSolarSystem',
   'showSolarSun',
   'showSolarPlanets',

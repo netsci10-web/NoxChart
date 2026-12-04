@@ -142,13 +142,15 @@ export interface LayerSettings {
   showConstellationLines: boolean;
   constellationLineColor?: string; // '' (기본색) 또는 #RRGGBB 별자리 선 표시색
   constellationLineStyle: ConstellationLineStyle;
-  constellationLineOpacity: number; // 0.05..1.0
+  constellationLineOpacity: number; // 0.05..1.0 별자리 선 진하기
   constellationProjectionMode?: ConstellationProjectionMode; // 별자리 투영 모드 (현대 / 고전 도안)
   showConstellationArt?: boolean; // 독립 렌더링 레이어: 별자리 경계 내부 고전 도안 투영
   constellationArtScope?: 'all' | 'center'; // 고전 도안 표시 범위 (전체 / 중심 별자리만)
   constellationArtOpacity?: number; // 0.05..1.0 고전 도안 투영 진하기
   showConstellationBoundaries: boolean;
+  constellationBoundaryOpacity?: number; // 0.05..1.0 별자리 경계선 진하기
   showConstellationNames: boolean;
+  constellationNameOpacity?: number; // 0.05..1.0 별자리 이름 진하기
   showSolarSystem: boolean;
   showSolarSun: boolean;
   showSolarPlanets: boolean;

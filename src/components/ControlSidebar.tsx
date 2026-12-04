@@ -14,6 +14,8 @@ import {
   Crosshair,
   Download,
   Eye,
+  FlipHorizontal2,
+  FlipVertical2,
   FolderOpen,
   HardDrive,
   Image,
@@ -4068,8 +4070,9 @@ export function ControlSidebar({
               {/* 항성 한계등급 기준 슬라이드바 */}
               <div className="space-y-0.5">
                 <div className="flex items-center justify-between text-[10px]">
-                  <span className={`whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
-                    항성 한계등급
+                  <span className={`flex items-center gap-1.5 whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
+                    <span aria-hidden="true" className="text-[13px] leading-none opacity-80 shrink-0">•</span>
+                    <span>항성 한계등급</span>
                   </span>
                   <span className={`font-mono tabular-nums whitespace-nowrap ${ui.textPrimary}`}>
                     {getLimitingMagnitude(view.fsz, layers.magOffset).toFixed(1)}m{' '}
@@ -4101,8 +4104,9 @@ export function ControlSidebar({
                 }`}
               >
                 <div className="flex items-center justify-between text-[10px]">
-                  <span className={`whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
-                    DSO 한계등급
+                  <span className={`flex items-center gap-1.5 whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
+                    <span aria-hidden="true" className="text-[13px] leading-none opacity-80 shrink-0">•</span>
+                    <span>DSO 한계등급</span>
                   </span>
                   <span className={`font-mono tabular-nums whitespace-nowrap ${ui.textPrimary}`}>
                     {layers.showDso ? (
@@ -4724,8 +4728,9 @@ export function ControlSidebar({
                   htmlFor="layers-chk-constellation-lines"
                   className="flex-1 min-w-0 cursor-pointer"
                 >
-                  <span className={`whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
-                    별자리 선 (Stick Figures)
+                  <span className={`flex items-center gap-1.5 whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
+                    <span aria-hidden="true" className="text-[13px] leading-none opacity-80 shrink-0">•</span>
+                    <span>별자리 선 (Stick Figures)</span>
                   </span>
                 </label>
                 <div className="flex items-center gap-1.5 shrink-0">
@@ -4756,9 +4761,43 @@ export function ControlSidebar({
                 </div>
               </div>
 
+              <div
+                className={`pl-3 pb-0.5 space-y-0.5 transition-opacity ${
+                  layers.showConstellationLines ? '' : 'opacity-45 cursor-not-allowed'
+                }`}
+              >
+                <div className="flex items-center justify-between text-[9.5px]">
+                  <span className={`whitespace-nowrap tracking-[-0.05em] ${ui.textMuted}`}>
+                    별자리 선 진하기
+                  </span>
+                  <span className={`font-mono tabular-nums ${ui.textSecondary}`}>
+                    {Math.round((layers.constellationLineOpacity ?? 0.35) * 100)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0.05}
+                  max={1}
+                  step={0.05}
+                  disabled={!layers.showConstellationLines}
+                  value={layers.constellationLineOpacity ?? 0.35}
+                  onChange={(e) =>
+                    onChangeLayers((p) => ({
+                      ...p,
+                      constellationLineOpacity: Number(e.target.value),
+                    }))
+                  }
+                  aria-label="별자리 선 진하기"
+                  className={`w-full h-1 accent-cyan-500 ${
+                    layers.showConstellationLines ? 'cursor-pointer' : 'cursor-not-allowed'
+                  }`}
+                />
+              </div>
+
               <label className="flex items-center justify-between gap-1.5 py-0.5 cursor-pointer">
-                <span className={`whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
-                  별자리 경계선 (IAU Boundaries)
+                <span className={`flex items-center gap-1.5 whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
+                  <span aria-hidden="true" className="text-[13px] leading-none opacity-80 shrink-0">•</span>
+                  <span>별자리 경계선 (IAU Boundaries)</span>
                 </span>
                 <input
                   type="checkbox"
@@ -4773,10 +4812,51 @@ export function ControlSidebar({
                 />
               </label>
 
+              <div
+                className={`pl-3 pb-0.5 space-y-0.5 transition-opacity ${
+                  layers.showConstellationBoundaries ? '' : 'opacity-45 cursor-not-allowed'
+                }`}
+              >
+                <div className="flex items-center justify-between text-[9.5px]">
+                  <span className={`whitespace-nowrap tracking-[-0.05em] ${ui.textMuted}`}>
+                    별자리 경계선 진하기
+                  </span>
+                  <span className={`font-mono tabular-nums ${ui.textSecondary}`}>
+                    {Math.round(
+                      (layers.constellationBoundaryOpacity ??
+                        layers.constellationLineOpacity ??
+                        0.35) * 100
+                    )}
+                    %
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0.05}
+                  max={1}
+                  step={0.05}
+                  disabled={!layers.showConstellationBoundaries}
+                  value={
+                    layers.constellationBoundaryOpacity ?? layers.constellationLineOpacity ?? 0.35
+                  }
+                  onChange={(e) =>
+                    onChangeLayers((p) => ({
+                      ...p,
+                      constellationBoundaryOpacity: Number(e.target.value),
+                    }))
+                  }
+                  aria-label="별자리 경계선 진하기"
+                  className={`w-full h-1 accent-cyan-500 ${
+                    layers.showConstellationBoundaries ? 'cursor-pointer' : 'cursor-not-allowed'
+                  }`}
+                />
+              </div>
+
               <div className="flex items-center justify-between gap-1.5 py-0.5">
                 <label className="flex items-center gap-1.5 cursor-pointer min-w-0">
-                  <span className={`whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
-                    별자리 이름 라벨
+                  <span className={`flex items-center gap-1.5 whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
+                    <span aria-hidden="true" className="text-[13px] leading-none opacity-80 shrink-0">•</span>
+                    <span>별자리 이름 라벨</span>
                   </span>
                 </label>
                 <div className="flex items-center gap-1.5 shrink-0">
@@ -4804,46 +4884,43 @@ export function ControlSidebar({
                 </div>
               </div>
 
-              {(() => {
-                const anyConstellationActive =
-                  layers.showConstellationLines ||
-                  layers.showConstellationBoundaries ||
-                  layers.showConstellationNames;
-                return (
-                  <div
-                    className={`pl-2 pt-0.5 pb-0.5 space-y-0.5 transition-opacity ${
-                      anyConstellationActive ? '' : 'opacity-45 cursor-not-allowed'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between text-[10px]">
-                      <span className={`whitespace-nowrap tracking-[-0.05em] ${ui.textMuted}`}>
-                        별자리선 · 경계선 · 이름 진하기
-                      </span>
-                      <span className={`font-mono tabular-nums ${ui.textSecondary}`}>
-                        {Math.round(layers.constellationLineOpacity * 100)}%
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0.05}
-                      max={1}
-                      step={0.05}
-                      disabled={!anyConstellationActive}
-                      value={layers.constellationLineOpacity}
-                      onChange={(e) =>
-                        onChangeLayers((p) => ({
-                          ...p,
-                          constellationLineOpacity: Number(e.target.value),
-                        }))
-                      }
-                      aria-label="별자리선, 경계선 및 이름 진하기"
-                      className={`w-full h-1.5 accent-cyan-500 ${
-                        anyConstellationActive ? 'cursor-pointer' : 'cursor-not-allowed'
-                      }`}
-                    />
-                  </div>
-                );
-              })()}
+              <div
+                className={`pl-3 pb-0.5 space-y-0.5 transition-opacity ${
+                  layers.showConstellationNames ? '' : 'opacity-45 cursor-not-allowed'
+                }`}
+              >
+                <div className="flex items-center justify-between text-[9.5px]">
+                  <span className={`whitespace-nowrap tracking-[-0.05em] ${ui.textMuted}`}>
+                    별자리 이름 진하기
+                  </span>
+                  <span className={`font-mono tabular-nums ${ui.textSecondary}`}>
+                    {Math.round(
+                      (layers.constellationNameOpacity ??
+                        layers.constellationLineOpacity ??
+                        0.35) * 100
+                    )}
+                    %
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0.05}
+                  max={1}
+                  step={0.05}
+                  disabled={!layers.showConstellationNames}
+                  value={layers.constellationNameOpacity ?? layers.constellationLineOpacity ?? 0.35}
+                  onChange={(e) =>
+                    onChangeLayers((p) => ({
+                      ...p,
+                      constellationNameOpacity: Number(e.target.value),
+                    }))
+                  }
+                  aria-label="별자리 이름 진하기"
+                  className={`w-full h-1 accent-cyan-500 ${
+                    layers.showConstellationNames ? 'cursor-pointer' : 'cursor-not-allowed'
+                  }`}
+                />
+              </div>
 
               {/* Independent Rendering Layer: Classical Constellation Art (IAU Boundary Clipped) */}
               {(() => {
@@ -4855,8 +4932,9 @@ export function ControlSidebar({
                   <div className={`pt-1.5 mt-1 border-t space-y-1 ${ui.divider}`}>
                     <div className="flex items-center justify-between gap-1.5 py-0.5">
                       <label className="flex items-center gap-1.5 cursor-pointer min-w-0">
-                        <span className={`whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
-                          별자리 그림 도안 투영
+                        <span className={`flex items-center gap-1.5 whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
+                          <span aria-hidden="true" className="text-[13px] leading-none opacity-80 shrink-0">•</span>
+                          <span>별자리 그림 도안 투영</span>
                         </span>
                       </label>
                       <div className="flex items-center gap-1.5 shrink-0">
@@ -5010,6 +5088,7 @@ export function ControlSidebar({
 
               <label className="flex items-center justify-between gap-1.5 py-0.5 cursor-pointer">
                 <span className={`flex items-center gap-1.5 whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
+                  <span aria-hidden="true" className="text-[13px] leading-none opacity-80 shrink-0">•</span>
                   <span>태양계 천체</span>
                   {partialSolarSelected && (
                     <span className={`font-mono text-[9px] tabular-nums ${ui.accentText}`}>
@@ -5087,8 +5166,9 @@ export function ControlSidebar({
                   layers.showSolarSystem ? 'cursor-pointer' : 'opacity-45 cursor-not-allowed'
                 }`}
               >
-                <span className={`whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
-                  행성 위성의 표면
+                <span className={`flex items-center gap-1.5 whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
+                  <span aria-hidden="true" className="text-[13px] leading-none opacity-80 shrink-0">•</span>
+                  <span>행성 위성의 표면</span>
                 </span>
                 <input
                   type="checkbox"
@@ -5106,8 +5186,9 @@ export function ControlSidebar({
                   layers.showSolarSystem ? 'cursor-pointer' : 'opacity-45 cursor-not-allowed'
                 }`}
               >
-                <span className={`whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
-                  태양·달·행성 궤도
+                <span className={`flex items-center gap-1.5 whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
+                  <span aria-hidden="true" className="text-[13px] leading-none opacity-80 shrink-0">•</span>
+                  <span>태양·달·행성 궤도</span>
                 </span>
                 <input
                   type="checkbox"
@@ -5125,8 +5206,9 @@ export function ControlSidebar({
                   layers.showSolarSystem ? 'cursor-pointer' : 'opacity-45 cursor-not-allowed'
                 }`}
               >
-                <span className={`whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
-                  태양계 라벨
+                <span className={`flex items-center gap-1.5 whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
+                  <span aria-hidden="true" className="text-[13px] leading-none opacity-80 shrink-0">•</span>
+                  <span>태양계 라벨</span>
                 </span>
                 <input
                   type="checkbox"
@@ -5360,8 +5442,9 @@ export function ControlSidebar({
                   htmlFor="layers-chk-star-outlines"
                   className="flex-1 min-w-0 cursor-pointer"
                 >
-                  <span className={`whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
-                    항성표시
+                  <span className={`flex items-center gap-1.5 whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
+                    <span aria-hidden="true" className="text-[13px] leading-none opacity-80 shrink-0">•</span>
+                    <span>항성표시</span>
                   </span>
                 </label>
                 <div className="flex items-center gap-1.5 shrink-0">
@@ -5393,8 +5476,8 @@ export function ControlSidebar({
               </div>
 
               {layers.showStarOutlines && (
-                <div className="pl-2 pb-0.5 space-y-0.5">
-                  <div className="flex items-center justify-between text-[10px]">
+                <div className="pl-3 pb-0.5 space-y-0.5">
+                  <div className="flex items-center justify-between text-[9.5px]">
                     <span className={`whitespace-nowrap tracking-[-0.05em] ${ui.textMuted}`}>
                       항성표시 진하기
                     </span>
@@ -5415,14 +5498,15 @@ export function ControlSidebar({
                       }))
                     }
                     aria-label="항성표시 진하기"
-                    className="w-full h-1.5 accent-cyan-500 cursor-pointer"
+                    className="w-full h-1 accent-cyan-500 cursor-pointer"
                   />
                 </div>
               )}
 
               <label className="flex items-center justify-between gap-1.5 py-0.5 cursor-pointer">
-                <span className={`whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
-                  항성 B-V 분광 색상
+                <span className={`flex items-center gap-1.5 whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
+                  <span aria-hidden="true" className="text-[13px] leading-none opacity-80 shrink-0">•</span>
+                  <span>항성 B-V 분광 색상</span>
                 </span>
                 <input
                   type="checkbox"
@@ -5435,8 +5519,9 @@ export function ControlSidebar({
               </label>
 
               <div className="flex items-center justify-between gap-1.5 py-0.5">
-                <span className={`whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
-                  항성 이름 표시
+                <span className={`flex items-center gap-1.5 whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
+                  <span aria-hidden="true" className="text-[13px] leading-none opacity-80 shrink-0">•</span>
+                  <span>항성 이름 표시</span>
                 </span>
                 <div className="flex items-center gap-1.5 shrink-0">
                   <button
@@ -5464,8 +5549,9 @@ export function ControlSidebar({
               </div>
 
               <label className="flex items-center justify-between gap-1.5 py-0.5 cursor-pointer">
-                <span className={`whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
-                  알려진 항성 이름 표시
+                <span className={`flex items-center gap-1.5 whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
+                  <span aria-hidden="true" className="text-[13px] leading-none opacity-80 shrink-0">•</span>
+                  <span>알려진 항성 이름 표시</span>
                 </span>
                 <input
                   type="checkbox"
@@ -5478,13 +5564,16 @@ export function ControlSidebar({
               </label>
 
               {(layers.showStarLabels || layers.showProperStarNames) && (
-                <div className="pl-2 pb-0.5 space-y-1.5">
-                  <div className="space-y-0.5">
-                    <div className="flex items-center justify-between text-[10px]">
-                      <span className={`whitespace-nowrap tracking-[-0.05em] ${ui.textMuted}`}>
-                        항성표시밀도
+                <div className="pl-3 pb-0.5 grid grid-cols-2 gap-2">
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="flex items-center justify-between gap-1 text-[9.5px]">
+                      <span
+                        className={`whitespace-nowrap tracking-[-0.05em] truncate ${ui.textMuted}`}
+                        title="항성 표시 밀도"
+                      >
+                        표시 밀도
                       </span>
-                      <span className={`font-mono tabular-nums ${ui.textSecondary}`}>
+                      <span className={`font-mono tabular-nums shrink-0 ${ui.textSecondary}`}>
                         {layers.starLabelDensityPct}%
                       </span>
                     </div>
@@ -5500,16 +5589,20 @@ export function ControlSidebar({
                           starLabelDensityPct: Number(e.target.value),
                         }))
                       }
+                      title={`항성 표시 밀도: ${layers.starLabelDensityPct}%`}
                       aria-label="항성표시밀도"
-                      className="w-full h-1.5 accent-cyan-500 cursor-pointer"
+                      className="w-full h-1 accent-cyan-500 cursor-pointer"
                     />
                   </div>
-                  <div className="space-y-0.5">
-                    <div className="flex items-center justify-between text-[10px]">
-                      <span className={`whitespace-nowrap tracking-[-0.05em] ${ui.textMuted}`}>
-                        항성 이름 표시 진하기
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="flex items-center justify-between gap-1 text-[9.5px]">
+                      <span
+                        className={`whitespace-nowrap tracking-[-0.05em] truncate ${ui.textMuted}`}
+                        title="항성 이름 표시 진하기"
+                      >
+                        진하기
                       </span>
-                      <span className={`font-mono tabular-nums ${ui.textSecondary}`}>
+                      <span className={`font-mono tabular-nums shrink-0 ${ui.textSecondary}`}>
                         {Math.round((layers.starLabelOpacity ?? 1) * 100)}%
                       </span>
                     </div>
@@ -5525,16 +5618,18 @@ export function ControlSidebar({
                           starLabelOpacity: Number(e.target.value),
                         }))
                       }
+                      title={`항성 이름 표시 진하기: ${Math.round((layers.starLabelOpacity ?? 1) * 100)}%`}
                       aria-label="항성 이름 표시 진하기"
-                      className="w-full h-1.5 accent-cyan-500 cursor-pointer"
+                      className="w-full h-1 accent-cyan-500 cursor-pointer"
                     />
                   </div>
                 </div>
               )}
 
               <label className="flex items-center justify-between gap-1.5 py-0.5 cursor-pointer">
-                <span className={`whitespace-nowrap tracking-[-0.06em] ${ui.textSecondary}`}>
-                  Gaia DR3 실시간 심층 별 (≤10°)
+                <span className={`flex items-center gap-1.5 whitespace-nowrap tracking-[-0.06em] ${ui.textSecondary}`}>
+                  <span aria-hidden="true" className="text-[13px] leading-none opacity-80 shrink-0">•</span>
+                  <span>Gaia DR3 실시간 심층 별 (≤10°)</span>
                 </span>
                 <input
                   type="checkbox"
@@ -5695,8 +5790,9 @@ export function ControlSidebar({
               })()}
 
               <label className="flex items-center justify-between gap-1.5 py-0.5 cursor-pointer">
-                <span className={`whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
-                  오프라인 배경 성야 보강
+                <span className={`flex items-center gap-1.5 whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
+                  <span aria-hidden="true" className="text-[13px] leading-none opacity-80 shrink-0">•</span>
+                  <span>오프라인 배경 성야 보강</span>
                 </span>
                 <input
                   type="checkbox"
@@ -5750,8 +5846,9 @@ export function ControlSidebar({
                   htmlFor="layers-chk-double-stars"
                   className="flex-1 min-w-0 cursor-pointer"
                 >
-                  <span className={`whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
-                    이중성 · 다중성 표기
+                  <span className={`flex items-center gap-1.5 whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
+                    <span aria-hidden="true" className="text-[13px] leading-none opacity-80 shrink-0">•</span>
+                    <span>이중성 · 다중성 표기</span>
                   </span>
                 </label>
                 <div className="flex items-center gap-1.5 shrink-0">
@@ -5841,56 +5938,65 @@ export function ControlSidebar({
                     </button>
                   </div>
 
-                  <div className="pl-2 space-y-0.5">
-                    <div className="flex items-center justify-between text-[10px]">
-                      <span className={`whitespace-nowrap tracking-[-0.05em] ${ui.textMuted}`}>
-                        표시 밀도 (화면 밝기 상위)
-                      </span>
-                      <span className={`font-mono tabular-nums ${ui.textSecondary}`}>
-                        {layers.doubleStarDensityPct}%
-                      </span>
+                  <div className="pl-2 pb-0.5 grid grid-cols-2 gap-2">
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex items-center justify-between gap-1 text-[9.5px]">
+                        <span
+                          className={`whitespace-nowrap tracking-[-0.05em] truncate ${ui.textMuted}`}
+                          title="이중성·다중성 표시 밀도 (화면 밝기 상위)"
+                        >
+                          표시 밀도
+                        </span>
+                        <span className={`font-mono tabular-nums shrink-0 ${ui.textSecondary}`}>
+                          {layers.doubleStarDensityPct}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        step={1}
+                        value={layers.doubleStarDensityPct}
+                        onChange={(e) =>
+                          onChangeLayers((p) => ({
+                            ...p,
+                            doubleStarDensityPct: Number(e.target.value),
+                          }))
+                        }
+                        title={`이중성·다중성 표시 밀도: ${layers.doubleStarDensityPct}% (화면 밝기 상위)`}
+                        aria-label="이중성 다중성 표시 밀도"
+                        className="w-full h-1 accent-cyan-500 cursor-pointer"
+                      />
                     </div>
-                    <input
-                      type="range"
-                      min={0}
-                      max={100}
-                      step={1}
-                      value={layers.doubleStarDensityPct}
-                      onChange={(e) =>
-                        onChangeLayers((p) => ({
-                          ...p,
-                          doubleStarDensityPct: Number(e.target.value),
-                        }))
-                      }
-                      aria-label="이중성 다중성 표시 밀도"
-                      className="w-full h-1.5 accent-cyan-500 cursor-pointer"
-                    />
-                  </div>
-
-                  <div className="pl-2 space-y-0.5">
-                    <div className="flex items-center justify-between text-[10px]">
-                      <span className={`whitespace-nowrap tracking-[-0.05em] ${ui.textMuted}`}>
-                        이중성 심볼 진하기
-                      </span>
-                      <span className={`font-mono tabular-nums ${ui.textSecondary}`}>
-                        {Math.round((layers.doubleStarSymbolOpacity ?? 1) * 100)}%
-                      </span>
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex items-center justify-between gap-1 text-[9.5px]">
+                        <span
+                          className={`whitespace-nowrap tracking-[-0.05em] truncate ${ui.textMuted}`}
+                          title="이중성 심볼 진하기"
+                        >
+                          진하기
+                        </span>
+                        <span className={`font-mono tabular-nums shrink-0 ${ui.textSecondary}`}>
+                          {Math.round((layers.doubleStarSymbolOpacity ?? 1) * 100)}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0.05}
+                        max={1}
+                        step={0.05}
+                        value={layers.doubleStarSymbolOpacity ?? 1}
+                        onChange={(e) =>
+                          onChangeLayers((p) => ({
+                            ...p,
+                            doubleStarSymbolOpacity: Number(e.target.value),
+                          }))
+                        }
+                        title={`이중성 심볼 진하기: ${Math.round((layers.doubleStarSymbolOpacity ?? 1) * 100)}%`}
+                        aria-label="이중성 다중성 심볼 진하기"
+                        className="w-full h-1 accent-cyan-500 cursor-pointer"
+                      />
                     </div>
-                    <input
-                      type="range"
-                      min={0.05}
-                      max={1}
-                      step={0.05}
-                      value={layers.doubleStarSymbolOpacity ?? 1}
-                      onChange={(e) =>
-                        onChangeLayers((p) => ({
-                          ...p,
-                          doubleStarSymbolOpacity: Number(e.target.value),
-                        }))
-                      }
-                      aria-label="이중성 다중성 심볼 진하기"
-                      className="w-full h-1.5 accent-cyan-500 cursor-pointer"
-                    />
                   </div>
 
                   <div className="space-y-1">
@@ -5933,8 +6039,9 @@ export function ControlSidebar({
                   </div>
 
                   <label className="flex items-center justify-between gap-1.5 py-0.5 cursor-pointer">
-                    <span className={`whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
-                      이중성 · 다중성 이름 라벨
+                    <span className={`flex items-center gap-1.5 whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
+                      <span aria-hidden="true" className="text-[13px] leading-none opacity-80 shrink-0">•</span>
+                      <span>이중성 · 다중성 이름 라벨</span>
                     </span>
                     <input
                       type="checkbox"
@@ -5947,13 +6054,16 @@ export function ControlSidebar({
                   </label>
 
                   {layers.showDoubleStarLabels && (
-                    <div className="pl-2 pb-0.5 space-y-1.5">
-                      <div className="space-y-0.5">
-                        <div className="flex items-center justify-between text-[10px]">
-                          <span className={`whitespace-nowrap tracking-[-0.05em] ${ui.textMuted}`}>
-                            이름 라벨 밀도 (화면 밝기 상위)
+                    <div className="pl-2 pb-0.5 grid grid-cols-2 gap-2">
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex items-center justify-between gap-1 text-[9.5px]">
+                          <span
+                            className={`whitespace-nowrap tracking-[-0.05em] truncate ${ui.textMuted}`}
+                            title="이중성 이름 라벨 표시 밀도 (화면 밝기 상위)"
+                          >
+                            표시 밀도
                           </span>
-                          <span className={`font-mono tabular-nums ${ui.textSecondary}`}>
+                          <span className={`font-mono tabular-nums shrink-0 ${ui.textSecondary}`}>
                             {layers.doubleStarLabelDensityPct}%
                           </span>
                         </div>
@@ -5969,17 +6079,21 @@ export function ControlSidebar({
                               doubleStarLabelDensityPct: Number(e.target.value),
                             }))
                           }
+                          title={`이중성 이름 라벨 표시 밀도: ${layers.doubleStarLabelDensityPct}% (화면 밝기 상위)`}
                           aria-label="이중성 다중성 이름 라벨 밀도"
-                          className="w-full h-1.5 accent-cyan-500 cursor-pointer"
+                          className="w-full h-1 accent-cyan-500 cursor-pointer"
                         />
                       </div>
 
-                      <div className="space-y-0.5">
-                        <div className="flex items-center justify-between text-[10px]">
-                          <span className={`whitespace-nowrap tracking-[-0.05em] ${ui.textMuted}`}>
-                            이중성 이름 라벨 진하기
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex items-center justify-between gap-1 text-[9.5px]">
+                          <span
+                            className={`whitespace-nowrap tracking-[-0.05em] truncate ${ui.textMuted}`}
+                            title="이중성 이름 라벨 진하기"
+                          >
+                            진하기
                           </span>
-                          <span className={`font-mono tabular-nums ${ui.textSecondary}`}>
+                          <span className={`font-mono tabular-nums shrink-0 ${ui.textSecondary}`}>
                             {Math.round((layers.doubleStarLabelOpacity ?? 1) * 100)}%
                           </span>
                         </div>
@@ -5995,8 +6109,9 @@ export function ControlSidebar({
                               doubleStarLabelOpacity: Number(e.target.value),
                             }))
                           }
+                          title={`이중성 이름 라벨 진하기: ${Math.round((layers.doubleStarLabelOpacity ?? 1) * 100)}%`}
                           aria-label="이중성 다중성 이름 라벨 진하기"
-                          className="w-full h-1.5 accent-cyan-500 cursor-pointer"
+                          className="w-full h-1 accent-cyan-500 cursor-pointer"
                         />
                       </div>
                     </div>
@@ -6046,8 +6161,9 @@ export function ControlSidebar({
                     htmlFor="layers-chk-dso"
                     className="flex-1 min-w-0 cursor-pointer"
                   >
-                    <span className={`whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
-                      심우주 천체 (DSO 심볼)
+                    <span className={`flex items-center gap-1.5 whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
+                      <span aria-hidden="true" className="text-[13px] leading-none opacity-80 shrink-0">•</span>
+                      <span>심우주 천체 (DSO 심볼)</span>
                     </span>
                   </label>
                   <div className="flex items-center gap-1.5 shrink-0">
@@ -6078,71 +6194,86 @@ export function ControlSidebar({
                   </div>
                 </div>
 
-                {layers.showDso && (
-                  <div className="pl-2 pb-0.5 space-y-0.5">
-                    <div className="flex items-center justify-between text-[10px]">
-                      <span className={`whitespace-nowrap tracking-[-0.05em] ${ui.textMuted}`}>
-                        심볼 시각화 (화면 밝기 상위)
-                      </span>
-                      <span className={`font-mono tabular-nums ${ui.textSecondary}`}>
-                        {layers.dsoSymbolDensityPct}%
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0}
-                      max={100}
-                      step={1}
-                      value={layers.dsoSymbolDensityPct}
-                      onChange={(e) =>
-                        onChangeLayers((p) => ({
-                          ...p,
-                          dsoSymbolDensityPct: Number(e.target.value),
-                        }))
-                      }
-                      aria-label="심우주 천체 심볼 시각화 비율"
-                      className="w-full h-1.5 accent-cyan-500 cursor-pointer"
-                    />
-                  </div>
-                )}
-
                 {(() => {
                   const anyDsoActive =
                     layers.showDso ||
                     layers.showMessierCatalog ||
                     layers.showCaldwellCatalog;
                   return (
-                    <div
-                      className={`pl-2 pt-0.5 pb-1 space-y-0.5 transition-opacity ${
-                        anyDsoActive ? '' : 'opacity-45 cursor-not-allowed'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between text-[10px]">
-                        <span className={`whitespace-nowrap tracking-[-0.05em] ${ui.textMuted}`}>
-                          DSO 심볼 진하기
-                        </span>
-                        <span className={`font-mono tabular-nums ${ui.textSecondary}`}>
-                          {Math.round(layers.dsoSymbolOpacity * 100)}%
-                        </span>
-                      </div>
-                      <input
-                        type="range"
-                        min={0.05}
-                        max={1}
-                        step={0.05}
-                        disabled={!anyDsoActive}
-                        value={layers.dsoSymbolOpacity}
-                        onChange={(e) =>
-                          onChangeLayers((p) => ({
-                            ...p,
-                            dsoSymbolOpacity: Number(e.target.value),
-                          }))
-                        }
-                        aria-label="심우주 천체 심볼 진하기"
-                        className={`w-full h-1.5 accent-cyan-500 ${
-                          anyDsoActive ? 'cursor-pointer' : 'cursor-not-allowed'
+                    <div className="pl-2 pt-0.5 pb-1 grid grid-cols-2 gap-2">
+                      <div
+                        className={`min-w-0 space-y-0.5 transition-opacity ${
+                          layers.showDso ? '' : 'opacity-45 cursor-not-allowed'
                         }`}
-                      />
+                      >
+                        <div className="flex items-center justify-between gap-1 text-[9.5px]">
+                          <span
+                            className={`whitespace-nowrap tracking-[-0.05em] truncate ${ui.textMuted}`}
+                            title="DSO 심볼 표시 밀도 (화면 밝기 상위)"
+                          >
+                            표시 밀도
+                          </span>
+                          <span className={`font-mono tabular-nums shrink-0 ${ui.textSecondary}`}>
+                            {layers.dsoSymbolDensityPct}%
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={100}
+                          step={1}
+                          disabled={!layers.showDso}
+                          value={layers.dsoSymbolDensityPct}
+                          onChange={(e) =>
+                            onChangeLayers((p) => ({
+                              ...p,
+                              dsoSymbolDensityPct: Number(e.target.value),
+                            }))
+                          }
+                          title={`DSO 심볼 표시 밀도: ${layers.dsoSymbolDensityPct}% (화면 밝기 상위)`}
+                          aria-label="심우주 천체 심볼 시각화 비율"
+                          className={`w-full h-1 accent-cyan-500 ${
+                            layers.showDso ? 'cursor-pointer' : 'cursor-not-allowed'
+                          }`}
+                        />
+                      </div>
+
+                      <div
+                        className={`min-w-0 space-y-0.5 transition-opacity ${
+                          anyDsoActive ? '' : 'opacity-45 cursor-not-allowed'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1 text-[9.5px]">
+                          <span
+                            className={`whitespace-nowrap tracking-[-0.05em] truncate ${ui.textMuted}`}
+                            title="DSO 심볼 진하기"
+                          >
+                            진하기
+                          </span>
+                          <span className={`font-mono tabular-nums shrink-0 ${ui.textSecondary}`}>
+                            {Math.round(layers.dsoSymbolOpacity * 100)}%
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0.05}
+                          max={1}
+                          step={0.05}
+                          disabled={!anyDsoActive}
+                          value={layers.dsoSymbolOpacity}
+                          onChange={(e) =>
+                            onChangeLayers((p) => ({
+                              ...p,
+                              dsoSymbolOpacity: Number(e.target.value),
+                            }))
+                          }
+                          title={`DSO 심볼 진하기: ${Math.round(layers.dsoSymbolOpacity * 100)}%`}
+                          aria-label="심우주 천체 심볼 진하기"
+                          className={`w-full h-1 accent-cyan-500 ${
+                            anyDsoActive ? 'cursor-pointer' : 'cursor-not-allowed'
+                          }`}
+                        />
+                      </div>
                     </div>
                   );
                 })()}
@@ -6152,8 +6283,9 @@ export function ControlSidebar({
                     layers.showDso ? 'cursor-pointer' : 'opacity-45 cursor-not-allowed'
                   }`}
                 >
-                  <span className={`whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
-                    DSO 이름 라벨
+                  <span className={`flex items-center gap-1.5 whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
+                    <span aria-hidden="true" className="text-[13px] leading-none opacity-80 shrink-0">•</span>
+                    <span>DSO 이름 라벨</span>
                   </span>
                   <input
                     type="checkbox"
@@ -6166,71 +6298,87 @@ export function ControlSidebar({
                   />
                 </label>
 
-                {layers.showDso && layers.showDsoLabels && (
-                  <div className="pl-2 pb-0.5 space-y-0.5">
-                    <div className="flex items-center justify-between text-[10px]">
-                      <span className={`whitespace-nowrap tracking-[-0.05em] ${ui.textMuted}`}>
-                        화면 밝기 상위 표시
-                      </span>
-                      <span className={`font-mono tabular-nums ${ui.textSecondary}`}>
-                        {layers.dsoLabelDensityPct}%
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0}
-                      max={100}
-                      step={1}
-                      value={layers.dsoLabelDensityPct}
-                      onChange={(e) =>
-                        onChangeLayers((p) => ({
-                          ...p,
-                          dsoLabelDensityPct: Number(e.target.value),
-                        }))
-                      }
-                      aria-label="심우주 천체 이름 라벨 화면 밝기 상위 표시 비율"
-                      className="w-full h-1.5 accent-cyan-500 cursor-pointer"
-                    />
-                  </div>
-                )}
-
                 {(() => {
+                  const dsoLabelDensityActive = layers.showDso && layers.showDsoLabels;
                   const anyDsoLabelActive =
-                    (layers.showDso && layers.showDsoLabels) ||
+                    dsoLabelDensityActive ||
                     layers.showMessierCatalog ||
                     layers.showCaldwellCatalog;
                   return (
-                    <div
-                      className={`pl-2 pt-0.5 pb-1 space-y-0.5 transition-opacity ${
-                        anyDsoLabelActive ? '' : 'opacity-45 cursor-not-allowed'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between text-[10px]">
-                        <span className={`whitespace-nowrap tracking-[-0.05em] ${ui.textMuted}`}>
-                          DSO 이름 라벨 진하기
-                        </span>
-                        <span className={`font-mono tabular-nums ${ui.textSecondary}`}>
-                          {Math.round(layers.dsoLabelOpacity * 100)}%
-                        </span>
-                      </div>
-                      <input
-                        type="range"
-                        min={0.05}
-                        max={1}
-                        step={0.05}
-                        disabled={!anyDsoLabelActive}
-                        value={layers.dsoLabelOpacity}
-                        onChange={(e) =>
-                          onChangeLayers((p) => ({
-                            ...p,
-                            dsoLabelOpacity: Number(e.target.value),
-                          }))
-                        }
-                        aria-label="심우주 천체 이름 라벨 진하기"
-                        className={`w-full h-1.5 accent-cyan-500 ${
-                          anyDsoLabelActive ? 'cursor-pointer' : 'cursor-not-allowed'
+                    <div className="pl-2 pt-0.5 pb-1 grid grid-cols-2 gap-2">
+                      <div
+                        className={`min-w-0 space-y-0.5 transition-opacity ${
+                          dsoLabelDensityActive ? '' : 'opacity-45 cursor-not-allowed'
                         }`}
-                      />
+                      >
+                        <div className="flex items-center justify-between gap-1 text-[9.5px]">
+                          <span
+                            className={`whitespace-nowrap tracking-[-0.05em] truncate ${ui.textMuted}`}
+                            title="DSO 이름 라벨 표시 밀도 (화면 밝기 상위)"
+                          >
+                            표시 밀도
+                          </span>
+                          <span className={`font-mono tabular-nums shrink-0 ${ui.textSecondary}`}>
+                            {layers.dsoLabelDensityPct}%
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={100}
+                          step={1}
+                          disabled={!dsoLabelDensityActive}
+                          value={layers.dsoLabelDensityPct}
+                          onChange={(e) =>
+                            onChangeLayers((p) => ({
+                              ...p,
+                              dsoLabelDensityPct: Number(e.target.value),
+                            }))
+                          }
+                          title={`DSO 이름 라벨 표시 밀도: ${layers.dsoLabelDensityPct}% (화면 밝기 상위)`}
+                          aria-label="심우주 천체 이름 라벨 화면 밝기 상위 표시 비율"
+                          className={`w-full h-1 accent-cyan-500 ${
+                            dsoLabelDensityActive ? 'cursor-pointer' : 'cursor-not-allowed'
+                          }`}
+                        />
+                      </div>
+
+                      <div
+                        className={`min-w-0 space-y-0.5 transition-opacity ${
+                          anyDsoLabelActive ? '' : 'opacity-45 cursor-not-allowed'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1 text-[9.5px]">
+                          <span
+                            className={`whitespace-nowrap tracking-[-0.05em] truncate ${ui.textMuted}`}
+                            title="DSO 이름 라벨 진하기"
+                          >
+                            진하기
+                          </span>
+                          <span className={`font-mono tabular-nums shrink-0 ${ui.textSecondary}`}>
+                            {Math.round(layers.dsoLabelOpacity * 100)}%
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0.05}
+                          max={1}
+                          step={0.05}
+                          disabled={!anyDsoLabelActive}
+                          value={layers.dsoLabelOpacity}
+                          onChange={(e) =>
+                            onChangeLayers((p) => ({
+                              ...p,
+                              dsoLabelOpacity: Number(e.target.value),
+                            }))
+                          }
+                          title={`DSO 이름 라벨 진하기: ${Math.round(layers.dsoLabelOpacity * 100)}%`}
+                          aria-label="심우주 천체 이름 라벨 진하기"
+                          className={`w-full h-1 accent-cyan-500 ${
+                            anyDsoLabelActive ? 'cursor-pointer' : 'cursor-not-allowed'
+                          }`}
+                        />
+                      </div>
                     </div>
                   );
                 })()}
@@ -6258,8 +6406,9 @@ export function ControlSidebar({
                       htmlFor="layers-chk-messier"
                       className="cursor-pointer shrink-0"
                     >
-                      <span className={`text-[10px] whitespace-nowrap tracking-[-0.06em] ${ui.textSecondary}`}>
-                        메시에 천체 (M1–M110)
+                      <span className={`flex items-center gap-1 text-[10px] whitespace-nowrap tracking-[-0.06em] ${ui.textSecondary}`}>
+                        <span aria-hidden="true" className="text-[12px] leading-none opacity-80 shrink-0">•</span>
+                        <span>메시에 천체 (M1–M110)</span>
                       </span>
                     </label>
                     <input
@@ -6317,8 +6466,9 @@ export function ControlSidebar({
                         htmlFor="layers-chk-caldwell"
                         className="cursor-pointer shrink-0"
                       >
-                        <span className={`text-[10px] whitespace-nowrap tracking-[-0.06em] ${ui.textSecondary}`}>
-                          콜드웰 천체 (C1–C109)
+                        <span className={`flex items-center gap-1 text-[10px] whitespace-nowrap tracking-[-0.06em] ${ui.textSecondary}`}>
+                          <span aria-hidden="true" className="text-[12px] leading-none opacity-80 shrink-0">•</span>
+                          <span>콜드웰 천체 (C1–C109)</span>
                         </span>
                       </label>
                       <input
@@ -6373,8 +6523,9 @@ export function ControlSidebar({
                 </div>
 
                 <label className="flex items-center justify-between gap-1.5 py-0.5 cursor-pointer">
-                  <span className={`whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
-                    성운 다단계 등고선 (Contours)
+                  <span className={`flex items-center gap-1.5 whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
+                    <span aria-hidden="true" className="text-[13px] leading-none opacity-80 shrink-0">•</span>
+                    <span>성운 다단계 등고선 (Contours)</span>
                   </span>
                   <input
                     type="checkbox"
@@ -6387,8 +6538,9 @@ export function ControlSidebar({
                 </label>
 
                 <label className="flex items-center justify-between gap-1.5 py-0.5 cursor-pointer">
-                  <span className={`whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
-                    은하수 대역 (Galactic Plane)
+                  <span className={`flex items-center gap-1.5 whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
+                    <span aria-hidden="true" className="text-[13px] leading-none opacity-80 shrink-0">•</span>
+                    <span>은하수 대역 (Galactic Plane)</span>
                   </span>
                   <input
                     type="checkbox"
@@ -6427,8 +6579,9 @@ export function ControlSidebar({
                   htmlFor="layers-chk-grid-eq"
                   className="flex-1 min-w-0 cursor-pointer"
                 >
-                  <span className={`whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
-                    적도 좌표 그리드 (RA/Dec)
+                  <span className={`flex items-center gap-1.5 whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
+                    <span aria-hidden="true" className="text-[13px] leading-none opacity-80 shrink-0">•</span>
+                    <span>적도 좌표 그리드 (RA/Dec)</span>
                   </span>
                 </label>
                 <div className="flex items-center gap-1.5 shrink-0">
@@ -6464,8 +6617,9 @@ export function ControlSidebar({
                   htmlFor="layers-chk-grid-altaz"
                   className="flex-1 min-w-0 cursor-pointer"
                 >
-                  <span className={`whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
-                    지평 좌표 그리드 (Alt/Az)
+                  <span className={`flex items-center gap-1.5 whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
+                    <span aria-hidden="true" className="text-[13px] leading-none opacity-80 shrink-0">•</span>
+                    <span>지평 좌표 그리드 (Alt/Az)</span>
                   </span>
                 </label>
                 <div className="flex items-center gap-1.5 shrink-0">
@@ -6497,8 +6651,9 @@ export function ControlSidebar({
               </div>
 
               <label className="flex items-center justify-between gap-1.5 py-0.5 cursor-pointer">
-                <span className={`whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
-                  그리드 숫자 표시 (적경·적위·방위·고도)
+                <span className={`flex items-center gap-1.5 whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
+                  <span aria-hidden="true" className="text-[13px] leading-none opacity-80 shrink-0">•</span>
+                  <span>그리드 숫자 표시 (적경·적위·방위·고도)</span>
                 </span>
                 <input
                   type="checkbox"
@@ -6729,8 +6884,9 @@ export function ControlSidebar({
                   key={key}
                   className="flex items-center justify-between gap-1.5 py-0.5 cursor-pointer"
                 >
-                  <span className={`whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
-                    {label}
+                  <span className={`flex items-center gap-1.5 whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
+                    <span aria-hidden="true" className="text-[13px] leading-none opacity-80 shrink-0">•</span>
+                    <span>{label}</span>
                   </span>
                   <input
                     type="checkbox"
@@ -6975,8 +7131,9 @@ export function ControlSidebar({
                 {/* 낮과 밤 · 박명 효과 */}
                 <div className="space-y-1">
                   <label className="flex items-center justify-between gap-1.5 py-0.5 cursor-pointer">
-                    <span className={`font-medium whitespace-nowrap tracking-[-0.05em] ${ui.textPrimary}`}>
-                      낮 · 밤 박명 효과
+                    <span className={`flex items-center gap-1.5 font-medium whitespace-nowrap tracking-[-0.05em] ${ui.textPrimary}`}>
+                      <span aria-hidden="true" className="text-[13px] leading-none opacity-80 shrink-0">•</span>
+                      <span>낮 · 밤 박명 효과</span>
                     </span>
                     <span className="flex items-center gap-1.5 shrink-0">
                       <span className={`font-mono text-[9.5px] tabular-nums ${ui.textMuted}`}>
@@ -7005,8 +7162,9 @@ export function ControlSidebar({
                 {/* 대기 소광 효과 */}
                 <div className={`pt-2 border-t space-y-1.5 ${ui.divider}`}>
                   <label className="flex items-center justify-between gap-1.5 py-0.5 cursor-pointer">
-                    <span className={`font-medium whitespace-nowrap tracking-[-0.05em] ${ui.textPrimary}`}>
-                      대기 소광 효과
+                    <span className={`flex items-center gap-1.5 font-medium whitespace-nowrap tracking-[-0.05em] ${ui.textPrimary}`}>
+                      <span aria-hidden="true" className="text-[13px] leading-none opacity-80 shrink-0">•</span>
+                      <span>대기 소광 효과</span>
                     </span>
                     <input
                       type="checkbox"
@@ -7486,7 +7644,7 @@ export function ControlSidebar({
                         </div>
                       )}
                       <div
-                        className={`px-2 pb-2 pt-1.5 border-t space-y-1.5 ${
+                        className={`px-2 pb-2 pt-1.5 border-t space-y-1 ${
                           theme === 'white'
                             ? 'border-sky-200/70'
                             : theme === 'red'
@@ -7494,65 +7652,62 @@ export function ControlSidebar({
                             : 'border-[#163447]/80'
                         }`}
                       >
-                        <div className="flex items-center justify-between gap-1">
-                          <span className={`text-[10px] font-medium tracking-[-0.04em] ${ui.textSecondary}`}>
+                        <div className="flex items-center justify-between gap-1.5">
+                          <span className={`text-[10px] font-medium tracking-[-0.04em] truncate ${ui.textSecondary}`}>
                             파인더 상 반전 (원 내부)
                           </span>
-                          <span className={`text-[9.5px] font-mono tracking-[-0.04em] ${ui.textMuted}`}>
-                            {optics.finderFlipH && optics.finderFlipV
-                              ? '상하·좌우'
-                              : optics.finderFlipH
-                              ? '좌우반전'
-                              : optics.finderFlipV
-                              ? '상하반전'
-                              : '정립'}
-                          </span>
-                        </div>
-                        <div className="grid grid-cols-2 gap-1">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onChangeOptics((p) => {
-                                const nextFlipH = !p.finderFlipH;
-                                return {
-                                  ...p,
-                                  finderFovDeg: finderFov,
-                                  finderLabel: finderTitle,
-                                  finderCrosshair,
-                                  finderFlipH: nextFlipH,
-                                  ...(nextFlipH ? { showFinder7x50: true } : {}),
-                                };
-                              })
-                            }
-                            className={`py-1 px-1 border text-[10px] tracking-[-0.05em] font-medium whitespace-nowrap transition-colors ${
-                              optics.finderFlipH ? ui.buttonActive : ui.buttonIdle
-                            }`}
-                            style={{ borderRadius: '4px' }}
-                          >
-                            좌우 반전 (미러)
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onChangeOptics((p) => {
-                                const nextFlipV = !p.finderFlipV;
-                                return {
-                                  ...p,
-                                  finderFovDeg: finderFov,
-                                  finderLabel: finderTitle,
-                                  finderCrosshair,
-                                  finderFlipV: nextFlipV,
-                                  ...(nextFlipV ? { showFinder7x50: true } : {}),
-                                };
-                              })
-                            }
-                            className={`py-1 px-1 border text-[10px] tracking-[-0.05em] font-medium whitespace-nowrap transition-colors ${
-                              optics.finderFlipV ? ui.buttonActive : ui.buttonIdle
-                            }`}
-                            style={{ borderRadius: '4px' }}
-                          >
-                            상하 반전 (도립)
-                          </button>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onChangeOptics((p) => {
+                                  const nextFlipH = !p.finderFlipH;
+                                  return {
+                                    ...p,
+                                    finderFovDeg: finderFov,
+                                    finderLabel: finderTitle,
+                                    finderCrosshair,
+                                    finderFlipH: nextFlipH,
+                                    ...(nextFlipH ? { showFinder7x50: true } : {}),
+                                  };
+                                })
+                              }
+                              title="좌우 반전 (미러)"
+                              aria-label="파인더 좌우 반전 (미러)"
+                              aria-pressed={optics.finderFlipH}
+                              className={`w-6 h-6 border flex items-center justify-center transition-colors cursor-pointer ${
+                                optics.finderFlipH ? ui.buttonActive : ui.buttonIdle
+                              }`}
+                              style={{ borderRadius: '4px' }}
+                            >
+                              <FlipHorizontal2 className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onChangeOptics((p) => {
+                                  const nextFlipV = !p.finderFlipV;
+                                  return {
+                                    ...p,
+                                    finderFovDeg: finderFov,
+                                    finderLabel: finderTitle,
+                                    finderCrosshair,
+                                    finderFlipV: nextFlipV,
+                                    ...(nextFlipV ? { showFinder7x50: true } : {}),
+                                  };
+                                })
+                              }
+                              title="상하 반전 (도립)"
+                              aria-label="파인더 상하 반전 (도립)"
+                              aria-pressed={optics.finderFlipV}
+                              className={`w-6 h-6 border flex items-center justify-center transition-colors cursor-pointer ${
+                                optics.finderFlipV ? ui.buttonActive : ui.buttonIdle
+                              }`}
+                              style={{ borderRadius: '4px' }}
+                            >
+                              <FlipVertical2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
                         </div>
                         <p className={`text-[9.5px] tracking-[-0.04em] leading-snug ${ui.textMuted}`}>
                           직시형(도립)·천정미러 등 파인더 원 내부의 성도·HiPS 사진만 반전합니다.
@@ -7648,7 +7803,7 @@ export function ControlSidebar({
                         : '정립';
                     return (
                       <div
-                        className={`px-2 pb-2 pt-1.5 border-t space-y-1.5 ${
+                        className={`px-2 pb-2 pt-1.5 border-t space-y-1 ${
                           theme === 'white'
                             ? 'border-amber-200/80'
                             : theme === 'red'
@@ -7656,57 +7811,61 @@ export function ControlSidebar({
                             : 'border-[#543410]/80'
                         }`}
                       >
-                        <div className="flex items-center justify-between gap-1">
-                          <span className={`text-[10px] font-medium tracking-[-0.04em] ${ui.textSecondary}`}>
-                            아이피스 상 반전 (원 내부)
+                        <div className="flex items-center justify-between gap-1.5">
+                          <span className={`flex items-center gap-1 min-w-0 text-[10px] font-medium tracking-[-0.04em] ${ui.textSecondary}`}>
+                            <span className="truncate">아이피스 상 반전 (원 내부)</span>
+                            {epStatus === '반사 도립 자동' && (
+                              <span className={`text-[9px] font-mono shrink-0 ${ui.accentText}`}>
+                                (자동)
+                              </span>
+                            )}
                           </span>
-                          <span
-                            className={`text-[9.5px] font-mono tracking-[-0.04em] ${
-                              epStatus === '반사 도립 자동' ? ui.accentText : ui.textMuted
-                            }`}
-                          >
-                            {epStatus}
-                          </span>
-                        </div>
-                        <div className="grid grid-cols-2 gap-1">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onChangeOptics((p) => {
-                                const nextFlipH = !p.eyepieceFlipH;
-                                return {
-                                  ...p,
-                                  eyepieceFlipH: nextFlipH,
-                                  ...(nextFlipH ? { showEyepiece: true } : {}),
-                                };
-                              })
-                            }
-                            className={`py-1 px-1 border text-[10px] tracking-[-0.05em] font-medium whitespace-nowrap transition-colors ${
-                              optics.eyepieceFlipH ? ui.buttonActive : ui.buttonIdle
-                            }`}
-                            style={{ borderRadius: '4px' }}
-                          >
-                            좌우 반전 (미러)
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onChangeOptics((p) => {
-                                const nextFlipV = !p.eyepieceFlipV;
-                                return {
-                                  ...p,
-                                  eyepieceFlipV: nextFlipV,
-                                  ...(nextFlipV ? { showEyepiece: true } : {}),
-                                };
-                              })
-                            }
-                            className={`py-1 px-1 border text-[10px] tracking-[-0.05em] font-medium whitespace-nowrap transition-colors ${
-                              optics.eyepieceFlipV ? ui.buttonActive : ui.buttonIdle
-                            }`}
-                            style={{ borderRadius: '4px' }}
-                          >
-                            상하 반전 (반사)
-                          </button>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onChangeOptics((p) => {
+                                  const nextFlipH = !p.eyepieceFlipH;
+                                  return {
+                                    ...p,
+                                    eyepieceFlipH: nextFlipH,
+                                    ...(nextFlipH ? { showEyepiece: true } : {}),
+                                  };
+                                })
+                              }
+                              title="좌우 반전 (미러)"
+                              aria-label="아이피스 좌우 반전 (미러)"
+                              aria-pressed={optics.eyepieceFlipH}
+                              className={`w-6 h-6 border flex items-center justify-center transition-colors cursor-pointer ${
+                                optics.eyepieceFlipH ? ui.buttonActive : ui.buttonIdle
+                              }`}
+                              style={{ borderRadius: '4px' }}
+                            >
+                              <FlipHorizontal2 className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onChangeOptics((p) => {
+                                  const nextFlipV = !p.eyepieceFlipV;
+                                  return {
+                                    ...p,
+                                    eyepieceFlipV: nextFlipV,
+                                    ...(nextFlipV ? { showEyepiece: true } : {}),
+                                  };
+                                })
+                              }
+                              title="상하 반전 (반사)"
+                              aria-label="아이피스 상하 반전 (반사)"
+                              aria-pressed={optics.eyepieceFlipV}
+                              className={`w-6 h-6 border flex items-center justify-center transition-colors cursor-pointer ${
+                                optics.eyepieceFlipV ? ui.buttonActive : ui.buttonIdle
+                              }`}
+                              style={{ borderRadius: '4px' }}
+                            >
+                              <FlipVertical2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
                         </div>
                         <p className={`text-[9.5px] tracking-[-0.04em] leading-snug ${ui.textMuted}`}>
                           아이피스 원 내부만 반전되며, 반사 경통 선택 시 상하+좌우 반전(도립상)이 자동 적용됩니다.
@@ -7788,8 +7947,9 @@ export function ControlSidebar({
 
               {/* FOV Ring Label Toggle */}
               <label className="flex items-center justify-between gap-1.5 pt-1 px-1 cursor-pointer">
-                <span className={`whitespace-nowrap tracking-[-0.05em] ${ui.textMuted}`}>
-                  시야링 옆 종류·시야각 표시
+                <span className={`flex items-center gap-1.5 whitespace-nowrap tracking-[-0.05em] ${ui.textMuted}`}>
+                  <span aria-hidden="true" className="text-[13px] leading-none opacity-80 shrink-0">•</span>
+                  <span>시야링 옆 종류·시야각 표시</span>
                 </span>
                 <input
                   type="checkbox"
@@ -7806,8 +7966,9 @@ export function ControlSidebar({
                 className="flex items-center justify-between gap-1.5 pt-0.5 px-1 cursor-pointer"
                 title="망원경 아이피스 또는 촬영 센서 화각이 켜졌을 때 성도 좌측 하단에 광시야 파인더 미니맵을 함께 표시합니다."
               >
-                <span className={`whitespace-nowrap tracking-[-0.05em] ${ui.textMuted}`}>
-                  광시야 파인더 인셋 (미니맵)
+                <span className={`flex items-center gap-1.5 whitespace-nowrap tracking-[-0.05em] ${ui.textMuted}`}>
+                  <span aria-hidden="true" className="text-[13px] leading-none opacity-80 shrink-0">•</span>
+                  <span>광시야 파인더 인셋 (미니맵)</span>
                 </span>
                 <input
                   type="checkbox"
@@ -7821,8 +7982,9 @@ export function ControlSidebar({
 
               {/* Star Hopping Path Toggle */}
               <label className="flex items-center justify-between gap-1.5 pt-0.5 px-1 cursor-pointer">
-                <span className={`whitespace-nowrap tracking-[-0.05em] ${ui.textMuted}`}>
-                  선택된 천체대상 호핑(경로) 가이드
+                <span className={`flex items-center gap-1.5 whitespace-nowrap tracking-[-0.05em] ${ui.textMuted}`}>
+                  <span aria-hidden="true" className="text-[13px] leading-none opacity-80 shrink-0">•</span>
+                  <span>선택된 천체대상 호핑(경로) 가이드</span>
                 </span>
                 <input
                   type="checkbox"
@@ -7870,28 +8032,39 @@ export function ControlSidebar({
                 </span>
               </button>
               {isSectionOpen('optics_flip') && (
-              <div className={`space-y-2 ${sectionBodyCls}`}>
-              <div className="grid grid-cols-2 gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => onChangeView((p) => ({ ...p, flipH: !p.flipH }))}
-                  className={`py-1.5 px-1 border text-[10.5px] tracking-[-0.06em] font-medium whitespace-nowrap shrink-0 ${
-                    view.flipH ? ui.buttonActive : ui.buttonIdle
-                  }`}
-                  style={{ borderRadius: '5px' }}
-                >
-                  좌우 반전 (전체)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onChangeView((p) => ({ ...p, flipV: !p.flipV }))}
-                  className={`py-1.5 px-1 border text-[10.5px] tracking-[-0.06em] font-medium whitespace-nowrap shrink-0 ${
-                    view.flipV ? ui.buttonActive : ui.buttonIdle
-                  }`}
-                  style={{ borderRadius: '5px' }}
-                >
-                  상하 반전 (전체)
-                </button>
+              <div className={`space-y-1.5 ${sectionBodyCls}`}>
+              <div className="flex items-center justify-between gap-1.5">
+                <span className={`text-[10px] font-medium tracking-[-0.04em] truncate ${ui.textSecondary}`}>
+                  전체 성도 상 반전
+                </span>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => onChangeView((p) => ({ ...p, flipH: !p.flipH }))}
+                    title="좌우 반전 (전체)"
+                    aria-label="전체 성도 좌우 반전"
+                    aria-pressed={view.flipH}
+                    className={`w-6 h-6 border flex items-center justify-center transition-colors cursor-pointer ${
+                      view.flipH ? ui.buttonActive : ui.buttonIdle
+                    }`}
+                    style={{ borderRadius: '4px' }}
+                  >
+                    <FlipHorizontal2 className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onChangeView((p) => ({ ...p, flipV: !p.flipV }))}
+                    title="상하 반전 (전체)"
+                    aria-label="전체 성도 상하 반전"
+                    aria-pressed={view.flipV}
+                    className={`w-6 h-6 border flex items-center justify-center transition-colors cursor-pointer ${
+                      view.flipV ? ui.buttonActive : ui.buttonIdle
+                    }`}
+                    style={{ borderRadius: '4px' }}
+                  >
+                    <FlipVertical2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
 
               <p className={`text-[10px] tracking-[-0.04em] leading-snug ${ui.textMuted}`}>

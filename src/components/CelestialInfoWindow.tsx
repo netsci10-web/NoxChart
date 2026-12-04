@@ -762,15 +762,21 @@ export function CelestialInfoWindow({
   const strokeColor =
     theme === 'red' ? '#EF4444' : theme === 'white' ? '#2563EB' : '#06B6D4';
   const riseColor =
-    theme === 'red' ? '#FCA5A5' : theme === 'white' ? '#059669' : '#34D399';
+    theme === 'red' ? '#FECACA' : theme === 'white' ? '#047857' : '#34D399';
   const setColor =
-    theme === 'red' ? '#F87171' : theme === 'white' ? '#D97706' : '#FBBF24';
+    theme === 'red' ? '#F87171' : theme === 'white' ? '#B45309' : '#FBBF24';
+  const labelHaloColor =
+    theme === 'white'
+      ? 'rgba(255,255,255,0.92)'
+      : theme === 'red'
+      ? 'rgba(18,3,3,0.92)'
+      : 'rgba(10,16,28,0.92)';
   const dayBarFill =
     theme === 'red' ? '#B91C1C' : '#7DD3FC';
   const twilightBarFill =
     theme === 'red' ? '#5C1111' : theme === 'white' ? '#64748B' : '#475569';
   const nightBarFill = '#000000';
-  const clampLabelX = (x: number) => Math.max(18, Math.min(svgW - 18, x));
+  const clampLabelX = (x: number) => Math.max(24, Math.min(svgW - 24, x));
 
   const targetMeta = getSelectedObjectMeta(selected);
   const objectLogs = observationLogStore.logs.filter(
@@ -946,8 +952,8 @@ export function CelestialInfoWindow({
           )}
         </div>
 
-        {/* Action Row: 시야중심 | 선택마크 | 목록추가 | 공유 */}
-        <div className="grid grid-cols-4 gap-1">
+        {/* Action Row: 시야중심 | 목록추가(저장) | 공유 */}
+        <div className="grid grid-cols-3 gap-1">
           <button
             type="button"
             onClick={onToggleCenterLock}
@@ -956,27 +962,13 @@ export function CelestialInfoWindow({
                 ? '시야 중심 추적 중 (클릭 또는 하늘 배경 클릭 시 해제)'
                 : '시야 중심 고정 (시간 가속 시 자동 추적)'
             }
-            className={`py-1.5 px-1 border text-[10px] tracking-[-0.06em] font-medium flex flex-col items-center justify-center gap-0.5 whitespace-nowrap shrink-0 cursor-pointer ${
+            className={`py-1 px-1.5 border text-[10.5px] tracking-[-0.05em] font-medium flex items-center justify-center gap-1 whitespace-nowrap shrink-0 cursor-pointer ${
               centerLocked ? ui.buttonActive : ui.buttonIdle
             }`}
             style={{ borderRadius: '5px' }}
           >
             <Crosshair className="w-3 h-3 shrink-0" />
             <span>시야 중심</span>
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              onChangeOptics((p) => ({ ...p, showSelectionMark: !p.showSelectionMark }))
-            }
-            title={optics.showSelectionMark ? '선택 마크 숨기기' : '선택 마크 표시'}
-            className={`py-1.5 px-1 border text-[10px] tracking-[-0.06em] font-medium flex flex-col items-center justify-center gap-0.5 whitespace-nowrap shrink-0 cursor-pointer ${
-              optics.showSelectionMark ? ui.buttonActive : ui.buttonIdle
-            }`}
-            style={{ borderRadius: '5px' }}
-          >
-            <Target className="w-3 h-3 shrink-0" />
-            <span>선택 마크</span>
           </button>
           <button
             type="button"
@@ -994,7 +986,7 @@ export function CelestialInfoWindow({
                       : detailTargetList?.name ?? '관측 목록'
                   }’에 추가`
             }
-            className={`py-1.5 px-1 border text-[10px] tracking-[-0.06em] font-medium flex flex-col items-center justify-center gap-0.5 whitespace-nowrap shrink-0 cursor-pointer ${
+            className={`py-1 px-1.5 border text-[10.5px] tracking-[-0.05em] font-medium flex items-center justify-center gap-1 whitespace-nowrap shrink-0 cursor-pointer ${
               sessionEntry ? ui.buttonActive : ui.buttonIdle
             }`}
             style={{ borderRadius: '5px' }}
@@ -1016,7 +1008,7 @@ export function CelestialInfoWindow({
             onClick={() => setShareOpen(true)}
             title="천체 정보를 텍스트 카드 또는 PNG 이미지로 공유·저장"
             aria-label="천체 정보 공유"
-            className={`py-1.5 px-1 border text-[10px] tracking-[-0.06em] font-medium flex flex-col items-center justify-center gap-0.5 whitespace-nowrap shrink-0 cursor-pointer ${
+            className={`py-1 px-1.5 border text-[10.5px] tracking-[-0.05em] font-medium flex items-center justify-center gap-1 whitespace-nowrap shrink-0 cursor-pointer ${
               shareOpen ? ui.buttonActive : ui.buttonIdle
             }`}
             style={{ borderRadius: '5px' }}
@@ -1373,26 +1365,74 @@ export function CelestialInfoWindow({
               최고 {maxAlt.altDeg.toFixed(0)}° ({maxAlt.label})
             </span>
           </div>
-          <div
-            className={`flex items-center justify-between gap-2 font-mono text-[9.5px] tracking-[-0.04em] tabular-nums ${ui.textSecondary}`}
-          >
-            {altProfile.isCircumpolar ? (
-              <span className={ui.textMuted}>항상 지평선 위 (주극성)</span>
-            ) : altProfile.isNeverRises ? (
-              <span className={ui.textMuted}>항상 지평선 아래</span>
-            ) : (
-              <>
-                <span className="whitespace-nowrap">
-                  <span style={{ color: riseColor }}>↑ 뜸</span>{' '}
-                  <span className="font-semibold">{altProfile.primaryRise?.label ?? '--:--'}</span>
+          {altProfile.isCircumpolar ? (
+            <div className={`text-[10.5px] font-medium ${ui.textSecondary}`}>
+              항상 지평선 위 (주극성)
+            </div>
+          ) : altProfile.isNeverRises ? (
+            <div className={`text-[10.5px] font-medium ${ui.textSecondary}`}>
+              항상 지평선 아래
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 gap-1.5">
+              <div
+                className={`flex items-center justify-between gap-1 px-2 py-1 border ${
+                  theme === 'white'
+                    ? 'bg-emerald-50 border-emerald-200'
+                    : theme === 'red'
+                    ? 'bg-red-950/60 border-red-800/70'
+                    : 'bg-emerald-950/45 border-emerald-500/35'
+                }`}
+                style={{ borderRadius: '4px' }}
+              >
+                <span
+                  className="text-[10px] font-semibold whitespace-nowrap tracking-[-0.04em]"
+                  style={{ color: riseColor }}
+                >
+                  ↑ 뜨는 시간
                 </span>
-                <span className="whitespace-nowrap">
-                  <span style={{ color: setColor }}>↓ 짐</span>{' '}
-                  <span className="font-semibold">{altProfile.primarySet?.label ?? '--:--'}</span>
+                <span
+                  className={`font-mono text-[11px] font-bold tabular-nums whitespace-nowrap ${
+                    theme === 'white'
+                      ? 'text-emerald-950'
+                      : theme === 'red'
+                      ? 'text-[#FEE2E2]'
+                      : 'text-white'
+                  }`}
+                >
+                  {altProfile.primaryRise?.label ?? '--:--'}
                 </span>
-              </>
-            )}
-          </div>
+              </div>
+              <div
+                className={`flex items-center justify-between gap-1 px-2 py-1 border ${
+                  theme === 'white'
+                    ? 'bg-amber-50 border-amber-200'
+                    : theme === 'red'
+                    ? 'bg-red-950/35 border-red-900/65'
+                    : 'bg-amber-950/45 border-amber-500/35'
+                }`}
+                style={{ borderRadius: '4px' }}
+              >
+                <span
+                  className="text-[10px] font-semibold whitespace-nowrap tracking-[-0.04em]"
+                  style={{ color: setColor }}
+                >
+                  ↓ 지는 시간
+                </span>
+                <span
+                  className={`font-mono text-[11px] font-bold tabular-nums whitespace-nowrap ${
+                    theme === 'white'
+                      ? 'text-amber-950'
+                      : theme === 'red'
+                      ? 'text-[#FECACA]'
+                      : 'text-white'
+                  }`}
+                >
+                  {altProfile.primarySet?.label ?? '--:--'}
+                </span>
+              </div>
+            </div>
+          )}
           <svg
             viewBox={`0 0 ${svgW} ${svgH}`}
             className="w-full overflow-visible"
@@ -1436,15 +1476,27 @@ export function CelestialInfoWindow({
               const isPrimary = altProfile.primaryRise === crossing;
               return (
                 <g key={`rise-${idx}`}>
-                  <circle cx={cx} cy={horizonY} r={2.3} fill={riseColor} />
+                  <circle
+                    cx={cx}
+                    cy={horizonY}
+                    r={3}
+                    fill={riseColor}
+                    stroke={labelHaloColor}
+                    strokeWidth={1.1}
+                  />
                   {isPrimary && (
                     <text
                       x={clampLabelX(cx)}
-                      y={horizonY - 16}
+                      y={horizonY - 12}
                       textAnchor="middle"
-                      fontSize={8.2}
+                      fontSize={9.8}
+                      fontWeight={700}
                       fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
                       fill={riseColor}
+                      stroke={labelHaloColor}
+                      strokeWidth={3}
+                      strokeLinejoin="round"
+                      paintOrder="stroke"
                     >
                       ↑{crossing.label}
                     </text>
@@ -1457,15 +1509,27 @@ export function CelestialInfoWindow({
               const isPrimary = altProfile.primarySet === crossing;
               return (
                 <g key={`set-${idx}`}>
-                  <circle cx={cx} cy={horizonY} r={2.3} fill={setColor} />
+                  <circle
+                    cx={cx}
+                    cy={horizonY}
+                    r={3}
+                    fill={setColor}
+                    stroke={labelHaloColor}
+                    strokeWidth={1.1}
+                  />
                   {isPrimary && (
                     <text
                       x={clampLabelX(cx)}
-                      y={horizonY + 22}
+                      y={horizonY + 18}
                       textAnchor="middle"
-                      fontSize={8.2}
+                      fontSize={9.8}
+                      fontWeight={700}
                       fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
                       fill={setColor}
+                      stroke={labelHaloColor}
+                      strokeWidth={3}
+                      strokeLinejoin="round"
+                      paintOrder="stroke"
                     >
                       ↓{crossing.label}
                     </text>

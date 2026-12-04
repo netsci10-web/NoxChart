@@ -329,7 +329,9 @@ const DEFAULT_LAYERS: LayerSettings = {
   constellationArtScope: 'all',
   constellationArtOpacity: 0.45,
   showConstellationBoundaries: false,
+  constellationBoundaryOpacity: 0.35,
   showConstellationNames: true,
+  constellationNameOpacity: 0.35,
   showSolarSystem: true,
   showSolarSun: true,
   showSolarPlanets: true,
@@ -7775,8 +7777,23 @@ export default function App() {
 
                       <div className={`pt-1.5 border-t space-y-1 ${ui.divider}`}>
                         <label className="flex items-center justify-between gap-1.5 px-1 cursor-pointer">
-                          <span className={`text-[10.5px] tracking-[-0.04em] ${ui.textMuted}`}>
-                            시야링 옆 종류·시야각 표시
+                          <span className={`flex items-center gap-1.5 text-[10.5px] tracking-[-0.04em] ${ui.textMuted}`}>
+                            <span aria-hidden="true" className="text-[13px] leading-none opacity-80 shrink-0">•</span>
+                            <span>선택 마크 표시</span>
+                          </span>
+                          <input
+                            type="checkbox"
+                            checked={optics.showSelectionMark}
+                            onChange={(e) =>
+                              setOptics((p) => ({ ...p, showSelectionMark: e.target.checked }))
+                            }
+                            className="w-3.5 h-3.5 shrink-0 accent-cyan-500 cursor-pointer"
+                          />
+                        </label>
+                        <label className="flex items-center justify-between gap-1.5 px-1 cursor-pointer">
+                          <span className={`flex items-center gap-1.5 text-[10.5px] tracking-[-0.04em] ${ui.textMuted}`}>
+                            <span aria-hidden="true" className="text-[13px] leading-none opacity-80 shrink-0">•</span>
+                            <span>시야링 옆 종류·시야각 표시</span>
                           </span>
                           <input
                             type="checkbox"
@@ -7788,8 +7805,9 @@ export default function App() {
                           />
                         </label>
                         <label className="flex items-center justify-between gap-1.5 px-1 cursor-pointer">
-                          <span className={`text-[10.5px] tracking-[-0.04em] ${ui.textMuted}`}>
-                            광시야 파인더 인셋 (미니맵)
+                          <span className={`flex items-center gap-1.5 text-[10.5px] tracking-[-0.04em] ${ui.textMuted}`}>
+                            <span aria-hidden="true" className="text-[13px] leading-none opacity-80 shrink-0">•</span>
+                            <span>광시야 파인더 인셋 (미니맵)</span>
                           </span>
                           <input
                             type="checkbox"

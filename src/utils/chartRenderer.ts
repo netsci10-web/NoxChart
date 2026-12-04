@@ -609,10 +609,10 @@ function drawDsoSymbol(
   opacity = 1
 ): number {
   ctx.save();
-  ctx.globalAlpha = (dimmed ? 0.18 : 0.92) * opacity;
+  ctx.globalAlpha = (dimmed ? 0.18 : 1.0) * opacity;
   ctx.strokeStyle = color;
   ctx.fillStyle = color;
-  ctx.lineWidth = 1.25;
+  ctx.lineWidth = 1.3;
 
   const majPx = Math.max(5.0, (dso.majAx / 60) * pxPerDeg * 0.5);
   const minPx = Math.max(3.0, (dso.minAx / 60) * pxPerDeg * 0.5);
@@ -2865,7 +2865,10 @@ function renderStarChartPass(
   // 5.5. IAU Constellation Boundaries (782 polylines)
   if (layers.showConstellationBoundaries && catalogs.constellationBoundaries.length > 0) {
     ctx.save();
-    ctx.globalAlpha = Math.max(0.05, Math.min(1, layers.constellationLineOpacity ?? 0.35));
+    ctx.globalAlpha = Math.max(
+      0.05,
+      Math.min(1, layers.constellationBoundaryOpacity ?? layers.constellationLineOpacity ?? 0.35)
+    );
     ctx.strokeStyle = palette.constellationBoundary;
     ctx.lineWidth = 0.85;
     ctx.setLineDash([4, 4]);
@@ -2915,7 +2918,10 @@ function renderStarChartPass(
   if (layers.showConstellationNames) {
     const conNameStyle = layers.constellationNameStyle ?? 'name_abbr';
     ctx.save();
-    ctx.globalAlpha = Math.max(0.05, Math.min(1, layers.constellationLineOpacity ?? 0.35));
+    ctx.globalAlpha = Math.max(
+      0.05,
+      Math.min(1, layers.constellationNameOpacity ?? layers.constellationLineOpacity ?? 0.35)
+    );
     ctx.fillStyle = palette.constellationName;
     ctx.font =
       view.fsz > 90
@@ -3205,17 +3211,17 @@ function renderStarChartPass(
         extActive && !isSelected && extMag > 0.05
           ? Math.max(0.14, Math.pow(10, -0.28 * extMag))
           : 1.0;
-      const dsoBortleScale =
-        bortleActive && !isSelected ? computeBortleDsoAttenuation(bortleClass, dso.type) : 1.0;
-      const dsoSkyScale = isSelected ? 1.0 : Math.min(dsoBortleScale, twilightDsoAlpha);
-      const effDsoSymbolOpacity = Math.max(0.05, dsoSymbolOpacity * dsoExtScale * dsoSkyScale);
+      // Keep DSO symbol & label opacity faithful to the user's slider setting instead of washing them out with Bortle/twilight dimming
+      const effDsoSymbolOpacity = Math.max(
+        0.05,
+        dsoSymbolOpacity * (0.82 + 0.18 * dsoExtScale)
+      );
       const baseItemLabelOpacity =
         showKnownMessier && isDsoMessier
           ? messierLabelOpacity
           : showKnownCaldwell && isDsoCaldwell
           ? caldwellLabelOpacity
           : dsoLabelOpacity;
-      // Keep DSO label opacity faithful to the user's slider setting instead of washing it out with Bortle dimming
       const effDsoLabelOpacity = Math.max(
         0.05,
         baseItemLabelOpacity * (0.82 + 0.18 * dsoExtScale)
