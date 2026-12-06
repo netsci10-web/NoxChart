@@ -492,7 +492,7 @@ const DEFAULT_OPTICS: OpticsSettings = {
   showStarHop: false,
   starHopAnchorStarId: null,
   showSelectionMark: true,
-  showFinderInset: true,
+  showFinderInset: false,
 };
 
 const DEFAULT_OBSERVER: ObserverConfig = {
@@ -708,7 +708,7 @@ function sanitizeOpticsSettings(raw: unknown): OpticsSettings {
     showStarHop: boolOr('showStarHop', DEFAULT_OPTICS.showStarHop),
     starHopAnchorStarId: null,
     showSelectionMark: boolOr('showSelectionMark', DEFAULT_OPTICS.showSelectionMark),
-    showFinderInset: boolOr('showFinderInset', DEFAULT_OPTICS.showFinderInset ?? true),
+    showFinderInset: boolOr('showFinderInset', DEFAULT_OPTICS.showFinderInset ?? false),
   };
 }
 
@@ -985,6 +985,24 @@ export default function App() {
   const [optics, setOptics] = useState<OpticsSettings>(() => loadSavedOpticsSettings());
   const opticsRef = useRef<OpticsSettings>(optics);
   opticsRef.current = optics;
+
+  // Auto-enable Wide-Field Finder Inset whenever Eyepiece or Camera Sensor FOV is activated
+  const prevOpticalInsetTriggerRef = useRef<{ eyepiece: boolean; sensor: boolean }>({
+    eyepiece: optics.showEyepiece,
+    sensor: optics.showSensorBox,
+  });
+  useEffect(() => {
+    const prev = prevOpticalInsetTriggerRef.current;
+    const eyepieceActivated = !prev.eyepiece && optics.showEyepiece;
+    const sensorActivated = !prev.sensor && optics.showSensorBox;
+    prevOpticalInsetTriggerRef.current = {
+      eyepiece: optics.showEyepiece,
+      sensor: optics.showSensorBox,
+    };
+    if ((eyepieceActivated || sensorActivated) && !optics.showFinderInset) {
+      setOptics((p) => (p.showFinderInset ? p : { ...p, showFinderInset: true }));
+    }
+  }, [optics.showEyepiece, optics.showSensorBox, optics.showFinderInset]);
   const [observer, setObserver] = useState<ObserverConfig>(initialObserver);
   const [hips, setHips] = useState<HipsSettings>(() => initialLayerBundle.hips);
   const [tempHiddenLayers, setTempHiddenLayers] = useState<{
@@ -3781,7 +3799,8 @@ export default function App() {
         return;
       }
 
-      const startMs = Date.now();
+      const obs = observerRef.current;
+      const startMs = obs.useLiveTime ? Date.now() : obs.timestampMs;
       const next = { ...cur, [bodyId]: startMs };
       solarTrailsRef.current = next;
       setSolarTrails(next);
@@ -6217,9 +6236,20 @@ export default function App() {
   ]);
 
   const tourAwareOptics = useMemo<OpticsSettings>(() => {
-    if (!tourState.active) return optics;
+    const resolvedSensorLabel =
+      optics.sensorEquipmentLabel && optics.sensorEquipmentLabel.trim()
+        ? optics.sensorEquipmentLabel.trim()
+        : activeSensorEquipmentName && !activeSensorEquipmentName.startsWith('FOV_')
+        ? activeSensorEquipmentName
+        : undefined;
+    if (!tourState.active) {
+      return resolvedSensorLabel === optics.sensorEquipmentLabel
+        ? optics
+        : { ...optics, sensorEquipmentLabel: resolvedSensorLabel };
+    }
     return {
       ...optics,
+      sensorEquipmentLabel: resolvedSensorLabel,
       showCrosshair: false,
       showTelrad: false,
       showFinder7x50: false,
@@ -6227,8 +6257,9 @@ export default function App() {
       showSensorBox: false,
       showStarHop: false,
       showSelectionMark: false,
+      showFinderInset: false,
     };
-  }, [tourState.active, optics]);
+  }, [tourState.active, optics, activeSensorEquipmentName]);
 
   const tourAwareAsterismStore = useMemo<AsterismStoreState>(() => {
     if (!tourState.active) return asterismStore;
@@ -7666,7 +7697,7 @@ export default function App() {
             ref={headerContentRef}
             className="h-full min-w-max w-full px-2 sm:px-3 flex items-center justify-between gap-1.5 sm:gap-2.5"
           >
-        {/* Left: Brand & Quick Search Icon */}
+        {/* Left: Brand */}
         <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
@@ -7676,22 +7707,6 @@ export default function App() {
           >
             NoxChart
           </button>
-          {headerToolbarVisibility.quickSearch && (
-            <button
-              type="button"
-              onClick={() => setQuickSearchOpen((v) => !v)}
-              title="천체 빠른 탐색 (별 · 초신성 · 메시에 · NGC/IC · 태양계 · 별자리 · 좌표)"
-              aria-label="천체 빠른 탐색"
-              aria-pressed={quickSearchOpen}
-              className={`h-8 w-8 rounded-lg border flex items-center justify-center transition-colors shrink-0 cursor-pointer ${
-                quickSearchOpen
-                  ? 'bg-[var(--ui-accent)] border-[var(--ui-accent)] text-[var(--ui-accent-contrast)] shadow-xs'
-                  : 'bg-[var(--ui-bg-surface)] border-[var(--ui-border)] text-[var(--ui-text-secondary)] hover:text-[var(--ui-accent-text)] hover:bg-[var(--ui-bg-hover)]'
-              }`}
-            >
-              <Search className="w-4 h-4 shrink-0" />
-            </button>
-          )}
         </div>
 
         {/* Center: Coordinate System Switcher, Terrain Toggle, Cardinal Quick-Jump, Limiting Magnitude */}
@@ -8551,14 +8566,21 @@ export default function App() {
                             className="w-3.5 h-3.5 shrink-0 accent-cyan-500 cursor-pointer"
                           />
                         </label>
-                        <label className="flex items-center justify-between gap-1.5 px-1 cursor-pointer">
-                          <span className={`flex items-center gap-1.5 text-[10.5px] tracking-[-0.04em] ${ui.textMuted}`}>
+                        <label
+                          className="flex items-center justify-between gap-1.5 px-1 cursor-pointer"
+                          title="망원경 아이피스 또는 촬영 센서 화각이 활성화되면 자동으로 켜집니다. 인셋을 닫으면 비활성화되며 다시 체크해 켤 수 있습니다."
+                        >
+                          <span
+                            className={`flex items-center gap-1.5 text-[10.5px] tracking-[-0.04em] ${
+                              optics.showFinderInset ? ui.textPrimary : ui.textMuted
+                            }`}
+                          >
                             <span aria-hidden="true" className="text-[13px] leading-none opacity-80 shrink-0">•</span>
                             <span>광시야 파인더 인셋 (미니맵)</span>
                           </span>
                           <input
                             type="checkbox"
-                            checked={optics.showFinderInset !== false}
+                            checked={Boolean(optics.showFinderInset)}
                             onChange={(e) =>
                               setOptics((p) => ({ ...p, showFinderInset: e.target.checked }))
                             }
@@ -8572,6 +8594,24 @@ export default function App() {
               </div>
             );
           })()}
+
+          {/* Quick Search Icon directly before Celestial Info Window Toggle */}
+          {headerToolbarVisibility.quickSearch && (
+            <button
+              type="button"
+              onClick={() => setQuickSearchOpen((v) => !v)}
+              title="천체 빠른 탐색 (별 · 초신성 · 메시에 · NGC/IC · 태양계 · 별자리 · 좌표)"
+              aria-label="천체 빠른 탐색"
+              aria-pressed={quickSearchOpen}
+              className={`h-8 w-8 rounded-lg border flex items-center justify-center transition-colors shrink-0 cursor-pointer ${
+                quickSearchOpen
+                  ? 'bg-[var(--ui-accent)] border-[var(--ui-accent)] text-[var(--ui-accent-contrast)] shadow-xs'
+                  : 'bg-[var(--ui-bg-surface)] border-[var(--ui-border)] text-[var(--ui-text-secondary)] hover:text-[var(--ui-accent-text)] hover:bg-[var(--ui-bg-hover)]'
+              }`}
+            >
+              <Search className="w-4 h-4 shrink-0" />
+            </button>
+          )}
 
           {/* Celestial Info Window Enable/Disable Toggle */}
           {headerToolbarVisibility.infoWindowToggle && (
@@ -9463,6 +9503,8 @@ export default function App() {
               onClose={() => setLunarToolMode(null)}
               theme={theme}
               observer={observer}
+              optics={optics}
+              sensorEquipmentLabel={activeSensorEquipmentName}
             />
             <SolarWeatherModal
               open={solarWeatherModal.open}

@@ -2185,16 +2185,25 @@ function drawOpticalReticles(
         ctx.lineTo(0, -hPx / 2 - 6);
         ctx.stroke();
       }
-      ctx.fillStyle = sensorColor;
-      ctx.font = '500 10px "IBM Plex Mono", "Pretendard", monospace';
-      const rotTag =
-        sensorRotActive || view.coordSystem === 'equatorial'
-          ? ` · ${isEn ? 'Alt-Az' : '지평'} ${Math.round(normSensorRot)}°`
-          : '';
-      const frameLabel = isMosaicExpanded
-        ? `${isEn ? 'Mosaic' : '모자이크'} ${effW.toFixed(2)}° × ${effH.toFixed(2)}° (${scaleW.toFixed(1)}×${scaleH.toFixed(1)})${rotTag}`
-        : `FOV ${optics.sensorWidthDeg.toFixed(2)}° × ${optics.sensorHeightDeg.toFixed(2)}°${rotTag}`;
-      ctx.fillText(frameLabel, -wPx / 2, -hPx / 2 - 5);
+      if (optics.showReticleLabel !== false) {
+        ctx.fillStyle = sensorColor;
+        ctx.font = '500 10px "IBM Plex Mono", "Pretendard", sans-serif';
+        const rotTag =
+          sensorRotActive || view.coordSystem === 'equatorial'
+            ? ` · ${isEn ? 'Alt-Az' : '지평'} ${Math.round(normSensorRot)}°`
+            : '';
+        const rawCamLabel =
+          typeof optics.sensorEquipmentLabel === 'string' &&
+          optics.sensorEquipmentLabel.trim() &&
+          !optics.sensorEquipmentLabel.trim().startsWith('FOV_')
+            ? optics.sensorEquipmentLabel.trim()
+            : '';
+        const camPrefix = rawCamLabel ? `${rawCamLabel} · ` : '';
+        const frameLabel = isMosaicExpanded
+          ? `${camPrefix}${isEn ? 'Mosaic' : '모자이크'} ${effW.toFixed(2)}° × ${effH.toFixed(2)}° (${scaleW.toFixed(1)}×${scaleH.toFixed(1)})${rotTag}`
+          : `${camPrefix}FOV ${optics.sensorWidthDeg.toFixed(2)}° × ${optics.sensorHeightDeg.toFixed(2)}°${rotTag}`;
+        ctx.fillText(frameLabel, -wPx / 2, -hPx / 2 - 5);
+      }
       ctx.restore();
     }
   }
@@ -4229,13 +4238,14 @@ function renderStarChartPass(
           if (!compPt) continue;
 
           const compR = Math.max(1.35, getStarRadiusPogson(pair.mag2, Math.max(magLimit, pair.mag2 + 1.2), view.fsz));
-          if (isSelected || hoveredId === sys.id || sepPx >= 9) {
+          if (isSelected || hoveredId === sys.id || sepPx >= 5.2) {
             ctx.save();
             ctx.strokeStyle = strokeCol;
             ctx.globalAlpha =
-              (dimmed ? 0.15 : isSelected ? 0.65 : 0.35) * doubleStarSymbolOpacity;
-            ctx.lineWidth = 0.85;
-            ctx.setLineDash([2, 2]);
+              (dimmed ? 0.25 : isSelected ? 0.88 : hoveredId === sys.id ? 0.78 : 0.62) *
+              doubleStarSymbolOpacity;
+            ctx.lineWidth = isSelected ? 1.35 : 1.15;
+            ctx.setLineDash([4, 3]);
             ctx.beginPath();
             ctx.moveTo(pt.x, pt.y);
             ctx.lineTo(compPt.x, compPt.y);
@@ -4402,6 +4412,9 @@ function renderStarChartPass(
       ctx.restore();
     }
 
+    const solarBodies = getSolarSystemBodies(obsTimeMs);
+    const solarBodyById = new Map(solarBodies.map((b) => [b.id, b]));
+
     // 8b-0b. Explicit 10-Day Forward Ephemeris Trails with daily markers & date labels
     const activeTrailEntries = solarTrails ? Object.entries(solarTrails) : [];
     const trailLabelDraws: {
@@ -4422,9 +4435,32 @@ function renderStarChartPass(
     if (activeTrailEntries.length > 0) {
       const trailMargin = Math.max(80, Math.min(width, height) * 0.48);
       ctx.save();
-      for (const [bodyId, startMs] of activeTrailEntries) {
-        const trail = getSolarSystemDailyTrail(bodyId, startMs, 10);
-        if (!trail || trail.curvePoints.length < 2) continue;
+      for (const [bodyId] of activeTrailEntries) {
+        const baseTrail = getSolarSystemDailyTrail(bodyId, obsTimeMs, 10);
+        if (!baseTrail || baseTrail.curvePoints.length < 2) continue;
+
+        // Pin day-0 point and start of curve to the exact live body coordinates at obsTimeMs
+        // so high-zoom comet nuclei and trail start markers overlap with zero offset
+        const liveBody = solarBodyById.get(bodyId);
+        const trail = liveBody
+          ? {
+              ...baseTrail,
+              curvePoints: [
+                { raDeg: liveBody.ra, decDeg: liveBody.dec },
+                ...baseTrail.curvePoints.slice(1),
+              ],
+              dailyPoints: baseTrail.dailyPoints.map((dp, idx) =>
+                idx === 0
+                  ? {
+                      ...dp,
+                      timestampMs: obsTimeMs,
+                      raDeg: liveBody.ra,
+                      decDeg: liveBody.dec,
+                    }
+                  : dp
+              ),
+            }
+          : baseTrail;
 
         const trailColor =
           theme === 'red'
@@ -4606,7 +4642,6 @@ function renderStarChartPass(
       ctx.restore();
     }
 
-    const solarBodies = getSolarSystemBodies(obsTimeMs);
     const sunBody = solarBodies.find((b) => b.id === 'Sun');
     const planetRenderer = getPlanetRenderer();
 

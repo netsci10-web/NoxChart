@@ -20,12 +20,16 @@ import {
   MARS_ROTATION_PERIOD_LABEL,
   projectMarsSurfacePoint,
 } from '../utils/marsSystem';
+import { checkPlanetEventObservability } from '../utils/planetEventVisibility';
 import { getUiTheme } from '../utils/themeClasses';
 import { OpticalOrientation } from './JupiterSimulatorPanel';
+import { SimulatorTargetHighlight, useEventTargetHighlight } from './SimulatorTargetHighlight';
 import { SimulatorTimeStepper } from './SimulatorTimeStepper';
 
 interface MarsSimulatorPanelProps {
   chartTimestampMs: number;
+  observerLatDeg?: number;
+  observerLonDeg?: number;
   theme: ThemeMode;
   expanded?: boolean;
   onToggleExpanded?: () => void;
@@ -223,6 +227,8 @@ function buildPhaseShadowPath(
 
 export function MarsSimulatorPanel({
   chartTimestampMs,
+  observerLatDeg = 37.5665,
+  observerLonDeg = 126.978,
   theme,
   expanded = false,
   onToggleExpanded,
@@ -241,7 +247,15 @@ export function MarsSimulatorPanel({
   const [fixedScale, setFixedScale] = useState<boolean>(false);
   const [showLabels, setShowLabels] = useState<boolean>(true);
   const [openGuideId, setOpenGuideId] = useState<string | null>('size');
+  const [expandedRightTab, setExpandedRightTab] = useState<'events' | 'guide'>('events');
   const [scrubBaseMs, setScrubBaseMs] = useState<number>(chartTimestampMs);
+
+  const { highlight: targetHighlight, triggerHighlight } = useEventTargetHighlight<{
+    kind: 'landmark' | 'globe';
+    landmarkId?: string;
+    label: string;
+    color: string;
+  }>(2000);
 
   const lastChartSyncRef = useRef<number>(chartTimestampMs);
 
@@ -422,6 +436,30 @@ export function MarsSimulatorPanel({
     [snapshot.landmarks, viewCx, viewCy, marsR, orientMeta.xSign, orientMeta.ySign]
   );
 
+  const highlightOverlay = useMemo(() => {
+    if (!targetHighlight) return null;
+    if (targetHighlight.kind === 'globe') {
+      return {
+        x: viewCx,
+        y: viewCy,
+        baseRadius: Math.min(marsR + 4, 48),
+        label: targetHighlight.label,
+        color: targetHighlight.color,
+        isGhost: false,
+      };
+    }
+    const lm = snapshot.landmarks.find((item) => item.landmark.id === targetHighlight.landmarkId);
+    if (!lm) return null;
+    return {
+      x: viewCx + lm.x * orientMeta.xSign * marsR,
+      y: viewCy - lm.y * orientMeta.ySign * marsR,
+      baseRadius: 8,
+      label: targetHighlight.label,
+      color: targetHighlight.color,
+      isGhost: !lm.visible,
+    };
+  }, [targetHighlight, snapshot.landmarks, viewCx, viewCy, marsR, orientMeta.xSign, orientMeta.ySign]);
+
   // Rotation slider offset in hours [-12..+12] around scrubBaseMs
   const sliderHours = Math.max(-12, Math.min(12, (simTimeMs - scrubBaseMs) / 3600000));
 
@@ -460,8 +498,140 @@ export function MarsSimulatorPanel({
   const oppDate = new Date(nextOpposition.timestampMs);
   const oppDateStr = `${oppDate.getFullYear()}.${String(oppDate.getMonth() + 1).padStart(2, '0')}.${String(oppDate.getDate()).padStart(2, '0')}`;
 
+  const renderEventsContent = (inExpandedTab = false) => (
+    <div className={inExpandedTab ? 'space-y-1.5' : `border p-2 space-y-1.5 ${surfaceCls}`} style={inExpandedTab ? undefined : { borderRadius: '6px' }}>
+      <div className="flex items-center justify-between gap-1">
+        <span className={`text-[10.5px] font-semibold flex items-center gap-1 ${ui.textPrimary}`}>
+          <Sparkles className={`w-3 h-3 shrink-0 ${ui.accentText}`} />
+          <span>주요 지형 정면 통과(CM) 시간표 (24h)</span>
+        </span>
+        <span className={`font-mono text-[9.5px] tabular-nums ${ui.textMuted}`}>
+          UTC(로컬)
+        </span>
+      </div>
+
+      <div
+        className={`${inExpandedTab ? 'max-h-[390px]' : 'max-h-[132px]'} overflow-y-auto astro-scroll divide-y divide-slate-800/60`}
+      >
+        {landmarkTransits.map((ev) => {
+          const isNear = Math.abs(ev.timestampMs - simTimeMs) < 35 * 60000;
+          const vis = checkPlanetEventObservability(
+            'Mars',
+            ev.timestampMs,
+            observerLatDeg,
+            observerLonDeg
+          );
+          const dEv = new Date(ev.timestampMs);
+          const utcDateTag = `${dEv.getUTCMonth() + 1}/${dEv.getUTCDate()}`;
+          const localDateTag = `${dEv.getMonth() + 1}/${dEv.getDate()}`;
+          const utcTimeStr = formatUtTime(ev.timestampMs);
+          const localTimeStr = formatLocalTime(ev.timestampMs);
+          const localLabel =
+            localDateTag !== utcDateTag ? `${localDateTag} ${localTimeStr}` : localTimeStr;
+          const labelColor =
+            ev.kind === 'bright'
+              ? '#FDE047'
+              : ev.kind === 'volcano'
+              ? '#7DD3FC'
+              : isRed
+              ? '#FECACA'
+              : '#FDBA74';
+
+          return (
+            <button
+              key={ev.id}
+              type="button"
+              onClick={() => {
+                applySimTime(ev.timestampMs, true);
+                triggerHighlight({
+                  kind: 'landmark',
+                  landmarkId: ev.landmarkId,
+                  label: `${ev.koName} · 정면 통과`,
+                  color: isRed ? '#FCA5A5' : labelColor,
+                });
+              }}
+              title={`${formatUtDateTimeShort(ev.timestampMs)} (로컬 ${localDateTag} ${localTimeStr}) · ${
+                vis.observable
+                  ? `관측 가능 (고도 ${vis.planetAltDeg.toFixed(0)}°)`
+                  : `${vis.reasonKo} (화성 ${vis.planetAltDeg.toFixed(0)}°, 태양 ${vis.sunAltDeg.toFixed(0)}°)`
+              } · 클릭하여 정면 통과 시각으로 이동`}
+              className={`w-full py-1 px-1 text-left flex items-center justify-between gap-1.5 transition-all cursor-pointer ${
+                vis.observable ? 'opacity-100' : 'opacity-35 hover:opacity-75'
+              } ${
+                isNear
+                  ? isRed
+                    ? 'bg-red-950/70'
+                    : isWhite
+                    ? 'bg-sky-100/80'
+                    : 'bg-cyan-950/60'
+                  : 'hover:bg-slate-800/40'
+              }`}
+            >
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className={`font-mono text-[9px] tabular-nums shrink-0 whitespace-nowrap ${ui.textMuted}`}>
+                  {utcDateTag} {utcTimeStr} UTC ({localLabel})
+                </span>
+                <span className="truncate text-[10.5px] font-medium" style={{ color: labelColor }}>
+                  {ev.koName}
+                </span>
+              </div>
+              <span className={`font-mono text-[9px] shrink-0 ${ui.textMuted}`}>
+                {vis.observable ? 'CM' : vis.reasonKo}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+
+  const renderGuidesContent = (inExpandedTab = false) => (
+    <div className={inExpandedTab ? 'space-y-1.5' : `border p-2 space-y-1 ${surfaceCls}`} style={inExpandedTab ? undefined : { borderRadius: '6px' }}>
+      <div className={`text-[10.5px] font-semibold mb-1 ${ui.textPrimary}`}>
+        화성 관측 & 컬러 필터 가이드
+      </div>
+      {MARS_GUIDES.map((g) => {
+        const isOpen = inExpandedTab ? true : openGuideId === g.id;
+        return (
+          <div key={g.id} className={`border-t first:border-t-0 pt-1.5 first:pt-0 ${ui.divider}`}>
+            <button
+              type="button"
+              onClick={() => {
+                if (!inExpandedTab) setOpenGuideId(isOpen ? null : g.id);
+              }}
+              aria-expanded={isOpen}
+              className={`w-full py-0.5 flex items-center justify-between gap-1.5 text-left ${inExpandedTab ? 'cursor-default' : 'cursor-pointer'}`}
+            >
+              <span className={`text-[10.5px] font-medium ${ui.textPrimary}`}>{g.title}</span>
+              {!inExpandedTab && (
+                <ChevronDown
+                  className={`w-3 h-3 shrink-0 transition-transform ${
+                    isOpen ? '' : '-rotate-90'
+                  } ${ui.textMuted}`}
+                />
+              )}
+            </button>
+            {isOpen && (
+              <div className={`mt-1 pb-1 space-y-1 text-[10px] leading-relaxed whitespace-pre-line ${ui.textSecondary}`}>
+                <div className={`font-medium ${ui.accentText}`}>{g.summary}</div>
+                <p>{g.detail}</p>
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+
   return (
-    <div className="space-y-2.5 text-[11px]">
+    <div
+      className={
+        expanded
+          ? 'grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_370px] gap-3 items-start text-[11px]'
+          : 'space-y-2.5 text-[11px]'
+      }
+    >
+      <div className="space-y-2.5 min-w-0">
       {/* Header Controls: Date/Time Stepper + Chart-Time Sync Checkbox + Now / Expand */}
       <div className={`border p-2 space-y-1.5 ${surfaceCls}`} style={{ borderRadius: '6px' }}>
         <div className="flex items-center justify-between gap-1.5">
@@ -803,6 +973,21 @@ export function MarsSimulatorPanel({
                 </g>
               );
             })}
+
+          {/* 2-second Event Target Highlight */}
+          {highlightOverlay && targetHighlight && (
+            <SimulatorTargetHighlight
+              x={highlightOverlay.x}
+              y={highlightOverlay.y}
+              viewW={viewW}
+              viewH={viewH}
+              label={highlightOverlay.label}
+              color={highlightOverlay.color}
+              triggerKey={targetHighlight.key}
+              baseRadius={highlightOverlay.baseRadius}
+              isGhost={highlightOverlay.isGhost}
+            />
+          )}
         </svg>
 
         {/* Bottom 1-line Mars Rotation & Season Strip */}
@@ -904,7 +1089,14 @@ export function MarsSimulatorPanel({
         {/* Next Opposition Countdown Row (clickable to preview opposition) */}
         <button
           type="button"
-          onClick={() => applySimTime(nextOpposition.timestampMs, true)}
+          onClick={() => {
+            applySimTime(nextOpposition.timestampMs, true);
+            triggerHighlight({
+              kind: 'globe',
+              label: `화성 충 · 최대 ${nextOpposition.peakDiameterArcsec.toFixed(1)}″`,
+              color: isRed ? '#FCA5A5' : '#FB923C',
+            });
+          }}
           title="클릭하여 다음 화성 충(최대 시직경) 시점으로 시뮬레이터 이동"
           className={`w-full px-2 py-1.5 border rounded flex items-center justify-between gap-1.5 text-left transition-colors cursor-pointer ${ui.border} ${ui.panelMuted} hover:border-cyan-500/60`}
         >
@@ -923,100 +1115,50 @@ export function MarsSimulatorPanel({
         </button>
       </div>
 
-      {/* Major Landmark Central Meridian Transit Schedule (24h) */}
-      <div className={`border p-2 space-y-1.5 ${surfaceCls}`} style={{ borderRadius: '6px' }}>
-        <div className="flex items-center justify-between gap-1">
-          <span className={`text-[10.5px] font-semibold flex items-center gap-1 ${ui.textPrimary}`}>
-            <Sparkles className={`w-3 h-3 shrink-0 ${ui.accentText}`} />
-            <span>주요 지형 정면 통과(CM) 시간표 (24h)</span>
-          </span>
-          <span className={`font-mono text-[9.5px] tabular-nums ${ui.textMuted}`}>
-            UTC(로컬)
-          </span>
-        </div>
-
-        <div className="max-h-[132px] overflow-y-auto astro-scroll divide-y divide-slate-800/60">
-          {landmarkTransits.map((ev) => {
-            const isNear = Math.abs(ev.timestampMs - simTimeMs) < 35 * 60000;
-            const dEv = new Date(ev.timestampMs);
-            const utcDateTag = `${dEv.getUTCMonth() + 1}/${dEv.getUTCDate()}`;
-            const localDateTag = `${dEv.getMonth() + 1}/${dEv.getDate()}`;
-            const utcTimeStr = formatUtTime(ev.timestampMs);
-            const localTimeStr = formatLocalTime(ev.timestampMs);
-            const localLabel =
-              localDateTag !== utcDateTag ? `${localDateTag} ${localTimeStr}` : localTimeStr;
-            const labelColor =
-              ev.kind === 'bright'
-                ? '#FDE047'
-                : ev.kind === 'volcano'
-                ? '#7DD3FC'
-                : isRed
-                ? '#FECACA'
-                : '#FDBA74';
-
-            return (
-              <button
-                key={ev.id}
-                type="button"
-                onClick={() => applySimTime(ev.timestampMs, true)}
-                title={`${formatUtDateTimeShort(ev.timestampMs)} (로컬 ${localDateTag} ${localTimeStr}) · 클릭하여 정면 통과 시각으로 이동`}
-                className={`w-full py-1 px-1 text-left flex items-center justify-between gap-1.5 transition-colors cursor-pointer ${
-                  isNear
-                    ? isRed
-                      ? 'bg-red-950/70'
-                      : isWhite
-                      ? 'bg-sky-100/80'
-                      : 'bg-cyan-950/60'
-                    : 'hover:bg-slate-800/40'
-                }`}
-              >
-                <div className="flex items-center gap-1.5 min-w-0">
-                  <span className={`font-mono text-[9px] tabular-nums shrink-0 whitespace-nowrap ${ui.textMuted}`}>
-                    {utcDateTag} {utcTimeStr} UTC ({localLabel})
-                  </span>
-                  <span className="truncate text-[10.5px] font-medium" style={{ color: labelColor }}>
-                    {ev.koName}
-                  </span>
-                </div>
-                <span className={`font-mono text-[9px] shrink-0 ${ui.textMuted}`}>CM</span>
-              </button>
-            );
-          })}
-        </div>
+      {!expanded && (
+        <>
+          {renderEventsContent(false)}
+          {renderGuidesContent(false)}
+        </>
+      )}
       </div>
 
-      {/* Equipment & Color Filter Observing Guides */}
-      <div className={`border p-2 space-y-1 ${surfaceCls}`} style={{ borderRadius: '6px' }}>
-        <div className={`text-[10.5px] font-semibold mb-1 ${ui.textPrimary}`}>
-          화성 관측 & 컬러 필터 가이드
+      {expanded && (
+        <div
+          className={`border p-2.5 space-y-2 ${surfaceCls}`}
+          style={{ borderRadius: '6px' }}
+        >
+          <div className="grid grid-cols-2 gap-1" role="tablist" aria-label="화성 정보 탭">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={expandedRightTab === 'events'}
+              onClick={() => setExpandedRightTab('events')}
+              className={`py-1.5 px-2 border text-[10.5px] font-semibold transition-colors cursor-pointer whitespace-nowrap truncate ${
+                expandedRightTab === 'events' ? ui.buttonActive : ui.buttonIdle
+              }`}
+              style={{ borderRadius: '4px' }}
+            >
+              주요 이벤트 ({landmarkTransits.length})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={expandedRightTab === 'guide'}
+              onClick={() => setExpandedRightTab('guide')}
+              className={`py-1.5 px-2 border text-[10.5px] font-semibold transition-colors cursor-pointer whitespace-nowrap truncate ${
+                expandedRightTab === 'guide' ? ui.buttonActive : ui.buttonIdle
+              }`}
+              style={{ borderRadius: '4px' }}
+            >
+              관측 · 필터 가이드
+            </button>
+          </div>
+          {expandedRightTab === 'events'
+            ? renderEventsContent(true)
+            : renderGuidesContent(true)}
         </div>
-        {MARS_GUIDES.map((g) => {
-          const isOpen = openGuideId === g.id;
-          return (
-            <div key={g.id} className={`border-t first:border-t-0 pt-1 first:pt-0 ${ui.divider}`}>
-              <button
-                type="button"
-                onClick={() => setOpenGuideId(isOpen ? null : g.id)}
-                aria-expanded={isOpen}
-                className="w-full py-0.5 flex items-center justify-between gap-1.5 text-left cursor-pointer"
-              >
-                <span className={`text-[10.5px] font-medium ${ui.textPrimary}`}>{g.title}</span>
-                <ChevronDown
-                  className={`w-3 h-3 shrink-0 transition-transform ${
-                    isOpen ? '' : '-rotate-90'
-                  } ${ui.textMuted}`}
-                />
-              </button>
-              {isOpen && (
-                <div className={`mt-1 pb-1 space-y-1 text-[10px] leading-relaxed whitespace-pre-line ${ui.textSecondary}`}>
-                  <div className={`font-medium ${ui.accentText}`}>{g.summary}</div>
-                  <p>{g.detail}</p>
-                </div>
-              )}
-            </div>
-          );
-        })}
-      </div>
+      )}
     </div>
   );
 }

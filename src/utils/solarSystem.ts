@@ -2628,5 +2628,198 @@ export function getSelectedCenterTargetKey(item: SelectedItem | null): string | 
   return `${item.kind}:${item.data.id}`;
 }
 
+export interface SolarBodyOrbitalMinimapData {
+  bodyId: string;
+  earthXY: { x: number; y: number };
+  bodyXY: { x: number; y: number; z: number };
+  orbitPoints: { x: number; y: number }[];
+  isClosedOrbit: boolean;
+  perihelionXY: { x: number; y: number } | null;
+  helioDistAu: number;
+  geoDistAu: number;
+  inclinationDeg: number;
+  eccentricity: number;
+  semiMajorAu: number | null;
+  perihelionAu: number;
+  perihelionMs: number | null;
+  orbitalPeriodYears: number | null;
+  isNeo: boolean;
+}
+
+/**
+ * Compute exact J2000 ecliptic top-down orbital minimap geometry (AU) for any
+ * asteroid, dwarf planet, planet, or comet (built-in or MPC synced).
+ */
+export function getSolarBodyOrbitalMinimapData(
+  bodyId: string,
+  timestampMs: number
+): SolarBodyOrbitalMinimapData | null {
+  const jd = timestampMs / 86400000 + 2440587.5;
+  const d = jd - 2451543.5;
+
+  // Earth heliocentric XY = (-xs, -ys)
+  const wSun = norm360(282.9404 + 4.70935e-5 * d);
+  const eSun = 0.016709 - 1.151e-9 * d;
+  const MSun = norm360(356.047 + 0.9856002585 * d);
+  const ESun = solveKepler(MSun, eSun);
+  const xvSun = Math.cos(ESun) - eSun;
+  const yvSun = Math.sqrt(1 - eSun * eSun) * Math.sin(ESun);
+  const vSun = Math.atan2(yvSun, xvSun) * RAD2DEG;
+  const rSun = Math.hypot(xvSun, yvSun);
+  const lonSun = norm360(vSun + wSun);
+  const xs = rSun * Math.cos(lonSun * DEG2RAD);
+  const ys = rSun * Math.sin(lonSun * DEG2RAD);
+  const earthXY = { x: -xs, y: -ys };
+
+  const keplerEl = [...PLANET_ELEMENTS, ...effectiveMinorBodyElements].find(
+    (el) => el.id === bodyId
+  );
+  if (keplerEl) {
+    const dt = keplerEl.epochJd ? jd - keplerEl.epochJd : d;
+    const N = norm360(keplerEl.N0 + keplerEl.Nd * dt);
+    const inc = keplerEl.i0 + keplerEl.id_ * dt;
+    const w = norm360(keplerEl.w0 + keplerEl.wd * dt);
+    const a = keplerEl.a0 + keplerEl.ad * dt;
+    const e = keplerEl.e0 + keplerEl.ed * dt;
+    const M = norm360(keplerEl.M0 + keplerEl.Md * dt);
+
+    const nRad = N * DEG2RAD;
+    const iRad = inc * DEG2RAD;
+    const projectOrbit = (nuDeg: number, rAu: number) => {
+      const vwRad = (nuDeg + w) * DEG2RAD;
+      return {
+        x: rAu * (Math.cos(nRad) * Math.cos(vwRad) - Math.sin(nRad) * Math.sin(vwRad) * Math.cos(iRad)),
+        y: rAu * (Math.sin(nRad) * Math.cos(vwRad) + Math.cos(nRad) * Math.sin(vwRad) * Math.cos(iRad)),
+        z: rAu * (Math.sin(vwRad) * Math.sin(iRad)),
+      };
+    };
+
+    const E = solveKepler(M, e);
+    const xv = a * (Math.cos(E) - e);
+    const yv = a * Math.sqrt(Math.max(0, 1 - e * e)) * Math.sin(E);
+    const vNow = Math.atan2(yv, xv) * RAD2DEG;
+    const rNow = Math.hypot(xv, yv);
+    const bodyXY = projectOrbit(vNow, rNow);
+
+    const orbitPoints: { x: number; y: number }[] = [];
+    const steps = 84;
+    for (let k = 0; k < steps; k++) {
+      const ea = (k / steps) * Math.PI * 2;
+      const ox = a * (Math.cos(ea) - e);
+      const oy = a * Math.sqrt(Math.max(0, 1 - e * e)) * Math.sin(ea);
+      const nu = Math.atan2(oy, ox) * RAD2DEG;
+      const rr = Math.hypot(ox, oy);
+      const pt = projectOrbit(nu, rr);
+      orbitPoints.push({ x: pt.x, y: pt.y });
+    }
+
+    const qAu = a * (1 - e);
+    const periPt = projectOrbit(0, qAu);
+    const geoDistAu = Math.hypot(bodyXY.x - earthXY.x, bodyXY.y - earthXY.y, bodyXY.z);
+    const periodYears = Math.pow(Math.max(0.05, a), 1.5);
+
+    return {
+      bodyId,
+      earthXY,
+      bodyXY,
+      orbitPoints,
+      isClosedOrbit: true,
+      perihelionXY: { x: periPt.x, y: periPt.y },
+      helioDistAu: rNow,
+      geoDistAu,
+      inclinationDeg: inc,
+      eccentricity: e,
+      semiMajorAu: a,
+      perihelionAu: qAu,
+      perihelionMs: null,
+      orbitalPeriodYears: periodYears,
+      isNeo: qAu < 1.3,
+    };
+  }
+
+  const cometEl = effectiveCometElements.find((c) => c.id === bodyId);
+  if (cometEl) {
+    const dtDays = jd - cometEl.tpJd;
+    const orbNow = solveCometOrbitalXY(dtDays, cometEl.q, cometEl.e);
+    if (!orbNow) return null;
+
+    const nRad = cometEl.N0 * DEG2RAD;
+    const wRad = cometEl.w0 * DEG2RAD;
+    const iRad = cometEl.i0 * DEG2RAD;
+    const cosN = Math.cos(nRad);
+    const sinN = Math.sin(nRad);
+    const cosW = Math.cos(wRad);
+    const sinW = Math.sin(wRad);
+    const cosI = Math.cos(iRad);
+    const sinI = Math.sin(iRad);
+
+    const Px = cosN * cosW - sinN * sinW * cosI;
+    const Py = sinN * cosW + cosN * sinW * cosI;
+    const Pz = sinW * sinI;
+    const Qx = -cosN * sinW - sinN * cosW * cosI;
+    const Qy = -sinN * sinW + cosN * cosW * cosI;
+    const Qz = cosW * sinI;
+
+    const toHelio = (xo: number, yo: number) => ({
+      x: xo * Px + yo * Qx,
+      y: xo * Py + yo * Qy,
+      z: xo * Pz + yo * Qz,
+    });
+
+    const bodyXY = toHelio(orbNow.xOrb, orbNow.yOrb);
+    const periPt = toHelio(cometEl.q, 0);
+    const geoDistAu = Math.hypot(bodyXY.x - earthXY.x, bodyXY.y - earthXY.y, bodyXY.z);
+    const isClosed = cometEl.e < 0.96;
+    const semiMajorAu = cometEl.e < 0.999 ? cometEl.q / (1 - cometEl.e) : null;
+    const periodYears = semiMajorAu ? Math.pow(semiMajorAu, 1.5) : null;
+
+    const orbitPoints: { x: number; y: number }[] = [];
+    if (isClosed && semiMajorAu && semiMajorAu < 25) {
+      const steps = 96;
+      for (let k = 0; k < steps; k++) {
+        const ea = (k / steps) * Math.PI * 2;
+        const xo = semiMajorAu * (Math.cos(ea) - cometEl.e);
+        const yo = semiMajorAu * Math.sqrt(Math.max(0, 1 - cometEl.e * cometEl.e)) * Math.sin(ea);
+        const p = toHelio(xo, yo);
+        orbitPoints.push({ x: p.x, y: p.y });
+      }
+    } else {
+      // Sample smooth conic arc around perihelion & current position
+      const spanDays = Math.max(180, Math.min(720, Math.abs(dtDays) + 180));
+      const steps = 80;
+      for (let k = 0; k <= steps; k++) {
+        const sampleDt = -spanDays + (k / steps) * (2 * spanDays);
+        const o = solveCometOrbitalXY(sampleDt, cometEl.q, cometEl.e);
+        if (!o || o.r > 22) continue;
+        const p = toHelio(o.xOrb, o.yOrb);
+        orbitPoints.push({ x: p.x, y: p.y });
+      }
+    }
+
+    const tpMs = (cometEl.tpJd - 2440587.5) * 86400000;
+
+    return {
+      bodyId,
+      earthXY,
+      bodyXY,
+      orbitPoints,
+      isClosedOrbit: isClosed && Boolean(semiMajorAu && semiMajorAu < 25),
+      perihelionXY: { x: periPt.x, y: periPt.y },
+      helioDistAu: orbNow.r,
+      geoDistAu,
+      inclinationDeg: cometEl.i0,
+      eccentricity: cometEl.e,
+      semiMajorAu,
+      perihelionAu: cometEl.q,
+      perihelionMs: tpMs,
+      orbitalPeriodYears: periodYears,
+      isNeo: cometEl.q < 1.3,
+    };
+  }
+
+  return null;
+}
+
+
 
 

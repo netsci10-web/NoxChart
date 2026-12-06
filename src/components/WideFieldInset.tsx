@@ -892,8 +892,8 @@ export const WideFieldInset: React.FC<WideFieldInsetProps> = ({
     [effectiveInsetFov]
   );
 
-  // Only render when Eyepiece or Sensor FOV is enabled AND inset option is active
-  if ((!optics.showEyepiece && !optics.showSensorBox) || optics.showFinderInset === false) {
+  // Render directly according to explicit Wide-Field Inset toggle state
+  if (!optics.showFinderInset) {
     return null;
   }
 
@@ -1019,7 +1019,7 @@ export const WideFieldInset: React.FC<WideFieldInsetProps> = ({
           <button
             type="button"
             onClick={onCloseInset}
-            title="광시야 파인더 인셋 끄기 (시야·광학 설정에서 다시 켤 수 있습니다)"
+            title="광시야 파인더 인셋 닫기 (비활성화)"
             aria-label="광시야 파인더 인셋 닫기"
             className={`p-0.5 rounded hover:bg-white/10 cursor-pointer ${ui.textMuted}`}
           >
@@ -1071,6 +1071,11 @@ export const WideFieldInset: React.FC<WideFieldInsetProps> = ({
               <span className={ui.textSecondary}>
                 {sensorDims.effW.toFixed(1)}°×{sensorDims.effH.toFixed(1)}°
               </span>
+            </span>
+          )}
+          {!optics.showEyepiece && !optics.showSensorBox && (
+            <span className={ui.textMuted}>
+              메인 {formatFovCompact(view.fsz)}
             </span>
           )}
         </div>

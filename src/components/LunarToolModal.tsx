@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2, Map as MapIcon, Maximize2, Minimize2, Moon, Trophy, X } from 'lucide-react';
-import { ObserverConfig, ThemeMode } from '../types/astronomy';
+import { ObserverConfig, OpticsSettings, ThemeMode } from '../types/astronomy';
 import { equatorialToHorizontal, getLSTDeg } from '../utils/astronomy';
 import { attachExternalTranslationRoot } from '../utils/liveTranslator';
 import { getSolarSystemBodies } from '../utils/solarSystem';
@@ -14,6 +14,8 @@ interface LunarToolModalProps {
   onClose: () => void;
   theme: ThemeMode;
   observer: ObserverConfig;
+  optics: OpticsSettings;
+  sensorEquipmentLabel?: string;
 }
 
 interface MoonBannerInfo {
@@ -27,6 +29,34 @@ interface MoonBannerInfo {
 const DAYS_KO = ['일', '월', '화', '수', '목', '금', '토'];
 const SYNODIC_MONTH_DAYS = 29.53058867;
 const NEW_MOON_EPOCH_MS = Date.UTC(2000, 0, 6, 18, 14, 0);
+
+interface LunarDatasetBundle {
+  moonFeatures: unknown[];
+  curatedAtlas: unknown[];
+  vmaElgerKo: unknown[];
+}
+
+let cachedLunarBundlePromise: Promise<LunarDatasetBundle | null> | null = null;
+
+function fetchLunarBundleOnce(): Promise<LunarDatasetBundle | null> {
+  if (!cachedLunarBundlePromise) {
+    cachedLunarBundlePromise = fetch('/api/lunar/bundle', { cache: 'no-cache' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (
+          data &&
+          Array.isArray(data.moonFeatures) &&
+          Array.isArray(data.curatedAtlas) &&
+          Array.isArray(data.vmaElgerKo)
+        ) {
+          return data as LunarDatasetBundle;
+        }
+        return null;
+      })
+      .catch(() => null);
+  }
+  return cachedLunarBundlePromise;
+}
 
 function formatHHMM(ms: number | null): string {
   if (ms === null || !Number.isFinite(ms)) return '--:--';
@@ -116,6 +146,8 @@ export const LunarToolModal: React.FC<LunarToolModalProps> = ({
   onClose,
   theme,
   observer,
+  optics,
+  sensorEquipmentLabel,
 }) => {
   const ui = getUiTheme(theme);
   const [expanded, setExpanded] = useState(false);
@@ -136,6 +168,63 @@ export const LunarToolModal: React.FC<LunarToolModalProps> = ({
     [dayKey]
   );
 
+  // Real-time Moon geocentric distance & apparent angular diameter for accurate FOV scaling
+  const moonGeometry = useMemo(() => {
+    const KM_PER_AU = 149597870.7;
+    const MOON_RADIUS_KM = 1737.4;
+    const moon = getSolarSystemBodies(observer.timestampMs).find((b) => b.id === 'Moon');
+    const distKm =
+      moon && typeof moon.distAu === 'number' && Number.isFinite(moon.distAu) && moon.distAu > 0
+        ? moon.distAu * KM_PER_AU
+        : 384400;
+    const angularDiamDeg = 2 * Math.atan(MOON_RADIUS_KM / distKm) * (180 / Math.PI);
+    return { distanceKm: Math.round(distKm), angularDiamDeg };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dayKey]);
+
+  const sensorFovPayload = useMemo(() => {
+    const mosaicScaleW =
+      optics.sensorMosaicSupported && optics.sensorMosaicScaleW ? optics.sensorMosaicScaleW : 1;
+    const mosaicScaleH =
+      optics.sensorMosaicSupported && optics.sensorMosaicScaleH ? optics.sensorMosaicScaleH : 1;
+    const baseW = Math.max(0.01, Number(optics.sensorWidthDeg) || 1);
+    const baseH = Math.max(0.01, Number(optics.sensorHeightDeg) || 0.7);
+    const widthDeg = baseW * mosaicScaleW;
+    const heightDeg = baseH * mosaicScaleH;
+    const label =
+      (sensorEquipmentLabel && sensorEquipmentLabel.trim()) ||
+      (optics.sensorEquipmentLabel && optics.sensorEquipmentLabel.trim()) ||
+      `FOV ${widthDeg.toFixed(2)}° × ${heightDeg.toFixed(2)}°`;
+
+    return {
+      type: 'NOX_LUNAR_SET_SENSOR_FOV',
+      activeOnChart: Boolean(optics.showSensorBox),
+      widthDeg,
+      heightDeg,
+      baseWidthDeg: baseW,
+      baseHeightDeg: baseH,
+      mosaicScaleW,
+      mosaicScaleH,
+      rotationDeg: Number(optics.sensorRotationDeg) || 0,
+      color: optics.sensorBoxColor || '#38bdf8',
+      label,
+      moonDistanceKm: moonGeometry.distanceKm,
+      moonAngularDiamDeg: moonGeometry.angularDiamDeg,
+    };
+  }, [
+    optics.showSensorBox,
+    optics.sensorWidthDeg,
+    optics.sensorHeightDeg,
+    optics.sensorRotationDeg,
+    optics.sensorBoxColor,
+    optics.sensorEquipmentLabel,
+    optics.sensorMosaicSupported,
+    optics.sensorMosaicScaleW,
+    optics.sensorMosaicScaleH,
+    sensorEquipmentLabel,
+    moonGeometry,
+  ]);
+
   useEffect(() => {
     detachTranslatorRef.current?.();
     detachTranslatorRef.current = null;
@@ -147,19 +236,48 @@ export const LunarToolModal: React.FC<LunarToolModalProps> = ({
     };
   }, [mode]);
 
-  // Listen to sync messages from luna100.html iframe
+  const postLunarBundleToIframe = () => {
+    void fetchLunarBundleOnce().then((bundle) => {
+      if (!bundle) return;
+      try {
+        iframeRef.current?.contentWindow?.postMessage(
+          {
+            type: 'NOX_LUNAR_SET_DATASET',
+            moonFeatures: bundle.moonFeatures,
+            curatedAtlas: bundle.curatedAtlas,
+            vmaElgerKo: bundle.vmaElgerKo,
+          },
+          '*'
+        );
+      } catch {
+        // Ignore postMessage failure
+      }
+    });
+  };
+
+  // Listen to sync messages from luna100.html / lunarexplorer.html iframes
   useEffect(() => {
     if (!mode) return;
+    if (mode === 'lunarexplorer') {
+      void fetchLunarBundleOnce();
+    }
     const onMessage = (event: MessageEvent) => {
       const data = event.data;
       if (!data || typeof data !== 'object') return;
       if (data.type === 'NOX_LUNAR_MOON_INFO' && typeof data.todayFilterChecked === 'boolean') {
         setTodayFilterChecked(data.todayFilterChecked);
+      } else if (data.type === 'NOX_LUNAR_EXPLORER_READY' && mode === 'lunarexplorer') {
+        try {
+          iframeRef.current?.contentWindow?.postMessage(sensorFovPayload, '*');
+        } catch {
+          // Ignore postMessage failure
+        }
+        postLunarBundleToIframe();
       }
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [mode]);
+  }, [mode, sensorFovPayload]);
 
   // Push NoxChart observer date/location into luna100 iframe when it changes
   useEffect(() => {
@@ -179,6 +297,16 @@ export const LunarToolModal: React.FC<LunarToolModalProps> = ({
     }
   }, [mode, loading, dayKey, observer.lat, observer.lon, observer.timestampMs]);
 
+  // Push NoxChart camera sensor FOV config into lunarexplorer iframe when it changes
+  useEffect(() => {
+    if (mode !== 'lunarexplorer' || loading) return;
+    try {
+      iframeRef.current?.contentWindow?.postMessage(sensorFovPayload, '*');
+    } catch {
+      // Ignore postMessage failure
+    }
+  }, [mode, loading, sensorFovPayload]);
+
   useEffect(() => {
     if (!mode) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -195,7 +323,7 @@ export const LunarToolModal: React.FC<LunarToolModalProps> = ({
   if (!mode) return null;
 
   const isLuna100 = mode === 'luna100';
-  const iframeSrc = isLuna100 ? '/lunar/luna100.html' : '/lunar/lunarexplorer.html';
+  const iframeSrc = isLuna100 ? '/lunar/luna100.html' : '/lunar/lunarexplorer.html?v=20261206v3';
   const title = isLuna100 ? '루나 100 챌린지 (Lunar 100 Challenge)' : '달 지형 탐색 (Lunar Explorer)';
 
   const handleToggleTodayFilter = (checked: boolean) => {
@@ -389,6 +517,9 @@ export const LunarToolModal: React.FC<LunarToolModalProps> = ({
                       '*'
                     );
                   }
+                } else {
+                  iframeRef.current?.contentWindow?.postMessage(sensorFovPayload, '*');
+                  postLunarBundleToIframe();
                 }
               } catch {
                 // Ignore if cross-origin

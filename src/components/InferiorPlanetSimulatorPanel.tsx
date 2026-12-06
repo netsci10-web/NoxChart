@@ -24,6 +24,7 @@ import {
 } from '../utils/inferiorPlanetSystem';
 import { getUiTheme } from '../utils/themeClasses';
 import { OpticalOrientation } from './JupiterSimulatorPanel';
+import { SimulatorTargetHighlight, useEventTargetHighlight } from './SimulatorTargetHighlight';
 import { SimulatorTimeStepper } from './SimulatorTimeStepper';
 
 interface InferiorPlanetSimulatorPanelProps {
@@ -192,18 +193,27 @@ export function InferiorPlanetSimulatorPanel({
   const [openGuideId, setOpenGuideId] = useState<string | null>(
     isVenus ? 'clouds' : 'window'
   );
+  const [expandedRightTab, setExpandedRightTab] = useState<'trajectory' | 'events'>('trajectory');
   const [isDraggingTrend, setIsDraggingTrend] = useState(false);
-  const [isOverCursorLine, setIsOverCursorLine] = useState(false);
   const [hoverMs, setHoverMs] = useState<number | null>(null);
+  const { highlight: targetHighlight, triggerHighlight } = useEventTargetHighlight<{
+    eventType: string;
+    label: string;
+    color: string;
+  }>(2000);
+  const dragStateRef = useRef<{
+    pointerId: number;
+    startSvgX: number;
+    startSimMs: number;
+    moved: boolean;
+  } | null>(null);
 
   const lastChartSyncRef = useRef<number>(chartTimestampMs);
 
   const applySimTime = useCallback(
-    (nextMs: number, recenterTrend: boolean) => {
+    (nextMs: number, _recenterTrend = true) => {
       setSimTimeMs(nextMs);
-      if (recenterTrend) {
-        setTrendCenterMs(nextMs);
-      }
+      setTrendCenterMs(nextMs);
       if (syncWithChart && onApplyToChartTime) {
         lastChartSyncRef.current = nextMs;
         onApplyToChartTime(nextMs);
@@ -371,8 +381,8 @@ export function InferiorPlanetSimulatorPanel({
   // ③ Interactive Phase (%) vs Apparent Diameter (") Inverse Paradox Graph
   // ---------------------------------------------------------------------------
   const trendSvgRef = useRef<SVGSVGElement | null>(null);
-  const trendW = expanded ? 560 : 340;
-  const trendH = expanded ? 148 : 126;
+  const trendW = expanded ? 360 : 340;
+  const trendH = expanded ? 172 : 126;
   const tPadL = 30;
   const tPadR = 32;
   const tPadT = 16;
@@ -386,7 +396,6 @@ export function InferiorPlanetSimulatorPanel({
   const diamY = (arcsec: number) =>
     tPadT + (1 - Math.min(1, arcsec / meta.maxApparentArcsec)) * tPlotH;
 
-  const trendCursorX = trendX(simTimeMs);
   const trendCenterX = tPadL + tPlotW / 2;
 
   const phasePolyline = useMemo(
@@ -418,27 +427,35 @@ export function InferiorPlanetSimulatorPanel({
     return Math.round(trendStartMs + frac * trendSpanDays * DAY_MS);
   };
 
-  const isNearTrendCursor = (localX: number): boolean => Math.abs(localX - trendCursorX) <= 16;
-
   const handleTrendPointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
     const lx = getTrendSvgX(e.clientX);
-    if (lx === null || !isNearTrendCursor(lx)) return;
+    if (lx === null) return;
     e.currentTarget.setPointerCapture(e.pointerId);
-    setIsDraggingTrend(true);
+    dragStateRef.current = {
+      pointerId: e.pointerId,
+      startSvgX: lx,
+      startSimMs: simTimeMs,
+      moved: false,
+    };
     setHoverMs(null);
-    applySimTime(msFromTrendSvgX(lx), false);
   };
 
   const handleTrendPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
     const lx = getTrendSvgX(e.clientX);
     if (lx === null) return;
-    if (isDraggingTrend) {
-      applySimTime(msFromTrendSvgX(lx), false);
+    const drag = dragStateRef.current;
+    if (drag && drag.pointerId === e.pointerId) {
+      const dxSvg = lx - drag.startSvgX;
+      if (!drag.moved && Math.abs(dxSvg) < 3) return;
+      if (!drag.moved) {
+        drag.moved = true;
+        setIsDraggingTrend(true);
+      }
+      const deltaMs = -(dxSvg / tPlotW) * trendSpanDays * DAY_MS;
+      applySimTime(Math.round(drag.startSimMs + deltaMs), true);
       return;
     }
-    const near = isNearTrendCursor(lx);
-    setIsOverCursorLine(near);
-    if (!near && lx >= tPadL && lx <= tPadL + tPlotW) {
+    if (lx >= tPadL && lx <= tPadL + tPlotW) {
       setHoverMs(msFromTrendSvgX(lx));
     } else {
       setHoverMs(null);
@@ -449,6 +466,7 @@ export function InferiorPlanetSimulatorPanel({
     if (e.currentTarget.hasPointerCapture(e.pointerId)) {
       e.currentTarget.releasePointerCapture(e.pointerId);
     }
+    dragStateRef.current = null;
     setIsDraggingTrend(false);
   };
 
@@ -465,8 +483,8 @@ export function InferiorPlanetSimulatorPanel({
   );
 
   // Twilight curve SVG geometry
-  const twiW = expanded ? 560 : 340;
-  const twiH = 88;
+  const twiW = expanded ? 360 : 340;
+  const twiH = expanded ? 104 : 88;
   const twPadL = 28;
   const twPadR = 12;
   const twPadT = 12;
@@ -501,8 +519,448 @@ export function InferiorPlanetSimulatorPanel({
 
   const guides = PLANET_GUIDES[planetId];
 
+  const renderTwilightSection = (inExpandedTab = false) => (
+    <div
+      className={inExpandedTab ? 'space-y-1.5' : `border p-2 space-y-1.5 ${surfaceCls}`}
+      style={inExpandedTab ? undefined : { borderRadius: '6px' }}
+    >
+      <div className="flex items-center justify-between gap-1 text-[10px]">
+        <span className={`font-semibold flex items-center gap-1 ${ui.textPrimary}`}>
+          <Sun className={`w-3 h-3 shrink-0 ${ui.accentText}`} />
+          <span>
+            {twilightGuide.mode === 'evening'
+              ? '일몰 후 서쪽 지평선 박명 고도'
+              : '일출 전 동쪽 지평선 박명 고도'}
+          </span>
+        </span>
+        <span className={`font-mono text-[9px] tabular-nums ${ui.textMuted}`}>
+          {twilightGuide.sunEventMs !== null
+            ? `${twilightGuide.mode === 'evening' ? '일몰' : '일출'} ${formatLocalTime(twilightGuide.sunEventMs)}`
+            : '박명 없음'}
+        </span>
+      </div>
+
+      <div className="grid grid-cols-3 gap-1 text-[9px] font-mono tabular-nums">
+        <div className={`px-1.5 py-1 border rounded ${ui.border} ${ui.panelMuted}`}>
+          <div className={`font-sans text-[8.5px] ${ui.textMuted}`}>
+            {twilightGuide.mode === 'evening' ? '일몰 시 고도' : '일출 시 고도'}
+          </div>
+          <div className={`font-semibold ${ui.textPrimary}`}>
+            {twilightGuide.planetAltAtSunEventDeg !== null
+              ? `${twilightGuide.planetAltAtSunEventDeg.toFixed(1)}°`
+              : '—'}
+          </div>
+        </div>
+        <div className={`px-1.5 py-1 border rounded ${ui.border} ${ui.panelMuted}`}>
+          <div className={`font-sans text-[8.5px] ${ui.textMuted}`}>시민박명 (-6°)</div>
+          <div className={`font-semibold ${ui.textPrimary}`}>
+            {twilightGuide.planetAltAtCivilDeg !== null
+              ? `${twilightGuide.planetAltAtCivilDeg.toFixed(1)}°`
+              : '—'}
+          </div>
+        </div>
+        <div className={`px-1.5 py-1 border rounded ${ui.border} ${ui.panelMuted}`}>
+          <div className={`font-sans text-[8.5px] ${ui.textMuted}`}>지평선 위 유지</div>
+          <div className={`font-semibold ${ui.textPrimary}`}>
+            {twilightGuide.visibleMinutesAfterSun !== null
+              ? `${twilightGuide.visibleMinutesAfterSun}분`
+              : '—'}
+          </div>
+        </div>
+      </div>
+
+      {twilightGuide.curve.length > 0 && (
+        <div
+          className={`border overflow-hidden ${stageBorder}`}
+          style={{ background: stageBg, borderRadius: '5px' }}
+        >
+          <svg viewBox={`0 0 ${twiW} ${twiH}`} className="w-full h-auto block select-none">
+            {(() => {
+              const xSun = mapTwilightX(twilightGuide.sunEventMs);
+              const xCiv = mapTwilightX(twilightGuide.civilTwilightMs);
+              const xNau = mapTwilightX(twilightGuide.nauticalTwilightMs);
+              const xAst = mapTwilightX(twilightGuide.astroTwilightMs);
+              const band = (a: number | null, b: number | null, fill: string, label?: string) => {
+                if (a === null || b === null) return null;
+                const x0 = Math.min(a, b);
+                const w = Math.abs(b - a);
+                return (
+                  <g>
+                    <rect x={x0} y={twPadT} width={w} height={twPlotH} fill={fill} />
+                    {label && w > 22 && (
+                      <text
+                        x={x0 + w / 2}
+                        y={twPadT + 9}
+                        textAnchor="middle"
+                        fill="rgba(203,213,225,0.65)"
+                        fontSize={7.2}
+                        fontFamily="Pretendard, sans-serif"
+                      >
+                        {label}
+                      </text>
+                    )}
+                  </g>
+                );
+              };
+              return (
+                <>
+                  {band(xSun, xCiv, 'rgba(251,146,60,0.16)', '시민')}
+                  {band(xCiv, xNau, 'rgba(56,189,248,0.13)', '항해')}
+                  {band(xNau, xAst, 'rgba(99,102,241,0.12)', '천문')}
+                </>
+              );
+            })()}
+
+            {[0, 10, 20].map((alt) => {
+              if (alt > maxAltScale) return null;
+              const y = twPadT + (1 - alt / maxAltScale) * twPlotH;
+              return (
+                <g key={alt}>
+                  <line
+                    x1={twPadL}
+                    y1={y}
+                    x2={twiW - twPadR}
+                    y2={y}
+                    stroke={alt === 0 ? 'rgba(148,163,184,0.45)' : 'rgba(148,163,184,0.16)'}
+                    strokeDasharray={alt === 0 ? undefined : '2 2'}
+                    strokeWidth={0.75}
+                  />
+                  <text
+                    x={twPadL - 4}
+                    y={y + 2.5}
+                    textAnchor="end"
+                    fill="#94A3B8"
+                    fontSize={7.5}
+                    fontFamily="IBM Plex Mono, monospace"
+                  >
+                    {alt}°
+                  </text>
+                </g>
+              );
+            })}
+
+            <polyline
+              points={twilightCurvePoints}
+              fill="none"
+              stroke={isRed ? '#FCA5A5' : isVenus ? '#FDE047' : '#38BDF8'}
+              strokeWidth={1.8}
+              strokeLinejoin="round"
+              strokeLinecap="round"
+            />
+
+            <text
+              x={twPadL}
+              y={twiH - 4}
+              fill="#94A3B8"
+              fontSize={7.5}
+              fontFamily="IBM Plex Mono, monospace"
+            >
+              {formatLocalTime(twilightGuide.curve[0].timestampMs)}
+            </text>
+            {twilightGuide.civilTwilightMs && (
+              <text
+                x={mapTwilightX(twilightGuide.civilTwilightMs) ?? twiW / 2}
+                y={twiH - 4}
+                textAnchor="middle"
+                fill="#CBD5E1"
+                fontSize={7.5}
+                fontFamily="IBM Plex Mono, monospace"
+              >
+                시민 {formatLocalTime(twilightGuide.civilTwilightMs)}
+              </text>
+            )}
+            <text
+              x={twiW - twPadR}
+              y={twiH - 4}
+              textAnchor="end"
+              fill="#94A3B8"
+              fontSize={7.5}
+              fontFamily="IBM Plex Mono, monospace"
+            >
+              {formatLocalTime(twilightGuide.curve[twilightGuide.curve.length - 1].timestampMs)}
+            </text>
+          </svg>
+        </div>
+      )}
+    </div>
+  );
+
+  const renderTrendSection = (inExpandedTab = false) => (
+    <div
+      className={inExpandedTab ? 'space-y-1.5' : `border p-2 space-y-1.5 ${surfaceCls}`}
+      style={inExpandedTab ? undefined : { borderRadius: '6px' }}
+    >
+      <div className="flex items-center justify-between gap-1.5">
+        <span className={`text-[10.5px] font-semibold tracking-[-0.03em] truncate ${ui.textPrimary}`}>
+          시직경 · 위상 역전 곡선 (드래그 · 더블클릭)
+        </span>
+        <div className="flex items-center gap-1 shrink-0">
+          {([30, 90, 180] as const).map((days) => (
+            <button
+              key={days}
+              type="button"
+              onClick={() => setTrendSpanDays(days)}
+              className={`px-1.5 py-0.5 border text-[9.5px] font-mono cursor-pointer transition-colors ${
+                trendSpanDays === days ? ui.buttonActive : ui.buttonIdle
+              }`}
+              style={{ borderRadius: '4px' }}
+            >
+              {days}일
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="flex items-center justify-between gap-2 text-[9px]">
+        <div className="flex items-center gap-2.5">
+          <span className="inline-flex items-center gap-1">
+            <span
+              className="inline-block w-2.5 h-0.5 rounded-full"
+              style={{ background: isRed ? '#FCA5A5' : '#38BDF8' }}
+            />
+            <span className={ui.textSecondary}>위상 (%)</span>
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <span
+              className="inline-block w-2.5 h-0.5 rounded-full"
+              style={{ background: isRed ? '#EF4444' : '#F59E0B' }}
+            />
+            <span className={ui.textSecondary}>시직경 (″)</span>
+          </span>
+        </div>
+        <span className={`font-mono text-[8.5px] ${ui.textMuted}`}>
+          최대 {meta.maxApparentArcsec}″
+        </span>
+      </div>
+
+      <div
+        className={`border overflow-hidden ${stageBorder}`}
+        style={{ background: stageBg, borderRadius: '5px' }}
+      >
+        <svg
+          ref={trendSvgRef}
+          viewBox={`0 0 ${trendW} ${trendH}`}
+          onPointerDown={handleTrendPointerDown}
+          onPointerMove={handleTrendPointerMove}
+          onPointerUp={handleTrendPointerUp}
+          onPointerCancel={handleTrendPointerUp}
+          onPointerLeave={() => {
+            if (!isDraggingTrend) {
+              setHoverMs(null);
+            }
+          }}
+          onDoubleClick={handleTrendDoubleClick}
+          className={`w-full h-auto block touch-none select-none ${
+            isDraggingTrend ? 'cursor-grabbing' : 'cursor-grab'
+          }`}
+          role="slider"
+          aria-label={`${meta.koName} 시직경 및 위상 역전 그래프`}
+        >
+          {[0, 50, 100].map((pct) => {
+            const y = phaseY(pct);
+            const diamLabel = Math.round((pct / 100) * meta.maxApparentArcsec);
+            return (
+              <g key={pct}>
+                <line
+                  x1={tPadL}
+                  y1={y}
+                  x2={trendW - tPadR}
+                  y2={y}
+                  stroke="rgba(148,163,184,0.14)"
+                  strokeWidth={0.7}
+                />
+                <text
+                  x={tPadL - 4}
+                  y={y + 2.5}
+                  textAnchor="end"
+                  fill={isRed ? '#FCA5A5' : '#38BDF8'}
+                  fontSize={7.5}
+                  fontFamily="IBM Plex Mono, monospace"
+                >
+                  {pct}%
+                </text>
+                <text
+                  x={trendW - tPadR + 4}
+                  y={y + 2.5}
+                  fill={isRed ? '#EF4444' : '#F59E0B'}
+                  fontSize={7.5}
+                  fontFamily="IBM Plex Mono, monospace"
+                >
+                  {diamLabel}″
+                </text>
+              </g>
+            );
+          })}
+
+          <polyline
+            points={phasePolyline}
+            fill="none"
+            stroke={isRed ? '#FCA5A5' : '#38BDF8'}
+            strokeWidth={1.65}
+            strokeLinejoin="round"
+          />
+          <polyline
+            points={diamPolyline}
+            fill="none"
+            stroke={isRed ? '#EF4444' : '#F59E0B'}
+            strokeWidth={1.65}
+            strokeLinejoin="round"
+          />
+
+          {hoverMs !== null && !isDraggingTrend && (
+            <line
+              x1={trendX(hoverMs)}
+              y1={tPadT}
+              x2={trendX(hoverMs)}
+              y2={tPadT + tPlotH}
+              stroke="rgba(148,163,184,0.45)"
+              strokeDasharray="2 2"
+              strokeWidth={0.9}
+              pointerEvents="none"
+            />
+          )}
+
+          <line
+            x1={trendCenterX}
+            y1={tPadT}
+            x2={trendCenterX}
+            y2={tPadT + tPlotH}
+            stroke={isRed ? '#FF5252' : '#22D3EE'}
+            strokeWidth={isDraggingTrend ? 2.1 : 1.5}
+          />
+          <circle
+            cx={trendCenterX}
+            cy={phaseY(snapshot.phaseFraction * 100)}
+            r={3}
+            fill={isRed ? '#FCA5A5' : '#38BDF8'}
+            stroke="#020617"
+            strokeWidth={0.8}
+          />
+          <circle
+            cx={trendCenterX}
+            cy={diamY(snapshot.apparentDiameterArcsec)}
+            r={3}
+            fill={isRed ? '#EF4444' : '#F59E0B'}
+            stroke="#020617"
+            strokeWidth={0.8}
+          />
+
+          {[0, 0.5, 1].map((frac) => {
+            const tMs = trendStartMs + frac * trendSpanDays * DAY_MS;
+            const d = new Date(tMs);
+            const x = tPadL + frac * tPlotW;
+            return (
+              <text
+                key={frac}
+                x={x}
+                y={trendH - 5}
+                textAnchor={frac === 0 ? 'start' : frac === 1 ? 'end' : 'middle'}
+                fill="#94A3B8"
+                fontSize={7.8}
+                fontFamily="IBM Plex Mono, monospace"
+              >
+                {d.getMonth() + 1}/{d.getDate()}
+              </text>
+            );
+          })}
+        </svg>
+      </div>
+    </div>
+  );
+
+  const renderEventsSection = (inExpandedTab = false) => (
+    <div
+      className={inExpandedTab ? 'space-y-1.5' : `border p-2 space-y-1.5 ${surfaceCls}`}
+      style={inExpandedTab ? undefined : { borderRadius: '6px' }}
+    >
+      <div className="flex items-center justify-between gap-1">
+        <span className={`text-[10.5px] font-semibold flex items-center gap-1 ${ui.textPrimary}`}>
+          <Compass className={`w-3 h-3 shrink-0 ${ui.accentText}`} />
+          <span>주요 회합 일정 (최대이각 · 내합 · 외합)</span>
+        </span>
+        {nextGreatestElong && (
+          <span className={`font-mono text-[9px] tabular-nums ${ui.accentText}`}>
+            최대이각 D-{Math.max(0, nextGreatestElong.daysFromRef)}일
+          </span>
+        )}
+      </div>
+
+      <div
+        className={`${inExpandedTab ? 'max-h-[380px] overflow-y-auto astro-scroll' : ''} divide-y divide-slate-800/60`}
+      >
+        {upcomingEvents.map((ev) => {
+          const dEv = new Date(ev.timestampMs);
+          const dateStr = `${dEv.getFullYear()}.${String(dEv.getMonth() + 1).padStart(2, '0')}.${String(dEv.getDate()).padStart(2, '0')}`;
+          const isNear = Math.abs(ev.timestampMs - simTimeMs) < 2 * DAY_MS;
+          const isObservable =
+            ev.type !== 'inferior_conj' &&
+            ev.type !== 'superior_conj' &&
+            ev.elongationDeg >= 12;
+          const tagColor =
+            ev.type === 'greatest_east' || ev.type === 'greatest_west'
+              ? '#34D399'
+              : ev.type === 'inferior_conj'
+              ? '#FBBF24'
+              : '#94A3B8';
+          return (
+            <button
+              key={ev.id}
+              type="button"
+              onClick={() => {
+                applySimTime(ev.timestampMs, true);
+                triggerHighlight({
+                  eventType: ev.type,
+                  label: `${meta.koName} · ${ev.labelKo}`,
+                  color: isRed ? '#FCA5A5' : tagColor,
+                });
+              }}
+              title={
+                isObservable
+                  ? '관측 호기 · 클릭하여 해당 회합 시점으로 시뮬레이터 이동'
+                  : '태양 근접(관측 불가) · 클릭하여 해당 회합 시점으로 시뮬레이터 이동'
+              }
+              className={`w-full py-1.5 px-1 text-left flex items-center justify-between gap-1.5 transition-all cursor-pointer ${
+                isObservable ? 'opacity-100' : 'opacity-35 hover:opacity-75'
+              } ${
+                isNear
+                  ? isRed
+                    ? 'bg-red-950/70'
+                    : isWhite
+                    ? 'bg-sky-100/80'
+                    : 'bg-cyan-950/60'
+                  : 'hover:bg-slate-800/40'
+              }`}
+            >
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className={`font-mono text-[9px] tabular-nums shrink-0 ${ui.textMuted}`}>
+                  {dateStr} (D+{Math.max(0, ev.daysFromRef)})
+                </span>
+                <span
+                  className="truncate text-[10px] font-medium"
+                  style={{ color: isRed ? '#FECACA' : tagColor }}
+                >
+                  {ev.labelKo}
+                </span>
+              </div>
+              <span className={`font-mono text-[9px] tabular-nums shrink-0 ${ui.textMuted}`}>
+                {ev.elongationDeg.toFixed(0)}° · {ev.diameterArcsec.toFixed(1)}″{!isObservable ? ' · 관측불가' : ''}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+
   return (
-    <div className="space-y-2.5 text-[11px]">
+    <div
+      className={
+        expanded
+          ? 'grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_390px] gap-3 items-start text-[11px]'
+          : 'space-y-2.5 text-[11px]'
+      }
+    >
+      <div className="space-y-2.5 min-w-0">
       {/* Header Controls: Date/Time Stepper + Chart-Time Sync Checkbox + Now / Expand */}
       <div className={`border p-2 space-y-1.5 ${surfaceCls}`} style={{ borderRadius: '6px' }}>
         <div className="flex items-center justify-between gap-1.5">
@@ -829,6 +1287,20 @@ export function InferiorPlanetSimulatorPanel({
               stroke={isRed ? 'rgba(248,113,113,0.32)' : 'rgba(148,163,184,0.28)'}
               strokeWidth={0.75}
             />
+
+            {/* 2-second Event Target Highlight */}
+            {targetHighlight && (
+              <SimulatorTargetHighlight
+                x={phaseCx}
+                y={phaseCy}
+                viewW={phaseW}
+                viewH={phaseH}
+                label={targetHighlight.label}
+                color={targetHighlight.color}
+                triggerKey={targetHighlight.key}
+                baseRadius={Math.min(discR + 3, maxDiscR * 0.72)}
+              />
+            )}
           </svg>
         </div>
 
@@ -965,6 +1437,20 @@ export function InferiorPlanetSimulatorPanel({
               stroke="#020617"
               strokeWidth={1}
             />
+
+            {/* 2-second Event Target Highlight on Orbital Minimap */}
+            {targetHighlight && (
+              <SimulatorTargetHighlight
+                x={planetMapPt.x}
+                y={planetMapPt.y}
+                viewW={mapW}
+                viewH={mapH}
+                label={targetHighlight.label}
+                color={targetHighlight.color}
+                triggerKey={targetHighlight.key}
+                baseRadius={7}
+              />
+            )}
           </svg>
         </div>
       </div>
@@ -1016,435 +1502,13 @@ export function InferiorPlanetSimulatorPanel({
         </div>
       </div>
 
-      {/* ③ Sunrise / Sunset Coupled Twilight Horizon Altitude Guide */}
-      <div className={`border p-2 space-y-1.5 ${surfaceCls}`} style={{ borderRadius: '6px' }}>
-        <div className="flex items-center justify-between gap-1 text-[10px]">
-          <span className={`font-semibold flex items-center gap-1 ${ui.textPrimary}`}>
-            <Sun className={`w-3 h-3 shrink-0 ${ui.accentText}`} />
-            <span>
-              {twilightGuide.mode === 'evening'
-                ? '일몰 후 서쪽 지평선 박명 고도'
-                : '일출 전 동쪽 지평선 박명 고도'}
-            </span>
-          </span>
-          <span className={`font-mono text-[9px] tabular-nums ${ui.textMuted}`}>
-            {twilightGuide.sunEventMs !== null
-              ? `${twilightGuide.mode === 'evening' ? '일몰' : '일출'} ${formatLocalTime(twilightGuide.sunEventMs)}`
-              : '박명 없음'}
-          </span>
-        </div>
-
-        <div className="grid grid-cols-3 gap-1 text-[9px] font-mono tabular-nums">
-          <div className={`px-1.5 py-1 border rounded ${ui.border} ${ui.panelMuted}`}>
-            <div className={`font-sans text-[8.5px] ${ui.textMuted}`}>
-              {twilightGuide.mode === 'evening' ? '일몰 시 고도' : '일출 시 고도'}
-            </div>
-            <div className={`font-semibold ${ui.textPrimary}`}>
-              {twilightGuide.planetAltAtSunEventDeg !== null
-                ? `${twilightGuide.planetAltAtSunEventDeg.toFixed(1)}°`
-                : '—'}
-            </div>
-          </div>
-          <div className={`px-1.5 py-1 border rounded ${ui.border} ${ui.panelMuted}`}>
-            <div className={`font-sans text-[8.5px] ${ui.textMuted}`}>시민박명 (-6°)</div>
-            <div className={`font-semibold ${ui.textPrimary}`}>
-              {twilightGuide.planetAltAtCivilDeg !== null
-                ? `${twilightGuide.planetAltAtCivilDeg.toFixed(1)}°`
-                : '—'}
-            </div>
-          </div>
-          <div className={`px-1.5 py-1 border rounded ${ui.border} ${ui.panelMuted}`}>
-            <div className={`font-sans text-[8.5px] ${ui.textMuted}`}>지평선 위 유지</div>
-            <div className={`font-semibold ${ui.textPrimary}`}>
-              {twilightGuide.visibleMinutesAfterSun !== null
-                ? `${twilightGuide.visibleMinutesAfterSun}분`
-                : '—'}
-            </div>
-          </div>
-        </div>
-
-        {twilightGuide.curve.length > 0 && (
-          <div
-            className={`border overflow-hidden ${stageBorder}`}
-            style={{ background: stageBg, borderRadius: '5px' }}
-          >
-            <svg viewBox={`0 0 ${twiW} ${twiH}`} className="w-full h-auto block select-none">
-              {/* Twilight shading bands: Civil (-6°), Nautical (-12°), Astro (-18°) */}
-              {(() => {
-                const xSun = mapTwilightX(twilightGuide.sunEventMs);
-                const xCiv = mapTwilightX(twilightGuide.civilTwilightMs);
-                const xNau = mapTwilightX(twilightGuide.nauticalTwilightMs);
-                const xAst = mapTwilightX(twilightGuide.astroTwilightMs);
-                const band = (a: number | null, b: number | null, fill: string, label?: string) => {
-                  if (a === null || b === null) return null;
-                  const x0 = Math.min(a, b);
-                  const w = Math.abs(b - a);
-                  return (
-                    <g>
-                      <rect x={x0} y={twPadT} width={w} height={twPlotH} fill={fill} />
-                      {label && w > 22 && (
-                        <text
-                          x={x0 + w / 2}
-                          y={twPadT + 9}
-                          textAnchor="middle"
-                          fill="rgba(203,213,225,0.65)"
-                          fontSize={7.2}
-                          fontFamily="Pretendard, sans-serif"
-                        >
-                          {label}
-                        </text>
-                      )}
-                    </g>
-                  );
-                };
-                return (
-                  <>
-                    {band(xSun, xCiv, 'rgba(251,146,60,0.16)', '시민')}
-                    {band(xCiv, xNau, 'rgba(56,189,248,0.13)', '항해')}
-                    {band(xNau, xAst, 'rgba(99,102,241,0.12)', '천문')}
-                  </>
-                );
-              })()}
-
-              {/* Horizontal altitude reference lines (0°, 10°, 20°) */}
-              {[0, 10, 20].map((alt) => {
-                if (alt > maxAltScale) return null;
-                const y = twPadT + (1 - alt / maxAltScale) * twPlotH;
-                return (
-                  <g key={alt}>
-                    <line
-                      x1={twPadL}
-                      y1={y}
-                      x2={twiW - twPadR}
-                      y2={y}
-                      stroke={alt === 0 ? 'rgba(148,163,184,0.45)' : 'rgba(148,163,184,0.16)'}
-                      strokeDasharray={alt === 0 ? undefined : '2 2'}
-                      strokeWidth={0.75}
-                    />
-                    <text
-                      x={twPadL - 4}
-                      y={y + 2.5}
-                      textAnchor="end"
-                      fill="#94A3B8"
-                      fontSize={7.5}
-                      fontFamily="IBM Plex Mono, monospace"
-                    >
-                      {alt}°
-                    </text>
-                  </g>
-                );
-              })}
-
-              {/* Planet altitude trajectory across twilight */}
-              <polyline
-                points={twilightCurvePoints}
-                fill="none"
-                stroke={isRed ? '#FCA5A5' : isVenus ? '#FDE047' : '#38BDF8'}
-                strokeWidth={1.8}
-                strokeLinejoin="round"
-                strokeLinecap="round"
-              />
-
-              {/* X-axis start / sun event / end labels */}
-              <text
-                x={twPadL}
-                y={twiH - 4}
-                fill="#94A3B8"
-                fontSize={7.5}
-                fontFamily="IBM Plex Mono, monospace"
-              >
-                {formatLocalTime(twilightGuide.curve[0].timestampMs)}
-              </text>
-              {twilightGuide.civilTwilightMs && (
-                <text
-                  x={mapTwilightX(twilightGuide.civilTwilightMs) ?? twiW / 2}
-                  y={twiH - 4}
-                  textAnchor="middle"
-                  fill="#CBD5E1"
-                  fontSize={7.5}
-                  fontFamily="IBM Plex Mono, monospace"
-                >
-                  시민 {formatLocalTime(twilightGuide.civilTwilightMs)}
-                </text>
-              )}
-              <text
-                x={twiW - twPadR}
-                y={twiH - 4}
-                textAnchor="end"
-                fill="#94A3B8"
-                fontSize={7.5}
-                fontFamily="IBM Plex Mono, monospace"
-              >
-                {formatLocalTime(twilightGuide.curve[twilightGuide.curve.length - 1].timestampMs)}
-              </text>
-            </svg>
-          </div>
-        )}
-      </div>
-
-      {/* ④ Interactive Phase (%) vs Apparent Diameter (") Inverse Paradox Graph */}
-      <div className={`border p-2 space-y-1.5 ${surfaceCls}`} style={{ borderRadius: '6px' }}>
-        <div className="flex items-center justify-between gap-1.5">
-          <span className={`text-[10.5px] font-semibold tracking-[-0.03em] truncate ${ui.textPrimary}`}>
-            시직경 · 위상 역전 곡선 (선 드래그 · 더블클릭 중심)
-          </span>
-          <div className="flex items-center gap-1 shrink-0">
-            {([30, 90, 180] as const).map((days) => (
-              <button
-                key={days}
-                type="button"
-                onClick={() => setTrendSpanDays(days)}
-                className={`px-1.5 py-0.5 border text-[9.5px] font-mono cursor-pointer transition-colors ${
-                  trendSpanDays === days ? ui.buttonActive : ui.buttonIdle
-                }`}
-                style={{ borderRadius: '4px' }}
-              >
-                {days}일
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="flex items-center justify-between gap-2 text-[9px]">
-          <div className="flex items-center gap-2.5">
-            <span className="inline-flex items-center gap-1">
-              <span
-                className="inline-block w-2.5 h-0.5 rounded-full"
-                style={{ background: isRed ? '#FCA5A5' : '#38BDF8' }}
-              />
-              <span className={ui.textSecondary}>위상 (%)</span>
-            </span>
-            <span className="inline-flex items-center gap-1">
-              <span
-                className="inline-block w-2.5 h-0.5 rounded-full"
-                style={{ background: isRed ? '#EF4444' : '#F59E0B' }}
-              />
-              <span className={ui.textSecondary}>시직경 (″)</span>
-            </span>
-          </div>
-          <span className={`font-mono text-[8.5px] ${ui.textMuted}`}>
-            최대 {meta.maxApparentArcsec}″
-          </span>
-        </div>
-
-        <div
-          className={`border overflow-hidden ${stageBorder}`}
-          style={{ background: stageBg, borderRadius: '5px' }}
-        >
-          <svg
-            ref={trendSvgRef}
-            viewBox={`0 0 ${trendW} ${trendH}`}
-            onPointerDown={handleTrendPointerDown}
-            onPointerMove={handleTrendPointerMove}
-            onPointerUp={handleTrendPointerUp}
-            onPointerCancel={handleTrendPointerUp}
-            onPointerLeave={() => {
-              if (!isDraggingTrend) {
-                setIsOverCursorLine(false);
-                setHoverMs(null);
-              }
-            }}
-            onDoubleClick={handleTrendDoubleClick}
-            className={`w-full h-auto block touch-none select-none ${
-              isDraggingTrend || isOverCursorLine ? 'cursor-ew-resize' : 'cursor-pointer'
-            }`}
-            role="slider"
-            aria-label={`${meta.koName} 시직경 및 위상 역전 그래프`}
-          >
-            {/* Horizontal 0%, 50%, 100% guides */}
-            {[0, 50, 100].map((pct) => {
-              const y = phaseY(pct);
-              const diamLabel = Math.round((pct / 100) * meta.maxApparentArcsec);
-              return (
-                <g key={pct}>
-                  <line
-                    x1={tPadL}
-                    y1={y}
-                    x2={trendW - tPadR}
-                    y2={y}
-                    stroke="rgba(148,163,184,0.14)"
-                    strokeWidth={0.7}
-                  />
-                  <text
-                    x={tPadL - 4}
-                    y={y + 2.5}
-                    textAnchor="end"
-                    fill={isRed ? '#FCA5A5' : '#38BDF8'}
-                    fontSize={7.5}
-                    fontFamily="IBM Plex Mono, monospace"
-                  >
-                    {pct}%
-                  </text>
-                  <text
-                    x={trendW - tPadR + 4}
-                    y={y + 2.5}
-                    fill={isRed ? '#EF4444' : '#F59E0B'}
-                    fontSize={7.5}
-                    fontFamily="IBM Plex Mono, monospace"
-                  >
-                    {diamLabel}″
-                  </text>
-                </g>
-              );
-            })}
-
-            {/* Center baseline */}
-            <line
-              x1={trendCenterX}
-              y1={tPadT}
-              x2={trendCenterX}
-              y2={tPadT + tPlotH}
-              stroke="rgba(148,163,184,0.22)"
-              strokeDasharray="3 3"
-              strokeWidth={0.75}
-            />
-
-            {/* Phase % curve & Apparent Diameter " curve */}
-            <polyline
-              points={phasePolyline}
-              fill="none"
-              stroke={isRed ? '#FCA5A5' : '#38BDF8'}
-              strokeWidth={1.65}
-              strokeLinejoin="round"
-            />
-            <polyline
-              points={diamPolyline}
-              fill="none"
-              stroke={isRed ? '#EF4444' : '#F59E0B'}
-              strokeWidth={1.65}
-              strokeLinejoin="round"
-            />
-
-            {/* Hover preview vertical line */}
-            {hoverMs !== null && !isDraggingTrend && (
-              <line
-                x1={trendX(hoverMs)}
-                y1={tPadT}
-                x2={trendX(hoverMs)}
-                y2={tPadT + tPlotH}
-                stroke="rgba(148,163,184,0.45)"
-                strokeDasharray="2 2"
-                strokeWidth={0.9}
-                pointerEvents="none"
-              />
-            )}
-
-            {/* Draggable vertical time cursor line */}
-            <rect
-              x={trendCursorX - 12}
-              y={0}
-              width={24}
-              height={trendH}
-              fill="transparent"
-            />
-            <line
-              x1={trendCursorX}
-              y1={tPadT}
-              x2={trendCursorX}
-              y2={tPadT + tPlotH}
-              stroke={isRed ? '#FF5252' : '#22D3EE'}
-              strokeWidth={isDraggingTrend || isOverCursorLine ? 2.1 : 1.5}
-            />
-            <circle
-              cx={trendCursorX}
-              cy={phaseY(snapshot.phaseFraction * 100)}
-              r={3}
-              fill={isRed ? '#FCA5A5' : '#38BDF8'}
-              stroke="#020617"
-              strokeWidth={0.8}
-            />
-            <circle
-              cx={trendCursorX}
-              cy={diamY(snapshot.apparentDiameterArcsec)}
-              r={3}
-              fill={isRed ? '#EF4444' : '#F59E0B'}
-              stroke="#020617"
-              strokeWidth={0.8}
-            />
-
-            {/* Date tick labels */}
-            {[0, 0.5, 1].map((frac) => {
-              const tMs = trendStartMs + frac * trendSpanDays * DAY_MS;
-              const d = new Date(tMs);
-              const x = tPadL + frac * tPlotW;
-              return (
-                <text
-                  key={frac}
-                  x={x}
-                  y={trendH - 5}
-                  textAnchor={frac === 0 ? 'start' : frac === 1 ? 'end' : 'middle'}
-                  fill="#94A3B8"
-                  fontSize={7.8}
-                  fontFamily="IBM Plex Mono, monospace"
-                >
-                  {d.getMonth() + 1}/{d.getDate()}
-                </text>
-              );
-            })}
-          </svg>
-        </div>
-      </div>
-
-      {/* Upcoming Greatest Elongations & Conjunctions (clickable!) */}
-      <div className={`border p-2 space-y-1.5 ${surfaceCls}`} style={{ borderRadius: '6px' }}>
-        <div className="flex items-center justify-between gap-1">
-          <span className={`text-[10.5px] font-semibold flex items-center gap-1 ${ui.textPrimary}`}>
-            <Compass className={`w-3 h-3 shrink-0 ${ui.accentText}`} />
-            <span>주요 회합 일정 (최대이각 · 내합 · 외합)</span>
-          </span>
-          {nextGreatestElong && (
-            <span className={`font-mono text-[9px] tabular-nums ${ui.accentText}`}>
-              최대이각 D-{Math.max(0, nextGreatestElong.daysFromRef)}일
-            </span>
-          )}
-        </div>
-
-        <div className="divide-y divide-slate-800/60">
-          {upcomingEvents.map((ev) => {
-            const dEv = new Date(ev.timestampMs);
-            const dateStr = `${dEv.getFullYear()}.${String(dEv.getMonth() + 1).padStart(2, '0')}.${String(dEv.getDate()).padStart(2, '0')}`;
-            const isNear = Math.abs(ev.timestampMs - simTimeMs) < 2 * DAY_MS;
-            const tagColor =
-              ev.type === 'greatest_east' || ev.type === 'greatest_west'
-                ? '#34D399'
-                : ev.type === 'inferior_conj'
-                ? '#FBBF24'
-                : '#94A3B8';
-            return (
-              <button
-                key={ev.id}
-                type="button"
-                onClick={() => applySimTime(ev.timestampMs, true)}
-                title="클릭하여 해당 회합 시점으로 시뮬레이터 이동"
-                className={`w-full py-1 px-1 text-left flex items-center justify-between gap-1.5 transition-colors cursor-pointer ${
-                  isNear
-                    ? isRed
-                      ? 'bg-red-950/70'
-                      : isWhite
-                      ? 'bg-sky-100/80'
-                      : 'bg-cyan-950/60'
-                    : 'hover:bg-slate-800/40'
-                }`}
-              >
-                <div className="flex items-center gap-1.5 min-w-0">
-                  <span className={`font-mono text-[9px] tabular-nums shrink-0 ${ui.textMuted}`}>
-                    {dateStr} (D+{Math.max(0, ev.daysFromRef)})
-                  </span>
-                  <span
-                    className="truncate text-[10px] font-medium"
-                    style={{ color: isRed ? '#FECACA' : tagColor }}
-                  >
-                    {ev.labelKo}
-                  </span>
-                </div>
-                <span className={`font-mono text-[9px] tabular-nums shrink-0 ${ui.textMuted}`}>
-                  {ev.elongationDeg.toFixed(0)}° · {ev.diameterArcsec.toFixed(1)}″
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
+      {!expanded && (
+        <>
+          {renderTwilightSection(false)}
+          {renderTrendSection(false)}
+          {renderEventsSection(false)}
+        </>
+      )}
 
       {/* Planet-Specific Observing Guide Accordions */}
       <div className={`border p-2 space-y-1 ${surfaceCls}`} style={{ borderRadius: '6px' }}>
@@ -1479,6 +1543,51 @@ export function InferiorPlanetSimulatorPanel({
           );
         })}
       </div>
+      </div>
+
+      {expanded && (
+        <div
+          className={`border p-2.5 space-y-2.5 ${surfaceCls}`}
+          style={{ borderRadius: '6px' }}
+        >
+          <div className="grid grid-cols-2 gap-1" role="tablist" aria-label={`${meta.koName} 시뮬레이션 탭`}>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={expandedRightTab === 'trajectory'}
+              onClick={() => setExpandedRightTab('trajectory')}
+              className={`py-1.5 px-2 border text-[10.5px] font-semibold transition-colors cursor-pointer whitespace-nowrap truncate ${
+                expandedRightTab === 'trajectory' ? ui.buttonActive : ui.buttonIdle
+              }`}
+              style={{ borderRadius: '4px' }}
+            >
+              위상 · 박명 궤적
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={expandedRightTab === 'events'}
+              onClick={() => setExpandedRightTab('events')}
+              className={`py-1.5 px-2 border text-[10.5px] font-semibold transition-colors cursor-pointer whitespace-nowrap truncate ${
+                expandedRightTab === 'events' ? ui.buttonActive : ui.buttonIdle
+              }`}
+              style={{ borderRadius: '4px' }}
+            >
+              주요 이벤트 ({upcomingEvents.length})
+            </button>
+          </div>
+          {expandedRightTab === 'trajectory' ? (
+            <div className="space-y-3">
+              {renderTrendSection(true)}
+              <div className={`border-t pt-2.5 ${ui.divider}`}>
+                {renderTwilightSection(true)}
+              </div>
+            </div>
+          ) : (
+            renderEventsSection(true)
+          )}
+        </div>
+      )}
     </div>
   );
 }

@@ -82,39 +82,177 @@
             flex-direction: column; 
             z-index: 1000;
         }
+        #sidebar.detail-open .search-box,
+        #sidebar.detail-open .category-nav {
+            display: none;
+        }
         
-        .search-box { padding: 16px; background: #0f172a; border-bottom: 1px solid #1e293b; display: flex; gap: 8px; }
-        .search-box input { flex: 1; padding: 8px 12px; border-radius: 6px; border: 1px solid #334155; background: #1e293b; color: #f8fafc; font-size: 0.85rem; outline: none; }
+        .search-box { padding: 8px 10px; background: #0f172a; border-bottom: 1px solid #1e293b; display: flex; gap: 6px; flex-shrink: 0; }
+        .search-box input { flex: 1; min-width: 0; padding: 6px 10px; border-radius: 6px; border: 1px solid #334155; background: #1e293b; color: #f8fafc; font-size: 0.8rem; outline: none; }
         .search-box input:focus { border-color: #3b82f6; }
-        .search-box button { padding: 8px 16px; border-radius: 6px; background: #2563eb; color: white; font-size: 0.85rem; font-weight: 600; border: none; cursor: pointer; }
+        .search-box button { padding: 6px 12px; border-radius: 6px; background: #2563eb; color: white; font-size: 0.78rem; font-weight: 600; border: none; cursor: pointer; white-space: nowrap; }
 
-        .category-nav { display: flex; flex-wrap: wrap; padding: 10px 16px; gap: 6px; background: #0f172a; border-bottom: 1px solid #1e293b; }
-        .nav-btn { padding: 6px 12px; font-size: 0.75rem; border-radius: 6px; background: #1e293b; color: #94a3b8; cursor: pointer; border: 1px solid transparent; transition: all 0.2s; }
-        .nav-btn .count { opacity: 0.7; margin-left: 2px; font-size: 0.9em; }
-        .nav-btn.home-btn { padding: 6px 10px; display: flex; align-items: center; justify-content: center; }
-        .nav-btn.active { background: #2563eb; color: white; font-weight: 600; border-color: #3b82f6; }
+        .category-nav {
+            display: flex;
+            flex-wrap: nowrap;
+            align-items: center;
+            padding: 5px 8px;
+            gap: 3px;
+            background: #0f172a;
+            border-bottom: 1px solid #1e293b;
+            overflow-x: auto;
+            scrollbar-width: none;
+            flex-shrink: 0;
+        }
+        .category-nav::-webkit-scrollbar { display: none; }
+        .nav-btn {
+            flex: 1 1 auto;
+            padding: 4px 5px;
+            font-size: 0.68rem;
+            line-height: 1.25;
+            letter-spacing: -0.04em;
+            border-radius: 5px;
+            background: #1e293b;
+            color: #94a3b8;
+            cursor: pointer;
+            border: 1px solid transparent;
+            transition: all 0.15s;
+            white-space: nowrap;
+            text-align: center;
+            user-select: none;
+        }
+        .nav-btn:hover { background: #273549; color: #e2e8f0; }
+        .nav-btn.home-btn {
+            flex: 0 0 26px;
+            width: 26px;
+            height: 24px;
+            padding: 0;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+        }
+        .nav-btn.active { background: #2563eb; color: white; font-weight: 700; border-color: #3b82f6; }
 
-        .sort-controls { display: flex; justify-content: flex-end; align-items: center; padding: 0 16px 10px; gap: 8px; background: #0f172a; border-bottom: 1px solid #1e293b; }
-        .sort-label { font-size: 0.75rem; color: #64748b; }
-        .sort-select { background: #1e293b; color: #e2e8f0; border: 1px solid #334155; border-radius: 4px; font-size: 0.75rem; padding: 4px 8px; outline: none; }
+        .sort-controls { display: flex; justify-content: space-between; align-items: center; padding: 6px 10px; gap: 8px; background: #0f172a; border-bottom: 1px solid #1e293b; flex-shrink: 0; }
+        .list-count-info { font-size: 0.72rem; color: #94a3b8; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .sort-right { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; }
+        .sort-label { font-size: 0.72rem; color: #64748b; }
+        .sort-select { background: #1e293b; color: #e2e8f0; border: 1px solid #334155; border-radius: 4px; font-size: 0.72rem; padding: 3px 6px; outline: none; }
 
         #sidebar-body { position: relative; flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
         #list-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; }
         #list-panel.is-hidden { display: none; }
 
-        #feature-list { flex: 1; overflow-y: auto; padding: 5px 0; scroll-behavior: smooth; }
+        #feature-list { flex: 1; overflow-y: auto; padding: 4px 0; scroll-behavior: smooth; }
         #feature-list::-webkit-scrollbar { width: 5px; }
         #feature-list::-webkit-scrollbar-thumb { background: #334155; border-radius: 10px; }
         
-        .feature-item { padding: 11px 18px; border-bottom: 1px solid #1e293b; cursor: pointer; transition: background 0.2s; }
+        .feature-item { padding: 10px 14px; border-bottom: 1px solid #1e293b; cursor: pointer; transition: background 0.2s; }
         .feature-item:hover { background-color: #1e293b; }
         .feature-item.active { background-color: #1e293b; border-left: 4px solid #3b82f6; }
         
         .feature-id { font-size: 0.7rem; font-weight: 700; color: #3b82f6; margin-bottom: 2px; display: block; }
-        .feature-name { font-weight: 600; color: #f1f5f9; margin-bottom: 2px; font-size: 0.92rem; }
-        .feature-desc { font-size: 0.78rem; color: #94a3b8; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+        .feature-name { font-weight: 600; color: #f1f5f9; margin-bottom: 2px; font-size: 0.9rem; }
+        .feature-desc { font-size: 0.77rem; color: #94a3b8; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
         .iau-mini-badge { font-size: 0.65rem; font-weight: 700; padding: 1px 6px; border-radius: 999px; background: rgba(59,130,246,0.16); color: #93c5fd; border: 1px solid rgba(59,130,246,0.3); margin-left: 6px; }
         .luna-mini-badge { font-size: 0.65rem; font-weight: 700; padding: 1px 6px; border-radius: 999px; background: rgba(245,158,11,0.18); color: #fcd34d; border: 1px solid rgba(245,158,11,0.35); margin-left: 5px; }
+        .curated-mini-badge { font-size: 0.62rem; font-weight: 700; padding: 1px 5px; border-radius: 4px; background: rgba(16,185,129,0.16); color: #6ee7b7; border: 1px solid rgba(16,185,129,0.32); margin-left: 5px; }
+        .vma-mini-badge { font-size: 0.61rem; font-weight: 700; padding: 1px 5px; border-radius: 4px; background: rgba(168,85,247,0.18); color: #d8b4fe; border: 1px solid rgba(168,85,247,0.36); margin-left: 4px; }
+        .diff-mini-badge { font-size: 0.61rem; font-weight: 700; padding: 1px 5px; border-radius: 4px; margin-left: 5px; border: 1px solid transparent; }
+        .diff-lv-1 { background: rgba(34,197,94,0.15); color: #86efac; border-color: rgba(34,197,94,0.32); }
+        .diff-lv-2 { background: rgba(56,189,248,0.15); color: #7dd3fc; border-color: rgba(56,189,248,0.32); }
+        .diff-lv-3 { background: rgba(250,204,21,0.15); color: #fde047; border-color: rgba(250,204,21,0.32); }
+        .diff-lv-4 { background: rgba(251,146,60,0.18); color: #fdba74; border-color: rgba(251,146,60,0.36); }
+        .diff-lv-5 { background: rgba(248,113,113,0.18); color: #fca5a5; border-color: rgba(248,113,113,0.38); }
+        .detail-tag-chip { display: inline-flex; align-items: center; padding: 2px 7px; border-radius: 5px; background: rgba(56,189,248,0.1); border: 1px solid rgba(56,189,248,0.25); color: #bae6fd; font-size: 0.69rem; font-weight: 600; }
+        .nearby-jump-btn { display: inline-flex; align-items: center; gap: 4px; padding: 4px 8px; border-radius: 6px; background: #0f172a; border: 1px solid #334155; color: #93c5fd; font-size: 0.73rem; font-weight: 600; cursor: pointer; transition: all 0.15s; }
+        .nearby-jump-btn:hover { background: #1e293b; border-color: #3b82f6; color: #fff; }
+        .nearby-static-chip { display: inline-flex; align-items: center; padding: 4px 8px; border-radius: 6px; background: #0f172a; border: 1px solid #24344e; color: #94a3b8; font-size: 0.73rem; font-weight: 600; }
+
+        /* Camera Sensor FOV Sync Overlay */
+        .sensor-fov-toggle-label { border-color: rgba(56, 189, 248, 0.42); }
+        .sensor-fov-toggle-label.is-active {
+            background: rgba(14, 116, 144, 0.32);
+            border-color: rgba(56, 189, 248, 0.75);
+            color: #e0f2fe;
+        }
+        #sensor-fov-overlay {
+            position: absolute;
+            inset: 0;
+            pointer-events: none;
+            z-index: 35;
+            overflow: hidden;
+            display: none;
+        }
+        #sensor-fov-overlay.visible { display: block; }
+        #sensor-fov-svg {
+            width: 100%;
+            height: 100%;
+            display: block;
+        }
+        #sensor-fov-hud {
+            position: absolute;
+            left: 12px;
+            bottom: 12px;
+            z-index: 38;
+            display: none;
+            align-items: center;
+            gap: 10px;
+            padding: 7px 11px;
+            border-radius: 10px;
+            background: rgba(15, 23, 42, 0.88);
+            border: 1px solid rgba(56, 189, 248, 0.45);
+            backdrop-filter: blur(8px);
+            box-shadow: 0 6px 20px rgba(0, 0, 0, 0.55);
+            color: #e2e8f0;
+            font-size: 0.72rem;
+            max-width: calc(100% - 24px);
+            pointer-events: auto;
+        }
+        #sensor-fov-hud.visible { display: inline-flex; flex-wrap: wrap; }
+        .sensor-hud-swatch {
+            width: 9px;
+            height: 9px;
+            border-radius: 2px;
+            flex-shrink: 0;
+            box-shadow: 0 0 8px currentColor;
+        }
+        .sensor-hud-meta {
+            display: flex;
+            flex-direction: column;
+            gap: 1px;
+            min-width: 0;
+        }
+        .sensor-hud-title {
+            font-weight: 800;
+            color: #f8fafc;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            max-width: 280px;
+        }
+        .sensor-hud-sub {
+            font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+            font-size: 0.68rem;
+            color: #94a3b8;
+            white-space: nowrap;
+        }
+        .sensor-hud-fit-btn {
+            padding: 4px 9px;
+            border-radius: 6px;
+            background: rgba(37, 99, 235, 0.25);
+            border: 1px solid rgba(96, 165, 250, 0.55);
+            color: #bfdbfe;
+            font-size: 0.7rem;
+            font-weight: 700;
+            cursor: pointer;
+            white-space: nowrap;
+            transition: all 0.15s;
+        }
+        .sensor-hud-fit-btn:hover {
+            background: rgba(37, 99, 235, 0.5);
+            color: #fff;
+        }
 
         /* Detail Panel (replaces list view like Luna 100) */
         #detail-panel {
@@ -331,6 +469,11 @@
                 <input type="checkbox" id="marker-toggle">
                 <span>지형마크</span>
             </label>
+            <!-- 촬영센서 화각 연동 토글 -->
+            <label class="marker-toggle-label sensor-fov-toggle-label" id="sensor-fov-label" title="성도에 설정된 현재 촬영센서 화각을 달 지형 위에 실제 비율로 표시">
+                <input type="checkbox" id="sensor-fov-toggle">
+                <span>촬영센서화각 연동</span>
+            </label>
         </div>
     </div>
 
@@ -338,6 +481,19 @@
         <div id="map-container">
             <div id="leaflet-map"></div>
             <div id="cesium-container"></div>
+
+            <!-- 촬영센서 화각 실제 비율 오버레이 (2D/3D 공용) -->
+            <div id="sensor-fov-overlay" aria-hidden="true">
+                <svg id="sensor-fov-svg" xmlns="http://www.w3.org/2000/svg"></svg>
+            </div>
+            <div id="sensor-fov-hud" role="status" aria-live="polite">
+                <span class="sensor-hud-swatch" id="sensor-hud-swatch"></span>
+                <div class="sensor-hud-meta">
+                    <div class="sensor-hud-title" id="sensor-hud-title">촬영센서 화각</div>
+                    <div class="sensor-hud-sub" id="sensor-hud-sub">—</div>
+                </div>
+                <button type="button" class="sensor-hud-fit-btn" id="btn-sensor-fov-fit" title="현재 촬영센서 화각이 화면에 알맞게 보이도록 확대/축소">화각 맞춤</button>
+            </div>
             
             <div id="loading">
                 <div class="spinner"></div>
@@ -351,33 +507,38 @@
                 <button id="search-btn">찾기</button>
             </div>
             
-            <div class="category-nav" id="nav" style="border-bottom: none;">
+            <div class="category-nav" id="nav">
                 <button id="btn-home" class="nav-btn home-btn" title="지도 및 설정 초기화">
-                    <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
                         <path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
                         <polyline points="9 22 9 12 15 12 15 22"></polyline>
                     </svg>
                 </button>
-                <div class="nav-btn active" data-type="all">전체 <span class="count"></span></div>
-                <div class="nav-btn" data-type="sea">달의 바다 <span class="count"></span></div>
-                <div class="nav-btn" data-type="mountain">산맥/단층 <span class="count"></span></div>
-                <div class="nav-btn" data-type="crater">충돌구 <span class="count"></span></div>
-                <div class="nav-btn" data-type="volcanic">화산 지형 <span class="count"></span></div>
-                <div class="nav-btn" data-type="lander">달착륙선 <span class="count"></span></div>
-                <div class="nav-btn" data-type="luna100">루나 100 <span class="count"></span></div>
-                <div class="nav-btn rukl-ui" data-type="rukl">뤼클챠트 <span class="count"></span></div>
+                <div class="nav-btn active" data-type="all" data-label="전체" title="전체">전체</div>
+                <div class="nav-btn" data-type="sea" data-label="달의 바다" title="달의 바다">바다</div>
+                <div class="nav-btn" data-type="mountain" data-label="산맥/단층" title="산맥/단층">산맥</div>
+                <div class="nav-btn" data-type="crater" data-label="충돌구" title="충돌구">충돌구</div>
+                <div class="nav-btn" data-type="volcanic" data-label="화산 지형" title="화산 지형">화산</div>
+                <div class="nav-btn" data-type="lander" data-label="달착륙선" title="달착륙선">착륙선</div>
+                <div class="nav-btn" data-type="luna100" data-label="루나 100" title="루나 100">루나100</div>
+                <div class="nav-btn rukl-ui" data-type="rukl" data-label="뤼클챠트" title="뤼클챠트">뤼클</div>
             </div>
 
             <div id="sidebar-body">
                 <div id="list-panel">
                     <div class="sort-controls" id="sort-controls">
-                        <span class="sort-label">정렬 기준:</span>
-                        <select class="sort-select" id="sort-select">
-                            <option value="type" selected>분류순</option>
-                            <option value="priority">핵심·크기순</option>
-                            <option value="diam">지름 큰순</option>
-                            <option value="name">이름순</option>
-                        </select>
+                        <span class="list-count-info" id="list-count-info">전체 255건</span>
+                        <div class="sort-right">
+                            <span class="sort-label">정렬:</span>
+                            <select class="sort-select" id="sort-select">
+                                <option value="type" selected>분류순</option>
+                                <option value="priority">핵심·크기순</option>
+                                <option value="vma">VMA 해설순</option>
+                                <option value="difficulty">난이도순</option>
+                                <option value="diam">지름 큰순</option>
+                                <option value="name">이름순</option>
+                            </select>
+                        </div>
                     </div>
                     <div id="feature-list"></div>
                 </div>
@@ -810,14 +971,21 @@
 
             } catch (e) { console.warn("Cesium initialization failed", e); }
 
-            // Throttling이 적용된 Declutter 함수 호출
+            // Throttling이 적용된 Declutter 함수 호출 + 촬영센서 화각 실시간 갱신
             map2D.on('zoomend move', throttledUpdate2D);
+            map2D.on('move zoom zoomend resize', updateSensorFovOverlay);
             if (map3D) {
                 map3D.camera.changed.addEventListener(throttledUpdate3D);
+                map3D.camera.changed.addEventListener(updateSensorFovOverlay);
+                map3D.scene.postRender.addEventListener(() => {
+                    if (is3D && sensorFovState.enabled) updateSensorFovOverlay();
+                });
             }
+            window.addEventListener('resize', updateSensorFovOverlay);
 
             setupToggle();
             setupMarkerToggle();
+            setupSensorFovSync();
             initRuklChart();
             setupRuklToggle();
             setupNav();
@@ -832,27 +1000,184 @@
             setTimeout(() => document.getElementById('loading').classList.add('hidden'), 1500);
         }
 
+        function mergeCuratedAtlas(features, curatedList) {
+            if (!Array.isArray(curatedList) || curatedList.length === 0) return 0;
+            const byId = new Map();
+            const byLunaId = new Map();
+            curatedList.forEach(item => {
+                if (item.id) byId.set(item.id, item);
+                if (item.lunaId) byLunaId.set(item.lunaId, item);
+            });
+            let mergedCount = 0;
+            features.forEach(f => {
+                const curated = byId.get(f.id) || (f.lunaId ? byLunaId.get(f.lunaId) : null);
+                if (!curated) return;
+                mergedCount++;
+                f.isCuratedAtlas = true;
+                f.summary = curated.summary || f.desc;
+                f.desc = curated.summary || f.desc;
+                f.detailDesc = curated.summary || f.detailDesc || f.desc;
+                if (curated.depthKm !== undefined) f.depthKm = curated.depthKm;
+                if (curated.elevationLabel) f.elevationLabel = curated.elevationLabel;
+                if (curated.geologicPeriod) f.geologicPeriod = curated.geologicPeriod;
+                if (curated.difficulty) f.difficulty = curated.difficulty;
+                if (curated.recommendedAperture) f.recommendedAperture = curated.recommendedAperture;
+                if (curated.recommendedMag) f.recommendedMag = curated.recommendedMag;
+                if (curated.bestMoonAge) f.bestMoonAge = curated.bestMoonAge;
+                if (curated.geologyDetail) f.geologyDetail = curated.geologyDetail;
+                if (curated.observingTips) f.observingTips = curated.observingTips;
+                if (curated.obsTiming) f.obsTiming = curated.obsTiming;
+                if (curated.obsPhoto) f.obsPhoto = curated.obsPhoto;
+                if (Array.isArray(curated.structures)) f.structures = curated.structures;
+                if (Array.isArray(curated.nearbyFeatures)) f.nearbyFeatures = curated.nearbyFeatures;
+                if (curated.originKo) f.originKo = curated.originKo;
+                if (curated.moonWikiSlug) f.moonWikiSlug = curated.moonWikiSlug;
+            });
+            return mergedCount;
+        }
+
+        function normalizeLunarName(str) {
+            return String(str || '')
+                .normalize('NFD')
+                .replace(/[\u0300-\u036f]/g, '')
+                .trim()
+                .toUpperCase();
+        }
+
+        function getDifficultyLabel(level) {
+            const lv = Math.max(1, Math.min(5, Number(level) || 2));
+            return ['', '입문', '초급', '중급', '중상급', '상급'][lv] || '초급';
+        }
+
+        function getApertureHintFromDifficulty(level) {
+            const lv = Math.max(1, Math.min(5, Number(level) || 2));
+            return ['', '소구경(50mm~) 선명', '60~80mm 권장', '100mm급 이상 권장', '150mm급 이상 · 고배율', '대구경(200mm+) · 호시상'][lv] || '';
+        }
+
+        function mergeVmaElgerKo(features, vmaList) {
+            if (!Array.isArray(vmaList) || vmaList.length === 0) return 0;
+            const byId = new Map();
+            const byEnNorm = new Map();
+            vmaList.forEach(item => {
+                if (item.id) byId.set(item.id, item);
+                const enNorm = normalizeLunarName(item.enName);
+                if (enNorm && !byEnNorm.has(enNorm)) byEnNorm.set(enNorm, item);
+            });
+            let mergedCount = 0;
+            features.forEach(f => {
+                const entry = byId.get(f.id) || (f.enName ? byEnNorm.get(normalizeLunarName(f.enName)) : null);
+                if (!entry) return;
+                mergedCount++;
+                f.hasVmaGuide = true;
+                f.vmaSummaryKo = entry.summaryKo || '';
+                f.vmaDescKo = entry.descriptionKo || '';
+                if (entry.difficulty) {
+                    f.difficulty = entry.difficulty;
+                    f.vmaDifficulty = entry.difficulty;
+                }
+                f.difficultyLabel = entry.difficultyLabel || getDifficultyLabel(f.difficulty);
+                if (!f.recommendedAperture && f.difficulty) {
+                    f.recommendedAperture = getApertureHintFromDifficulty(f.difficulty);
+                }
+                if (!f.isCuratedAtlas && entry.summaryKo) {
+                    f.summary = entry.summaryKo;
+                    f.desc = entry.summaryKo;
+                    f.detailDesc = entry.summaryKo;
+                }
+            });
+            return mergedCount;
+        }
+
+        let lunarDatasetsApplied = false;
+
+        function applyLunarDatasets(iauList, curatedList, vmaList) {
+            if (Array.isArray(iauList) && iauList.length > 0) {
+                moonFeatures = iauList.map(f => ({ ...f }));
+            }
+
+            const curatedCount = Array.isArray(curatedList) && curatedList.length > 0
+                ? mergeCuratedAtlas(moonFeatures, curatedList)
+                : 0;
+            const vmaCount = Array.isArray(vmaList) && vmaList.length > 0
+                ? mergeVmaElgerKo(moonFeatures, vmaList)
+                : 0;
+
+            if ((Array.isArray(iauList) && iauList.length > 0) || curatedCount > 0 || vmaCount > 0) {
+                lunarDatasetsApplied = true;
+            }
+
+            moonFeatures.forEach(f => {
+                if (!f.difficultyLabel) f.difficultyLabel = getDifficultyLabel(f.difficulty);
+            });
+
+            prepareFeatureSortMeta(moonFeatures);
+            updateNavCounts();
+
+            const badge = document.getElementById('dataset-badge');
+            if (badge) {
+                const parts = [`NASA LRO · IAU ${moonFeatures.length.toLocaleString()}건`];
+                if (curatedCount > 0) parts.push(`정밀 해설 ${curatedCount}건`);
+                if (vmaCount > 0) parts.push(`VMA 한글 관측해설 ${vmaCount}건`);
+                badge.textContent = parts.join(' · ');
+            }
+
+            // Update list & currently open detail panel FIRST so map marker rendering can never block them
+            renderList();
+            if (currentDetailFeature) {
+                const updated = moonFeatures.find(f => f.id === currentDetailFeature.id);
+                if (updated) renderDetailPanel(updated);
+            }
+
+            try {
+                renderAllMarkers();
+            } catch (markerErr) {
+                console.warn('Lunar marker refresh skipped:', markerErr);
+            }
+        }
+
+        async function fetchJsonSafe(urls) {
+            for (const url of urls) {
+                try {
+                    const res = await fetch(url, { cache: 'no-cache' });
+                    if (!res.ok) continue;
+                    const ct = (res.headers.get('content-type') || '').toLowerCase();
+                    if (ct.includes('text/html')) continue;
+                    const data = await res.json();
+                    if (data) return data;
+                } catch (_) {
+                    // Try next URL candidate
+                }
+            }
+            return null;
+        }
+
         async function loadIauMoonFeatures() {
             try {
-                const resp = await fetch('/lunar/moon_features.json');
-                if (!resp.ok) return;
-                const payload = await resp.json();
-                if (!payload || !Array.isArray(payload.features) || payload.features.length === 0) return;
-                moonFeatures = payload.features;
-                prepareFeatureSortMeta(moonFeatures);
-                updateNavCounts();
-                const badge = document.getElementById('dataset-badge');
-                if (badge) {
-                    badge.textContent = `NASA LRO · IAU 공식 달 지형 ${moonFeatures.length.toLocaleString()}건`;
+                // 1. Primary: single pre-gzipped Express bundle endpoint
+                const bundle = await fetchJsonSafe(['/api/lunar/bundle', '../api/lunar/bundle']);
+                if (lunarDatasetsApplied) return;
+                if (bundle && (
+                    (Array.isArray(bundle.moonFeatures) && bundle.moonFeatures.length > 0) ||
+                    (Array.isArray(bundle.vmaElgerKo) && bundle.vmaElgerKo.length > 0)
+                )) {
+                    applyLunarDatasets(bundle.moonFeatures, bundle.curatedAtlas, bundle.vmaElgerKo);
+                    return;
                 }
-                renderAllMarkers();
-                renderList();
-                if (currentDetailFeature) {
-                    const updated = moonFeatures.find(f => f.id === currentDetailFeature.id);
-                    if (updated) renderDetailPanel(updated);
-                }
+
+                // 2. Fallback: individual static JSON files (relative first, then root-absolute)
+                const [iauPayload, curatedPayload, vmaPayload] = await Promise.all([
+                    fetchJsonSafe(['./moon_features.json', '/lunar/moon_features.json']),
+                    fetchJsonSafe(['./lunar_atlas_curated.json', '/lunar/lunar_atlas_curated.json']),
+                    fetchJsonSafe(['../data/downloads/luna/vma_elger_ko.json?v=20261206v3', '/data/downloads/luna/vma_elger_ko.json?v=20261206v3'])
+                ]);
+                if (lunarDatasetsApplied) return;
+                applyLunarDatasets(
+                    iauPayload && iauPayload.features,
+                    curatedPayload && curatedPayload.features,
+                    vmaPayload && vmaPayload.features
+                );
             } catch (err) {
-                console.warn('IAU moon_features.json load skipped:', err);
+                console.warn('IAU / curated / VMA lunar data load skipped:', err);
             }
         }
 
@@ -1250,6 +1575,7 @@
                 btn2D.classList.add('active'); btn3D.classList.remove('active'); body.classList.remove('is-3d');
                 if (map2D) map2D.setView([0, 0], 1.5, { animate: false }); 
                 updateRuklVisibility();
+                setTimeout(updateSensorFovOverlay, 30);
             });
             btn3D.addEventListener('click', () => {
                 if (is3D) return; is3D = true;
@@ -1259,7 +1585,310 @@
                     update3DDeclutter();
                 }
                 updateRuklVisibility();
+                setTimeout(updateSensorFovOverlay, 50);
             });
+        }
+
+        // ============================================================
+        // 촬영센서 화각 연동 (NoxChart 성도 카메라 FOV 실시간 동기화)
+        // ============================================================
+        const MOON_RADIUS_KM = 1737.4;
+        const KM_PER_DEG_LAT = (Math.PI * MOON_RADIUS_KM) / 180; // ~30.323 km/deg
+
+        const sensorFovState = {
+            enabled: false,
+            userToggled: false,
+            synced: false,
+            widthDeg: 0.73,
+            heightDeg: 1.29,
+            baseWidthDeg: 0.73,
+            baseHeightDeg: 1.29,
+            mosaicScaleW: 1,
+            mosaicScaleH: 1,
+            rotationDeg: 0,
+            color: '#38bdf8',
+            label: '기본 촬영센서 화각',
+            moonDistanceKm: 384400,
+            moonAngularDiamDeg: 2 * Math.atan(MOON_RADIUS_KM / 384400) * (180 / Math.PI),
+        };
+
+        function formatFovSpanDeg(deg) {
+            if (!Number.isFinite(deg)) return '—';
+            if (deg < 1) {
+                const arcmin = deg * 60;
+                return arcmin < 10 ? `${arcmin.toFixed(1)}′` : `${arcmin.toFixed(0)}′`;
+            }
+            return `${deg.toFixed(2)}°`;
+        }
+
+        function computeSensorLunarSpanKm() {
+            const distKm = Math.max(300000, Number(sensorFovState.moonDistanceKm) || 384400);
+            const wRad = (Math.max(0.005, sensorFovState.widthDeg) * Math.PI) / 180;
+            const hRad = (Math.max(0.005, sensorFovState.heightDeg) * Math.PI) / 180;
+            const spanWKm = 2 * distKm * Math.tan(wRad / 2);
+            const spanHKm = 2 * distKm * Math.tan(hRad / 2);
+            return { spanWKm, spanHKm };
+        }
+
+        function getCurrentLunarPxPerKm() {
+            const container = document.getElementById('map-container');
+            if (!container) return null;
+            const cw = container.clientWidth;
+            const ch = container.clientHeight;
+            if (cw <= 0 || ch <= 0) return null;
+
+            if (!is3D && map2D) {
+                const center = map2D.getCenter();
+                const lat0 = Math.max(-85, Math.min(85, center.lat));
+                const p0 = map2D.latLngToContainerPoint([lat0, center.lng]);
+                const p1 = map2D.latLngToContainerPoint([lat0 + 1, center.lng]);
+                const pxPerDeg = Math.abs(p1.y - p0.y);
+                if (!Number.isFinite(pxPerDeg) || pxPerDeg <= 0) return null;
+                return { pxPerKm: pxPerDeg / KM_PER_DEG_LAT, cw, ch };
+            }
+
+            if (is3D && map3D && map3D.camera && map3D.camera.positionWC) {
+                const fovy = (map3D.camera.frustum && map3D.camera.frustum.fovy) || (Math.PI / 3);
+                const tanHalfFovy = Math.tan(fovy / 2);
+                if (!Number.isFinite(tanHalfFovy) || tanHalfFovy <= 0) return null;
+
+                const camPos = map3D.camera.positionWC;
+                const camDistKm = Cesium.Cartesian3.magnitude(camPos) / 1000;
+                const centerPt = new Cesium.Cartesian2(cw / 2, ch / 2);
+                const hit = map3D.camera.pickEllipsoid(centerPt, Cesium.Ellipsoid.MOON);
+                const surfDistKm = hit
+                    ? Math.max(5, Cesium.Cartesian3.distance(camPos, hit) / 1000)
+                    : Math.max(5, camDistKm - MOON_RADIUS_KM);
+
+                // Smoothly blend local surface distance (close-up) to limb-disc tangent distance (full Moon view)
+                const dDiscKm = Math.sqrt(Math.max(100, camDistKm * camDistKm - MOON_RADIUS_KM * MOON_RADIUS_KM));
+                const blend = Math.max(0, Math.min(1, (surfDistKm - 800) / 2200));
+                const dEffKm = surfDistKm * (1 - blend) + dDiscKm * blend;
+                const visibleHKm = 2 * dEffKm * tanHalfFovy;
+                if (!Number.isFinite(visibleHKm) || visibleHKm <= 0) return null;
+                return { pxPerKm: ch / visibleHKm, cw, ch };
+            }
+            return null;
+        }
+
+        function updateSensorFovOverlay() {
+            const overlay = document.getElementById('sensor-fov-overlay');
+            const hud = document.getElementById('sensor-fov-hud');
+            const svg = document.getElementById('sensor-fov-svg');
+            const labelWrap = document.getElementById('sensor-fov-label');
+            if (!overlay || !hud || !svg) return;
+
+            if (labelWrap) labelWrap.classList.toggle('is-active', sensorFovState.enabled);
+
+            if (!sensorFovState.enabled) {
+                overlay.classList.remove('visible');
+                hud.classList.remove('visible');
+                return;
+            }
+
+            overlay.classList.add('visible');
+            hud.classList.add('visible');
+
+            const scaleInfo = getCurrentLunarPxPerKm();
+            if (!scaleInfo) return;
+
+            const { pxPerKm, cw, ch } = scaleInfo;
+            const { spanWKm, spanHKm } = computeSensorLunarSpanKm();
+            const boxW = spanWKm * pxPerKm;
+            const boxH = spanHKm * pxPerKm;
+            const cx = cw / 2;
+            const cy = ch / 2;
+            const rot = Number(sensorFovState.rotationDeg) || 0;
+            const color = sensorFovState.color || '#38bdf8';
+
+            // Update HUD
+            const swatchEl = document.getElementById('sensor-hud-swatch');
+            const titleEl = document.getElementById('sensor-hud-title');
+            const subEl = document.getElementById('sensor-hud-sub');
+            if (swatchEl) {
+                swatchEl.style.backgroundColor = color;
+                swatchEl.style.color = color;
+            }
+            const mosaicSuffix = (sensorFovState.mosaicScaleW > 1 || sensorFovState.mosaicScaleH > 1)
+                ? ` · 모자이크 ${sensorFovState.mosaicScaleW}×${sensorFovState.mosaicScaleH}`
+                : '';
+            const rotSuffix = Math.abs(rot) >= 0.1 ? ` · 회전 ${rot.toFixed(0)}°` : '';
+            if (titleEl) {
+                titleEl.textContent = `${sensorFovState.label}${mosaicSuffix}`;
+            }
+            const moonDiamDeg = sensorFovState.moonAngularDiamDeg || 0.518;
+            const moonPctW = Math.round((sensorFovState.widthDeg / moonDiamDeg) * 100);
+            const moonPctH = Math.round((sensorFovState.heightDeg / moonDiamDeg) * 100);
+            const kmText = spanWKm >= 1000
+                ? `${Math.round(spanWKm).toLocaleString()}×${Math.round(spanHKm).toLocaleString()} km`
+                : `${Math.round(spanWKm)}×${Math.round(spanHKm)} km`;
+            const outsideHint = (boxW > cw * 1.15 && boxH > ch * 1.15) ? ' · (화면 밖 확대 상태)' : '';
+            if (subEl) {
+                subEl.textContent = `${formatFovSpanDeg(sensorFovState.widthDeg)} × ${formatFovSpanDeg(sensorFovState.heightDeg)} · 월면 약 ${kmText} (달 시직경의 ${moonPctW}%×${moonPctH}%)${rotSuffix}${outsideHint}`;
+            }
+
+            // Render crisp framing box in SVG
+            const x = -boxW / 2;
+            const y = -boxH / 2;
+            const cornerLen = Math.max(6, Math.min(22, Math.min(boxW, boxH) * 0.18));
+            const showThirds = boxW >= 80 && boxH >= 80;
+            const showCrosshair = boxW >= 24 && boxH >= 24;
+            const showTinyRing = Math.max(boxW, boxH) < 16;
+
+            const labelText = `${sensorFovState.label} (${formatFovSpanDeg(sensorFovState.widthDeg)}×${formatFovSpanDeg(sensorFovState.heightDeg)})`;
+            const safeLabel = escapeHtml(labelText);
+
+            const thirdsHtml = showThirds
+                ? `
+                    <line x1="${(x + boxW / 3).toFixed(1)}" y1="${y.toFixed(1)}" x2="${(x + boxW / 3).toFixed(1)}" y2="${(y + boxH).toFixed(1)}" stroke="${color}" stroke-opacity="0.22" stroke-width="1" stroke-dasharray="3 4"/>
+                    <line x1="${(x + (boxW * 2) / 3).toFixed(1)}" y1="${y.toFixed(1)}" x2="${(x + (boxW * 2) / 3).toFixed(1)}" y2="${(y + boxH).toFixed(1)}" stroke="${color}" stroke-opacity="0.22" stroke-width="1" stroke-dasharray="3 4"/>
+                    <line x1="${x.toFixed(1)}" y1="${(y + boxH / 3).toFixed(1)}" x2="${(x + boxW).toFixed(1)}" y2="${(y + boxH / 3).toFixed(1)}" stroke="${color}" stroke-opacity="0.22" stroke-width="1" stroke-dasharray="3 4"/>
+                    <line x1="${x.toFixed(1)}" y1="${(y + (boxH * 2) / 3).toFixed(1)}" x2="${(x + boxW).toFixed(1)}" y2="${(y + (boxH * 2) / 3).toFixed(1)}" stroke="${color}" stroke-opacity="0.22" stroke-width="1" stroke-dasharray="3 4"/>
+                `
+                : '';
+
+            const crosshairHtml = showCrosshair
+                ? `
+                    <line x1="-8" y1="0" x2="-2.5" y2="0" stroke="${color}" stroke-opacity="0.8" stroke-width="1.3"/>
+                    <line x1="2.5" y1="0" x2="8" y2="0" stroke="${color}" stroke-opacity="0.8" stroke-width="1.3"/>
+                    <line x1="0" y1="-8" x2="0" y2="-2.5" stroke="${color}" stroke-opacity="0.8" stroke-width="1.3"/>
+                    <line x1="0" y1="2.5" x2="0" y2="8" stroke="${color}" stroke-opacity="0.8" stroke-width="1.3"/>
+                    <circle cx="0" cy="0" r="1.4" fill="${color}" fill-opacity="0.9"/>
+                `
+                : '';
+
+            const cornersHtml = (boxW >= 18 && boxH >= 18)
+                ? `
+                    <path d="M ${x.toFixed(1)} ${(y + cornerLen).toFixed(1)} L ${x.toFixed(1)} ${y.toFixed(1)} L ${(x + cornerLen).toFixed(1)} ${y.toFixed(1)}
+                             M ${(x + boxW - cornerLen).toFixed(1)} ${y.toFixed(1)} L ${(x + boxW).toFixed(1)} ${y.toFixed(1)} L ${(x + boxW).toFixed(1)} ${(y + cornerLen).toFixed(1)}
+                             M ${x.toFixed(1)} ${(y + boxH - cornerLen).toFixed(1)} L ${x.toFixed(1)} ${(y + boxH).toFixed(1)} L ${(x + cornerLen).toFixed(1)} ${(y + boxH).toFixed(1)}
+                             M ${(x + boxW - cornerLen).toFixed(1)} ${(y + boxH).toFixed(1)} L ${(x + boxW).toFixed(1)} ${(y + boxH).toFixed(1)} L ${(x + boxW).toFixed(1)} ${(y + boxH - cornerLen).toFixed(1)}"
+                          fill="none" stroke="${color}" stroke-width="2.6" stroke-linecap="square"/>
+                `
+                : '';
+
+            const tinyRingHtml = showTinyRing
+                ? `<circle cx="0" cy="0" r="13" fill="none" stroke="${color}" stroke-opacity="0.65" stroke-width="1.2" stroke-dasharray="3 3"/>`
+                : '';
+
+            const labelY = Math.max(-cy + 22, y - 8);
+            const labelX = Math.max(-cx + 12, x);
+
+            svg.innerHTML = `
+                <g transform="translate(${cx.toFixed(1)}, ${cy.toFixed(1)}) rotate(${rot.toFixed(2)})">
+                    <rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${Math.max(1, boxW).toFixed(1)}" height="${Math.max(1, boxH).toFixed(1)}"
+                          fill="${color}" fill-opacity="0.06" stroke="${color}" stroke-opacity="0.92" stroke-width="1.6"/>
+                    ${thirdsHtml}
+                    ${cornersHtml}
+                    ${crosshairHtml}
+                    ${tinyRingHtml}
+                    <text x="${labelX.toFixed(1)}" y="${labelY.toFixed(1)}"
+                          fill="${color}" font-size="11.5" font-weight="700"
+                          font-family="Pretendard, system-ui, sans-serif"
+                          style="paint-order: stroke; stroke: rgba(2,6,23,0.92); stroke-width: 3.5px; stroke-linejoin: round;">
+                        ${safeLabel}
+                    </text>
+                </g>
+            `;
+        }
+
+        function fitMapToSensorFov() {
+            const container = document.getElementById('map-container');
+            if (!container) return;
+            const cw = container.clientWidth;
+            const ch = container.clientHeight;
+            if (cw <= 0 || ch <= 0) return;
+
+            const { spanWKm, spanHKm } = computeSensorLunarSpanKm();
+            const desiredPxPerKm = Math.min((cw * 0.62) / spanWKm, (ch * 0.62) / spanHKm);
+
+            if (!is3D && map2D) {
+                const scaleInfo = getCurrentLunarPxPerKm();
+                if (!scaleInfo || scaleInfo.pxPerKm <= 0) return;
+                const zoomDelta = Math.log2(desiredPxPerKm / scaleInfo.pxPerKm);
+                const targetZoom = Math.max(1, Math.min(8.1, map2D.getZoom() + zoomDelta));
+                map2D.flyTo(map2D.getCenter(), targetZoom, { duration: 0.7 });
+            } else if (is3D && map3D) {
+                const fovy = (map3D.camera.frustum && map3D.camera.frustum.fovy) || (Math.PI / 3);
+                const tanHalfFovy = Math.tan(fovy / 2);
+                const targetVisibleHKm = ch / desiredPxPerKm;
+                const desiredDistKm = Math.max(25, Math.min(28000, targetVisibleHKm / (2 * tanHalfFovy)));
+
+                let targetLat = 0;
+                let targetLng = 0;
+                const hit = map3D.camera.pickEllipsoid(new Cesium.Cartesian2(cw / 2, ch / 2), Cesium.Ellipsoid.MOON);
+                if (hit) {
+                    const carto = Cesium.Cartographic.fromCartesian(hit, Cesium.Ellipsoid.MOON);
+                    if (carto) {
+                        targetLat = Cesium.Math.toDegrees(carto.latitude);
+                        targetLng = Cesium.Math.toDegrees(carto.longitude);
+                    }
+                } else if (currentDetailFeature) {
+                    targetLat = currentDetailFeature.lat;
+                    targetLng = currentDetailFeature.lng;
+                }
+                const center = Cesium.Cartesian3.fromDegrees(targetLng, targetLat, 0, Cesium.Ellipsoid.MOON);
+                map3D.camera.flyToBoundingSphere(new Cesium.BoundingSphere(center, 0), {
+                    offset: new Cesium.HeadingPitchRange(0, Cesium.Math.toRadians(-90), desiredDistKm * 1000),
+                    duration: 0.85
+                });
+            }
+        }
+
+        function setupSensorFovSync() {
+            const toggle = document.getElementById('sensor-fov-toggle');
+            const fitBtn = document.getElementById('btn-sensor-fov-fit');
+            if (toggle) {
+                toggle.addEventListener('change', () => {
+                    sensorFovState.enabled = toggle.checked;
+                    sensorFovState.userToggled = true;
+                    updateSensorFovOverlay();
+                });
+            }
+            if (fitBtn) {
+                fitBtn.addEventListener('click', fitMapToSensorFov);
+            }
+
+            window.addEventListener('message', (event) => {
+                const data = event.data;
+                if (!data || typeof data !== 'object') return;
+                if (data.type === 'NOX_LUNAR_SET_DATASET') {
+                    if (!lunarDatasetsApplied) {
+                        applyLunarDatasets(data.moonFeatures, data.curatedAtlas, data.vmaElgerKo);
+                    }
+                    return;
+                }
+                if (data.type !== 'NOX_LUNAR_SET_SENSOR_FOV') return;
+
+                sensorFovState.synced = true;
+                if (typeof data.widthDeg === 'number' && data.widthDeg > 0) sensorFovState.widthDeg = data.widthDeg;
+                if (typeof data.heightDeg === 'number' && data.heightDeg > 0) sensorFovState.heightDeg = data.heightDeg;
+                if (typeof data.baseWidthDeg === 'number' && data.baseWidthDeg > 0) sensorFovState.baseWidthDeg = data.baseWidthDeg;
+                if (typeof data.baseHeightDeg === 'number' && data.baseHeightDeg > 0) sensorFovState.baseHeightDeg = data.baseHeightDeg;
+                sensorFovState.mosaicScaleW = Number(data.mosaicScaleW) || 1;
+                sensorFovState.mosaicScaleH = Number(data.mosaicScaleH) || 1;
+                sensorFovState.rotationDeg = Number(data.rotationDeg) || 0;
+                if (data.color) sensorFovState.color = String(data.color);
+                if (data.label) sensorFovState.label = String(data.label);
+                if (typeof data.moonDistanceKm === 'number' && data.moonDistanceKm > 0) {
+                    sensorFovState.moonDistanceKm = data.moonDistanceKm;
+                }
+                if (typeof data.moonAngularDiamDeg === 'number' && data.moonAngularDiamDeg > 0) {
+                    sensorFovState.moonAngularDiamDeg = data.moonAngularDiamDeg;
+                }
+
+                if (!sensorFovState.userToggled && data.activeOnChart && toggle) {
+                    sensorFovState.enabled = true;
+                    toggle.checked = true;
+                }
+                updateSensorFovOverlay();
+            });
+
+            try {
+                if (window.parent && window.parent !== window) {
+                    window.parent.postMessage({ type: 'NOX_LUNAR_EXPLORER_READY' }, '*');
+                }
+            } catch (_) {}
         }
 
         function flyTo3D(lat, lng, zoom, instant = false) {
@@ -1293,7 +1922,11 @@
                 luna100: moonFeatures.filter(f => f.lunaId).length,
                 rukl: 76
             };
-            btns.forEach(btn => { const type = btn.getAttribute('data-type'); const countSpan = btn.querySelector('.count'); if (countSpan) countSpan.textContent = `(${counts[type]})`; });
+            btns.forEach(btn => {
+                const type = btn.getAttribute('data-type');
+                const fullLabel = btn.getAttribute('data-label') || btn.textContent.trim();
+                btn.title = `${fullLabel} (${counts[type]})`;
+            });
         }
 
         function setupNav() {
@@ -1395,14 +2028,33 @@
                 try { detailMiniMap.remove(); } catch (_) {}
                 detailMiniMap = null;
             }
+            const sidebar = document.getElementById('sidebar');
             const detailPanel = document.getElementById('detail-panel');
             const listPanel = document.getElementById('list-panel');
+            if (sidebar) sidebar.classList.remove('detail-open');
             if (detailPanel) detailPanel.classList.remove('active');
             if (listPanel) listPanel.classList.remove('is-hidden');
             if (restoreScroll) {
                 const listEl = document.getElementById('feature-list');
                 if (listEl) listEl.scrollTop = savedListScrollTop;
             }
+        }
+
+        function estimateCraterDepthKm(diamKm) {
+            const d = Number(diamKm);
+            if (!Number.isFinite(d) || d <= 0) return null;
+            // Pike (1974) lunar crater depth-diameter scaling
+            return d < 15 ? 0.196 * Math.pow(d, 1.01) : 1.044 * Math.pow(d, 0.301);
+        }
+
+        function findFeatureByNearbyName(label) {
+            const needle = String(label || '').trim().toLowerCase();
+            if (!needle) return null;
+            return moonFeatures.find(f => {
+                const koShort = (f.koName || f.name.split('(')[0]).trim().toLowerCase();
+                const en = (f.enName || '').trim().toLowerCase();
+                return koShort === needle || en === needle || f.name.toLowerCase().includes(needle);
+            }) || null;
         }
 
         function escapeHtml(s) {
@@ -1431,6 +2083,7 @@
 
         function renderDetailPanel(feature) {
             currentDetailFeature = feature;
+            const sidebar = document.getElementById('sidebar');
             const listEl = document.getElementById('feature-list');
             const listPanel = document.getElementById('list-panel');
             const detailPanel = document.getElementById('detail-panel');
@@ -1440,6 +2093,7 @@
             if (listPanel && !listPanel.classList.contains('is-hidden') && listEl) {
                 savedListScrollTop = listEl.scrollTop;
             }
+            if (sidebar) sidebar.classList.add('detail-open');
             if (listPanel) listPanel.classList.add('is-hidden');
             detailPanel.classList.add('active');
             updateDetailZoomButton();
@@ -1497,83 +2151,162 @@
                     }
                 }
             } else {
-                const detailDesc = feature.detailDesc || feature.desc || '';
-                const wikiSummary = feature.wikiSummaryKo && feature.wikiSummaryKo !== detailDesc ? feature.wikiSummaryKo : '';
+                const summaryText = feature.summary || feature.detailDesc || feature.desc || '';
+                const geologyText = feature.geologyDetail || (feature.wikiSummaryKo && feature.wikiSummaryKo !== summaryText ? feature.wikiSummaryKo : '');
+                const visualTip = feature.observingTips || feature.obsVisual || '';
+                const isCrater = feature.types && feature.types.includes('crater');
+                const estDepth = !feature.elevationLabel && isCrater && feature.diam ? estimateCraterDepthKm(feature.diam) : null;
+                const depthDisplay = feature.elevationLabel
+                    ? feature.elevationLabel
+                    : estDepth
+                    ? `추정 깊이 ~${estDepth.toFixed(1)} km`
+                    : '';
+
                 const wikiSlug = feature.wikiKey || (feature.enName ? feature.enName.replace(/\s+/g, '_') : '');
                 const wikiUrl = feature.wikiKoTitle
                     ? `https://ko.wikipedia.org/wiki/${encodeURIComponent(feature.wikiKoTitle)}`
                     : wikiSlug
                     ? `https://en.wikipedia.org/wiki/${encodeURIComponent(wikiSlug)}`
                     : `https://en.wikipedia.org/wiki/Special:Search?search=${encodeURIComponent(feature.enName || feature.name)}`;
-                const googleUrl = `https://www.google.com/search?q=${encodeURIComponent('달 ' + (feature.koName || feature.name))}`;
+                const moonWikiSlug = feature.moonWikiSlug || (feature.enName ? encodeURIComponent(feature.enName.replace(/\s+/g, '_')) : '');
+                const moonWikiUrl = moonWikiSlug
+                    ? `https://the-moon.us/wiki/${moonWikiSlug}`
+                    : `https://the-moon.us/`;
+                const moonTrekUrl = 'https://trek.nasa.gov/moon/';
+
+                const structuresHtml = Array.isArray(feature.structures) && feature.structures.length > 0
+                    ? `<div style="display:flex;flex-wrap:wrap;gap:5px;margin-top:8px;">${feature.structures.map(st => `<span class="detail-tag-chip"># ${escapeHtml(st)}</span>`).join('')}</div>`
+                    : '';
 
                 scrollEl.innerHTML = `
-                    <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:8px;">
+                    <!-- 1단: 핵심 요약 · 배지 -->
+                    <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-bottom:7px;">
                         <span style="background:#2563eb;color:#fff;font-size:0.7rem;font-weight:800;padding:2px 7px;border-radius:6px;">${escapeHtml(displayId)}</span>
                         ${feature.lunaId ? `<span style="background:rgba(245,158,11,0.2);color:#fcd34d;border:1px solid rgba(245,158,11,0.4);font-size:0.68rem;font-weight:800;padding:2px 7px;border-radius:999px;">🏆 Luna 100 · ${escapeHtml(feature.lunaId)}</span>` : ''}
                         ${ruklNum ? `<span style="background:rgba(6,182,212,0.16);color:#67e8f9;border:1px solid rgba(6,182,212,0.35);font-size:0.68rem;font-weight:700;padding:2px 7px;border-radius:999px;">Rükl R${ruklNum}</span>` : ''}
                         ${feature.iauTypeKo ? `<span style="background:#1e293b;color:#cbd5e1;border:1px solid #334155;font-size:0.68rem;font-weight:700;padding:2px 7px;border-radius:999px;">${escapeHtml(feature.iauTypeKo)}${feature.iauType ? ` (${escapeHtml(feature.iauType)})` : ''}</span>` : ''}
+                        ${feature.isCuratedAtlas ? `<span style="background:rgba(16,185,129,0.16);color:#6ee7b7;border:1px solid rgba(16,185,129,0.35);font-size:0.66rem;font-weight:800;padding:2px 7px;border-radius:999px;">정밀 해설</span>` : ''}
+                        ${feature.hasVmaGuide ? `<span style="background:rgba(168,85,247,0.18);color:#d8b4fe;border:1px solid rgba(168,85,247,0.38);font-size:0.66rem;font-weight:800;padding:2px 7px;border-radius:999px;">VMA 관측해설</span>` : ''}
                     </div>
 
-                    <h2 style="margin:0 0 6px;font-size:1.12rem;font-weight:800;color:#f8fafc;line-height:1.3;">${escapeHtml(feature.name)}</h2>
+                    <h2 style="margin:0 0 6px;font-size:1.15rem;font-weight:800;color:#f8fafc;line-height:1.3;">${escapeHtml(feature.name)}</h2>
+
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:0.74rem;color:#94a3b8;margin-bottom:8px;">
+                        <span>${escapeHtml(feature.geologicPeriod || feature.sig || feature.iauTypeKo || '달 지형')}</span>
+                        <span style="display:inline-flex;align-items:center;gap:5px;flex-shrink:0;">
+                            <span>난이도</span>
+                            <span>${buildDifficultyDots(feature.difficulty)}</span>
+                            <span class="diff-mini-badge diff-lv-${Math.max(1, Math.min(5, Number(feature.difficulty) || 2))}" style="margin-left:0;">${escapeHtml(feature.difficultyLabel || getDifficultyLabel(feature.difficulty))}</span>
+                        </span>
+                    </div>
 
                     ${feature.bestMoonAge ? `
-                        <div style="display:inline-flex;align-items:center;gap:6px;background:rgba(56,189,248,0.12);border:1px solid rgba(56,189,248,0.3);color:#bae6fd;font-size:0.74rem;font-weight:700;padding:5px 9px;border-radius:8px;margin-bottom:8px;">
+                        <div style="display:inline-flex;align-items:center;gap:6px;background:rgba(56,189,248,0.12);border:1px solid rgba(56,189,248,0.3);color:#bae6fd;font-size:0.74rem;font-weight:700;padding:5px 9px;border-radius:8px;margin-bottom:9px;">
                             <span>🌙</span>
                             <span>추천 월령: ${escapeHtml(feature.bestMoonAge)}</span>
                         </div>
                     ` : ''}
 
-                    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:0.74rem;color:#94a3b8;margin-bottom:8px;">
-                        <span>${escapeHtml(feature.sig || feature.iauTypeKo || '달 지형')}</span>
-                        <span style="display:inline-flex;align-items:center;gap:4px;">
-                            <span>난이도</span>
-                            <span>${buildDifficultyDots(feature.difficulty)}</span>
-                        </span>
-                    </div>
+                    ${(feature.isCuratedAtlas || !feature.vmaDescKo) ? `<p style="margin:0;font-size:0.85rem;font-weight:600;color:#f1f5f9;line-height:1.6;">${escapeHtml(summaryText)}</p>` : ''}
+                    ${structuresHtml}
 
-                    <p style="margin:0;font-size:0.83rem;color:#e2e8f0;line-height:1.6;">${escapeHtml(detailDesc)}</p>
-                    ${wikiSummary ? `<p style="margin:8px 0 0;font-size:0.78rem;color:#94a3b8;line-height:1.58;padding-top:8px;border-top:1px dashed #24344e;">${escapeHtml(wikiSummary)}</p>` : ''}
+                    ${feature.vmaDescKo ? `
+                        <div class="detail-section-card" style="margin-top:10px;border-color: rgba(168,85,247,0.42); background: linear-gradient(180deg, rgba(35,29,64,0.92), rgba(22,34,56,0.96));">
+                            <div style="font-size:0.81rem;font-weight:800;color:#e9d5ff;margin-bottom:6px;display:flex;align-items:center;justify-content:space-between;gap:6px;">
+                                <span style="display:inline-flex;align-items:center;gap:6px;"><span>📖</span><span>천문 관측 해설 (VMA · Elger)</span></span>
+                                <span style="font-size:0.65rem;font-weight:700;color:#c084fc;background:rgba(168,85,247,0.16);border:1px solid rgba(168,85,247,0.34);padding:1px 6px;border-radius:999px;">안시 관측</span>
+                            </div>
+                            <p style="margin:0;font-size:0.81rem;color:#f1f5f9;line-height:1.72;word-break:keep-all;">${escapeHtml(feature.vmaDescKo)}</p>
+                        </div>
+                    ` : ''}
 
                     <div class="detail-minimap-wrap"><div id="detail-minimap"></div></div>
 
+                    <!-- 2단: 제원 및 위치 -->
                     <div class="detail-section-card">
                         <div style="font-size:0.8rem;font-weight:800;color:#f8fafc;margin-bottom:8px;display:flex;align-items:center;gap:6px;">
                             <span>🏛️</span>
-                            <span>IAU 공식 명칭 · 제원</span>
+                            <span>제원 및 위치 (IAU · NASA LRO · VMA)</span>
                         </div>
-                        <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px 10px;font-size:0.75rem;">
-                            <div><span style="color:#64748b;display:block;font-size:0.68rem;">월면 좌표</span><span style="color:#e2e8f0;font-family:monospace;">${formatLunarCoords(feature.lat, feature.lng)}</span></div>
-                            <div><span style="color:#64748b;display:block;font-size:0.68rem;">지름 / 규모</span><span style="color:#e2e8f0;font-family:monospace;">${feature.diam ? `${feature.diam} km` : '광역'}</span></div>
-                            ${feature.lacQuad ? `<div><span style="color:#64748b;display:block;font-size:0.68rem;">USGS LAC 구역</span><span style="color:#cbd5e1;">${escapeHtml(feature.lacQuad)}</span></div>` : ''}
-                            ${feature.iauApprovalYear ? `<div><span style="color:#64748b;display:block;font-size:0.68rem;">IAU 공식 승인</span><span style="color:#cbd5e1;">${feature.iauApprovalYear}년</span></div>` : ''}
+                        <div style="display:grid;grid-template-columns:1fr 1fr;gap:7px 10px;font-size:0.75rem;">
+                            <div><span style="color:#64748b;display:block;font-size:0.67rem;">월면 좌표</span><span style="color:#e2e8f0;font-family:monospace;">${formatLunarCoords(feature.lat, feature.lng)}</span></div>
+                            <div><span style="color:#64748b;display:block;font-size:0.67rem;">지름 / 규모</span><span style="color:#e2e8f0;font-family:monospace;">${feature.diam ? `${feature.diam} km` : '광역'}</span></div>
+                            ${depthDisplay ? `<div><span style="color:#64748b;display:block;font-size:0.67rem;">깊이 / 표고</span><span style="color:#bae6fd;font-weight:600;">${escapeHtml(depthDisplay)}</span></div>` : ''}
+                            ${feature.recommendedAperture ? `<div><span style="color:#64748b;display:block;font-size:0.67rem;">권장 구경</span><span style="color:#e2e8f0;">${escapeHtml(feature.recommendedAperture)}</span></div>` : ''}
+                            ${feature.recommendedMag ? `<div><span style="color:#64748b;display:block;font-size:0.67rem;">추천 배율</span><span style="color:#93c5fd;font-weight:700;">${escapeHtml(feature.recommendedMag)}</span></div>` : ''}
+                            ${feature.lacQuad ? `<div><span style="color:#64748b;display:block;font-size:0.67rem;">USGS LAC 구역</span><span style="color:#cbd5e1;">${escapeHtml(feature.lacQuad)}</span></div>` : ''}
+                            ${feature.iauApprovalYear ? `<div><span style="color:#64748b;display:block;font-size:0.67rem;">IAU 공식 승인</span><span style="color:#cbd5e1;">${feature.iauApprovalYear}년</span></div>` : ''}
                         </div>
-                        ${feature.iauOrigin ? `
+                        ${(feature.originKo || feature.iauOrigin) ? `
                             <div style="margin-top:8px;padding-top:8px;border-top:1px solid #24344e;font-size:0.75rem;color:#cbd5e1;line-height:1.5;">
-                                <span style="color:#60a5fa;font-weight:700;margin-right:4px;">명칭 유래:</span>${escapeHtml(feature.iauOrigin)}
+                                <span style="color:#60a5fa;font-weight:700;margin-right:4px;">명칭 유래:</span>${escapeHtml(feature.originKo || feature.iauOrigin)}
+                                ${feature.originKo && feature.iauOrigin ? `<div style="margin-top:3px;font-size:0.7rem;color:#64748b;">IAU: ${escapeHtml(feature.iauOrigin)}</div>` : ''}
                             </div>
                         ` : ''}
                     </div>
 
-                    ${(feature.obsTiming || feature.obsVisual || feature.obsPhoto) ? `
+                    <!-- 3단: 지질 해설 및 실전 관측 팁 -->
+                    ${geologyText ? `
+                        <div class="detail-section-card">
+                            <div style="font-size:0.8rem;font-weight:800;color:#f8fafc;margin-bottom:6px;display:flex;align-items:center;gap:6px;">
+                                <span>🪨</span>
+                                <span>지질학적 배경</span>
+                            </div>
+                            <p style="margin:0;font-size:0.79rem;color:#cbd5e1;line-height:1.62;">${escapeHtml(geologyText)}</p>
+                        </div>
+                    ` : ''}
+
+                    ${(feature.obsTiming || visualTip || feature.obsPhoto) ? `
                         <div class="detail-section-card">
                             <div style="font-size:0.82rem;font-weight:800;color:#f8fafc;margin-bottom:8px;display:flex;align-items:center;gap:6px;">
                                 <span>🔭</span>
-                                <span>실전 망원경 관측 가이드</span>
+                                <span>실전 망원경 관측 팁</span>
                             </div>
+                            ${visualTip ? `<div style="background:#0f172a;border:1px solid #1e293b;border-radius:8px;padding:9px 10px;margin-bottom:7px;"><div style="font-size:0.74rem;font-weight:800;color:#38bdf8;margin-bottom:3px;">👀 핵심 관측 포인트 (안시)</div><div style="font-size:0.78rem;color:#cbd5e1;line-height:1.58;">${escapeHtml(visualTip)}</div></div>` : ''}
                             ${feature.obsTiming ? `<div style="background:#0f172a;border:1px solid #1e293b;border-radius:8px;padding:9px 10px;margin-bottom:7px;"><div style="font-size:0.74rem;font-weight:800;color:#60a5fa;margin-bottom:3px;">⏱️ 최적의 관측 타이밍</div><div style="font-size:0.78rem;color:#cbd5e1;line-height:1.55;">${escapeHtml(feature.obsTiming)}</div></div>` : ''}
-                            ${feature.obsVisual ? `<div style="background:#0f172a;border:1px solid #1e293b;border-radius:8px;padding:9px 10px;margin-bottom:7px;"><div style="font-size:0.74rem;font-weight:800;color:#38bdf8;margin-bottom:3px;">👀 무엇을 봐야 할까? (안시 관측)</div><div style="font-size:0.78rem;color:#cbd5e1;line-height:1.55;">${escapeHtml(feature.obsVisual)}</div></div>` : ''}
-                            ${feature.obsPhoto ? `<div style="background:#0f172a;border:1px solid #1e293b;border-radius:8px;padding:9px 10px;margin-bottom:8px;"><div style="font-size:0.74rem;font-weight:800;color:#a78bfa;margin-bottom:3px;">📸 사진 촬영 팁</div><div style="font-size:0.78rem;color:#cbd5e1;line-height:1.55;">${escapeHtml(feature.obsPhoto)}</div></div>` : ''}
-                            ${feature.recommendedMag ? `<div style="font-size:0.74rem;color:#93c5fd;font-weight:700;padding-top:4px;">🔎 추천 배율: ${escapeHtml(feature.recommendedMag)}</div>` : ''}
+                            ${feature.obsPhoto ? `<div style="background:#0f172a;border:1px solid #1e293b;border-radius:8px;padding:9px 10px;"><div style="font-size:0.74rem;font-weight:800;color:#a78bfa;margin-bottom:3px;">📸 사진 촬영 팁</div><div style="font-size:0.78rem;color:#cbd5e1;line-height:1.55;">${escapeHtml(feature.obsPhoto)}</div></div>` : ''}
+                        </div>
+                    ` : ''}
+
+                    ${Array.isArray(feature.nearbyFeatures) && feature.nearbyFeatures.length > 0 ? `
+                        <div class="detail-section-card">
+                            <div style="font-size:0.8rem;font-weight:800;color:#f8fafc;margin-bottom:8px;display:flex;align-items:center;gap:6px;">
+                                <span>🧭</span>
+                                <span>주변 연계 지형 (클릭 시 이동)</span>
+                            </div>
+                            <div id="detail-nearby-wrap" style="display:flex;flex-wrap:wrap;gap:6px;"></div>
                         </div>
                     ` : ''}
 
                     <div style="margin-top:12px;display:flex;flex-wrap:wrap;gap:6px;">
-                        ${feature.iauLink ? `<a href="${escapeHtml(feature.iauLink)}" target="_blank" rel="noopener noreferrer" class="detail-chip-btn">🏛️ USGS IAU 공식 문서</a>` : ''}
+                        <a href="${escapeHtml(moonWikiUrl)}" target="_blank" rel="noopener noreferrer" class="detail-chip-btn">🌙 The-Moon Wiki</a>
+                        <a href="${escapeHtml(moonTrekUrl)}" target="_blank" rel="noopener noreferrer" class="detail-chip-btn">🛰️ NASA Moon Trek</a>
+                        ${feature.iauLink ? `<a href="${escapeHtml(feature.iauLink)}" target="_blank" rel="noopener noreferrer" class="detail-chip-btn">🏛️ USGS IAU</a>` : ''}
                         <a href="${escapeHtml(wikiUrl)}" target="_blank" rel="noopener noreferrer" class="detail-chip-btn">🌐 위키백과</a>
-                        <a href="${escapeHtml(googleUrl)}" target="_blank" rel="noopener noreferrer" class="detail-chip-btn">🔍 구글 검색</a>
                     </div>
                 `;
+
+                if (Array.isArray(feature.nearbyFeatures) && feature.nearbyFeatures.length > 0) {
+                    const nearbyWrap = document.getElementById('detail-nearby-wrap');
+                    if (nearbyWrap) {
+                        feature.nearbyFeatures.forEach(label => {
+                            const target = findFeatureByNearbyName(label);
+                            if (target && target.id !== feature.id) {
+                                const btn = document.createElement('button');
+                                btn.type = 'button';
+                                btn.className = 'nearby-jump-btn';
+                                btn.innerHTML = `<span>${escapeHtml(label)}</span><span style="opacity:0.65;font-size:0.68rem;">→</span>`;
+                                btn.addEventListener('click', () => selectFeature(target, true));
+                                nearbyWrap.appendChild(btn);
+                            } else {
+                                const chip = document.createElement('span');
+                                chip.className = 'nearby-static-chip';
+                                chip.textContent = label;
+                                nearbyWrap.appendChild(chip);
+                            }
+                        });
+                    }
+                }
             }
 
             scrollEl.scrollTop = 0;
@@ -1676,15 +2409,30 @@
             
             if (searchQuery) {
                 filtered = filtered.filter(f => {
-                    const hay = `${f.name} ${f.enName || ''} ${f.id} ${f.lunaId || ''} ${f.lacQuad || ''} ${f.iauTypeKo || ''} ${f.desc || ''}`.toLowerCase();
+                    const structText = Array.isArray(f.structures) ? f.structures.join(' ') : '';
+                    const nearText = Array.isArray(f.nearbyFeatures) ? f.nearbyFeatures.join(' ') : '';
+                    const hay = `${f.name} ${f.enName || ''} ${f.id} ${f.lunaId || ''} ${f.lacQuad || ''} ${f.iauTypeKo || ''} ${f.desc || ''} ${f.vmaSummaryKo || ''} ${f.vmaDescKo || ''} ${f.difficultyLabel || ''} ${f.geologicPeriod || ''} ${f.originKo || ''} ${structText} ${nearText}`.toLowerCase();
                     return hay.includes(searchQuery);
                 });
+            }
+
+            const countInfoEl = document.getElementById('list-count-info');
+            if (countInfoEl) {
+                const activeNav = document.querySelector(`.nav-btn[data-type="${currentType}"]`);
+                const catLabel = activeNav ? (activeNav.getAttribute('data-label') || activeNav.textContent.trim()) : '전체';
+                countInfoEl.textContent = searchQuery
+                    ? `검색 결과 ${filtered.length.toLocaleString()}건`
+                    : `${catLabel} ${filtered.length.toLocaleString()}건`;
             }
 
             if (currentSort === 'name') {
                 filtered.sort((a, b) => a.name.localeCompare(b.name));
             } else if (currentSort === 'priority') {
                 filtered.sort((a, b) => ((a.priority || 3) - (b.priority || 3)) || ((b.diam || 0) - (a.diam || 0)));
+            } else if (currentSort === 'vma') {
+                filtered.sort((a, b) => ((b.hasVmaGuide ? 1 : 0) - (a.hasVmaGuide ? 1 : 0)) || ((a.difficulty || 3) - (b.difficulty || 3)) || ((b.diam || 0) - (a.diam || 0)));
+            } else if (currentSort === 'difficulty') {
+                filtered.sort((a, b) => ((a.difficulty || 3) - (b.difficulty || 3)) || ((b.diam || 0) - (a.diam || 0)));
             } else if (currentSort === 'diam') {
                 filtered.sort((a, b) => (b.diam || 0) - (a.diam || 0));
             } else {
@@ -1729,8 +2477,18 @@
                     const lunaBadge = (feature.lunaId && currentType !== 'luna100')
                         ? `<span class="luna-mini-badge">${feature.lunaId}</span>`
                         : '';
+                    const curatedBadge = (feature.isCuratedAtlas && currentType !== 'rukl')
+                        ? `<span class="curated-mini-badge">정밀</span>`
+                        : '';
+                    const vmaBadge = (feature.hasVmaGuide && currentType !== 'rukl')
+                        ? `<span class="vma-mini-badge" title="VMA Elger 한글 관측 해설 포함">VMA</span>`
+                        : '';
+                    const diffLv = Math.max(1, Math.min(5, Number(feature.difficulty) || 2));
+                    const diffBadge = (feature.difficulty && currentType !== 'rukl')
+                        ? `<span class="diff-mini-badge diff-lv-${diffLv}" title="${escapeHtml(feature.difficultyLabel || getDifficultyLabel(diffLv))}">${getDifficultyLabel(diffLv)}</span>`
+                        : '';
 
-                    item.innerHTML = `<div class="feature-id-container"><span class="feature-id" style="display:inline-block; margin-bottom:0;">${displayId}</span>${lunaBadge}${diamTag}${ruklTag}</div><div class="feature-name">${feature.name}</div><div class="feature-desc">${feature.desc}</div>`;
+                    item.innerHTML = `<div class="feature-id-container"><span class="feature-id" style="display:inline-block; margin-bottom:0;">${displayId}</span>${lunaBadge}${curatedBadge}${vmaBadge}${diffBadge}${diamTag}${ruklTag}</div><div class="feature-name">${feature.name}</div><div class="feature-desc">${feature.desc}</div>`;
                     item.addEventListener('click', () => selectFeature(feature, true));
                     fragment.appendChild(item);
                 });

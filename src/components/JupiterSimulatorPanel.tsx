@@ -19,7 +19,9 @@ import {
   JUPITER_FLATTENING,
   JUPITER_ROTATION_PERIOD_LABEL,
 } from '../utils/jupiterSatellites';
+import { checkPlanetEventObservability } from '../utils/planetEventVisibility';
 import { getUiTheme } from '../utils/themeClasses';
+import { SimulatorTargetHighlight, useEventTargetHighlight } from './SimulatorTargetHighlight';
 import { SimulatorTimeStepper } from './SimulatorTimeStepper';
 
 export type OpticalOrientation = 'upright' | 'inverted' | 'mirrored';
@@ -27,6 +29,8 @@ export type OpticalOrientation = 'upright' | 'inverted' | 'mirrored';
 interface JupiterSimulatorPanelProps {
   /** Global NoxChart observation timestamp (ms UTC) used to initialize & sync */
   chartTimestampMs: number;
+  observerLatDeg?: number;
+  observerLonDeg?: number;
   theme: ThemeMode;
   expanded?: boolean;
   onToggleExpanded?: () => void;
@@ -120,6 +124,8 @@ function getLocalTzLabel(): string {
 
 export function JupiterSimulatorPanel({
   chartTimestampMs,
+  observerLatDeg = 37.5665,
+  observerLonDeg = 126.978,
   theme,
   expanded = false,
   onToggleExpanded,
@@ -133,23 +139,32 @@ export function JupiterSimulatorPanel({
 
   // Bind initial simulator timestamp to NoxChart global observer timestamp
   const [simTimeMs, setSimTimeMs] = useState<number>(chartTimestampMs);
-  const [waveCenterMs, setWaveCenterMs] = useState<number>(chartTimestampMs);
   const [syncWithChart, setSyncWithChart] = useState<boolean>(true);
   const [orientation, setOrientation] = useState<OpticalOrientation>('upright');
   const [waveHours, setWaveHours] = useState<24 | 48>(24);
   const [openGuideId, setOpenGuideId] = useState<string | null>('small');
   const [isDraggingWave, setIsDraggingWave] = useState(false);
-  const [isOverCursorLine, setIsOverCursorLine] = useState(false);
   const [hoverMs, setHoverMs] = useState<number | null>(null);
+  const [eventAnchorMs, setEventAnchorMs] = useState<number>(chartTimestampMs);
+  const [expandedRightTab, setExpandedRightTab] = useState<'wave' | 'events'>('wave');
+  const { highlight: targetHighlight, triggerHighlight } = useEventTargetHighlight<{
+    kind: 'moon' | 'shadow' | 'grs';
+    moonId?: GalileanMoonId;
+    label: string;
+    color: string;
+  }>(2000);
 
   const lastChartSyncRef = useRef<number>(chartTimestampMs);
+  const dragStateRef = useRef<{
+    pointerId: number;
+    startClientY: number;
+    startSimMs: number;
+    moved: boolean;
+  } | null>(null);
 
   const applySimTime = useCallback(
-    (nextMs: number, recenterWave: boolean) => {
+    (nextMs: number, _recenterWave = true) => {
       setSimTimeMs(nextMs);
-      if (recenterWave) {
-        setWaveCenterMs(nextMs);
-      }
       if (syncWithChart && onApplyToChartTime) {
         lastChartSyncRef.current = nextMs;
         onApplyToChartTime(nextMs);
@@ -164,25 +179,32 @@ export function JupiterSimulatorPanel({
     if (Math.abs(chartTimestampMs - lastChartSyncRef.current) >= 1000) {
       lastChartSyncRef.current = chartTimestampMs;
       setSimTimeMs(chartTimestampMs);
-      setWaveCenterMs(chartTimestampMs);
     }
   }, [chartTimestampMs, syncWithChart, isDraggingWave]);
+
+  // Update event list anchor lazily when not dragging (prevents event scan stutter during 60fps scroll)
+  useEffect(() => {
+    if (isDraggingWave) return;
+    if (Math.abs(simTimeMs - eventAnchorMs) >= 15 * 60000) {
+      setEventAnchorMs(simTimeMs);
+    }
+  }, [simTimeMs, isDraggingWave, eventAnchorMs]);
 
   const orientMeta = useMemo(
     () => ORIENTATION_OPTIONS.find((o) => o.id === orientation) ?? ORIENTATION_OPTIONS[0],
     [orientation]
   );
 
-  // Centered wave time window: [waveCenterMs - waveHours/2, waveCenterMs + waveHours/2]
+  // Wave window is ALWAYS centered on simTimeMs so the center line stays fixed and curves scroll underneath!
   const waveWindowStartMs = useMemo(
-    () => waveCenterMs - (waveHours / 2) * 3600000,
-    [waveCenterMs, waveHours]
+    () => simTimeMs - (waveHours / 2) * 3600000,
+    [simTimeMs, waveHours]
   );
 
   // Real-time snapshot at simTimeMs (fast < 0.05ms, safe for 60fps pointer drag)
   const snapshot = useMemo(() => computeJupiterSystem(simTimeMs), [simTimeMs]);
 
-  // Precomputed 24h / 48h wave samples centered on waveCenterMs
+  // Precomputed 24h / 48h wave samples centered on simTimeMs
   const waveSamples = useMemo(
     () => computeJupiterWaveData(waveWindowStartMs, waveHours, 15),
     [waveWindowStartMs, waveHours]
@@ -190,8 +212,8 @@ export function JupiterSimulatorPanel({
 
   // Automatic chronological events for the centered 24h / 48h window
   const dailyEvents = useMemo(
-    () => computeJupiterDailyEvents(waveWindowStartMs, waveHours),
-    [waveWindowStartMs, waveHours]
+    () => computeJupiterDailyEvents(eventAnchorMs - (waveHours / 2) * 3600000, waveHours),
+    [eventAnchorMs, waveHours]
   );
 
   // Palette adapted to NoxChart themes (dark / red / white)
@@ -238,7 +260,6 @@ export function JupiterSimulatorPanel({
     if (checked) {
       lastChartSyncRef.current = chartTimestampMs;
       setSimTimeMs(chartTimestampMs);
-      setWaveCenterMs(chartTimestampMs);
     }
   };
 
@@ -328,8 +349,8 @@ export function JupiterSimulatorPanel({
   // Sky & Telescope Wavy Curve Graph Geometry & 60fps Pointer Dragging
   // ---------------------------------------------------------------------------
   const waveSvgRef = useRef<SVGSVGElement | null>(null);
-  const waveW = expanded ? 560 : 340;
-  const waveH = expanded ? 250 : 210;
+  const waveW = expanded ? 380 : 340;
+  const waveH = expanded ? 320 : 210;
   const padL = 38;
   const padR = 14;
   const padT = 18;
@@ -344,12 +365,8 @@ export function JupiterSimulatorPanel({
   const waveBandHalfW = Math.max(4, (1.0 / waveMaxRj) * (plotW * 0.48));
   const waveY = (offsetHrs: number) => padT + (offsetHrs / waveHours) * plotH;
 
-  const currentOffsetHours = Math.max(
-    0,
-    Math.min(waveHours, (simTimeMs - waveWindowStartMs) / 3600000)
-  );
-  const cursorY = waveY(currentOffsetHours);
-  const centerY = padT + plotH / 2;
+  const currentOffsetHours = waveHours / 2;
+  const cursorY = padT + plotH / 2;
 
   const getWaveSvgY = (clientY: number): number | null => {
     const svg = waveSvgRef.current;
@@ -364,28 +381,36 @@ export function JupiterSimulatorPanel({
     return Math.round(waveWindowStartMs + frac * waveHours * 3600000);
   };
 
-  const isNearCursorLine = (localY: number): boolean => Math.abs(localY - cursorY) <= 16;
-
   const handleWavePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
-    const localY = getWaveSvgY(e.clientY);
-    if (localY === null) return;
-    if (!isNearCursorLine(localY)) return;
     e.currentTarget.setPointerCapture(e.pointerId);
-    setIsDraggingWave(true);
-    setHoverMs(null);
-    applySimTime(msFromWaveSvgY(localY), false);
+    dragStateRef.current = {
+      pointerId: e.pointerId,
+      startClientY: e.clientY,
+      startSimMs: simTimeMs,
+      moved: false,
+    };
   };
 
   const handleWavePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
-    const localY = getWaveSvgY(e.clientY);
-    if (localY === null) return;
-    if (isDraggingWave) {
-      applySimTime(msFromWaveSvgY(localY), false);
+    const drag = dragStateRef.current;
+    if (drag && drag.pointerId === e.pointerId) {
+      const svg = waveSvgRef.current;
+      if (!svg) return;
+      const rect = svg.getBoundingClientRect();
+      const dyPx = e.clientY - drag.startClientY;
+      if (!drag.moved && Math.abs(dyPx) < 3) return;
+      drag.moved = true;
+      if (!isDraggingWave) setIsDraggingWave(true);
+      setHoverMs(null);
+      const scaleY = waveH / Math.max(1, rect.height);
+      const dySvg = dyPx * scaleY;
+      // Dragging background UP (dySvg < 0) pulls future times up to the fixed center line -> time increases!
+      const deltaMs = -(dySvg / plotH) * waveHours * 3600000;
+      applySimTime(Math.round(drag.startSimMs + deltaMs), true);
       return;
     }
-    const nearLine = isNearCursorLine(localY);
-    setIsOverCursorLine(nearLine);
-    if (!nearLine && localY >= padT && localY <= padT + plotH) {
+    const localY = getWaveSvgY(e.clientY);
+    if (localY !== null && localY >= padT && localY <= padT + plotH) {
       setHoverMs(msFromWaveSvgY(localY));
     } else {
       setHoverMs(null);
@@ -396,12 +421,12 @@ export function JupiterSimulatorPanel({
     if (e.currentTarget.hasPointerCapture(e.pointerId)) {
       e.currentTarget.releasePointerCapture(e.pointerId);
     }
+    dragStateRef.current = null;
     setIsDraggingWave(false);
   };
 
   const handleWavePointerLeave = () => {
-    if (!isDraggingWave) {
-      setIsOverCursorLine(false);
+    if (!dragStateRef.current) {
       setHoverMs(null);
     }
   };
@@ -503,115 +528,139 @@ export function JupiterSimulatorPanel({
     return items;
   }, [snapshot.moons, isRed]);
 
-  return (
-    <div className="space-y-2.5 text-[11px]">
-      {/* Header Controls: Date/Time Stepper + Chart-Time Sync Checkbox + Now / Expand */}
-      <div className={`border p-2 space-y-1.5 ${surfaceCls}`} style={{ borderRadius: '6px' }}>
-        <div className="flex items-center justify-between gap-1.5">
-          <div className="flex items-center gap-1.5 min-w-0">
-            <Clock className={`w-3.5 h-3.5 shrink-0 ${ui.accentText}`} />
-            <span className={`font-semibold tracking-[-0.03em] truncate ${ui.textPrimary}`}>
-              관측 시각 ({localTzLabel} / UT)
-            </span>
-          </div>
-          <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={handleJumpNow}
-              title="현재 시각으로 초기화"
-              className={`px-1.5 py-0.5 border text-[10px] font-medium cursor-pointer transition-colors whitespace-nowrap ${ui.buttonIdle}`}
-              style={{ borderRadius: '4px' }}
-            >
-              Now
-            </button>
-            <label
-              title="체크하면 성도 시각과 시뮬레이터 시각이 실시간으로 연동됩니다"
-              className={`inline-flex items-center gap-1 px-1.5 py-0.5 border text-[10px] font-medium cursor-pointer select-none whitespace-nowrap transition-colors ${
-                syncWithChart ? ui.buttonActive : ui.buttonIdle
-              }`}
-              style={{ borderRadius: '4px' }}
-            >
-              <input
-                type="checkbox"
-                checked={syncWithChart}
-                onChange={(e) => handleToggleSyncWithChart(e.target.checked)}
-                className="w-3 h-3 accent-cyan-400 cursor-pointer"
-              />
-              <span>성도시각 연동</span>
-            </label>
-            {onToggleExpanded && (
-              <button
-                type="button"
-                onClick={onToggleExpanded}
-                title={expanded ? '기본 크기로 축소' : '시뮬레이터 크게 보기'}
-                aria-label={expanded ? '시뮬레이터 축소' : '시뮬레이터 확대'}
-                className={`p-1 border cursor-pointer transition-colors ${ui.buttonIdle}`}
-                style={{ borderRadius: '4px' }}
-              >
-                {expanded ? <Minimize2 className="w-3 h-3" /> : <Maximize2 className="w-3 h-3" />}
-              </button>
-            )}
-          </div>
-        </div>
+  // Resolve 2-second clicked event target coordinates inside the Jupiter SVG viewport
+  const resolvedHighlight = useMemo(() => {
+    if (!targetHighlight) return null;
+    if (targetHighlight.kind === 'grs') {
+      if (grsDraw) {
+        return {
+          x: grsDraw.gx,
+          y: grsDraw.gy,
+          baseRadius: Math.max(9, grsDraw.rx + 4),
+          isGhost: false,
+        };
+      }
+      return { x: viewCx, y: viewCy, baseRadius: 11, isGhost: true };
+    }
+    const pm = placedMoons.find((p) => p.moon.id === targetHighlight.moonId);
+    if (!pm) return null;
+    if (targetHighlight.kind === 'shadow' && pm.shadowPx !== null && pm.shadowPy !== null) {
+      return { x: pm.shadowPx, y: pm.shadowPy, baseRadius: 7, isGhost: false };
+    }
+    return { x: pm.px, y: pm.py, baseRadius: 8, isGhost: pm.moon.isOcculted };
+  }, [targetHighlight, grsDraw, placedMoons, viewCx, viewCy]);
 
-        <SimulatorTimeStepper
-          timestampMs={simTimeMs}
-          theme={theme}
-          onChangeTimestamp={(nextMs) => applySimTime(nextMs, true)}
-        />
-
-        <div className="flex items-center justify-between gap-1 text-[10px] font-mono tabular-nums">
-          <span className={ui.textMuted}>
-            {localTzLabel} {localDateValue} {localTimeValue} · UT {utTimeValue}
+  const headerControlsSection = (
+    <div className={`border p-2 space-y-1.5 ${surfaceCls}`} style={{ borderRadius: '6px' }}>
+      <div className="flex items-center justify-between gap-1.5">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <Clock className={`w-3.5 h-3.5 shrink-0 ${ui.accentText}`} />
+          <span className={`font-semibold tracking-[-0.03em] truncate ${ui.textPrimary}`}>
+            관측 시각 ({localTzLabel} / UT)
           </span>
-          {!syncWithChart && onApplyToChartTime && (
+        </div>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={handleJumpNow}
+            title="현재 시각으로 초기화"
+            className={`px-1.5 py-0.5 border text-[10px] font-medium cursor-pointer transition-colors whitespace-nowrap ${ui.buttonIdle}`}
+            style={{ borderRadius: '4px' }}
+          >
+            Now
+          </button>
+          <label
+            title="체크하면 성도 시각과 시뮬레이터 시각이 실시간으로 연동됩니다"
+            className={`inline-flex items-center gap-1 px-1.5 py-0.5 border text-[10px] font-medium cursor-pointer select-none whitespace-nowrap transition-colors ${
+              syncWithChart ? ui.buttonActive : ui.buttonIdle
+            }`}
+            style={{ borderRadius: '4px' }}
+          >
+            <input
+              type="checkbox"
+              checked={syncWithChart}
+              onChange={(e) => handleToggleSyncWithChart(e.target.checked)}
+              className="w-3 h-3 accent-cyan-400 cursor-pointer"
+            />
+            <span>성도시각 연동</span>
+          </label>
+          {onToggleExpanded && (
             <button
               type="button"
-              onClick={() => {
-                lastChartSyncRef.current = simTimeMs;
-                onApplyToChartTime(simTimeMs);
-              }}
-              className={`text-[9.5px] font-sans font-medium underline underline-offset-2 cursor-pointer ${ui.accentText}`}
+              onClick={onToggleExpanded}
+              title={expanded ? '기본 크기로 축소' : '시뮬레이터 크게 보기'}
+              aria-label={expanded ? '시뮬레이터 축소' : '시뮬레이터 확대'}
+              className={`p-1 border cursor-pointer transition-colors ${ui.buttonIdle}`}
+              style={{ borderRadius: '4px' }}
             >
-              성도에 적용
+              {expanded ? <Minimize2 className="w-3 h-3" /> : <Maximize2 className="w-3 h-3" />}
             </button>
           )}
         </div>
       </div>
 
-      {/* ① Optical Orientation 3-way Toggle */}
-      <div className="space-y-1">
-        <div className="flex items-center justify-between gap-1 text-[10px]">
-          <span className={`font-semibold flex items-center gap-1 ${ui.textSecondary}`}>
-            <Eye className="w-3 h-3 shrink-0" />
-            <span>광학계 시야 방향</span>
-          </span>
-          <span className={`font-mono text-[9.5px] truncate ${ui.textMuted}`}>
-            {orientMeta.shortDesc}
-          </span>
-        </div>
-        <div className="grid grid-cols-3 gap-1" role="group" aria-label="광학계 시야 반전 선택">
-          {ORIENTATION_OPTIONS.map((opt) => {
-            const active = orientation === opt.id;
-            return (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => setOrientation(opt.id)}
-                aria-pressed={active}
-                title={opt.shortDesc}
-                className={`py-1 px-1 border text-[10px] font-medium transition-colors cursor-pointer whitespace-nowrap truncate ${
-                  active ? ui.buttonActive : ui.buttonIdle
-                }`}
-                style={{ borderRadius: '4px' }}
-              >
-                {opt.label}
-              </button>
-            );
-          })}
-        </div>
-      </div>
+      <SimulatorTimeStepper
+        timestampMs={simTimeMs}
+        theme={theme}
+        onChangeTimestamp={(nextMs) => applySimTime(nextMs, true)}
+      />
 
+      <div className="flex items-center justify-between gap-1 text-[10px] font-mono tabular-nums">
+        <span className={ui.textMuted}>
+          {localTzLabel} {localDateValue} {localTimeValue} · UT {utTimeValue}
+        </span>
+        {!syncWithChart && onApplyToChartTime && (
+          <button
+            type="button"
+            onClick={() => {
+              lastChartSyncRef.current = simTimeMs;
+              onApplyToChartTime(simTimeMs);
+            }}
+            className={`text-[9.5px] font-sans font-medium underline underline-offset-2 cursor-pointer ${ui.accentText}`}
+          >
+            성도에 적용
+          </button>
+        )}
+      </div>
+    </div>
+  );
+
+  const orientationSection = (
+    <div className="space-y-1">
+      <div className="flex items-center justify-between gap-1 text-[10px]">
+        <span className={`font-semibold flex items-center gap-1 ${ui.textSecondary}`}>
+          <Eye className="w-3 h-3 shrink-0" />
+          <span>광학계 시야 방향</span>
+        </span>
+        <span className={`font-mono text-[9.5px] truncate ${ui.textMuted}`}>
+          {orientMeta.shortDesc}
+        </span>
+      </div>
+      <div className="grid grid-cols-3 gap-1" role="group" aria-label="광학계 시야 반전 선택">
+        {ORIENTATION_OPTIONS.map((opt) => {
+          const active = orientation === opt.id;
+          return (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => setOrientation(opt.id)}
+              aria-pressed={active}
+              title={opt.shortDesc}
+              className={`py-1 px-1 border text-[10px] font-medium transition-colors cursor-pointer whitespace-nowrap truncate ${
+                active ? ui.buttonActive : ui.buttonIdle
+              }`}
+              style={{ borderRadius: '4px' }}
+            >
+              {opt.label}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+
+  const viewportSection = (
+    <div className="space-y-2">
       {/* ② Real-time 2D Jupiter + 4 Moons + GRS + Shadow Transit Viewport */}
       <div
         className={`border overflow-hidden ${stageBorder}`}
@@ -749,7 +798,6 @@ export function JupiterSimulatorPanel({
               fill={isRed ? '#B91C1C' : '#EDE0C4'}
             />
             {jupiterBands.map((b, i) => {
-              // Flip band vertically when ySign === -1 (inverted Newtonian view)
               const topNorm = orientMeta.ySign === 1 ? b.y0 : -(b.y0 + b.h);
               return (
                 <rect
@@ -870,9 +918,24 @@ export function JupiterSimulatorPanel({
               </g>
             );
           })}
+
+          {/* 2-Second Clicked Event Target Highlight */}
+          {targetHighlight && resolvedHighlight && (
+            <SimulatorTargetHighlight
+              x={resolvedHighlight.x}
+              y={resolvedHighlight.y}
+              viewW={viewW}
+              viewH={viewH}
+              label={targetHighlight.label}
+              color={targetHighlight.color}
+              triggerKey={targetHighlight.key}
+              baseRadius={resolvedHighlight.baseRadius}
+              isGhost={resolvedHighlight.isGhost}
+            />
+          )}
         </svg>
 
-        {/* Bottom Viewport Strip: GRS Status (strictly 1 line so dragging wave graph never shifts vertically) */}
+        {/* Bottom Viewport Strip: GRS Status */}
         <div
           className={`px-2 py-1 border-t flex flex-nowrap items-center justify-between gap-1.5 text-[10px] whitespace-nowrap overflow-hidden ${
             isRed
@@ -910,7 +973,14 @@ export function JupiterSimulatorPanel({
           </div>
           <button
             type="button"
-            onClick={() => applySimTime(snapshot.grs.nextTransitMs, true)}
+            onClick={() => {
+              applySimTime(snapshot.grs.nextTransitMs, true);
+              triggerHighlight({
+                kind: 'grs',
+                label: '대적점(GRS) 정면 통과',
+                color: isRed ? '#FCA5A5' : '#FB923C',
+              });
+            }}
             title={`클릭하여 다음 대적점(GRS) 정면 통과 시각(${formatUtTime(snapshot.grs.nextTransitMs)} UTC / ${formatLocalTime(snapshot.grs.nextTransitMs)})으로 이동`}
             className="font-mono text-[9.5px] tabular-nums text-slate-300 hover:text-cyan-300 hover:underline cursor-pointer text-right shrink-0 whitespace-nowrap"
           >
@@ -920,7 +990,7 @@ export function JupiterSimulatorPanel({
           </button>
         </div>
 
-        {/* Fixed 1-line Active Phenomena Strip (prevents height jumps while scrubbing wave graph) */}
+        {/* Fixed 1-line Active Phenomena Strip */}
         <div
           className={`px-2 py-1 border-t flex flex-nowrap items-center gap-2 text-[10px] whitespace-nowrap overflow-hidden ${
             isRed
@@ -947,7 +1017,7 @@ export function JupiterSimulatorPanel({
         </div>
       </div>
 
-      {/* Live Satellite Coordinates Readout (Compact 4-row tabular strip) */}
+      {/* Live Satellite Coordinates Readout (clickable to highlight moon for 2s) */}
       <div className={`border px-2 py-1.5 ${surfaceCls}`} style={{ borderRadius: '6px' }}>
         <div className="flex flex-nowrap items-center justify-between gap-1.5 text-[9.5px] mb-1 whitespace-nowrap overflow-hidden">
           <span className={`font-semibold truncate ${ui.textSecondary}`}>
@@ -972,7 +1042,20 @@ export function JupiterSimulatorPanel({
               ? '동'
               : '서';
             return (
-              <div key={m.id} className="flex items-center justify-between gap-1">
+              <button
+                key={m.id}
+                type="button"
+                onClick={() =>
+                  triggerHighlight({
+                    kind: 'moon',
+                    moonId: m.id,
+                    label: `${m.roman} ${m.koName} (${stateText})`,
+                    color: col,
+                  })
+                }
+                title={`${m.koName} 위치 시뮬레이션에서 강조 보기`}
+                className="flex items-center justify-between gap-1 px-1 py-0.5 rounded hover:bg-slate-800/40 cursor-pointer text-left"
+              >
                 <span className="truncate font-sans font-medium" style={{ color: col }}>
                   {m.roman} {m.koName}
                 </span>
@@ -980,25 +1063,299 @@ export function JupiterSimulatorPanel({
                   {m.x >= 0 ? '+' : ''}
                   {m.x.toFixed(1)} · {stateText}
                 </span>
-              </div>
+              </button>
             );
           })}
         </div>
       </div>
+    </div>
+  );
 
-      {/* ③ Sky & Telescope Style Wavy Curve Graph with 60fps Draggable Cursor */}
-      <div className={`border p-2 space-y-1.5 ${surfaceCls}`} style={{ borderRadius: '6px' }}>
-        <div className="flex items-center justify-between gap-1.5">
-          <span className={`text-[10.5px] font-semibold tracking-[-0.03em] truncate ${ui.textPrimary}`}>
-            시간대별 위성 궤적 (선 드래그 · 더블클릭 중심)
-          </span>
-          <div className="flex items-center gap-1 shrink-0">
-            {([24, 48] as const).map((hrs) => (
+  const waveSection = (
+    <div className={expanded ? 'space-y-1.5' : `border p-2 space-y-1.5 ${surfaceCls}`} style={expanded ? undefined : { borderRadius: '6px' }}>
+      <div className="flex items-center justify-between gap-1.5">
+        <span className={`text-[10.5px] font-semibold tracking-[-0.03em] truncate ${ui.textPrimary}`}>
+          {expanded ? '배경 드래그 · 더블클릭 이동' : '시간대별 위성 궤적 (배경 드래그 · 더블클릭 이동)'}
+        </span>
+        <div className="flex items-center gap-1 shrink-0">
+          {([24, 48] as const).map((hrs) => (
+            <button
+              key={hrs}
+              type="button"
+              onClick={() => setWaveHours(hrs)}
+              className={`px-1.5 py-0.5 border text-[9.5px] font-mono cursor-pointer transition-colors ${
+                waveHours === hrs ? ui.buttonActive : ui.buttonIdle
+              }`}
+              style={{ borderRadius: '4px' }}
+            >
+              {hrs}h
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Color legend */}
+      <div className="flex items-center justify-between gap-2 text-[9.5px]">
+        <div className="flex items-center gap-2.5 flex-wrap">
+          {GALILEAN_MOONS_META.map((m) => (
+            <span key={m.id} className="inline-flex items-center gap-1">
+              <span
+                className="inline-block w-2.5 h-0.5 rounded-full"
+                style={{ background: getMoonColor(m.color, m.id) }}
+              />
+              <span className={ui.textSecondary}>{m.koName}</span>
+            </span>
+          ))}
+        </div>
+        <span className={`font-mono text-[9px] ${ui.textMuted}`}>
+          {orientMeta.leftDir.split(' ')[0]} ← ♃ → {orientMeta.rightDir.split(' ')[0]}
+        </span>
+      </div>
+
+      <div
+        className={`border overflow-hidden ${stageBorder}`}
+        style={{ background: stageBg, borderRadius: '5px' }}
+      >
+        <svg
+          ref={waveSvgRef}
+          viewBox={`0 0 ${waveW} ${waveH}`}
+          onPointerDown={handleWavePointerDown}
+          onPointerMove={handleWavePointerMove}
+          onPointerUp={handleWavePointerUp}
+          onPointerCancel={handleWavePointerUp}
+          onPointerLeave={handleWavePointerLeave}
+          onDoubleClick={handleWaveDoubleClick}
+          className={`w-full h-auto block touch-none select-none ${
+            isDraggingWave ? 'cursor-grabbing' : 'cursor-grab'
+          }`}
+          role="slider"
+          aria-label="목성 위성 시간대별 궤적 (배경을 위아래로 드래그해 시간 이동, 더블클릭 시 해당 시각으로 즉시 이동)"
+          aria-valuemin={0}
+          aria-valuemax={waveHours}
+          aria-valuenow={Number(currentOffsetHours.toFixed(2))}
+        >
+          {/* Central translucent Jupiter diameter band */}
+          <rect
+            x={waveCx - waveBandHalfW}
+            y={padT}
+            width={waveBandHalfW * 2}
+            height={plotH}
+            fill={isRed ? 'rgba(220,38,38,0.22)' : 'rgba(253,230,138,0.16)'}
+          />
+          <line
+            x1={waveCx - waveBandHalfW}
+            y1={padT}
+            x2={waveCx - waveBandHalfW}
+            y2={padT + plotH}
+            stroke={isRed ? 'rgba(248,113,113,0.35)' : 'rgba(253,230,138,0.35)'}
+            strokeWidth={0.7}
+          />
+          <line
+            x1={waveCx + waveBandHalfW}
+            y1={padT}
+            x2={waveCx + waveBandHalfW}
+            y2={padT + plotH}
+            stroke={isRed ? 'rgba(248,113,113,0.35)' : 'rgba(253,230,138,0.35)'}
+            strokeWidth={0.7}
+          />
+
+          {/* Vertical distance reference lines (±10, ±20 R_J) */}
+          {[-20, -10, 10, 20].map((rj) => (
+            <line
+              key={rj}
+              x1={waveX(rj)}
+              y1={padT}
+              x2={waveX(rj)}
+              y2={padT + plotH}
+              stroke={isRed ? 'rgba(185,28,28,0.18)' : 'rgba(148,163,184,0.12)'}
+              strokeDasharray="2 3"
+              strokeWidth={0.7}
+            />
+          ))}
+
+          {/* Horizontal clock-aligned local hour grid lines */}
+          {timeTicks.map((tk) => {
+            const y = waveY(tk.offsetHrs);
+            return (
+              <g key={tk.offsetHrs.toFixed(3)}>
+                <line
+                  x1={padL}
+                  y1={y}
+                  x2={waveW - padR}
+                  y2={y}
+                  stroke={
+                    tk.isMidnight
+                      ? isRed
+                        ? 'rgba(248,113,113,0.45)'
+                        : 'rgba(148,163,184,0.38)'
+                      : isRed
+                      ? 'rgba(185,28,28,0.18)'
+                      : 'rgba(148,163,184,0.14)'
+                  }
+                  strokeWidth={tk.isMidnight ? 1 : 0.7}
+                />
+                <text
+                  x={padL - 4}
+                  y={y + 3}
+                  textAnchor="end"
+                  fill={isRed ? '#FCA5A5' : '#94A3B8'}
+                  fontSize={8.5}
+                  fontFamily="IBM Plex Mono, monospace"
+                >
+                  {tk.label}
+                </text>
+              </g>
+            );
+          })}
+
+          {/* Top axis direction & scale labels */}
+          <text
+            x={padL + 2}
+            y={11}
+            fill={isRed ? '#EF4444' : '#94A3B8'}
+            fontSize={8.5}
+            fontFamily="IBM Plex Mono, monospace"
+          >
+            {orientMeta.leftDir}
+          </text>
+          <text
+            x={waveCx}
+            y={11}
+            textAnchor="middle"
+            fill={isRed ? '#FCA5A5' : '#FDE68A'}
+            fontSize={8.5}
+            fontFamily="IBM Plex Mono, monospace"
+          >
+            ♃ 목성
+          </text>
+          <text
+            x={waveW - padR - 2}
+            y={11}
+            textAnchor="end"
+            fill={isRed ? '#EF4444' : '#94A3B8'}
+            fontSize={8.5}
+            fontFamily="IBM Plex Mono, monospace"
+          >
+            {orientMeta.rightDir}
+          </text>
+
+          {/* 4 Galilean satellite sine-like trajectories */}
+          {moonPolylines.map(({ meta, pts, color }) => (
+            <polyline
+              key={meta.id}
+              points={pts}
+              fill="none"
+              stroke={color}
+              strokeWidth={meta.id === 'Io' || meta.id === 'Ganymede' ? 1.65 : 1.4}
+              strokeLinejoin="round"
+              strokeLinecap="round"
+              opacity={0.92}
+            />
+          ))}
+
+          {/* Hover preview line for double-click centering */}
+          {hoverMs !== null && !isDraggingWave && (() => {
+            const hy = waveY((hoverMs - waveWindowStartMs) / 3600000);
+            return (
+              <g pointerEvents="none">
+                <line
+                  x1={padL}
+                  y1={hy}
+                  x2={waveW - padR}
+                  y2={hy}
+                  stroke={isRed ? 'rgba(252,165,165,0.45)' : 'rgba(148,163,184,0.48)'}
+                  strokeDasharray="2 2"
+                  strokeWidth={0.9}
+                />
+                <rect
+                  x={1}
+                  y={hy - 6.5}
+                  width={padL - 3}
+                  height={13}
+                  rx={2.5}
+                  fill={isRed ? 'rgba(127,29,29,0.85)' : 'rgba(30,41,59,0.92)'}
+                />
+                <text
+                  x={(padL - 2) / 2}
+                  y={hy + 2.8}
+                  textAnchor="middle"
+                  fill={isRed ? '#FECACA' : '#CBD5E1'}
+                  fontSize={7.8}
+                  fontFamily="IBM Plex Mono, monospace"
+                >
+                  {formatLocalTime(hoverMs)}
+                </text>
+              </g>
+            );
+          })()}
+
+          {/* Fixed center horizontal time line */}
+          <line
+            x1={padL}
+            y1={cursorY}
+            x2={waveW - padR}
+            y2={cursorY}
+            stroke={isRed ? '#FF5252' : '#22D3EE'}
+            strokeWidth={isDraggingWave ? 2.1 : 1.6}
+          />
+          {snapshot.moons.map((m) => (
+            <circle
+              key={m.id}
+              cx={waveX(m.x)}
+              cy={cursorY}
+              r={2.8}
+              fill={getMoonColor(m.color, m.id)}
+              stroke="#020617"
+              strokeWidth={0.8}
+            />
+          ))}
+          <rect
+            x={1}
+            y={cursorY - 7.5}
+            width={padL - 3}
+            height={15}
+            rx={3}
+            fill={
+              isDraggingWave
+                ? isRed
+                  ? '#DC2626'
+                  : '#06B6D4'
+                : isRed
+                ? '#B91C1C'
+                : '#0891B2'
+            }
+          />
+          <text
+            x={(padL - 2) / 2}
+            y={cursorY + 3}
+            textAnchor="middle"
+            fill="#FFFFFF"
+            fontSize={8.2}
+            fontWeight={700}
+            fontFamily="IBM Plex Mono, monospace"
+          >
+            {localTimeValue}
+          </text>
+        </svg>
+      </div>
+    </div>
+  );
+
+  const eventsSection = (
+    <div className={expanded ? 'space-y-1.5' : `border p-2 space-y-1.5 ${surfaceCls}`} style={expanded ? undefined : { borderRadius: '6px' }}>
+      <div className="flex items-center justify-between gap-1">
+        <span className={`text-[10.5px] font-semibold flex items-center gap-1 ${ui.textPrimary}`}>
+          <Sparkles className={`w-3 h-3 shrink-0 ${ui.accentText}`} />
+          <span>주요 위성 · 대적점 이벤트 ({waveHours}h)</span>
+        </span>
+        <div className="flex items-center gap-1 shrink-0">
+          {expanded &&
+            ([24, 48] as const).map((hrs) => (
               <button
                 key={hrs}
                 type="button"
                 onClick={() => setWaveHours(hrs)}
-                className={`px-1.5 py-0.5 border text-[9.5px] font-mono cursor-pointer transition-colors ${
+                className={`px-1.5 py-0.5 border text-[9px] font-mono cursor-pointer transition-colors ${
                   waveHours === hrs ? ui.buttonActive : ui.buttonIdle
                 }`}
                 style={{ borderRadius: '4px' }}
@@ -1006,374 +1363,188 @@ export function JupiterSimulatorPanel({
                 {hrs}h
               </button>
             ))}
-          </div>
-        </div>
-
-        {/* Color legend (clean unboxed metadata) */}
-        <div className="flex items-center justify-between gap-2 text-[9.5px]">
-          <div className="flex items-center gap-2.5 flex-wrap">
-            {GALILEAN_MOONS_META.map((m) => (
-              <span key={m.id} className="inline-flex items-center gap-1">
-                <span
-                  className="inline-block w-2.5 h-0.5 rounded-full"
-                  style={{ background: getMoonColor(m.color, m.id) }}
-                />
-                <span className={ui.textSecondary}>{m.koName}</span>
-              </span>
-            ))}
-          </div>
-          <span className={`font-mono text-[9px] ${ui.textMuted}`}>
-            {orientMeta.leftDir.split(' ')[0]} ← ♃ → {orientMeta.rightDir.split(' ')[0]}
-          </span>
-        </div>
-
-        <div
-          className={`border overflow-hidden ${stageBorder}`}
-          style={{ background: stageBg, borderRadius: '5px' }}
-        >
-          <svg
-            ref={waveSvgRef}
-            viewBox={`0 0 ${waveW} ${waveH}`}
-            onPointerDown={handleWavePointerDown}
-            onPointerMove={handleWavePointerMove}
-            onPointerUp={handleWavePointerUp}
-            onPointerCancel={handleWavePointerUp}
-            onPointerLeave={handleWavePointerLeave}
-            onDoubleClick={handleWaveDoubleClick}
-            className={`w-full h-auto block touch-none select-none ${
-              isDraggingWave || isOverCursorLine ? 'cursor-ns-resize' : 'cursor-pointer'
-            }`}
-            role="slider"
-            aria-label="목성 위성 시간대별 궤적 타임 슬라이더 (선을 클릭해 드래그, 특정 시각 더블클릭 시 중심 이동)"
-            aria-valuemin={0}
-            aria-valuemax={waveHours}
-            aria-valuenow={Number(currentOffsetHours.toFixed(2))}
-          >
-            {/* Central translucent Jupiter diameter band */}
-            <rect
-              x={waveCx - waveBandHalfW}
-              y={padT}
-              width={waveBandHalfW * 2}
-              height={plotH}
-              fill={isRed ? 'rgba(220,38,38,0.22)' : 'rgba(253,230,138,0.16)'}
-            />
-            <line
-              x1={waveCx - waveBandHalfW}
-              y1={padT}
-              x2={waveCx - waveBandHalfW}
-              y2={padT + plotH}
-              stroke={isRed ? 'rgba(248,113,113,0.35)' : 'rgba(253,230,138,0.35)'}
-              strokeWidth={0.7}
-            />
-            <line
-              x1={waveCx + waveBandHalfW}
-              y1={padT}
-              x2={waveCx + waveBandHalfW}
-              y2={padT + plotH}
-              stroke={isRed ? 'rgba(248,113,113,0.35)' : 'rgba(253,230,138,0.35)'}
-              strokeWidth={0.7}
-            />
-
-            {/* Vertical distance reference lines (±10, ±20 R_J) */}
-            {[-20, -10, 10, 20].map((rj) => (
-              <line
-                key={rj}
-                x1={waveX(rj)}
-                y1={padT}
-                x2={waveX(rj)}
-                y2={padT + plotH}
-                stroke={isRed ? 'rgba(185,28,28,0.18)' : 'rgba(148,163,184,0.12)'}
-                strokeDasharray="2 3"
-                strokeWidth={0.7}
-              />
-            ))}
-
-            {/* Subtle center baseline marking the graph midpoint */}
-            <line
-              x1={padL}
-              y1={centerY}
-              x2={waveW - padR}
-              y2={centerY}
-              stroke={isRed ? 'rgba(248,113,113,0.22)' : 'rgba(148,163,184,0.22)'}
-              strokeDasharray="3 3"
-              strokeWidth={0.75}
-            />
-
-            {/* Horizontal clock-aligned local hour grid lines */}
-            {timeTicks.map((tk) => {
-              const y = waveY(tk.offsetHrs);
-              return (
-                <g key={tk.offsetHrs.toFixed(3)}>
-                  <line
-                    x1={padL}
-                    y1={y}
-                    x2={waveW - padR}
-                    y2={y}
-                    stroke={
-                      tk.isMidnight
-                        ? isRed
-                          ? 'rgba(248,113,113,0.45)'
-                          : 'rgba(148,163,184,0.38)'
-                        : isRed
-                        ? 'rgba(185,28,28,0.18)'
-                        : 'rgba(148,163,184,0.14)'
-                    }
-                    strokeWidth={tk.isMidnight ? 1 : 0.7}
-                  />
-                  <text
-                    x={padL - 4}
-                    y={y + 3}
-                    textAnchor="end"
-                    fill={isRed ? '#FCA5A5' : '#94A3B8'}
-                    fontSize={8.5}
-                    fontFamily="IBM Plex Mono, monospace"
-                  >
-                    {tk.label}
-                  </text>
-                </g>
-              );
-            })}
-
-            {/* Top axis direction & scale labels */}
-            <text
-              x={padL + 2}
-              y={11}
-              fill={isRed ? '#EF4444' : '#94A3B8'}
-              fontSize={8.5}
-              fontFamily="IBM Plex Mono, monospace"
-            >
-              {orientMeta.leftDir}
-            </text>
-            <text
-              x={waveCx}
-              y={11}
-              textAnchor="middle"
-              fill={isRed ? '#FCA5A5' : '#FDE68A'}
-              fontSize={8.5}
-              fontFamily="IBM Plex Mono, monospace"
-            >
-              ♃ 목성
-            </text>
-            <text
-              x={waveW - padR - 2}
-              y={11}
-              textAnchor="end"
-              fill={isRed ? '#EF4444' : '#94A3B8'}
-              fontSize={8.5}
-              fontFamily="IBM Plex Mono, monospace"
-            >
-              {orientMeta.rightDir}
-            </text>
-
-            {/* 4 Galilean satellite sine-like trajectories */}
-            {moonPolylines.map(({ meta, pts, color }) => (
-              <polyline
-                key={meta.id}
-                points={pts}
-                fill="none"
-                stroke={color}
-                strokeWidth={meta.id === 'Io' || meta.id === 'Ganymede' ? 1.65 : 1.4}
-                strokeLinejoin="round"
-                strokeLinecap="round"
-                opacity={0.92}
-              />
-            ))}
-
-            {/* Hover preview line for double-click centering */}
-            {hoverMs !== null && !isDraggingWave && (() => {
-              const hy = waveY((hoverMs - waveWindowStartMs) / 3600000);
-              return (
-                <g pointerEvents="none">
-                  <line
-                    x1={padL}
-                    y1={hy}
-                    x2={waveW - padR}
-                    y2={hy}
-                    stroke={isRed ? 'rgba(252,165,165,0.45)' : 'rgba(148,163,184,0.48)'}
-                    strokeDasharray="2 2"
-                    strokeWidth={0.9}
-                  />
-                  <rect
-                    x={1}
-                    y={hy - 6.5}
-                    width={padL - 3}
-                    height={13}
-                    rx={2.5}
-                    fill={isRed ? 'rgba(127,29,29,0.85)' : 'rgba(30,41,59,0.92)'}
-                  />
-                  <text
-                    x={(padL - 2) / 2}
-                    y={hy + 2.8}
-                    textAnchor="middle"
-                    fill={isRed ? '#FECACA' : '#CBD5E1'}
-                    fontSize={7.8}
-                    fontFamily="IBM Plex Mono, monospace"
-                  >
-                    {formatLocalTime(hoverMs)}
-                  </text>
-                </g>
-              );
-            })()}
-
-            {/* Interactive horizontal time cursor line (click line and drag up/down) */}
-            <rect
-              x={0}
-              y={cursorY - 12}
-              width={waveW}
-              height={24}
-              fill="transparent"
-            />
-            <line
-              x1={padL}
-              y1={cursorY}
-              x2={waveW - padR}
-              y2={cursorY}
-              stroke={isRed ? '#FF5252' : '#22D3EE'}
-              strokeWidth={isDraggingWave || isOverCursorLine ? 2.1 : 1.5}
-            />
-            {/* Current moon intersection dots on the horizontal cursor */}
-            {snapshot.moons.map((m) => (
-              <circle
-                key={m.id}
-                cx={waveX(m.x)}
-                cy={cursorY}
-                r={2.8}
-                fill={getMoonColor(m.color, m.id)}
-                stroke="#020617"
-                strokeWidth={0.8}
-              />
-            ))}
-            {/* Time cursor handle pill on left axis */}
-            <rect
-              x={1}
-              y={cursorY - 7.5}
-              width={padL - 3}
-              height={15}
-              rx={3}
-              fill={
-                isDraggingWave || isOverCursorLine
-                  ? isRed
-                    ? '#DC2626'
-                    : '#06B6D4'
-                  : isRed
-                  ? '#B91C1C'
-                  : '#0891B2'
-              }
-            />
-            <text
-              x={(padL - 2) / 2}
-              y={cursorY + 3}
-              textAnchor="middle"
-              fill="#FFFFFF"
-              fontSize={8.2}
-              fontWeight={700}
-              fontFamily="IBM Plex Mono, monospace"
-            >
-              {localTimeValue}
-            </text>
-          </svg>
-        </div>
-      </div>
-
-      {/* ④ Chronological Event Timeline & Equipment Observing Guide */}
-      <div className={`border p-2 space-y-1.5 ${surfaceCls}`} style={{ borderRadius: '6px' }}>
-        <div className="flex items-center justify-between gap-1">
-          <span className={`text-[10.5px] font-semibold flex items-center gap-1 ${ui.textPrimary}`}>
-            <Sparkles className={`w-3 h-3 shrink-0 ${ui.accentText}`} />
-            <span>주요 위성 · 대적점 이벤트 ({waveHours}h)</span>
-          </span>
           <span className={`font-mono text-[9.5px] tabular-nums ${ui.textMuted}`}>
-            UTC(로컬) · {dailyEvents.length}건
+            {dailyEvents.length}건
           </span>
         </div>
-
-        {dailyEvents.length === 0 ? (
-          <div className={`text-[10px] py-2 text-center ${ui.textMuted}`}>
-            선택한 {waveHours}시간 동안 주요 통과·엄폐 이벤트가 없습니다.
-          </div>
-        ) : (
-          <div className="max-h-[146px] overflow-y-auto astro-scroll divide-y divide-slate-800/60">
-            {dailyEvents.map((ev) => {
-              const isNear = Math.abs(ev.timestampMs - simTimeMs) < 12 * 60000;
-              const dEv = new Date(ev.timestampMs);
-              const utcDateTag = `${dEv.getUTCMonth() + 1}/${dEv.getUTCDate()}`;
-              const localDateTag = `${dEv.getMonth() + 1}/${dEv.getDate()}`;
-              const utcTimeStr = formatUtTime(ev.timestampMs);
-              const localTimeStr = formatLocalTime(ev.timestampMs);
-              const localLabel =
-                localDateTag !== utcDateTag ? `${localDateTag} ${localTimeStr}` : localTimeStr;
-              return (
-                <button
-                  key={ev.id}
-                  type="button"
-                  onClick={() => applySimTime(ev.timestampMs, true)}
-                  title={`${formatUtDateTimeShort(ev.timestampMs)} (로컬 ${localDateTag} ${localTimeStr}) · 클릭하여 해당 시각으로 이동`}
-                  className={`w-full py-1 px-1 text-left flex items-center justify-between gap-1.5 transition-colors cursor-pointer ${
-                    isNear
-                      ? isRed
-                        ? 'bg-red-950/70'
-                        : isWhite
-                        ? 'bg-sky-100/80'
-                        : 'bg-cyan-950/60'
-                      : 'hover:bg-slate-800/40'
-                  }`}
-                >
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <span
-                      className="font-mono text-[9.5px] tabular-nums shrink-0 whitespace-nowrap"
-                      style={{ color: isRed ? '#FCA5A5' : '#94A3B8' }}
-                    >
-                      {utcDateTag} {utcTimeStr} UTC ({localLabel})
-                    </span>
-                    <span
-                      className="truncate text-[10.5px] font-medium"
-                      style={{ color: isRed ? '#FECACA' : ev.color }}
-                    >
-                      {ev.labelKo}
-                    </span>
-                  </div>
-                  <span className={`font-mono text-[9px] shrink-0 ${ui.textMuted}`}>
-                    {ev.shortTag}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        )}
       </div>
 
-      {/* Equipment Observing Guide Accordions */}
-      <div className={`border p-2 space-y-1 ${surfaceCls}`} style={{ borderRadius: '6px' }}>
-        <div className={`text-[10.5px] font-semibold mb-1 ${ui.textPrimary}`}>
-          장비별 목성 관측 가이드
+      {dailyEvents.length === 0 ? (
+        <div className={`text-[10px] py-4 text-center ${ui.textMuted}`}>
+          선택한 {waveHours}시간 동안 주요 통과·엄폐 이벤트가 없습니다.
         </div>
-        {EQUIP_GUIDES.map((g) => {
-          const isOpen = openGuideId === g.id;
-          return (
-            <div key={g.id} className={`border-t first:border-t-0 pt-1 first:pt-0 ${ui.divider}`}>
+      ) : (
+        <div
+          className={`${
+            expanded ? 'max-h-[365px]' : 'max-h-[146px]'
+          } overflow-y-auto astro-scroll divide-y divide-slate-800/60`}
+        >
+          {dailyEvents.map((ev) => {
+            const isNear = Math.abs(ev.timestampMs - simTimeMs) < 12 * 60000;
+            const vis = checkPlanetEventObservability(
+              'Jupiter',
+              ev.timestampMs,
+              observerLatDeg,
+              observerLonDeg
+            );
+            const dEv = new Date(ev.timestampMs);
+            const utcDateTag = `${dEv.getUTCMonth() + 1}/${dEv.getUTCDate()}`;
+            const localDateTag = `${dEv.getMonth() + 1}/${dEv.getDate()}`;
+            const utcTimeStr = formatUtTime(ev.timestampMs);
+            const localTimeStr = formatLocalTime(ev.timestampMs);
+            const localLabel =
+              localDateTag !== utcDateTag ? `${localDateTag} ${localTimeStr}` : localTimeStr;
+            return (
+              <button
+                key={ev.id}
+                type="button"
+                onClick={() => {
+                  applySimTime(ev.timestampMs, true);
+                  triggerHighlight({
+                    kind:
+                      ev.type === 'grs_transit'
+                        ? 'grs'
+                        : ev.type === 'shadow_start' || ev.type === 'shadow_end'
+                        ? 'shadow'
+                        : 'moon',
+                    moonId: ev.moonId,
+                    label: ev.labelKo,
+                    color: isRed ? '#FCA5A5' : ev.color,
+                  });
+                }}
+                title={`${formatUtDateTimeShort(ev.timestampMs)} (로컬 ${localDateTag} ${localTimeStr}) · ${
+                  vis.observable
+                    ? `관측 가능 (고도 ${vis.planetAltDeg.toFixed(0)}°)`
+                    : `${vis.reasonKo} (목성 ${vis.planetAltDeg.toFixed(0)}°, 태양 ${vis.sunAltDeg.toFixed(0)}°)`
+                } · 클릭하여 이동 및 대상 2초 강조`}
+                className={`w-full py-1 px-1 text-left flex items-center justify-between gap-1.5 transition-all cursor-pointer ${
+                  vis.observable ? 'opacity-100' : 'opacity-35 hover:opacity-75'
+                } ${
+                  isNear
+                    ? isRed
+                      ? 'bg-red-950/70'
+                      : isWhite
+                      ? 'bg-sky-100/80'
+                      : 'bg-cyan-950/60'
+                    : 'hover:bg-slate-800/40'
+                }`}
+              >
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span
+                    className="font-mono text-[9.5px] tabular-nums shrink-0 whitespace-nowrap"
+                    style={{ color: isRed ? '#FCA5A5' : '#94A3B8' }}
+                  >
+                    {utcDateTag} {utcTimeStr} UTC ({localLabel})
+                  </span>
+                  <span
+                    className="truncate text-[10.5px] font-medium"
+                    style={{ color: isRed ? '#FECACA' : ev.color }}
+                  >
+                    {ev.labelKo}
+                  </span>
+                </div>
+                <span className={`font-mono text-[9px] shrink-0 ${ui.textMuted}`}>
+                  {vis.observable ? ev.shortTag : vis.reasonKo}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+
+  const guideSection = (
+    <div className={`border p-2 space-y-1 ${surfaceCls}`} style={{ borderRadius: '6px' }}>
+      <div className={`text-[10.5px] font-semibold mb-1 ${ui.textPrimary}`}>
+        장비별 목성 관측 가이드
+      </div>
+      {EQUIP_GUIDES.map((g) => {
+        const isOpen = openGuideId === g.id;
+        return (
+          <div key={g.id} className={`border-t first:border-t-0 pt-1 first:pt-0 ${ui.divider}`}>
+            <button
+              type="button"
+              onClick={() => setOpenGuideId(isOpen ? null : g.id)}
+              aria-expanded={isOpen}
+              className="w-full py-0.5 flex items-center justify-between gap-1.5 text-left cursor-pointer"
+            >
+              <span className={`text-[10.5px] font-medium ${ui.textPrimary}`}>{g.title}</span>
+              <ChevronDown
+                className={`w-3 h-3 shrink-0 transition-transform ${
+                  isOpen ? '' : '-rotate-90'
+                } ${ui.textMuted}`}
+              />
+            </button>
+            {isOpen && (
+              <div className={`mt-1 pb-1 space-y-0.5 text-[10px] leading-relaxed ${ui.textSecondary}`}>
+                <div className={`font-medium ${ui.accentText}`}>{g.summary}</div>
+                <p>{g.detail}</p>
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+
+  if (expanded) {
+    return (
+      <div className="space-y-2.5 text-[11px]">
+        <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_390px] gap-3 items-start">
+          {/* Left: Controls + Orientation + Simulation Viewport + Coordinates + Guide */}
+          <div className="space-y-2.5 min-w-0">
+            {headerControlsSection}
+            {orientationSection}
+            {viewportSection}
+            {guideSection}
+          </div>
+
+          {/* Right: Tabbed Wave Trajectory & Major Events Panel */}
+          <div className={`border p-2 space-y-2 ${surfaceCls}`} style={{ borderRadius: '6px' }}>
+            <div
+              className="grid grid-cols-2 gap-1 p-0.5 rounded-md border bg-[var(--ui-bg-main)] border-[var(--ui-border)]"
+              role="tablist"
+              aria-label="목성 위성 궤적 및 주요 이벤트 탭"
+            >
               <button
                 type="button"
-                onClick={() => setOpenGuideId(isOpen ? null : g.id)}
-                aria-expanded={isOpen}
-                className="w-full py-0.5 flex items-center justify-between gap-1.5 text-left cursor-pointer"
+                role="tab"
+                aria-selected={expandedRightTab === 'wave'}
+                onClick={() => setExpandedRightTab('wave')}
+                className={`py-1 px-2 rounded text-[10.5px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                  expandedRightTab === 'wave' ? ui.buttonActive : ui.textSecondary
+                }`}
               >
-                <span className={`text-[10.5px] font-medium ${ui.textPrimary}`}>{g.title}</span>
-                <ChevronDown
-                  className={`w-3 h-3 shrink-0 transition-transform ${
-                    isOpen ? '' : '-rotate-90'
-                  } ${ui.textMuted}`}
-                />
+                시간대별 위성 궤적
               </button>
-              {isOpen && (
-                <div className={`mt-1 pb-1 space-y-0.5 text-[10px] leading-relaxed ${ui.textSecondary}`}>
-                  <div className={`font-medium ${ui.accentText}`}>{g.summary}</div>
-                  <p>{g.detail}</p>
-                </div>
-              )}
+              <button
+                type="button"
+                role="tab"
+                aria-selected={expandedRightTab === 'events'}
+                onClick={() => setExpandedRightTab('events')}
+                className={`py-1 px-2 rounded text-[10.5px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                  expandedRightTab === 'events' ? ui.buttonActive : ui.textSecondary
+                }`}
+              >
+                주요 이벤트 ({dailyEvents.length})
+              </button>
             </div>
-          );
-        })}
+            {expandedRightTab === 'wave' ? waveSection : eventsSection}
+          </div>
+        </div>
       </div>
+    );
+  }
+
+  return (
+    <div className="space-y-2.5 text-[11px]">
+      {headerControlsSection}
+      {orientationSection}
+      {viewportSection}
+      {waveSection}
+      {eventsSection}
+      {guideSection}
     </div>
   );
 }

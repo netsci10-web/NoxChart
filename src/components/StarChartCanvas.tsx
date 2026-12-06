@@ -3682,8 +3682,8 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
           </div>
         )}
 
-        {/* Bottom-Left Wide-Field Finder Inset (PiP Minimap when Eyepiece or Sensor FOV is active) */}
-        {(optics.showEyepiece || optics.showSensorBox) && optics.showFinderInset !== false && (
+        {/* Bottom-Left Wide-Field Finder Inset (PiP Minimap) */}
+        {Boolean(optics.showFinderInset) && (
           <WideFieldInset
             view={view}
             theme={theme}

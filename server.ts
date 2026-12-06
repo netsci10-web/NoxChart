@@ -39,6 +39,7 @@ const DOWNLOADS_ROOT_DIR = process.env.NOXCHART_DOWNLOADS_DIR
 const DOWNLOADS_STARS_DIR = path.join(DOWNLOADS_ROOT_DIR, 'stars');
 const DOWNLOADS_ASTEROIDS_DIR = path.join(DOWNLOADS_ROOT_DIR, 'asteroids');
 const DOWNLOADS_COMETS_DIR = path.join(DOWNLOADS_ROOT_DIR, 'comets');
+const DOWNLOADS_LUNA_DIR = path.join(DOWNLOADS_ROOT_DIR, 'luna');
 const ASTEROIDS_DISK_PATH = path.join(DOWNLOADS_ASTEROIDS_DIR, 'mpc-bright-asteroids.json');
 const COMETS_DISK_PATH = path.join(DOWNLOADS_COMETS_DIR, 'mpc-comets.json');
 const STAR_PACK_FILENAME_RE = /^noxchart_stars_tier[1-6]\.noxstars$/;
@@ -48,6 +49,7 @@ function ensureDownloadDirs(): void {
     fs.mkdirSync(DOWNLOADS_STARS_DIR, { recursive: true });
     fs.mkdirSync(DOWNLOADS_ASTEROIDS_DIR, { recursive: true });
     fs.mkdirSync(DOWNLOADS_COMETS_DIR, { recursive: true });
+    fs.mkdirSync(DOWNLOADS_LUNA_DIR, { recursive: true });
   } catch {
     // Ignore read-only filesystem environments
   }
@@ -1741,6 +1743,69 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
     sendJsonAsset(req, res, asset);
   });
 
+  // Single pre-gzipped lunar dataset bundle (IAU moon_features + curated atlas + downloads/luna VMA Korean guide)
+  let lunarBundleCache: GzippedAsset | null = null;
+  app.get('/api/lunar/bundle', (req, res) => {
+    try {
+      if (!lunarBundleCache) {
+        const readFirstExisting = (candidates: string[]): unknown => {
+          for (const p of candidates) {
+            try {
+              if (fs.existsSync(p) && fs.statSync(p).isFile()) {
+                return JSON.parse(fs.readFileSync(p, 'utf-8'));
+              }
+            } catch {
+              // Try next candidate
+            }
+          }
+          return null;
+        };
+
+        const publicLunarDir = path.resolve(__dirname, 'public', 'lunar');
+        const distLunarDir = path.resolve(effectiveDistDir, 'lunar');
+        const distLunaDownloadsDir = path.resolve(effectiveDistDir, 'data', 'downloads', 'luna');
+
+        const moonPayload = readFirstExisting([
+          path.join(publicLunarDir, 'moon_features.json'),
+          path.join(distLunarDir, 'moon_features.json'),
+        ]) as { features?: unknown[] } | null;
+
+        const curatedPayload = readFirstExisting([
+          path.join(publicLunarDir, 'lunar_atlas_curated.json'),
+          path.join(distLunarDir, 'lunar_atlas_curated.json'),
+        ]) as { features?: unknown[] } | null;
+
+        const vmaPayload = readFirstExisting([
+          path.join(DOWNLOADS_LUNA_DIR, 'vma_elger_ko.json'),
+          path.resolve(__dirname, 'public', 'data', 'downloads', 'luna', 'vma_elger_ko.json'),
+          path.join(distLunaDownloadsDir, 'vma_elger_ko.json'),
+        ]) as { features?: unknown[] } | null;
+
+        const bundleJson = JSON.stringify({
+          moonFeatures: Array.isArray(moonPayload?.features) ? moonPayload.features : [],
+          curatedAtlas: Array.isArray(curatedPayload?.features) ? curatedPayload.features : [],
+          vmaElgerKo: Array.isArray(vmaPayload?.features) ? vmaPayload.features : [],
+        });
+        const raw = Buffer.from(bundleJson, 'utf-8');
+        const gzip = zlib.gzipSync(raw, { level: 6 });
+        lunarBundleCache = { raw, gzip };
+      }
+
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache');
+      const acceptEncoding = String(req.headers['accept-encoding'] || '');
+      if (acceptEncoding.includes('gzip')) {
+        res.setHeader('Content-Encoding', 'gzip');
+        res.setHeader('Vary', 'Accept-Encoding');
+        res.end(lunarBundleCache.gzip);
+      } else {
+        res.end(lunarBundleCache.raw);
+      }
+    } catch {
+      res.status(500).json({ error: 'Lunar dataset bundle unavailable' });
+    }
+  });
+
   // Complete 118,216-star Hipparcos Catalogue lookup by HIP number (exact + prefix)
   app.get('/api/catalogs/hip', (req, res) => {
     const rawQ = String(req.query.q || '').trim();
@@ -2316,6 +2381,7 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
       stars: { dir: `${downloadsRootLabel}/stars`, files: listDirFiles(DOWNLOADS_STARS_DIR) },
       asteroids: { dir: `${downloadsRootLabel}/asteroids`, files: listDirFiles(DOWNLOADS_ASTEROIDS_DIR) },
       comets: { dir: `${downloadsRootLabel}/comets`, files: listDirFiles(DOWNLOADS_COMETS_DIR) },
+      luna: { dir: `${downloadsRootLabel}/luna`, files: listDirFiles(DOWNLOADS_LUNA_DIR) },
     });
   });
 
@@ -3786,6 +3852,11 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
       kpIndex: number | null;
       kpTime: string | null;
       kpSeries: Array<{ time: string; kp: number }>;
+      kpForecastSeries: Array<{ time: string; kp: number; observed: string }>;
+      kpForecastMax: number | null;
+      hpiNorthGw: number | null;
+      hpiSouthGw: number | null;
+      hpiForecastTime: string | null;
     };
   };
   let spaceWeatherCache: SpaceWeatherSummaryCache | null = null;
@@ -3808,9 +3879,26 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
     }
   }
 
+  async function fetchNoaaText(url: string, timeoutMs = 8000): Promise<string | null> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const resp = await fetch(url, {
+        signal: controller.signal,
+        headers: { 'User-Agent': 'NoxChart/1.0 (+spaceweather)' },
+      });
+      if (!resp.ok) return null;
+      return await resp.text();
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   function parseHelioLocation(loc: string | undefined): { lat: number | null; lon: number | null } {
     if (!loc || typeof loc !== 'string') return { lat: null, lon: null };
-    const m = /^([NS])(\d{1,2})([EW])(\d{1,2})$/i.exec(loc.trim());
+    const m = /^([NS])(\d{1,2})([EW])(\d{1,3})$/i.exec(loc.trim());
     if (!m) return { lat: null, lon: null };
     const lat = (m[1].toUpperCase() === 'S' ? -1 : 1) * Number(m[2]);
     // Solar convention: West limb is +X (right on North-up SDO disk), East limb is -X (left)
@@ -3830,11 +3918,13 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
       return;
     }
 
-    const [regionsRaw, windSpeedRaw, magFieldRaw, kpRaw] = await Promise.all([
+    const [regionsRaw, windSpeedRaw, magFieldRaw, kpRaw, kpForecastRaw, hpiText] = await Promise.all([
       fetchNoaaJson('https://services.swpc.noaa.gov/json/solar_regions.json'),
       fetchNoaaJson('https://services.swpc.noaa.gov/products/summary/solar-wind-speed.json'),
       fetchNoaaJson('https://services.swpc.noaa.gov/products/summary/solar-wind-mag-field.json'),
       fetchNoaaJson('https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json'),
+      fetchNoaaJson('https://services.swpc.noaa.gov/products/noaa-planetary-k-index-forecast.json'),
+      fetchNoaaText('https://services.swpc.noaa.gov/text/aurora-nowcast-hemi-power.txt'),
     ]);
 
     // 1. Parse latest date's active solar regions
@@ -3890,47 +3980,118 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
       regions.sort((a, b) => (b.area ?? 0) - (a.area ?? 0));
     }
 
-    // 2. Solar wind speed
+    // 2. Solar wind speed (supports both 2026 array-of-objects [{proton_speed, time_tag}] & legacy {WindSpeed, TimeStamp})
     let solarWindSpeedKms: number | null = null;
     let solarWindSpeedTime: string | null = null;
-    if (windSpeedRaw && typeof windSpeedRaw === 'object') {
-      const ws = windSpeedRaw as Record<string, unknown>;
-      const val = Number(ws.WindSpeed);
+    const windObj = Array.isArray(windSpeedRaw)
+      ? (windSpeedRaw[windSpeedRaw.length - 1] as Record<string, unknown> | undefined)
+      : windSpeedRaw && typeof windSpeedRaw === 'object'
+      ? (windSpeedRaw as Record<string, unknown>)
+      : undefined;
+    if (windObj && typeof windObj === 'object') {
+      const val = Number(windObj.proton_speed ?? windObj.WindSpeed ?? windObj.speed);
       if (Number.isFinite(val)) solarWindSpeedKms = val;
-      if (typeof ws.TimeStamp === 'string') solarWindSpeedTime = ws.TimeStamp;
+      const ts = windObj.time_tag ?? windObj.TimeStamp;
+      if (typeof ts === 'string') solarWindSpeedTime = ts;
     }
 
-    // 3. Solar wind magnetic field (Bt, Bz)
+    // 3. Solar wind magnetic field (Bt, Bz) (supports [{bt, bz_gsm, time_tag}] & legacy {Bt, Bz, TimeStamp})
     let bzNt: number | null = null;
     let btNt: number | null = null;
     let magFieldTime: string | null = null;
-    if (magFieldRaw && typeof magFieldRaw === 'object') {
-      const mf = magFieldRaw as Record<string, unknown>;
-      const bz = Number(mf.Bz);
-      const bt = Number(mf.Bt);
+    const magObj = Array.isArray(magFieldRaw)
+      ? (magFieldRaw[magFieldRaw.length - 1] as Record<string, unknown> | undefined)
+      : magFieldRaw && typeof magFieldRaw === 'object'
+      ? (magFieldRaw as Record<string, unknown>)
+      : undefined;
+    if (magObj && typeof magObj === 'object') {
+      const bz = Number(magObj.bz_gsm ?? magObj.Bz ?? magObj.bz);
+      const bt = Number(magObj.bt ?? magObj.Bt);
       if (Number.isFinite(bz)) bzNt = bz;
       if (Number.isFinite(bt)) btNt = bt;
-      if (typeof mf.TimeStamp === 'string') magFieldTime = mf.TimeStamp;
+      const ts = magObj.time_tag ?? magObj.TimeStamp;
+      if (typeof ts === 'string') magFieldTime = ts;
     }
 
-    // 4. Planetary K-index (last 8 intervals = 24h)
+    // 4. Planetary K-index (last 8 intervals = 24h; supports both [{time_tag, Kp}] & legacy 2D array)
     let kpIndex: number | null = null;
     let kpTime: string | null = null;
     const kpSeries: Array<{ time: string; kp: number }> = [];
-    if (Array.isArray(kpRaw) && kpRaw.length > 1) {
-      const rows = kpRaw.slice(1);
+    if (Array.isArray(kpRaw) && kpRaw.length > 0) {
+      const isLegacyTable = Array.isArray(kpRaw[0]);
+      const rows = isLegacyTable ? kpRaw.slice(1) : kpRaw;
       for (const row of rows.slice(-8)) {
-        if (!Array.isArray(row) || row.length < 2) continue;
-        const t = String(row[0] ?? '');
-        const kp = Number(row[1]);
-        if (Number.isFinite(kp)) {
-          kpSeries.push({ time: t, kp });
+        if (Array.isArray(row) && row.length >= 2) {
+          const t = String(row[0] ?? '');
+          const kp = Number(row[1]);
+          if (Number.isFinite(kp)) kpSeries.push({ time: t, kp });
+        } else if (row && typeof row === 'object') {
+          const rec = row as Record<string, unknown>;
+          const t = String(rec.time_tag ?? '');
+          const kp = Number(rec.Kp ?? rec.kp);
+          if (Number.isFinite(kp)) kpSeries.push({ time: t, kp });
         }
       }
       if (kpSeries.length > 0) {
         const last = kpSeries[kpSeries.length - 1];
         kpIndex = last.kp;
         kpTime = last.time;
+      }
+    }
+
+    // 5. 3-day Kp Forecast (upcoming 8 intervals = 24h + 3-day peak)
+    const kpForecastSeries: Array<{ time: string; kp: number; observed: string }> = [];
+    let kpForecastMax: number | null = null;
+    if (Array.isArray(kpForecastRaw) && kpForecastRaw.length > 0) {
+      const isLegacy = Array.isArray(kpForecastRaw[0]);
+      const rows = isLegacy ? kpForecastRaw.slice(1) : kpForecastRaw;
+      const upcoming: Array<{ time: string; kp: number; observed: string }> = [];
+      for (const row of rows) {
+        let t = '';
+        let kp = NaN;
+        let obs = '';
+        if (Array.isArray(row) && row.length >= 3) {
+          t = String(row[0] ?? '');
+          kp = Number(row[1]);
+          obs = String(row[2] ?? '');
+        } else if (row && typeof row === 'object') {
+          const rec = row as Record<string, unknown>;
+          t = String(rec.time_tag ?? '');
+          kp = Number(rec.kp ?? rec.Kp);
+          obs = String(rec.observed ?? '');
+        }
+        if (Number.isFinite(kp) && obs !== 'observed') {
+          upcoming.push({ time: t, kp, observed: obs });
+        }
+      }
+      for (const item of upcoming) {
+        if (kpForecastMax === null || item.kp > kpForecastMax) {
+          kpForecastMax = item.kp;
+        }
+      }
+      kpForecastSeries.push(...upcoming.slice(0, 8));
+    }
+
+    // 6. Aurora Hemispheric Power Index (HPI, GW) from NOAA OVATION text feed
+    let hpiNorthGw: number | null = null;
+    let hpiSouthGw: number | null = null;
+    let hpiForecastTime: string | null = null;
+    if (typeof hpiText === 'string' && hpiText.trim()) {
+      const lines = hpiText.split(/\r?\n/);
+      for (let i = lines.length - 1; i >= 0; i--) {
+        const line = lines[i].trim();
+        if (!line || line.startsWith('#')) continue;
+        const parts = line.split(/\s+/);
+        if (parts.length >= 4) {
+          const nGw = Number(parts[2]);
+          const sGw = Number(parts[3]);
+          if (Number.isFinite(nGw) && Number.isFinite(sGw)) {
+            hpiForecastTime = parts[1].replace('_', ' ');
+            hpiNorthGw = nGw;
+            hpiSouthGw = sGw;
+            break;
+          }
+        }
       }
     }
 
@@ -3946,6 +4107,11 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
       kpIndex,
       kpTime,
       kpSeries,
+      kpForecastSeries,
+      kpForecastMax,
+      hpiNorthGw,
+      hpiSouthGw,
+      hpiForecastTime,
     };
 
     spaceWeatherCache = { fetchedAt: Date.now(), payload };

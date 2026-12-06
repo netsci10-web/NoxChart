@@ -108,6 +108,9 @@ import { JupiterSimulatorPanel } from './JupiterSimulatorPanel';
 import { SaturnSimulatorPanel } from './SaturnSimulatorPanel';
 import { MarsSimulatorPanel } from './MarsSimulatorPanel';
 import { InferiorPlanetSimulatorPanel } from './InferiorPlanetSimulatorPanel';
+import { IceGiantSimulatorPanel } from './IceGiantSimulatorPanel';
+import { AsteroidSimulatorPanel } from './AsteroidSimulatorPanel';
+import { CometSimulatorPanel } from './CometSimulatorPanel';
 import { SolarWeatherPanel, SolarWeatherTab } from './SolarWeatherPanel';
 import { TargetShareModal } from './TargetShareModal';
 
@@ -347,12 +350,22 @@ export function CelestialInfoWindow({
   const isMarsSelected = selected.kind === 'planet' && selected.data.id === 'Mars';
   const isMercurySelected = selected.kind === 'planet' && selected.data.id === 'Mercury';
   const isVenusSelected = selected.kind === 'planet' && selected.data.id === 'Venus';
+  const isUranusSelected = selected.kind === 'planet' && selected.data.id === 'Uranus';
+  const isNeptuneSelected = selected.kind === 'planet' && selected.data.id === 'Neptune';
+  const isAsteroidOrDwarfSelected =
+    selected.kind === 'planet' &&
+    (selected.data.group === 'asteroid' || selected.data.group === 'dwarf');
+  const isCometSelected = selected.kind === 'planet' && selected.data.group === 'comet';
   const hasPlanetSimulator =
     isJupiterSelected ||
     isSaturnSelected ||
     isMarsSelected ||
     isMercurySelected ||
-    isVenusSelected;
+    isVenusSelected ||
+    isUranusSelected ||
+    isNeptuneSelected ||
+    isAsteroidOrDwarfSelected ||
+    isCometSelected;
   const planetSimMeta = isJupiterSelected
     ? {
         tabAria: '목성 정보 탭',
@@ -385,12 +398,44 @@ export function CelestialInfoWindow({
         modalTitle: '수성 (Mercury) · 위상 · 시직경 · 공전 궤도 & 박명 시뮬레이터',
         modalSubtitle: '고정 축척 위상 비교 · 공전 미니맵 · 일출/일몰 박명 고도 & 최적 관측창 가이드',
       }
-    : {
+    : isVenusSelected
+    ? {
         tabAria: '금성 정보 탭',
         tabLabel: '위상 · 이각 시뮬레이터',
         modalAria: '금성 위상 · 시직경 · 공전 궤도 & 박명 고도 시뮬레이터',
         modalTitle: '금성 (Venus) · 위상 · 시직경 역전 · 공전 궤도 시뮬레이터',
         modalSubtitle: '고정 축척 6.6배 크기 비교 · 공전 미니맵 · 위상/시직경 역전 곡선 & 박명 고도 가이드',
+      }
+    : isUranusSelected
+    ? {
+        tabAria: '천왕성 정보 탭',
+        tabLabel: '파인더 · 위성 시뮬레이터',
+        modalAria: '천왕성 파인더 · 4대 위성 & 이동 궤적 시뮬레이터',
+        modalTitle: '천왕성 (Uranus) · Star Hopping 파인더 & 4대 위성 시뮬레이터',
+        modalSubtitle: '98° 자전축 4대 위성 실시간 배치 · 실제 성도 파인더 · ±15일 이동 궤적 & 맨눈 도전 가이드',
+      }
+    : isNeptuneSelected
+    ? {
+        tabAria: '해왕성 정보 탭',
+        tabLabel: '파인더 · 트리톤 시뮬레이터',
+        modalAria: '해왕성 파인더 · 트리톤 역행 궤도 시뮬레이터',
+        modalTitle: '해왕성 (Neptune) · Star Hopping 파인더 & 트리톤 시뮬레이터',
+        modalSubtitle: '트리톤 역행 공전 궤도 & 최대이각 일정 · 실제 성도 파인더 · ±15일 이동 궤적',
+      }
+    : isAsteroidOrDwarfSelected
+    ? {
+        tabAria: '소행성 정보 탭',
+        tabLabel: '추적 · 블링크 시뮬레이터',
+        modalAria: '소행성 · 왜소행성 항성 추적 & 블링크 비교 시뮬레이터',
+        modalTitle: `${selected.kind === 'planet' ? selected.data.koName : '소행성'} · 항성 추적 & 블링크 비교 시뮬레이터`,
+        modalSubtitle: '실제 성도 이동 궤적 · 블링크 비교(Blink Comparator) · 태양계 공전 미니맵 & 연간 광도 곡선',
+      }
+    : {
+        tabAria: '혜성 정보 탭',
+        tabLabel: '코마 · 꼬리 시뮬레이터',
+        modalAria: '혜성 코마 · 이온/먼지 꼬리 & 궤도 시뮬레이터',
+        modalTitle: `${selected.kind === 'planet' ? selected.data.koName : '혜성'} · 실시간 코마 · 이온/먼지 꼬리 시뮬레이터`,
+        modalSubtitle: '반태양 꼬리 벡터 · 주변 메시에/NGC 근접 포착 · COBS 제원 · 대기 소광 & 근일점 광도 곡선',
       };
   const [planetSimTab, setPlanetSimTab] = useState<'info' | 'simulator'>('info');
   const [planetSimExpanded, setPlanetSimExpanded] = useState(false);
@@ -1378,6 +1423,8 @@ export function CelestialInfoWindow({
           isJupiterSelected ? (
             <JupiterSimulatorPanel
               chartTimestampMs={obsTimeMs}
+              observerLatDeg={observer.lat}
+              observerLonDeg={observer.lon}
               theme={theme}
               expanded={false}
               onToggleExpanded={() => setPlanetSimExpanded(true)}
@@ -1386,6 +1433,8 @@ export function CelestialInfoWindow({
           ) : isSaturnSelected ? (
             <SaturnSimulatorPanel
               chartTimestampMs={obsTimeMs}
+              observerLatDeg={observer.lat}
+              observerLonDeg={observer.lon}
               theme={theme}
               expanded={false}
               onToggleExpanded={() => setPlanetSimExpanded(true)}
@@ -1394,12 +1443,14 @@ export function CelestialInfoWindow({
           ) : isMarsSelected ? (
             <MarsSimulatorPanel
               chartTimestampMs={obsTimeMs}
+              observerLatDeg={observer.lat}
+              observerLonDeg={observer.lon}
               theme={theme}
               expanded={false}
               onToggleExpanded={() => setPlanetSimExpanded(true)}
               onApplyToChartTime={onScrubTime}
             />
-          ) : (
+          ) : isMercurySelected || isVenusSelected ? (
             <InferiorPlanetSimulatorPanel
               key={isMercurySelected ? 'Mercury' : 'Venus'}
               planetId={isMercurySelected ? 'Mercury' : 'Venus'}
@@ -1411,7 +1462,44 @@ export function CelestialInfoWindow({
               onToggleExpanded={() => setPlanetSimExpanded(true)}
               onApplyToChartTime={onScrubTime}
             />
-          )
+          ) : isUranusSelected || isNeptuneSelected ? (
+            <IceGiantSimulatorPanel
+              key={isUranusSelected ? 'Uranus' : 'Neptune'}
+              planetId={isUranusSelected ? 'Uranus' : 'Neptune'}
+              chartTimestampMs={obsTimeMs}
+              observerLatDeg={observer.lat}
+              observerLonDeg={observer.lon}
+              catalogs={catalogs}
+              theme={theme}
+              expanded={false}
+              onToggleExpanded={() => setPlanetSimExpanded(true)}
+              onApplyToChartTime={onScrubTime}
+            />
+          ) : isAsteroidOrDwarfSelected && selected.kind === 'planet' ? (
+            <AsteroidSimulatorPanel
+              key={selected.data.id}
+              body={selected.data}
+              chartTimestampMs={obsTimeMs}
+              catalogs={catalogs}
+              theme={theme}
+              expanded={false}
+              onToggleExpanded={() => setPlanetSimExpanded(true)}
+              onApplyToChartTime={onScrubTime}
+            />
+          ) : isCometSelected && selected.kind === 'planet' ? (
+            <CometSimulatorPanel
+              key={selected.data.id}
+              body={selected.data}
+              chartTimestampMs={obsTimeMs}
+              observerLatDeg={observer.lat}
+              observerLonDeg={observer.lon}
+              catalogs={catalogs}
+              theme={theme}
+              expanded={false}
+              onToggleExpanded={() => setPlanetSimExpanded(true)}
+              onApplyToChartTime={onScrubTime}
+            />
+          ) : null
         ) : (
           <>
         {/* Title, Classification, DSO Thumbnail & All Alternate Names / Catalog Designations */}
@@ -4224,7 +4312,7 @@ export function CelestialInfoWindow({
             aria-label={planetSimMeta.modalAria}
           >
             <div
-              className={`border shadow-2xl flex flex-col overflow-hidden w-full max-w-[680px] max-h-[90vh] ${ui.panel}`}
+              className={`border shadow-2xl flex flex-col overflow-hidden w-full max-w-[1040px] max-h-[90vh] ${ui.panel}`}
               style={{ borderRadius: '10px' }}
               onClick={(e) => e.stopPropagation()}
             >
@@ -4253,6 +4341,8 @@ export function CelestialInfoWindow({
                 {isJupiterSelected ? (
                   <JupiterSimulatorPanel
                     chartTimestampMs={obsTimeMs}
+                    observerLatDeg={observer.lat}
+                    observerLonDeg={observer.lon}
                     theme={theme}
                     expanded={true}
                     onToggleExpanded={() => setPlanetSimExpanded(false)}
@@ -4261,6 +4351,8 @@ export function CelestialInfoWindow({
                 ) : isSaturnSelected ? (
                   <SaturnSimulatorPanel
                     chartTimestampMs={obsTimeMs}
+                    observerLatDeg={observer.lat}
+                    observerLonDeg={observer.lon}
                     theme={theme}
                     expanded={true}
                     onToggleExpanded={() => setPlanetSimExpanded(false)}
@@ -4269,12 +4361,14 @@ export function CelestialInfoWindow({
                 ) : isMarsSelected ? (
                   <MarsSimulatorPanel
                     chartTimestampMs={obsTimeMs}
+                    observerLatDeg={observer.lat}
+                    observerLonDeg={observer.lon}
                     theme={theme}
                     expanded={true}
                     onToggleExpanded={() => setPlanetSimExpanded(false)}
                     onApplyToChartTime={onScrubTime}
                   />
-                ) : (
+                ) : isMercurySelected || isVenusSelected ? (
                   <InferiorPlanetSimulatorPanel
                     key={`exp_${isMercurySelected ? 'Mercury' : 'Venus'}`}
                     planetId={isMercurySelected ? 'Mercury' : 'Venus'}
@@ -4286,7 +4380,44 @@ export function CelestialInfoWindow({
                     onToggleExpanded={() => setPlanetSimExpanded(false)}
                     onApplyToChartTime={onScrubTime}
                   />
-                )}
+                ) : isUranusSelected || isNeptuneSelected ? (
+                  <IceGiantSimulatorPanel
+                    key={`exp_${isUranusSelected ? 'Uranus' : 'Neptune'}`}
+                    planetId={isUranusSelected ? 'Uranus' : 'Neptune'}
+                    chartTimestampMs={obsTimeMs}
+                    observerLatDeg={observer.lat}
+                    observerLonDeg={observer.lon}
+                    catalogs={catalogs}
+                    theme={theme}
+                    expanded={true}
+                    onToggleExpanded={() => setPlanetSimExpanded(false)}
+                    onApplyToChartTime={onScrubTime}
+                  />
+                ) : isAsteroidOrDwarfSelected && selected.kind === 'planet' ? (
+                  <AsteroidSimulatorPanel
+                    key={`exp_${selected.data.id}`}
+                    body={selected.data}
+                    chartTimestampMs={obsTimeMs}
+                    catalogs={catalogs}
+                    theme={theme}
+                    expanded={true}
+                    onToggleExpanded={() => setPlanetSimExpanded(false)}
+                    onApplyToChartTime={onScrubTime}
+                  />
+                ) : isCometSelected && selected.kind === 'planet' ? (
+                  <CometSimulatorPanel
+                    key={`exp_${selected.data.id}`}
+                    body={selected.data}
+                    chartTimestampMs={obsTimeMs}
+                    observerLatDeg={observer.lat}
+                    observerLonDeg={observer.lon}
+                    catalogs={catalogs}
+                    theme={theme}
+                    expanded={true}
+                    onToggleExpanded={() => setPlanetSimExpanded(false)}
+                    onApplyToChartTime={onScrubTime}
+                  />
+                ) : null}
               </div>
             </div>
           </div>,
