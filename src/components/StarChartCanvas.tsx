@@ -12,6 +12,7 @@ import {
   Hexagon,
   Info,
   Layers,
+  Map as MapIcon,
   MapPin,
   Minus,
   MousePointer2,
@@ -23,8 +24,10 @@ import {
   SlidersHorizontal,
   Spline,
   StickyNote,
+  Sun,
   Target,
   Trash2,
+  Trophy,
   Type,
   Undo2,
   Waypoints,
@@ -98,6 +101,8 @@ import { getSolarSystemBodies, subscribeMpcAsteroids } from '../utils/solarSyste
 import { getUiTheme } from '../utils/themeClasses';
 import { AsterismToolbox } from './AsterismToolbox';
 import { HipsBackground, HipsBackgroundHandle } from './HipsBackground';
+import { LunarToolMode } from './LunarToolModal';
+import { SolarWeatherTab } from './SolarWeatherPanel';
 import { WideFieldInset } from './WideFieldInset';
 
 export interface StarChartCanvasHandle {
@@ -179,6 +184,8 @@ interface StarChartCanvasProps {
   onToggleStarHopMode?: () => void;
   onToggleAsterismMode?: () => void;
   onOpenQuickSearch?: () => void;
+  onOpenLunarTool?: (mode: LunarToolMode) => void;
+  onOpenSolarWeather?: (tab?: SolarWeatherTab) => void;
   onToggleSessionItem?: (item: SelectedItem, targetListId?: string) => void;
   onJumpCardinal?: (azDeg: number) => void;
   // Custom Asterism & Star Chain Drawing Mode
@@ -539,6 +546,8 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
       onToggleStarHopMode,
       onToggleAsterismMode,
       onOpenQuickSearch,
+      onOpenLunarTool,
+      onOpenSolarWeather,
       onToggleSessionItem,
       onJumpCardinal,
       asterismMode,
@@ -2827,8 +2836,14 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
           }
         }
 
+        const extraPlanetH =
+          target?.kind === 'planet' && target.data.id === 'Moon'
+            ? 64
+            : target?.kind === 'planet' && target.data.id === 'Sun'
+            ? 34
+            : 0;
         const menuW = target ? 196 : 156;
-        const menuH = target ? 496 : 374;
+        const menuH = (target ? 496 : 374) + extraPlanetH;
         const clampedX = Math.max(8, Math.min(size.width - menuW - 8, x));
         const clampedY = Math.max(8, Math.min(size.height - menuH - 8, y));
         setContextMenu({
@@ -2841,8 +2856,14 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
         return;
       }
 
+      const extraPlanetH =
+        target?.kind === 'planet' && target.data.id === 'Moon'
+          ? 64
+          : target?.kind === 'planet' && target.data.id === 'Sun'
+          ? 34
+          : 0;
       const menuW = target ? 196 : 148;
-      const menuH = target ? 372 : 232;
+      const menuH = (target ? 372 : 232) + extraPlanetH;
       const clampedX = Math.max(8, Math.min(size.width - menuW - 8, x));
       const clampedY = Math.max(8, Math.min(size.height - menuH - 8, y));
 
@@ -3181,6 +3202,52 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
                             {inTonight ? '오늘밤 관측목록 빼기' : '오늘밤 관측목록 넣기'}
                           </span>
                         </button>
+                        {target.kind === 'planet' &&
+                          target.data.id === 'Moon' &&
+                          onOpenLunarTool && (
+                            <>
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={() => {
+                                  onOpenLunarTool('luna100');
+                                  setContextMenu(null);
+                                }}
+                                className={baseItemCls}
+                              >
+                                <Trophy className="w-3.5 h-3.5 shrink-0 opacity-85" />
+                                <span>루나 100 챌린지</span>
+                              </button>
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={() => {
+                                  onOpenLunarTool('lunarexplorer');
+                                  setContextMenu(null);
+                                }}
+                                className={baseItemCls}
+                              >
+                                <MapIcon className="w-3.5 h-3.5 shrink-0 opacity-85" />
+                                <span>달 지형</span>
+                              </button>
+                            </>
+                          )}
+                        {target.kind === 'planet' &&
+                          target.data.id === 'Sun' &&
+                          onOpenSolarWeather && (
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                onOpenSolarWeather('sun');
+                                setContextMenu(null);
+                              }}
+                              className={baseItemCls}
+                            >
+                              <Sun className="w-3.5 h-3.5 shrink-0 opacity-85" />
+                              <span>실시간 태양 · 우주날씨</span>
+                            </button>
+                          )}
                         <div className={`my-1 border-t ${dividerCls}`} />
                       </>
                     )}

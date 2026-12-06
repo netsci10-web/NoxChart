@@ -1,0 +1,1866 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>달 지형 사전</title>
+    <!-- Leaflet CSS for 2D Map -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    
+    <!-- Cesium CSS for 3D Globe -->
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/cesium/1.104.0/Widgets/widgets.min.css" rel="stylesheet">
+    
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Pretendard:wght@400;600;700&display=swap');
+        body { margin: 0; padding: 0; display: flex; flex-direction: column; height: 100vh; font-family: 'Pretendard', sans-serif; background-color: #000; color: #fff; }
+        
+        /* Top Navigation Bar (Unified with Luna 100) */
+        #top-bar {
+            width: 100%;
+            min-height: 44px;
+            background-color: #0f172a;
+            border-bottom: 1px solid #1e293b;
+            padding: 6px 14px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 10px;
+            z-index: 2000;
+            flex-shrink: 0;
+        }
+        
+        .top-left-group { display: flex; align-items: center; gap: 10px; min-width: 0; }
+        .top-right-group { display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; }
+
+        #top-bar h1 { margin: 0; font-size: 0.95rem; font-weight: 700; color: #f8fafc; letter-spacing: -0.02em; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+        #top-bar p { margin: 0; font-size: 0.74rem; color: #94a3b8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+        /* Marker Toggle Checkbox (Pill style matching Luna 100) */
+        .marker-toggle-label {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            font-size: 0.75rem;
+            font-weight: 700;
+            color: #e2e8f0;
+            cursor: pointer;
+            background: #1e293b;
+            padding: 5px 11px;
+            border-radius: 999px;
+            border: 1px solid #334155;
+            transition: all 0.2s;
+            white-space: nowrap;
+        }
+        .marker-toggle-label:hover { background: #334155; }
+        .marker-toggle-label input[type="checkbox"] {
+            accent-color: #3b82f6;
+            width: 14px;
+            height: 14px;
+            cursor: pointer;
+        }
+
+        /* 2D/3D Toggle Switch (Compact Pill) */
+        .map-toggle { display: inline-flex; background: #1e293b; border-radius: 999px; padding: 2px; border: 1px solid #334155; }
+        .map-toggle button { padding: 3px 10px; font-size: 0.74rem; font-weight: 700; border: none; background: transparent; color: #94a3b8; border-radius: 999px; cursor: pointer; transition: all 0.2s; white-space: nowrap; }
+        .map-toggle button.active { background: #2563eb; color: white; }
+
+        #main-content { display: flex; width: 100%; flex: 1; overflow: hidden; }
+        #map-container { flex: 1; height: 100%; position: relative; }
+        #leaflet-map { width: 100%; height: 100%; background-color: #000; position: absolute; top: 0; left: 0; z-index: 10; }
+        #cesium-container { width: 100%; height: 100%; background-color: #000; position: absolute; top: 0; left: 0; z-index: 5; opacity: 0; pointer-events: none; transition: opacity 0.3s; }
+        
+        body.is-3d #cesium-container { z-index: 15; opacity: 1; pointer-events: auto; }
+        body.is-3d #leaflet-map { opacity: 0; pointer-events: none; }
+        
+        #sidebar { 
+            width: 420px; 
+            height: 100%; 
+            background: #0f172a; 
+            box-shadow: -4px 0 20px rgba(0,0,0,0.7); 
+            display: flex; 
+            flex-direction: column; 
+            z-index: 1000;
+        }
+        
+        .search-box { padding: 16px; background: #0f172a; border-bottom: 1px solid #1e293b; display: flex; gap: 8px; }
+        .search-box input { flex: 1; padding: 8px 12px; border-radius: 6px; border: 1px solid #334155; background: #1e293b; color: #f8fafc; font-size: 0.85rem; outline: none; }
+        .search-box input:focus { border-color: #3b82f6; }
+        .search-box button { padding: 8px 16px; border-radius: 6px; background: #2563eb; color: white; font-size: 0.85rem; font-weight: 600; border: none; cursor: pointer; }
+
+        .category-nav { display: flex; flex-wrap: wrap; padding: 10px 16px; gap: 6px; background: #0f172a; border-bottom: 1px solid #1e293b; }
+        .nav-btn { padding: 6px 12px; font-size: 0.75rem; border-radius: 6px; background: #1e293b; color: #94a3b8; cursor: pointer; border: 1px solid transparent; transition: all 0.2s; }
+        .nav-btn .count { opacity: 0.7; margin-left: 2px; font-size: 0.9em; }
+        .nav-btn.home-btn { padding: 6px 10px; display: flex; align-items: center; justify-content: center; }
+        .nav-btn.active { background: #2563eb; color: white; font-weight: 600; border-color: #3b82f6; }
+
+        .sort-controls { display: flex; justify-content: flex-end; align-items: center; padding: 0 16px 10px; gap: 8px; background: #0f172a; border-bottom: 1px solid #1e293b; }
+        .sort-label { font-size: 0.75rem; color: #64748b; }
+        .sort-select { background: #1e293b; color: #e2e8f0; border: 1px solid #334155; border-radius: 4px; font-size: 0.75rem; padding: 4px 8px; outline: none; }
+
+        #sidebar-body { position: relative; flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
+        #list-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+        #list-panel.is-hidden { display: none; }
+
+        #feature-list { flex: 1; overflow-y: auto; padding: 5px 0; scroll-behavior: smooth; }
+        #feature-list::-webkit-scrollbar { width: 5px; }
+        #feature-list::-webkit-scrollbar-thumb { background: #334155; border-radius: 10px; }
+        
+        .feature-item { padding: 11px 18px; border-bottom: 1px solid #1e293b; cursor: pointer; transition: background 0.2s; }
+        .feature-item:hover { background-color: #1e293b; }
+        .feature-item.active { background-color: #1e293b; border-left: 4px solid #3b82f6; }
+        
+        .feature-id { font-size: 0.7rem; font-weight: 700; color: #3b82f6; margin-bottom: 2px; display: block; }
+        .feature-name { font-weight: 600; color: #f1f5f9; margin-bottom: 2px; font-size: 0.92rem; }
+        .feature-desc { font-size: 0.78rem; color: #94a3b8; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+        .iau-mini-badge { font-size: 0.65rem; font-weight: 700; padding: 1px 6px; border-radius: 999px; background: rgba(59,130,246,0.16); color: #93c5fd; border: 1px solid rgba(59,130,246,0.3); margin-left: 6px; }
+        .luna-mini-badge { font-size: 0.65rem; font-weight: 700; padding: 1px 6px; border-radius: 999px; background: rgba(245,158,11,0.18); color: #fcd34d; border: 1px solid rgba(245,158,11,0.35); margin-left: 5px; }
+
+        /* Detail Panel (replaces list view like Luna 100) */
+        #detail-panel {
+            display: none;
+            flex: 1;
+            min-height: 0;
+            flex-direction: column;
+            background: #0f172a;
+            animation: detailFadeIn 0.18s ease-out;
+        }
+        #detail-panel.active { display: flex; }
+        @keyframes detailFadeIn {
+            from { opacity: 0; transform: translateX(12px); }
+            to { opacity: 1; transform: translateX(0); }
+        }
+        .detail-topbar {
+            padding: 10px 14px;
+            background: #131f35;
+            border-bottom: 1px solid #1e293b;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            flex-shrink: 0;
+        }
+        .detail-back-btn {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            padding: 6px 11px;
+            border-radius: 8px;
+            background: rgba(37, 99, 235, 0.18);
+            border: 1px solid rgba(59, 130, 246, 0.35);
+            color: #93c5fd;
+            font-size: 0.8rem;
+            font-weight: 700;
+            cursor: pointer;
+            transition: all 0.15s;
+        }
+        .detail-back-btn:hover { background: rgba(37, 99, 235, 0.32); color: #fff; }
+        .detail-zoom-btn {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            padding: 5px 10px;
+            border-radius: 7px;
+            background: #1e293b;
+            border: 1px solid #334155;
+            color: #cbd5e1;
+            font-size: 0.74rem;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.15s;
+        }
+        .detail-zoom-btn:hover { background: #334155; color: #fff; }
+        .detail-scroll {
+            flex: 1;
+            min-height: 0;
+            overflow-y: auto;
+            padding: 14px 16px 22px;
+        }
+        .detail-scroll::-webkit-scrollbar { width: 5px; }
+        .detail-scroll::-webkit-scrollbar-thumb { background: #334155; border-radius: 10px; }
+        .detail-section-card {
+            background: #162238;
+            border: 1px solid #24344e;
+            border-radius: 10px;
+            padding: 12px;
+            margin-top: 12px;
+        }
+        .detail-minimap-wrap {
+            position: relative;
+            width: 100%;
+            height: 170px;
+            border-radius: 10px;
+            overflow: hidden;
+            border: 1px solid #334155;
+            background: #020617;
+            margin-top: 12px;
+        }
+        #detail-minimap { width: 100%; height: 100%; background: #000; }
+        .detail-chip-btn {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            padding: 5px 9px;
+            border-radius: 7px;
+            background: #1e293b;
+            border: 1px solid #334155;
+            color: #cbd5e1;
+            font-size: 0.74rem;
+            font-weight: 600;
+            text-decoration: none;
+            cursor: pointer;
+            transition: all 0.15s;
+        }
+        .detail-chip-btn:hover { background: #263650; border-color: #475569; color: #fff; }
+        .rukl-member-btn {
+            width: 100%;
+            text-align: left;
+            padding: 8px 10px;
+            border-radius: 8px;
+            background: #0f172a;
+            border: 1px solid #24344e;
+            color: #e2e8f0;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            transition: all 0.15s;
+        }
+        .rukl-member-btn:hover { background: #1e293b; border-color: #3b82f6; }
+        
+        #loading { position: absolute; top: 0; left: 0; right: 0; bottom: 0; background: #000; display: flex; flex-direction: column; justify-content: center; align-items: center; z-index: 3000; transition: opacity 0.5s; }
+        .spinner { width: 40px; height: 40px; border: 3px solid rgba(255,255,255,0.1); border-top: 3px solid #2563eb; border-radius: 50%; animation: spin 1s linear infinite; margin-bottom: 15px; }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+        .hidden { opacity: 0; pointer-events: none; }
+
+        /* 2D Label Marker Styles */
+        .feature-label-icon { cursor: pointer; display: flex !important; flex-direction: column; align-items: center; justify-content: flex-start; overflow: visible !important; }
+        .feature-label-icon .marker-id-container {
+            background-color: #000;
+            color: #fff;
+            border-radius: 50%;
+            width: 26px;
+            height: 26px;
+            min-height: 26px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 10px;
+            font-weight: 700;
+            border: 1.5px solid #fff;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.6);
+        }
+        .feature-label-icon .marker-name {
+            display: none;
+            color: #fff;
+            font-size: 10px;
+            font-weight: 700;
+            text-shadow: -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000;
+            margin-top: 6px;
+            white-space: nowrap;
+        }
+        .show-names .feature-label-icon .marker-name { display: block; }
+        
+        /* 뤼클 챠트 커스텀 스타일 */
+        .rukl-label {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-size: 14px;
+            font-weight: 800;
+            color: #0ff;
+            text-shadow: -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000;
+            pointer-events: none;
+            opacity: 0.8;
+        }
+
+        .rukl-tag {
+            font-size: 0.7rem;
+            font-weight: 700;
+            color: #06b6d4; 
+            margin-left: auto;
+            display: inline-block;
+        }
+
+        .feature-id-container {
+            display: flex;
+            align-items: center;
+            margin-bottom: 4px;
+        }
+
+        /* 3D 모드에서 뤼클챠트 숨김 */
+        body.is-3d .rukl-ui { display: none !important; }
+
+        /* 착륙선 커스텀 스타일 */
+        .lander-name { color: #fbbf24 !important; }
+        .lander-icon-container { display: flex; align-items: center; justify-content: center; }
+
+        @media (max-width: 768px) {
+            #main-content { flex-direction: column; }
+            #sidebar { width: 100%; height: 50vh; }
+            #map-container { height: 50vh; }
+            #top-bar { flex-direction: column; align-items: flex-start; gap: 12px; }
+            .top-right-group { width: 100%; justify-content: flex-end; flex-wrap: wrap; }
+        }
+        
+        .cesium-viewer-bottom, .cesium-viewer-toolbar, .cesium-viewer-animationContainer, .cesium-viewer-timelineContainer { display: none !important; }
+    </style>
+</head>
+<body>
+    <div id="top-bar">
+        <div class="top-left-group">
+            <h1 id="app-title" style="cursor: pointer;" title="초기 화면으로 되돌리기">
+                <span style="font-size:1rem;">🗺️</span>
+                <span>달 지형 사전</span>
+            </h1>
+            <p class="hidden lg:block" id="dataset-badge">NASA LRO · IAU 공식 달 지형 데이터베이스</p>
+        </div>
+        <div class="top-right-group">
+            <div class="map-toggle">
+                <button id="btn-2d" class="active">2D 평면</button>
+                <button id="btn-3d">3D 입체</button>
+            </div>
+
+            <!-- 뤼클 챠트 토글 스위치 -->
+            <label class="marker-toggle-label rukl-ui" title="뤼클 챠트 격자와 번호 표시 여부">
+                <input type="checkbox" id="rukl-toggle">
+                <span>뤼클챠트</span>
+            </label>
+            <!-- 마커 표시 토글 스위치 -->
+            <label class="marker-toggle-label" title="지도 위에 분류번호 마커 표시 여부">
+                <input type="checkbox" id="marker-toggle">
+                <span>지형마크</span>
+            </label>
+        </div>
+    </div>
+
+    <div id="main-content">
+        <div id="map-container">
+            <div id="leaflet-map"></div>
+            <div id="cesium-container"></div>
+            
+            <div id="loading">
+                <div class="spinner"></div>
+                <div class="text-sm tracking-widest text-slate-400 font-bold">NASA LRO DATA LOADING...</div>
+            </div>
+        </div>
+        
+        <div id="sidebar">
+            <div class="search-box">
+                <input type="text" id="search-input" placeholder="지형 이름 · 영문명 · LAC 검색">
+                <button id="search-btn">찾기</button>
+            </div>
+            
+            <div class="category-nav" id="nav" style="border-bottom: none;">
+                <button id="btn-home" class="nav-btn home-btn" title="지도 및 설정 초기화">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
+                        <polyline points="9 22 9 12 15 12 15 22"></polyline>
+                    </svg>
+                </button>
+                <div class="nav-btn active" data-type="all">전체 <span class="count"></span></div>
+                <div class="nav-btn" data-type="sea">달의 바다 <span class="count"></span></div>
+                <div class="nav-btn" data-type="mountain">산맥/단층 <span class="count"></span></div>
+                <div class="nav-btn" data-type="crater">충돌구 <span class="count"></span></div>
+                <div class="nav-btn" data-type="volcanic">화산 지형 <span class="count"></span></div>
+                <div class="nav-btn" data-type="lander">달착륙선 <span class="count"></span></div>
+                <div class="nav-btn" data-type="luna100">루나 100 <span class="count"></span></div>
+                <div class="nav-btn rukl-ui" data-type="rukl">뤼클챠트 <span class="count"></span></div>
+            </div>
+
+            <div id="sidebar-body">
+                <div id="list-panel">
+                    <div class="sort-controls" id="sort-controls">
+                        <span class="sort-label">정렬 기준:</span>
+                        <select class="sort-select" id="sort-select">
+                            <option value="type" selected>분류순</option>
+                            <option value="priority">핵심·크기순</option>
+                            <option value="diam">지름 큰순</option>
+                            <option value="name">이름순</option>
+                        </select>
+                    </div>
+                    <div id="feature-list"></div>
+                </div>
+
+                <!-- 대상 클릭 시 리스트 영역을 대체하는 상세 설명 패널 (루나 100 방식) -->
+                <div id="detail-panel" aria-live="polite">
+                    <div class="detail-topbar">
+                        <button type="button" id="btn-back-to-list" class="detail-back-btn" title="지형 목록으로 돌아가기">
+                            <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7"></path></svg>
+                            <span>목록으로</span>
+                        </button>
+                        <div style="display:flex; align-items:center; gap:6px;">
+                            <button type="button" id="btn-detail-zoom" class="detail-zoom-btn" title="전체 달 보기 / 선택 지형 확대 전환">
+                                <svg width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+                                <span id="detail-zoom-label">전체 보기</span>
+                            </button>
+                        </div>
+                    </div>
+                    <div class="detail-scroll" id="detail-scroll"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Leaflet & Cesium JS -->
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script>window.CESIUM_BASE_URL = 'https://cdnjs.cloudflare.com/ajax/libs/cesium/1.104.0/';</script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/cesium/1.104.0/Cesium.js"></script>
+    
+    <script>
+        let moonFeatures = [
+            // --- 달의 바다 ---
+            { id: 'M1', name: '고요의 바다 (Mare Tranquillitatis)', lat: 8.5, lng: 28.3, diam: 873, types: ['sea'], desc: '아폴로 11호가 착륙한 역사적인 바다.' },
+            { id: 'M2', name: '비의 바다 (Mare Imbrium)', lat: 32.8, lng: -15.6, diam: 1145, types: ['sea'], desc: '가장 뚜렷한 동심원 구조의 거대 분지.' },
+            { id: 'M3', name: '맑은 바다 (Mare Serenitatis)', lat: 28.0, lng: 17.5, diam: 707, types: ['sea'], desc: '주변 바다들과 뚜렷한 경계를 이룸.' },
+            { id: 'M4', name: '풍요의 바다 (Mare Fecunditatis)', lat: -7.8, lng: 51.3, diam: 909, types: ['sea'], desc: '불규칙한 형태의 오래된 바다.' },
+            { id: 'M5', name: '구름의 바다 (Mare Nubium)', lat: -21.3, lng: -16.6, diam: 715, types: ['sea'], desc: '유명한 직선 절벽을 품고 있는 바다.' },
+            { id: 'M6', name: '습기의 바다 (Mare Humorum)', lat: -24.4, lng: -38.6, diam: 389, types: ['sea'], desc: '가센디가 북쪽 테두리에 걸쳐 있는 작고 둥근 바다.' },
+            { id: 'M7', name: '감로주의 바다 (Mare Nectaris)', lat: -15.2, lng: 27.3, diam: 333, types: ['sea'], desc: '알타이 절벽으로 둘러싸인 고대 바다.' },
+            { id: 'M8', name: '중앙의 만 (Sinus Medii)', lat: 2.4, lng: 1.7, diam: 335, types: ['sea'], desc: '달의 정중앙 적도 부근에 위치한 작은 용암 평원.' },
+            { id: 'M9', name: '열기의 만 (Sinus Aestuum)', lat: 10.9, lng: -8.8, diam: 290, types: ['sea'], desc: '에라토스테네스 크레이터 남서쪽에 있는 어두운 용암 평원.' },
+            { id: 'M10', name: '꿈의 호수 (Lacus Somniorum)', lat: 38.0, lng: 29.2, diam: 384, types: ['sea'], desc: '맑은 바다 북동쪽에 있는 불규칙한 모양의 바다.' },
+            { id: 'M11', name: '인식의 바다 (Mare Cognitum)', lat: -10.0, lng: -23.1, diam: 376, types: ['sea'], desc: '레인저 7호가 충돌 전 근접 사진을 촬영하여 이름 붙여진 바다.' },
+            { id: 'M12', name: '이슬의 만 (Sinus Roris)', lat: 54.0, lng: -56.6, diam: 202, types: ['sea'], desc: '폭풍의 대양 북쪽 끝자락에 연결된 어두운 평원.' },
+            { id: 'M13', lunaId: 'L10', name: '위기의 바다 (Mare Crisium)', lat: 18.0, lng: 59.0, diam: 540, types: ['sea', 'luna100'], desc: '동쪽 가장자리에 고립된 짙고 둥근 바다.' },
+            { id: 'M14', lunaId: 'L26', name: '추위의 바다 (Mare Frigoris)', lat: 56.0, lng: 1.4, diam: 1600, types: ['sea', 'luna100'], desc: '북극 근처를 길게 가로지르는 좁은 용암 평원.' },
+            { id: 'M15', lunaId: 'L34', name: '죽음의 호수 (Lacus Mortis)', lat: 45.0, lng: 27.2, diam: 152, types: ['sea', 'luna100'], desc: '계곡과 능선이 얽힌 이상한 내부의 크레이터 호수.' },
+            { id: 'M16', lunaId: 'L50', name: '케일리 평원 (Cayley Plains)', lat: 4.0, lng: 15.1, diam: 90, types: ['sea', 'luna100'], desc: '오리엔탈레 분지 형성 시 퇴적된 밝고 평평한 평원.' },
+            { id: 'M17', lunaId: 'L56', name: '남쪽 바다 (Mare Australe)', lat: -49.8, lng: 84.5, diam: 880, types: ['sea', 'luna100'], desc: '가장자리에 위치하여 부분적으로 침수된 거대한 고대 분지.' },
+            { id: 'M18', lunaId: 'L70', name: '훔볼티아눔 분지 (Mare Humboldtianum)', lat: 57.0, lng: 80.0, diam: 650, types: ['sea', 'luna100'], desc: '북동쪽 가장자리에 위치한 다중 고리 충돌 분지.' },
+            { id: 'M19', lunaId: 'L73', name: '스미스 바다 (Mare Smythii)', lat: -2.0, lng: 87.0, diam: 740, types: ['sea', 'luna100'], desc: '지구에서는 가장자리 끝에서 간신히 보이는 바다.' },
+            { id: 'M20', lunaId: 'L80', name: '동쪽의 바다 (Mare Orientale)', lat: -19.0, lng: -95.0, diam: 930, types: ['sea', 'luna100'], desc: '달에서 가장 완벽하고 아름다운 다중 고리 분지.' },
+            { id: 'M21', lunaId: 'L95', name: '폭풍의 대양 (Oceanus Procellarum)', lat: 23.0, lng: -15.0, diam: 3200, types: ['sea', 'luna100'], desc: '달에서 가장 넓고 광활한 바다.' },
+            { id: 'M22', lunaId: 'L100', name: '가장자리의 바다 소용돌이', lat: 18.5, lng: 88.0, diam: 100, types: ['sea', 'volcanic', 'luna100'], desc: '자기 이상으로 인해 나타난 신비로운 소용돌이 무늬 지형.' },
+            { id: 'M23', lunaId: 'L18', name: '맑은 바다 어두운 가장자리', lat: 21.0, lng: 15.0, diam: 300, types: ['sea', 'luna100'], desc: '맑은 바다 테두리를 따라 나타나는 뚜렷하게 어두운 화산 물질(용암 및 화산재) 지대.' },
+            { id: 'M24', name: '증기의 바다 (Mare Vaporum)', lat: 13.3, lng: 3.6, diam: 245, types: ['sea'], desc: '달의 중앙에 위치하며, 아펜니노 산맥 남쪽에 자리한 원형에 가까운 바다.' },
+            { id: 'M25', name: '섬의 바다 (Mare Insularum)', lat: 7.5, lng: -30.9, diam: 513, types: ['sea'], desc: '코페르니쿠스와 케플러 등 수많은 크레이터가 섬처럼 떠 있는 넓은 바다.' },
+            { id: 'M26', name: '가장자리의 바다 (Mare Marginis)', lat: 13.3, lng: 86.1, diam: 420, types: ['sea'], desc: '달의 동쪽 맨 끝에 위치하여 지구에서는 칭동(Libration) 시에만 간신히 관측되는 바다.' },
+            { id: 'M27', name: '물결의 바다 (Mare Undarum)', lat: 6.8, lng: 68.4, diam: 243, types: ['sea'], desc: '거품의 바다 북쪽에 있으며 여러 개의 둥근 분지가 합쳐진 불규칙한 바다.' },
+            { id: 'M28', name: '거품의 바다 (Mare Spumans)', lat: 1.1, lng: 65.1, diam: 139, types: ['sea'], desc: '풍요의 바다 동쪽에 있는 작고 독립적인 바다 지형.' },
+            { id: 'M29', name: '뱀의 바다 (Mare Anguis)', lat: 22.6, lng: 67.7, diam: 150, types: ['sea'], desc: '위기의 바다 북동쪽에 뱀처럼 가늘고 길게 뻗어 있는 작고 어두운 바다.' },
+            { id: 'M30', name: '부패의 늪 (Palus Putredinis)', lat: 26.5, lng: 0.4, diam: 161, types: ['sea'], desc: '아펜니노 산맥과 아르키메데스 크레이터 사이에 위치한 평원 (아폴로 15호 착륙지 근처).' },
+            { id: 'M31', name: '역병의 늪 (Palus Epidemiarum)', lat: -32.0, lng: -28.2, diam: 286, types: ['sea'], desc: '구름의 바다 남서쪽, 캄파누스와 카푸아누스 크레이터 주변에 넓게 퍼진 늪 지형.' },
+            { id: 'M32', name: '수면의 늪 (Palus Somni)', lat: 14.1, lng: 45.0, diam: 143, types: ['sea'], desc: '고요의 바다 동쪽 가장자리에 있으며, 뚜렷하게 색이 밝고 경계가 명확한 지형.' },
+            
+            // --- 산맥 및 단층 ---
+            { id: 'MT1', name: '코카서스 산맥', lat: 38.4, lng: 10.0, diam: 520, types: ['mountain'], desc: '비의 바다와 맑은 바다를 나누는 험준한 산맥.' },
+            { id: 'MT2', name: '알프스 산맥', lat: 46.4, lng: -0.8, diam: 281, types: ['mountain'], desc: '알프스 계곡을 품고 있는 거대 산맥.' },
+            { id: 'MT3', name: '유라 산맥', lat: 47.1, lng: -34.0, diam: 422, types: ['mountain'], desc: '무지개 만을 반원형으로 둘러싼 산맥.' },
+            { id: 'MT4', name: '카르파투스 산맥', lat: 14.5, lng: -24.4, diam: 361, types: ['mountain'], desc: '비의 바다 남쪽 경계를 이루는 산맥.' },
+            { id: 'MT5', name: '하이무스 산맥', lat: 19.9, lng: 9.2, diam: 400, types: ['mountain'], desc: '맑은 바다의 남서쪽 가장자리를 따라 뻗은 산맥.' },
+            { id: 'MT6', name: '테네리페 산맥', lat: 47.1, lng: -11.8, diam: 110, types: ['mountain'], desc: '비의 바다 북부에 흩어져 있는 고립된 산맥들의 집합.' },
+            { id: 'MT7', name: '직선 산맥', lat: 48.0, lng: -20.0, diam: 90, types: ['mountain'], desc: '이름 그대로 동서로 일직선으로 뻗어있는 특이한 산맥.' },
+            { id: 'MT8', name: '하위헌스 산', lat: 20.0, lng: -2.9, diam: 40, types: ['mountain'], desc: '달의 앞면에서 가장 높은 산 (높이 약 5.5km).' },
+            { id: 'MT9', name: '해들리 산', lat: 26.5, lng: 4.7, diam: 25, types: ['mountain'], desc: '아폴로 15호 착륙지 근처에 우뚝 솟은 아펜니노 산맥 주요 봉.' },
+            { id: 'MT10', lunaId: 'L4', name: '아펜니노 산맥', lat: 18.9, lng: -3.7, diam: 400, types: ['mountain', 'luna100'], desc: '비의 바다 가장자리의 장엄한 산맥.' },
+            { id: 'MT11', lunaId: 'L7', name: '알타이 절벽', lat: -24.3, lng: 22.6, diam: 425, types: ['mountain', 'luna100'], desc: '감로주의 바다 분지의 다중 고리 절벽.' },
+            { id: 'MT12', lunaId: 'L15', name: '직선 절벽', lat: -21.8, lng: -7.8, diam: 110, types: ['mountain', 'volcanic', 'luna100'], desc: '구름의 바다에 위치한 유명한 일직선 단층.' },
+            { id: 'MT13', lunaId: 'L23', name: '피코 산', lat: 45.7, lng: -8.9, diam: 25, types: ['mountain', 'luna100'], desc: '비의 바다 한가운데에 고립되어 솟은 거대 봉우리.' },
+            { id: 'MT14', lunaId: 'L46', name: '레기오몬타누스 중앙 봉우리', lat: -28.0, lng: -0.6, diam: 124, types: ['mountain', 'luna100'], desc: '정상에 분화구가 있어 화산으로 추정되었던 봉우리.' },
+            { id: 'MT15', lunaId: 'L96', name: '라이프니츠 산맥', lat: -85.0, lng: 30.0, diam: 200, types: ['mountain', 'luna100'], desc: '남극-에이트켄 분지 테두리의 달에서 가장 높은 산맥 지대.' },
+            { id: 'MT16', name: '라플라스 곶', lat: 46.0, lng: -25.8, diam: 50, types: ['mountain'], desc: '무지개 만의 동쪽 끝을 지키는 가파르고 웅장한 절벽 곶.' },
+            { id: 'MT17', name: '헤라클레스 곶', lat: 40.3, lng: -33.2, diam: 50, types: ['mountain'], desc: '무지개 만 서쪽 끝에 있는 곶으로, 달의 여인 형상으로 유명함.' },
+            { id: 'MT18', name: '스피츠베르겐 산맥', lat: 35.0, lng: -15.0, diam: 60, types: ['mountain'], desc: '비의 바다 평원 한가운데 홀로 솟은 톱니 모양 산맥.' },
+            { id: 'MT19', name: '피레네 산맥', lat: -15.6, lng: 41.2, diam: 164, types: ['mountain'], desc: '감로주의 바다 동쪽 경계를 이루는 험준한 산맥.' },
+            { id: 'MT20', name: '리비히 절벽', lat: -25.0, lng: -46.0, diam: 180, types: ['mountain'], desc: '습기의 바다 서쪽 해안을 따라 뻗은 단층애.' },
+            { id: 'MT21', name: '하빈저 산맥', lat: 27.0, lng: -41.0, diam: 90, types: ['mountain'], desc: '아리스타르쿠스 크레이터 북동쪽의 고지대 봉우리들.' },
+            { id: 'MT22', name: '브래들리 산', lat: 21.7, lng: 0.4, diam: 30, types: ['mountain'], desc: '아펜니노 산맥에서 가장 높은 봉우리 중 하나.' },
+            { id: 'MT23', name: '코르딜레라 산맥', lat: -17.5, lng: -81.6, diam: 574, types: ['mountain'], desc: '동쪽의 바다를 둘러싼 가장 바깥쪽 산맥.' },
+            { id: 'MT24', name: '루크 산맥', lat: -20.6, lng: -82.5, diam: 682, types: ['mountain'], desc: '동쪽의 바다를 둘러싼 안쪽 험준한 산맥 지대.' },
+            { id: 'MT25', name: '세키 산맥', lat: 3.0, lng: 43.0, diam: 50, types: ['mountain'], desc: '풍요의 바다 북서쪽 테두리에 있는 아담한 산맥.' },
+
+            // --- 충돌구 ---
+            { id: 'C1', name: '플라톤 (Plato)', lat: 51.6, lng: -9.4, diam: 101, types: ['crater'], desc: '용암으로 차 바닥이 어두워 대호수로 불리는 크레이터.' },
+            { id: 'C2', name: '프톨레마이오스', lat: -9.2, lng: -1.8, diam: 153, types: ['crater'], desc: '중앙 부근 거대하고 평평한 충돌구.' },
+            { id: 'C3', name: '알폰수스', lat: -13.4, lng: -3.2, diam: 119, types: ['crater'], desc: '내부에 화산재 반점을 가진 크레이터.' },
+            { id: 'C4', name: '아르자켈', lat: -18.2, lng: -1.9, diam: 96, types: ['crater'], desc: '중앙 삼총사 중 가장 남쪽에 위치.' },
+            { id: 'C5', name: '케플러', lat: 8.1, lng: -38.0, diam: 31, types: ['crater'], desc: '작지만 빛나는 광조 크레이터.' },
+            { id: 'C6', name: '에라토스테네스', lat: 14.5, lng: -11.3, diam: 58, types: ['crater'], desc: '뚜렷한 단구를 가진 표준적인 크레이터.' },
+            { id: 'C7', name: '불리알두스', lat: -20.7, lng: -22.2, diam: 61, types: ['crater'], desc: '구름의 바다 한가운데에 있는 거대하고 깊은 충돌구.' },
+            { id: 'C8', name: '아리스토텔레스', lat: 50.2, lng: 17.4, diam: 87, types: ['crater'], desc: '추위의 바다 남쪽에 위치한 화려한 쌍둥이 크레이터 중 큰 쪽.' },
+            { id: 'C9', name: '에우독소스', lat: 44.3, lng: 16.3, diam: 67, types: ['crater'], desc: '아리스토텔레스와 쌍을 이루는 남쪽의 크레이터.' },
+            { id: 'C10', name: '모레투스', lat: -70.6, lng: -5.8, diam: 114, types: ['crater'], desc: '매우 높고 뾰족한 중앙 봉우리를 자랑합니다.' },
+            { id: 'C11', name: '엔디미온', lat: 53.6, lng: 56.5, diam: 125, types: ['crater'], desc: '동북쪽 가장자리에 있으며 짙은 용암으로 덮여 있습니다.' },
+            { id: 'C12', name: '헤라클레스', lat: 46.8, lng: 39.1, diam: 69, types: ['crater'], desc: '아틀라스 크레이터 옆에 위치하며 내부에 작은 크레이터를 품고 있습니다.' },
+            { id: 'C13', name: '얀센 (Janssen)', lat: -44.9, lng: 41.5, diam: 190, types: ['crater'], desc: '낡은 성벽과 복잡한 계곡망을 가진 거대 크레이터.' },
+            { id: 'C14', name: '클레오메데스', lat: 27.7, lng: 55.5, diam: 125, types: ['crater'], desc: '위기의 바다 북쪽에 있는 거대하고 오래된 벽 평원입니다.' },
+            { id: 'C15', name: '슈퇴플러', lat: -41.1, lng: 6.0, diam: 126, types: ['crater'], desc: '심하게 겹쳐진 남부의 거대 크레이터.' },
+            { id: 'C16', lunaId: 'L5', name: '코페르니쿠스', lat: 9.7, lng: -20.1, diam: 93, types: ['crater', 'luna100'], desc: '화려한 광조를 가진 달의 군주 충돌구.' },
+            { id: 'C17', lunaId: 'L6', name: '티코', lat: -43.4, lng: -11.1, diam: 85, types: ['crater', 'luna100'], desc: '남부 고지대의 가장 눈에 띄는 젊은 광조 충돌구.' },
+            { id: 'C18', lunaId: 'L8', name: '테오필루스 삼형제', lat: -13.2, lng: 24.0, diam: 100, types: ['crater', 'luna100'], desc: '테오필루스, 키릴루스, 카타리나로 이어지는 충돌구 연쇄.' },
+            { id: 'C19', lunaId: 'L9', name: '클라비우스', lat: -58.8, lng: -14.1, diam: 225, types: ['crater', 'luna100'], desc: '고지대의 거대한 고대 충돌구.' },
+            { id: 'C20', lunaId: 'L11', name: '아리스타르쿠스', lat: 23.7, lng: -47.4, diam: 40, types: ['crater', 'luna100'], desc: '달에서 가장 밝은 충돌구.' },
+            { id: 'C21', lunaId: 'L12', name: '프로클루스', lat: 16.1, lng: 46.8, diam: 28, types: ['crater', 'luna100'], desc: '비스듬한 충돌로 생긴 비대칭 광조 크레이터.' },
+            { id: 'C22', lunaId: 'L13', name: '가센디', lat: -17.6, lng: -40.1, diam: 101, types: ['crater', 'luna100'], desc: '습기의 바다 가장자리의 바닥이 갈라진 크레이터.' },
+            { id: 'C23', lunaId: 'L16', name: '페타비우스', lat: -25.1, lng: 60.4, diam: 177, types: ['crater', 'luna100'], desc: '바닥 중심에서 뻗어나가는 거대 융기선이 있는 대형 크레이터.' },
+            { id: 'C24', lunaId: 'L20', name: '포시도니우스', lat: 31.8, lng: 29.9, diam: 95, types: ['crater', 'luna100'], desc: '내부 구조가 복잡하게 갈라진 크레이터.' },
+            { id: 'C25', lunaId: 'L21', name: '프라카스토리우스', lat: -21.5, lng: 33.2, diam: 124, types: ['crater', 'luna100'], desc: '감로주의 바다에 잠겨 북쪽 벽이 허물어진 크레이터.' },
+            { id: 'C26', lunaId: 'L25', name: '메시에 및 메시에 A', lat: -1.9, lng: 47.6, diam: 11, types: ['crater', 'luna100'], desc: '매우 얕은 각도의 비스듬한 충돌로 생긴 쌍둥이 충돌구와 광조.' },
+            { id: 'C27', lunaId: 'L27', name: '아르키메데스', lat: 29.7, lng: -4.0, diam: 83, types: ['crater', 'luna100'], desc: '용암에 의해 바닥이 평평해진 비의 바다 내부 충돌구.' },
+            { id: 'C28', lunaId: 'L28', name: '히파르쿠스', lat: -5.5, lng: 4.8, diam: 150, types: ['crater', 'luna100'], desc: '갈릴레오가 처음 스케치했던 고대 크레이터의 잔해.' },
+            { id: 'C29', lunaId: 'L30', name: '쉴러', lat: -51.9, lng: -39.0, diam: 180, types: ['crater', 'luna100'], desc: '비스듬한 충돌로 길게 늘어난 독특한 타원형 크레이터.' },
+            { id: 'C30', lunaId: 'L31', name: '타룬티우스', lat: 5.6, lng: 46.5, diam: 56, types: ['crater', 'luna100'], desc: '바닥이 융기하고 갈라진 상대적으로 젊은 크레이터.' },
+            { id: 'C31', lunaId: 'L36', name: '그리말디', lat: -5.5, lng: -68.3, diam: 440, types: ['crater', 'luna100'], desc: '달의 가장자리에서 매우 어둡게 보이는 이중 고리 분지.' },
+            { id: 'C32', lunaId: 'L37', name: '바이이', lat: -66.5, lng: -69.1, diam: 303, types: ['crater', 'luna100'], desc: '테두리를 간신히 식별할 수 있는 극지방 거대 분지.' },
+            { id: 'C33', lunaId: 'L38', name: '사빈 및 리터', lat: 1.7, lng: 19.7, diam: 30, types: ['crater', 'luna100'], desc: '거의 동일한 형태를 지닌 쌍둥이 크레이터.' },
+            { id: 'C34', lunaId: 'L39', name: '쉬카드', lat: -44.3, lng: -55.3, diam: 227, types: ['crater', 'luna100'], desc: '오리엔탈레 분지에서 날아온 분출물 흔적이 덮인 바닥.' },
+            { id: 'C35', lunaId: 'L43', name: '바르겐틴', lat: -49.6, lng: -60.2, diam: 84, types: ['crater', 'luna100'], desc: '용암이 테두리까지 차올라 고원이 된 특이한 크레이터.' },
+            { id: 'C36', lunaId: 'L44', name: '메르세니우스', lat: -21.5, lng: -49.2, diam: 84, types: ['crater', 'luna100'], desc: '바닥이 위로 볼록하게 솟아오른(돔형) 크레이터.' },
+            { id: 'C37', lunaId: 'L45', name: '마우롤리쿠스', lat: -42.0, lng: 14.0, diam: 114, types: ['crater', 'luna100'], desc: '수많은 크레이터가 포화된 복잡한 남부 고지대 영역.' },
+            { id: 'C38', lunaId: 'L51', name: '데이비 사슬', lat: -11.1, lng: -6.6, diam: 50, types: ['crater', 'luna100'], desc: '조석력에 부서진 혜성 조각들이 일렬로 충돌한 자국.' },
+            { id: 'C39', lunaId: 'L55', name: '바코', lat: -51.0, lng: 19.1, diam: 69, types: ['crater', 'luna100'], desc: '주변 지형에 비해 이례적으로 바닥이 매끄러운 크레이터.' },
+            { id: 'C40', lunaId: 'L61', name: '뫼스팅 A', lat: -3.2, lng: -5.2, diam: 13, types: ['crater', 'luna100'], desc: '달의 중심부 좌표 측정에 기준이 되는 매우 밝은 충돌구.' },
+            { id: 'C41', lunaId: 'L64', name: '데카르트', lat: -11.7, lng: 15.7, diam: 48, types: ['crater', 'luna100'], desc: '아폴로 16호가 착륙한 자기 이상 현상이 있는 고지대.' },
+            { id: 'C42', lunaId: 'L67', name: '프라 마우로 형성', lat: -3.6, lng: -17.5, diam: 95, types: ['crater', 'luna100'], desc: '아폴로 14호가 탐사한 비의 바다 분출물 퇴적지대.' },
+            { id: 'C43', lunaId: 'L69', name: '코페르니쿠스 이차 크레이터', lat: 19.6, lng: -19.1, diam: 4, types: ['crater', 'luna100'], desc: '코페르니쿠스 충돌 파편이 만들어낸 수많은 작은 구덩이들.' },
+            { id: 'C44', lunaId: 'L74', name: '코페르니쿠스 H', lat: 6.9, lng: -18.3, diam: 5, types: ['crater', 'luna100'], desc: '어두운 광조를 가진 작은 충돌구.' },
+            { id: 'C45', lunaId: 'L75', name: '프톨레마이오스 B', lat: -8.0, lng: -0.8, diam: 16, types: ['crater', 'luna100'], desc: '거대 크레이터 바닥에 있는 접시 모양의 움푹한 구덩이.' },
+            { id: 'C46', lunaId: 'L76', name: 'W. 본드', lat: 65.3, lng: 3.7, diam: 158, types: ['crater', 'luna100'], desc: '비의 바다 분출물에 의해 심하게 허물어지고 평평해진 크레이터.' },
+            { id: 'C47', lunaId: 'L78', name: '람베르트 R', lat: 23.8, lng: -20.6, diam: 54, types: ['crater', 'luna100'], desc: '용암에 완전히 잠겨 테두리만 희미하게 남은 유령 충돌구.' },
+            { id: 'C48', lunaId: 'L81', name: '헤시오두스 A', lat: -30.1, lng: -17.0, diam: 15, types: ['crater', 'luna100'], desc: '내부에 완벽한 동심원 고리를 가진 특이한 충돌구.' },
+            { id: 'C49', lunaId: 'L82', name: '린네', lat: 27.7, lng: 11.8, diam: 2.4, types: ['crater', 'luna100'], desc: '사라졌다는 소문이 돌았던, 매우 작고 밝은 신선한 충돌구.' },
+            { id: 'C50', lunaId: 'L83', name: '플라톤 내부 소구들', lat: 51.6, lng: -9.4, diam: 2, types: ['crater', 'luna100'], desc: '플라톤 내부의 평평한 바닥에 있는 미세한 충돌구 무리 (광학 테스트용).' },
+            { id: 'C51', lunaId: 'L84', name: '피타투스', lat: -29.8, lng: -13.5, diam: 97, types: ['crater', 'volcanic', 'luna100'], desc: '내부 가장자리를 따라 갈라진 동심원 계곡을 가진 크레이터.' },
+            { id: 'C52', lunaId: 'L85', name: '랑그레누스 광조', lat: -8.9, lng: 60.9, diam: 132, types: ['crater', 'luna100'], desc: '매우 오래되어 희미해진 광조 시스템의 잔해.' },
+            { id: 'C53', lunaId: 'L87', name: '훔볼트', lat: -27.0, lng: 80.9, diam: 207, types: ['crater', 'luna100'], desc: '중앙 봉우리와 어두운 화산재 반점, 갈라진 바닥을 모두 가진 거대 크레이터.' },
+            { id: 'C54', lunaId: 'L88', name: '피어리', lat: 88.6, lng: 33.0, diam: 74, types: ['crater', 'luna100'], desc: '북극점에 매우 가까워 항상 그림자가 지는 크레이터.' },
+            { id: 'C55', lunaId: 'L90', name: '암스트롱/올드린/콜린스', lat: 1.3, lng: 23.7, diam: 3, types: ['crater', 'luna100'], desc: '아폴로 11호 대원 3명의 이름이 붙여진 작은 충돌구들.' },
+            { id: 'C56', lunaId: 'L93', name: '디오니시우스 광조', lat: 2.8, lng: 17.3, diam: 18, types: ['crater', 'luna100'], desc: '밝은 대신 특이하게 어두운 빛을 띠는 희귀한 광조.' },
+            { id: 'C57', lunaId: 'L94', name: '드리갈스키', lat: -79.3, lng: -84.9, diam: 162, types: ['crater', 'luna100'], desc: '남극 근처, 거대한 봉우리를 가진 대형 충돌구.' },
+            { id: 'C58', name: '알바테그니우스 (Albategnius)', lat: -11.2, lng: 4.1, diam: 136, types: ['crater'], desc: '프톨레마이오스 동쪽에 위치한 중앙 봉우리를 가진 크고 오래된 운석 구덩이.' },
+            { id: 'C59', name: '아낙사고라스 (Anaxagoras)', lat: 73.4, lng: -10.1, diam: 51, types: ['crater'], desc: '북극 근처에 위치하며, 달의 앞면에서 가장 젊고 밝은 광조를 뿜어내는 충돌구 중 하나.' },
+            { id: 'C60', name: '아리스틸루스 (Aristillus)', lat: 33.9, lng: 1.2, diam: 55, types: ['crater'], desc: '비의 바다 동쪽에 있는 뚜렷하고 깊은 단구를 가진 충돌구.' },
+            { id: 'C61', name: '아우톨리쿠스 (Autolycus)', lat: 30.7, lng: 1.5, diam: 39, types: ['crater'], desc: '아리스틸루스와 아르키메데스 사이에 위치한 둥근 충돌구.' },
+            { id: 'C62', name: '배비지 (Babbage)', lat: 59.5, lng: -57.1, diam: 143, types: ['crater'], desc: '폭풍의 대양 북서쪽 가장자리의 거대하고 오래된 벽 평원.' },
+            { id: 'C63', name: '블랑카누스 (Blancanus)', lat: -63.3, lng: -21.4, diam: 105, types: ['crater'], desc: '클라비우스 남쪽의 거대한 충돌구로 바닥이 꽤 평평함.' },
+            { id: 'C64', name: '카시니 (Cassini)', lat: 40.2, lng: 4.6, diam: 56, types: ['crater'], desc: '알프스 산맥 끝자락에 있으며 바닥이 얕은 용암으로 채워진 충돌구.' },
+            { id: 'C65', name: '카타리나 (Catharina)', lat: -18.0, lng: 23.5, diam: 104, types: ['crater'], desc: '테오필루스, 키릴루스와 함께 중앙 삼총사를 이루는 남쪽의 거대 충돌구.' },
+            { id: 'C66', name: '키릴루스 (Cyrillus)', lat: -13.2, lng: 24.0, diam: 98, types: ['crater'], desc: '테오필루스와 겹쳐져 있는 심하게 변형된 충돌구.' },
+            { id: 'C67', name: '콜롬보 (Colombo)', lat: -15.1, lng: 46.0, diam: 76, types: ['crater'], desc: '풍요의 바다와 감로주의 바다 사이에 있는 다각형 형태의 충돌구.' },
+            { id: 'C68', name: '델람브르 (Delambre)', lat: -1.9, lng: 17.5, diam: 51, types: ['crater'], desc: '고요의 바다 남서쪽 험준한 고지대에 있는 뚜렷하고 깊은 충돌구.' },
+            { id: 'C69', name: '파브리시우스 (Fabricius)', lat: -42.9, lng: 42.0, diam: 78, types: ['crater'], desc: '거대한 얀센 크레이터의 바닥 북동쪽에 자리 잡은 비교적 젊은 충돌구.' },
+            { id: 'C70', name: '푸르네리우스 (Furnerius)', lat: -36.0, lng: 60.6, diam: 125, types: ['crater'], desc: '남동쪽 고지대에 있는 크고 뚜렷한 벽 평원으로 내부에 계곡이 있음.' },
+            { id: 'C71', name: '한 (Hahn)', lat: 31.2, lng: 73.6, diam: 84, types: ['crater'], desc: '달의 북동쪽 가장자리 부근에 위치한 내부 중앙 봉우리가 눈에 띄는 충돌구.' },
+            { id: 'C72', name: '헤벨리우스 (Hevelius)', lat: 2.2, lng: -67.6, diam: 115, types: ['crater'], desc: '폭풍의 대양 서쪽 가장자리에 있는 거대하고 오래된 얕은 평원.' },
+            { id: 'C73', name: '랑그레누스 (Langrenus)', lat: -8.9, lng: 61.1, diam: 127, types: ['crater'], desc: '풍요의 바다 동쪽 해안에 위치한 크고 아름다운 단구형 충돌구.' },
+            { id: 'C74', name: '롱고몬타누스 (Longomontanus)', lat: -49.5, lng: -21.7, diam: 157, types: ['crater'], desc: '티코 크레이터 서쪽에 있는 매우 크고 오래된 평평한 충돌구.' },
+            { id: 'C75', name: '마지누스 (Maginus)', lat: -50.0, lng: -6.3, diam: 163, types: ['crater'], desc: '티코 남동쪽에 위치한 심하게 침식된 거대한 고대 충돌구의 잔해.' },
+            { id: 'C76', name: '마닐리우스 (Manilius)', lat: 14.5, lng: 9.1, diam: 38, types: ['crater'], desc: '증기의 바다 동쪽에 있는 밝고 뚜렷한 젊은 충돌구.' },
+            { id: 'C77', name: '무투스 (Mutus)', lat: -63.6, lng: 30.1, diam: 77, types: ['crater'], desc: '남부 험준한 고지대 끄머리에 위치한 충돌구.' },
+            { id: 'C78', name: '피콜로미니 (Piccolomini)', lat: -29.7, lng: 32.2, diam: 87, types: ['crater'], desc: '알타이 절벽의 남쪽 끝에 닻을 내리듯 자리 잡은 깊고 뚜렷한 충돌구.' },
+            { id: 'C79', name: '플레이페어 (Playfair)', lat: -32.6, lng: 8.4, diam: 47, types: ['crater'], desc: '아피아누스와 알리아센시스 북동쪽에 위치한 전형적인 둥근 충돌구.' },
+            { id: 'C80', name: '피타고라스 (Pythagoras)', lat: 63.5, lng: -62.8, diam: 142, types: ['crater'], desc: '달의 북서쪽 가장자리에서 보이는 가장 눈에 띄고 거대한 웅장한 충돌구.' },
+            { id: 'C81', name: '라비 레비 (Rabbi Levi)', lat: -34.7, lng: 23.6, diam: 81, types: ['crater'], desc: '자구트와 리치우스 사이에 있는 오래되고 다른 크레이터가 겹친 충돌구.' },
+            { id: 'C82', name: '리치우스 (Riccius)', lat: -36.9, lng: 26.5, diam: 71, types: ['crater'], desc: '남동쪽 고지대의 심하게 훼손되고 불규칙한 모양의 충돌구.' },
+            { id: 'C83', name: '스테비누스 (Stevinus)', lat: -32.5, lng: 54.2, diam: 74, types: ['crater'], desc: '남동쪽 험준한 지형 근처에 있는 매우 뚜렷한 충돌구.' },
+            { id: 'C84', name: '테비트 (Thebit)', lat: -22.0, lng: -4.0, diam: 56, types: ['crater'], desc: '직선 절벽 근처 구름의 바다 동쪽 해안에 있는 원형 충돌구.' },
+            { id: 'C85', name: '블라크 (Vlacq)', lat: -53.3, lng: 38.8, diam: 89, types: ['crater'], desc: '남동쪽 험준한 지역에 있는 강력한 중앙 봉우리를 가진 깊은 충돌구.' },
+            { id: 'C86', name: '월터 (Walter)', lat: -33.0, lng: 0.7, diam: 140, types: ['crater'], desc: '프톨레마이오스 사슬 남쪽에 있는 복잡한 내부 구조를 지닌 거대한 충돌구.' },
+            { id: 'C87', name: '베르너 (Werner)', lat: -28.0, lng: 3.3, diam: 70, types: ['crater'], desc: '알리아센시스 바로 북쪽에 있는 높고 뚜렷한 벽을 가진 다각형 충돌구.' },
+            { id: 'C88', name: '빌헬름 (Wilhelm)', lat: -43.1, lng: -20.8, diam: 106, types: ['crater'], desc: '티코 서쪽, 롱고몬타누스 북쪽에 있는 심하게 찌그러진 대형 충돌구.' },
+            { id: 'C89', name: '자구트 (Zagut)', lat: -32.0, lng: 22.1, diam: 84, types: ['crater'], desc: '라비 레비 서쪽에 있으며 중심부 대신 가장자리에 다른 충돌구가 겹쳐진 지형.' },
+            { id: 'C90', name: '아불페다 (Abulfeda)', lat: -13.8, lng: 13.9, diam: 65, types: ['crater'], desc: '데카르트 근처에 있는 부드러운 바닥을 가진 전형적인 충돌구.' },
+            { id: 'C91', name: '알리아센시스 (Aliacensis)', lat: -30.6, lng: 5.2, diam: 80, types: ['crater'], desc: '베르너 남쪽에 위치하며 벽이 잘 보존된 뚜렷한 충돌구.' },
+            { id: 'C92', name: '아피아누스 (Apianus)', lat: -26.9, lng: 7.9, diam: 63, types: ['crater'], desc: '알리아센시스 북동쪽에 있는 얕고 둥근 충돌구.' },
+            { id: 'C93', name: '바로키우스 (Barocius)', lat: -44.9, lng: 16.8, diam: 82, types: ['crater'], desc: '마우롤리쿠스의 남동쪽 테두리를 파고든 심하게 변형된 충돌구.' },
+            { id: 'C94', name: '부생고 (Boussingault)', lat: -30.2, lng: 20.5, diam: 142, types: ['crater'], desc: '남동쪽 험준한 지형에 위치한 희귀한 거대 다중 고리(이중 테두리) 충돌구.' },
+            { id: 'C95', name: '카푸아누스 (Capuanus)', lat: -34.1, lng: -26.7, diam: 59, types: ['crater'], desc: '팔루스 에피데미아룸 해안선에 위치하여 바닥이 어두운 용암으로 덮인 충돌구.' },
+            { id: 'C96', name: '퀴비에 (Cuvier)', lat: -50.3, lng: 9.9, diam: 75, types: ['crater'], desc: '에라클레이토스와 인접한 남부 고지대의 둥근 충돌구.' },
+            { id: 'C97', name: '제미누스 (Geminus)', lat: 34.5, lng: 56.7, diam: 85, types: ['crater'], desc: '위기의 바다 북쪽에 뚜렷한 단구를 가진 깊은 충돌구.' },
+            { id: 'C98', name: '고딘 (Godin)', lat: 1.8, lng: 10.2, diam: 34, types: ['crater'], desc: '적도 근처 아그리파 남쪽에 위치한 깊고 둥글지 않은(사각형) 충돌구.' },
+            { id: 'C99', name: '고클레니우스 (Goclenius)', lat: -10.0, lng: 45.0, diam: 72, types: ['crater'], desc: '풍요의 바다 서쪽 해안에 있으며 바닥에 여러 선형 계곡이 교차하는 충돌구.' },
+            { id: 'C100', name: '구텐베르크 (Gutenberg)', lat: -8.6, lng: 41.2, diam: 74, types: ['crater'], desc: '마젤란 크레이터 옆에 위치하며 바닥이 불규칙한 모양을 한 충돌구.' },
+            { id: 'C101', name: '란스베르크 (Lansberg)', lat: -0.3, lng: -26.6, diam: 39, types: ['crater'], desc: '섬의 바다(Mare Insularum)에 고립되어 있으며 봉우리가 중앙에 솟은 충돌구.' },
+            { id: 'C102', name: '르트론 (Letronne)', lat: -10.6, lng: -42.5, diam: 116, types: ['crater'], desc: '폭풍의 대양 용암에 북쪽 테두리가 잠겨 거대한 만(Bay)처럼 변한 고대 지형.' },
+            { id: 'C103', name: '마크로비우스 (Macrobius)', lat: 21.3, lng: 46.0, diam: 64, types: ['crater'], desc: '위기의 바다 서쪽에 있는 뚜렷하고 별모양(다각형)의 테두리를 가진 충돌구.' },
+            { id: 'C104', name: '마스켈린 (Maskelyne)', lat: -2.2, lng: 30.1, diam: 24, types: ['crater'], desc: '고요의 바다 남쪽 고립된 곳에 있는 완벽하게 둥글고 밝은 충돌구.' },
+            { id: 'C105', name: '플리니우스 (Plinius)', lat: 15.4, lng: 23.7, diam: 43, types: ['crater'], desc: '고요의 바다와 맑은 바다의 경계선에 있는 톱니모양의 산맥을 낀 충돌구.' },
+            { id: 'C106', name: '라인홀트 (Reinhold)', lat: -3.3, lng: -22.8, diam: 42, types: ['crater'], desc: '코페르니쿠스 남쪽 평원(섬의 바다)에 솟아오른 눈에 띄는 충돌구.' },
+            { id: 'C107', name: '벤델리누스 (Vendelinus)', lat: -16.4, lng: 61.6, diam: 147, types: ['crater'], desc: '랑그레누스와 페타비우스 사이에 위치한 매우 오래되고 심하게 마모된 거대 벽 평원.' },
+            { id: 'C108', name: '비텔로 (Vitello)', lat: -30.4, lng: -37.5, diam: 42, types: ['crater'], desc: '습기의 바다 남쪽 해안선에 바짝 붙어있는 뚜렷하고 깊은 크레이터.' },
+            { id: 'C109', name: '아틀라스 (Atlas)', lat: 46.7, lng: 44.4, diam: 87, types: ['crater'], desc: '북동쪽에 위치하며 헤라클레스와 쌍둥이처럼 나란히 있는 커다란 다각형 충돌구.' },
+            { id: 'C110', name: '뷔르크 (Bürg)', lat: 45.0, lng: 28.2, diam: 40, types: ['crater'], desc: '죽음의 호수(Lacus Mortis) 정중앙에 화려한 중앙 봉우리를 뽐내며 자리 잡은 충돌구.' },
+            { id: 'C111', name: '율리우스 카이사르 (Julius Caesar)', lat: 9.0, lng: 15.0, diam: 90, types: ['crater'], desc: '고요의 바다 서쪽, 용암에 침수되어 어둡고 크게 훼손된 고대 지형.' },
+            { id: 'C112', name: '아그리파 (Agrippa)', lat: 4.1, lng: 10.5, diam: 46, types: ['crater'], desc: '달의 정중앙 적도 부근에 위치하며 모양이 독특한 방패를 닮은 밝은 충돌구.' },
+            { id: 'C113', name: '트리스네커 (Triesnecker)', lat: 4.2, lng: 3.6, diam: 26, types: ['crater'], desc: '중앙의 만(Sinus Medii)에 위치하며, 달에서 가장 복잡한 계곡망(Rille)의 중심점.' },
+            { id: 'C114', name: '버트 (Birt)', lat: -22.4, lng: -8.5, diam: 17, types: ['crater'], desc: '유명한 직선 절벽(Rupes Recta) 바로 옆에 위치한 작고 매우 선명한 그릇 모양 충돌구.' },
+            { id: 'C115', name: '푸르바흐 (Purbach)', lat: -25.3, lng: -2.3, diam: 118, types: ['crater'], desc: '프톨레마이오스 남쪽으로 이어지는 웅장한 연쇄 충돌구의 일부.' },
+            { id: 'C116', name: '레기오몬타누스 (Regiomontanus)', lat: -28.3, lng: -1.0, diam: 126, types: ['crater'], desc: '푸르바흐와 월터 사이에 심하게 찌그러진 타원형으로 낀 거대 충돌구.' },
+            { id: 'C117', name: '데랑드르 (Deslandres)', lat: -32.5, lng: -5.2, diam: 227, types: ['crater'], desc: '티코 동쪽에 있는 달 앞면에서 2번째로 큰 거대 충돌구의 얕은 흔적.' },
+            { id: 'C118', name: '베셀 (Bessel)', lat: 21.8, lng: 17.9, diam: 16, types: ['crater'], desc: '맑은 바다(Mare Serenitatis) 한가운데 위치한 유일하고 눈에 띄는 충돌구.' },
+            { id: 'C119', name: '마리우스 (Marius)', lat: 11.9, lng: -50.8, diam: 41, types: ['crater'], desc: '폭풍의 대양 속 거대한 화산 돔 지대인 마리우스 언덕 인근의 매끄러운 충돌구.' },
+            { id: 'C120', name: '빌리 (Billy)', lat: -13.8, lng: -50.1, diam: 45, types: ['crater'], desc: '바닥이 주변보다 유난히 어두운 용암으로 꽉 채워진 눈에 띄는 지형.' },
+            { id: 'C121', name: '한스텐 (Hansteen)', lat: -11.5, lng: -52.0, diam: 45, types: ['crater'], desc: '빌리 바로 북서쪽에 있으며 바닥이 밝고 거친 대조적인 충돌구.' },
+            { id: 'C122', name: '하인첼 (Hainzel)', lat: -41.3, lng: -33.5, diam: 70, types: ['crater'], desc: '3개의 크레이터가 서로 겹쳐져 땅콩 모양을 한 기이하고 거대한 지형.' },
+            { id: 'C123', name: '패러데이 (Faraday)', lat: -42.4, lng: 8.7, diam: 69, types: ['crater'], desc: '거대한 슈퇴플러(Stöfler) 크레이터의 남서쪽 가장자리를 깊게 파고든 충돌구.' },
+            { id: 'C124', name: '라이타 (Rheita)', lat: -37.1, lng: 47.2, diam: 70, types: ['crater'], desc: '남동쪽에 위치하며 거대한 라이타 계곡이 시작되는 기점이 되는 충돌구.' },
+            { id: 'C125', name: '스넬리우스 (Snellius)', lat: -29.3, lng: 55.7, diam: 82, types: ['crater'], desc: '달에서 가장 긴 스넬리우스 단층 계곡의 근원이 되는 많이 깎여나간 크레이터.' },
+            { id: 'C126', name: '카펠라 (Capella)', lat: -7.6, lng: 34.9, diam: 49, types: ['crater'], desc: '강력한 중앙 봉우리가 커다란 계곡에 의해 반으로 갈라져 있는 독특한 형태.' },
+            { id: 'C127', name: '이시도루스 (Isidorus)', lat: -8.0, lng: 33.5, diam: 42, types: ['crater'], desc: '카펠라와 거의 달라붙어 쌍둥이처럼 보이는 둥근 충돌구.' },
+            { id: 'C128', name: '몰트케 (Moltke)', lat: -0.6, lng: 24.2, diam: 6, types: ['crater'], desc: '아폴로 11호 착륙지 근처에서 가장 밝게 빛나는 작고 완벽한 그릇 모양 충돌구.' },
+            { id: 'C129', name: 'J. 허셜 (J. Herschel)', lat: 62.0, lng: -42.0, diam: 156, types: ['crater'], desc: '추위의 바다 북서쪽에 있는 거대하고 평평한 고대 벽 평원.' },
+            { id: 'C130', name: '필롤라우스 (Philolaus)', lat: 72.1, lng: -32.4, diam: 70, types: ['crater'], desc: '북극 근처에서 테두리 계단(단구) 구조와 다중 중앙 봉우리가 잘 보존된 젊고 웅장한 충돌구.' },
+            { id: 'C131', name: '포킬리데스 (Phocylides)', lat: -52.7, lng: -57.0, diam: 114, types: ['crater'], desc: '남서쪽 끄머리에 위치하며 인접한 나스미스와 심하게 겹쳐진 대형 평원.' },
+            { id: 'C132', name: '오론티우스 (Orontius)', lat: -40.6, lng: -4.6, diam: 122, types: ['crater'], desc: '티코 동쪽의 심하게 훼손되고 찌그러져 알아보기 힘든 거대 충돌구 잔해.' },
+            { id: 'C133', name: '허셜 (Herschel)', lat: -5.7, lng: -2.1, diam: 40, types: ['crater'], desc: '거대한 프톨레마이오스 크레이터의 북쪽 테두리 한가운데를 정확히 때린 뚜렷한 충돌구.' },
+
+            // --- 화산 지형 ---
+            { id: 'V1', name: '스넬리우스 계곡 (Vallis Snellius)', lat: -31.1, lng: 56.0, diam: 592, types: ['volcanic'], desc: '달에서 가장 긴 선형 계곡 중 하나로 험준한 지형을 가로지릅니다.' },
+            { id: 'V2', name: '코시 절벽 (Rupes Cauchy)', lat: 9.0, lng: 37.0, diam: 120, types: ['volcanic', 'mountain'], desc: '코시 크레이터 남쪽에 있는 또렷한 단층선입니다.' },
+            { id: 'V3', lunaId: 'L14', name: '무지개 만', lat: 45.0, lng: -32.0, diam: 260, types: ['volcanic', 'sea', 'luna100'], desc: '비의 바다 테두리가 잠겨 형성된 반원형 만.' },
+            { id: 'V4', lunaId: 'L17', name: '슈뢰터 계곡', lat: 26.2, lng: -50.8, diam: 168, types: ['volcanic', 'luna100'], desc: '아리스타르쿠스 고원의 거대한 구불구불한 화산 계곡.' },
+            { id: 'V5', lunaId: 'L19', name: '알프스 계곡', lat: 49.0, lng: 3.0, diam: 165, types: ['volcanic', 'luna100'], desc: '알프스 산맥을 쪼개듯 가로지르는 거대한 직선 지구대.' },
+            { id: 'V6', lunaId: 'L22', name: '아리스타르쿠스 고원', lat: 26.0, lng: -51.0, diam: 150, types: ['volcanic', 'luna100'], desc: '화산재(쇄설물)로 덮인 붉은빛 융기 지역.' },
+            { id: 'V7', lunaId: 'L24', name: '히기누스 계곡', lat: 7.4, lng: 7.8, diam: 220, types: ['volcanic', 'luna100'], desc: '화산 가스 폭발 구덩이들이 이어져 만들어 단층 계곡.' },
+            { id: 'V8', lunaId: 'L29', name: '아리아데우스 계곡', lat: 6.4, lng: 14.0, diam: 250, types: ['volcanic', 'luna100'], desc: '고요의 바다 근처의 선명한 선형 단층 계곡.' },
+            { id: 'V9', lunaId: 'L32', name: '아라고 돔', lat: 6.2, lng: 21.4, diam: 26, types: ['volcanic', 'luna100'], desc: '고요의 바다에 위치한 점성 높은 용암 돔.' },
+            { id: 'V10', lunaId: 'L33', name: '뱀등성이', lat: 27.3, lng: 25.3, diam: 155, types: ['volcanic', 'luna100'], desc: '맑은 바다의 거대한 주름 능선.' },
+            { id: 'V11', lunaId: 'L35', name: '트리스네커 계곡군', lat: 4.3, lng: 4.6, diam: 215, types: ['volcanic', 'luna100'], desc: '그물망처럼 복잡하게 얽힌 계곡 시스템.' },
+            { id: 'V12', lunaId: 'L40', name: '얀센 계곡', lat: -45.4, lng: 39.3, diam: 190, types: ['volcanic', 'luna100'], desc: '고지대에서는 드물게 나타나는 계곡.' },
+            { id: 'V13', lunaId: 'L42', name: '마리우스 언덕', lat: 12.5, lng: -54.0, diam: 125, types: ['volcanic', 'luna100'], desc: '수십 개의 돔과 원뿔이 밀집한 화산 복합 단지.' },
+            { id: 'V14', lunaId: 'L47', name: '알폰수스 흑점', lat: -13.7, lng: -3.2, diam: 119, types: ['volcanic', 'luna100'], desc: '크레이터 바닥의 화산재 분출 흔적.' },
+            { id: 'V15', lunaId: 'L48', name: '코시 지역', lat: 10.5, lng: 38.0, diam: 130, types: ['volcanic', 'luna100'], desc: '계곡, 단층, 돔이 좁은 지역에 모여있는 지대.' },
+            { id: 'V16', lunaId: 'L49', name: '그루이투이젠 델타 및 감마', lat: 36.3, lng: -40.0, diam: 20, types: ['volcanic', 'luna100'], desc: '점성이 매우 높은 용암으로 만들어진 가파른 화산 돔.' },
+            { id: 'V17', lunaId: 'L52', name: '크루거', lat: -16.7, lng: -66.8, diam: 45, types: ['volcanic', 'luna100'], desc: '화산 칼데라일 가능성이 있는 어두운 용암 크레이터.' },
+            { id: 'V18', lunaId: 'L53', name: '라몬트', lat: 4.4, lng: 23.7, diam: 106, types: ['volcanic', 'luna100'], desc: '용암에 묻힌 분지 위로 나타난 거미줄 모양 주름 능선.' },
+            { id: 'V19', lunaId: 'L54', name: '히팔루스 계곡', lat: -24.5, lng: -29.0, diam: 240, types: ['volcanic', 'luna100'], desc: '습기의 바다와 동심원을 그리는 거대한 단층 계곡.' },
+            { id: 'V20', lunaId: 'L57', name: '라이너 감마', lat: 7.7, lng: -59.2, diam: 70, types: ['volcanic', 'luna100'], desc: '태양풍을 막는 국지적 자기장에 의해 형성된 소용돌이 무늬.' },
+            { id: 'V21', lunaId: 'L58', name: '라이타 계곡', lat: -42.5, lng: 51.5, diam: 445, types: ['volcanic', 'luna100'], desc: '넥타리스 분지에서 튀어 나간 파편들이 만든 거대한 이차 충돌구 사슬.' },
+            { id: 'V22', lunaId: 'L60', name: '키스 파이 돔', lat: -26.9, lng: -24.2, diam: 45, types: ['volcanic', 'luna100'], desc: '구름의 바다 표면에 솟은 방패 모양 화산 돔.' },
+            { id: 'V23', lunaId: 'L62', name: '륌커 산', lat: 40.8, lng: -58.1, diam: 70, types: ['volcanic', 'luna100'], desc: '폭풍의 대양에 있는 거대한 돔 형태의 화산 복합체.' },
+            { id: 'V24', lunaId: 'L65', name: '호르텐시우스 돔', lat: 7.6, lng: -27.9, diam: 10, types: ['volcanic', 'luna100'], desc: '호르텐시우스 크레이터 북쪽에 밀집한 화산 돔 들판.' },
+            { id: 'V25', lunaId: 'L66', name: '해들리 계곡', lat: 25.0, lng: 3.0, diam: 80, types: ['volcanic', 'luna100'], desc: '아폴로 15호가 탐사한 구불구불한 용암 채널.' },
+            { id: 'V26', lunaId: 'L68', name: '플램스티드 P', lat: -3.0, lng: -44.0, diam: 112, types: ['volcanic', 'luna100'], desc: '서베이어 1호가 착륙한 거대한 고리형 화산 잔해.' },
+            { id: 'V27', lunaId: 'L71', name: '술피키우스 갈루스 흑점', lat: 19.6, lng: 11.6, diam: 12, types: ['volcanic', 'luna100'], desc: '아폴로 17호가 오렌지색 흙을 발견한 화산재 분출 지대.' },
+            { id: 'V28', lunaId: 'L72', name: '아틀라스 어두운 반점', lat: 46.7, lng: 44.4, diam: 87, types: ['volcanic', 'luna100'], desc: '크레이터 바닥에서 화산 가스가 폭발하며 만든 흔적.' },
+            { id: 'V29', lunaId: 'L77', name: '시르살리스 계곡', lat: -15.7, lng: -61.7, diam: 425, types: ['volcanic', 'luna100'], desc: '동쪽의 바다 분지에서 방사형으로 뻗어 나온 거대 계곡.' },
+            { id: 'V30', lunaId: 'L79', name: '열기의 만 어두운 멘틀', lat: 12.0, lng: -3.5, diam: 90, types: ['volcanic', 'luna100'], desc: '화산재로 덮여 극도로 어둡게 보이는 퇴적 지역.' },
+            { id: 'V31', lunaId: 'L86', name: '프린츠 계곡', lat: 27.0, lng: -43.0, diam: 46, types: ['volcanic', 'luna100'], desc: '프린츠 크레이터 인근의 복잡한 구불구불한 계곡 시스템.' },
+            { id: 'V32', lunaId: 'L89', name: '발렌타인 돔', lat: 30.5, lng: 10.1, diam: 30, types: ['volcanic', 'luna100'], desc: '심장 모양을 닮은 거대한 화산 돔.' },
+            { id: 'V33', lunaId: 'L91', name: '데 가스파리스 계곡', lat: -25.9, lng: -50.7, diam: 30, types: ['volcanic', 'luna100'], desc: '수많은 단층과 계곡들이 복잡하게 교차하는 지역.' },
+            { id: 'V34', lunaId: 'L92', name: '길덴 계곡', lat: -5.1, lng: 0.7, diam: 47, types: ['volcanic', 'luna100'], desc: '비의 바다 충돌 여파로 생성된 방사형 지형의 일부분.' },
+            { id: 'V35', lunaId: 'L97', name: '잉기라미 계곡', lat: -44.0, lng: -73.0, diam: 140, types: ['volcanic', 'luna100'], desc: '동쪽의 바다 분지 형성 시 날아간 분출물에 의해 파인 거대 계곡.' },
+            { id: 'V36', lunaId: 'L98', name: '비의 바다 용암류', lat: 32.8, lng: -22.0, diam: 100, types: ['volcanic', 'luna100'], desc: '비의 바다 내부에서 용암이 여러 겹으로 흐르며 만들어낸 뚜렷한 경계 무늬.' },
+            { id: 'V37', lunaId: 'L99', name: '이나', lat: 18.6, lng: 5.3, diam: 3, types: ['volcanic', 'luna100'], desc: '형성된 지 얼마 되지 않은(젊은) D자 모양의 화산 가스 방출 구덩이(칼데라).' },
+            { id: 'V38', name: '버트 계곡', lat: -21.0, lng: -9.0, diam: 50, types: ['volcanic'], desc: '직선 절벽 근처 버트 크레이터 옆의 검 모양 화산 계곡.' },
+            { id: 'V39', name: '보데 계곡군', lat: 10.0, lng: -4.0, diam: 70, types: ['volcanic'], desc: '아펜니노 산맥 남쪽, 중앙의 만 근처에 있는 거미줄처럼 얽힌 복잡한 계곡망.' },
+            { id: 'V40', name: '술피키우스 갈루스 계곡군', lat: 21.0, lng: 10.0, diam: 90, types: ['volcanic'], desc: '맑은 바다 서쪽 가장자리를 따라 뻗어 있는 길고 평행 단층 계곡들.' },
+            { id: 'V41', name: '코시 계곡', lat: 10.5, lng: 38.0, diam: 140, types: ['volcanic'], desc: '코시 절벽과 평행을 이루며 달리는 거대한 선형 화산 계곡.' },
+            { id: 'V42', name: '플리니우스 계곡군', lat: 15.0, lng: 23.0, diam: 120, types: ['volcanic'], desc: '플리니우스 크레이터 북쪽 뚜렷한 단층 계곡들.' },
+            { id: 'V43', name: '바데 계곡', lat: -45.9, lng: -76.2, diam: 203, types: ['volcanic'], desc: '동쪽의 바다 분지 형성 시 파편이 날아가며 만든 방사형 거대 계곡.' },
+            { id: 'V44', name: '부바르 계곡', lat: -38.3, lng: -83.1, diam: 284, types: ['volcanic'], desc: '동쪽의 바다 분지에서 남쪽으로 뻗어 나간 방사형 분출 계곡.' },
+            { id: 'V45', name: '한스텐 화산 산', lat: -12.1, lng: -50.0, diam: 30, types: ['volcanic'], desc: '화살촉 모양의 특이하고 붉은 화산 돔 지대.' },
+            { id: 'V46', name: '패리 계곡군', lat: -7.8, lng: -16.8, diam: 82, types: ['volcanic'], desc: '패리 크레이터 주변 용암 평원을 가로지르는 뚜렷한 단층 계곡.' },
+
+            // --- 달 착륙선 (유인 및 무인 탐사선) ---
+            { id: 'LND1', name: '아폴로 11호 (Apollo 11)', lat: 0.674, lng: 23.473, diam: 1, types: ['lander'], desc: '1969년 7월 20일 인류 최초로 달에 유인 착륙한 고요의 기지(Tranquility Base).' },
+            { id: 'LND2', name: '아폴로 12호 (Apollo 12)', lat: -3.012, lng: -23.422, diam: 1, types: ['lander'], desc: '1969년 11월 19일 폭풍의 대양에 착륙하여 서베이어 3호의 부품을 회수한 임무.' },
+            { id: 'LND3', name: '아폴로 14호 (Apollo 14)', lat: -3.645, lng: -17.471, diam: 1, types: ['lander'], desc: '1971년 2월 5일 프라 마우로 고원 지대에 착륙하여 초기 달 지각 물질을 채집함.' },
+            { id: 'LND4', name: '아폴로 15호 (Apollo 15)', lat: 26.132, lng: 3.634, diam: 1, types: ['lander'], desc: '1971년 7월 30일 해들리-아펜니노 지역에 착륙, 최초로 월면차(LRV)를 운용함.' },
+            { id: 'LND5', name: '아폴로 16호 (Apollo 16)', lat: -8.973, lng: 15.500, diam: 1, types: ['lander'], desc: '1972년 4월 21일 데카르트 고원지대에 착륙하여 화산이 아닌 운석 충돌 고원임을 밝혀냄.' },
+            { id: 'LND6', name: '아폴로 17호 (Apollo 17)', lat: 20.191, lng: 30.772, diam: 1, types: ['lander'], desc: '1972년 12월 11일 타우루스-리트로 계곡에 착륙한 인류의 마지막 유인 달 탐사 임무.' },
+            { id: 'LND7', name: '루나 2호 (Luna 2)', lat: 29.1, lng: 0.0, diam: 1, types: ['lander'], desc: '1959년 9월 13일 인류 역사상 최초로 달 표면에 도달(하드 랜딩)한 소련의 탐사선.' },
+            { id: 'LND8', name: '루나 9호 (Luna 9)', lat: 7.13, lng: -64.37, diam: 1, types: ['lander'], desc: '1966년 2월 3일 폭풍의 대양에 세계 최초로 연착륙(Soft Landing)을 성공한 탐사선.' },
+            { id: 'LND9', name: '서베이어 1호 (Surveyor 1)', lat: -2.47, lng: -43.34, diam: 1, types: ['lander'], desc: '1966년 6월 2일 미국 최초로 달 연착륙에 성공하여 아폴로 계획의 기반을 마련함.' },
+            { id: 'LND10', name: '창어 3호 (Chang\'e 3)', lat: 44.12, lng: -19.51, diam: 1, types: ['lander'], desc: '2013년 12월 14일 비의 바다에 착륙한 중국의 첫 달 탐사 로버 위투(옥토끼) 탑재선.' },
+            { id: 'LND11', name: '창어 4호 (Chang\'e 4)', lat: -45.457, lng: 177.589, diam: 1, types: ['lander'], desc: '2019년 1월 3일 인류 최초로 달의 뒷면(폰 카르만 크레이터)에 연착륙 성공.' },
+            { id: 'LND12', name: 'SLIM (슬림)', lat: -13.316, lng: 25.251, diam: 1, types: ['lander'], desc: '2024년 1월 19일 시올리 크레이터 인근에 착륙한 일본의 정밀 핀포인트 달 착륙선.' },
+            { id: 'LND13', name: '오디세우스 (IM-1 Odysseus)', lat: -80.13, lng: 1.44, diam: 1, types: ['lander'], desc: '2024년 2월 22일 민간 기업 최초로 달 남극 근처에 착륙 성공.' },
+
+            // --- 루나 100 단독 ---
+            { id: 'L1', lunaId: 'L1', name: '달 (Moon)', lat: 0, lng: 0, diam: 3476, types: ['luna100'], desc: '지구의 하나뿐인 거대한 위성.' },
+            { id: 'L2', lunaId: 'L2', name: '지구조 (Earthshine)', lat: 0, lng: 0, diam: 3476, types: ['luna100'], desc: '지구에 반사된 햇빛이 비추는 달의 어두운 부분.' },
+            { id: 'L3', lunaId: 'L3', name: '바다/고지대 경계', lat: -10, lng: 10, diam: 1000, types: ['luna100'], desc: '어두운 바다와 밝은 고지대의 뚜렷한 대비.' },
+            { id: 'L41', lunaId: 'L41', name: '베셀 광조', lat: 21.8, lng: 17.9, diam: 50, types: ['luna100'], desc: '맑은 바다를 가로지르는 길고 불확실한 기원의 광조.' },
+            { id: 'L59', lunaId: 'L59', name: '쉴러-주키우스 분지', lat: -56.0, lng: -45.0, diam: 335, types: ['luna100'], desc: '심하게 침식되어 알아보기 힘든 거대한 고리 분지.' },
+            { id: 'L63', lunaId: 'L63', name: '비의 바다 조각', lat: 11.0, lng: 12.0, diam: 150, types: ['luna100'], desc: '비의 바다 충돌 시 날아간 파편이 방사형으로 깎아낸 지형.' }
+        ];
+
+        // [최적화 1] 데이터 정렬용 캐싱
+        function prepareFeatureSortMeta(list) {
+            list.forEach(f => {
+                f.typeStr = f.id.replace(/[0-9]/g, '');
+                f.typeNum = parseInt(f.id.replace(/[^0-9]/g, '')) || 0;
+                f.lunaNum = f.lunaId ? parseInt(f.lunaId.replace('L', '')) || 0 : 0;
+                if (!f.priority) f.priority = f.lunaId ? 1 : 2;
+            });
+        }
+        prepareFeatureSortMeta(moonFeatures);
+
+        let map2D, map3D, is3D = false, currentType = 'all', searchQuery = '', currentSort = 'type';
+        let labelMarkers2D = [];
+        let cesiumMarkers = [];
+        let ruklLayerGroup2D = L.layerGroup();
+        let ruklEntities3D = [];
+        let ruklFeatures = []; 
+        let selectedFeatureId = null;
+        let currentDetailFeature = null;
+        let detailMiniMap = null;
+        let savedListScrollTop = 0;
+        let isZoomedOut = false;
+        let savedToggleStates = null;
+        
+        const landerSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="28" height="28" style="filter: drop-shadow(0px 2px 4px rgba(0,0,0,0.8));">
+            <g fill="#000" stroke="#fbbf24" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
+                <polygon points="35,30 65,30 75,50 25,50" />
+                <polygon points="40,15 60,15 65,30 35,30" />
+                <line x1="35" y1="30" x2="50" y2="50" />
+                <line x1="65" y1="30" x2="50" y2="50" />
+                <line x1="50" y1="15" x2="50" y2="50" />
+                <rect x="25" y="55" width="50" height="20" />
+                <line x1="30" y1="50" x2="30" y2="55" />
+                <line x1="70" y1="50" x2="70" y2="55" />
+                <line x1="50" y1="50" x2="50" y2="55" />
+                <line x1="25" y1="35" x2="15" y2="35" />
+                <polygon points="15,30 5,30 5,40 15,40" />
+                <line x1="75" y1="35" x2="85" y2="35" />
+                <polygon points="85,30 95,30 95,40 85,40" />
+                <line x1="35" y1="75" x2="20" y2="95" />
+                <line x1="10" y1="95" x2="30" y2="95" />
+                <line x1="65" y1="75" x2="80" y2="95" />
+                <line x1="70" y1="95" x2="90" y2="95" />
+                <line x1="50" y1="75" x2="50" y2="95" />
+                <line x1="40" y1="95" x2="60" y2="95" />
+            </g>
+        </svg>`;
+
+        const landerSvg3D = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="28" height="28">
+            <g fill="#000" stroke="#fbbf24" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
+                <polygon points="35,30 65,30 75,50 25,50" />
+                <polygon points="40,15 60,15 65,30 35,30" />
+                <line x1="35" y1="30" x2="50" y2="50" />
+                <line x1="65" y1="30" x2="50" y2="50" />
+                <line x1="50" y1="15" x2="50" y2="50" />
+                <rect x="25" y="55" width="50" height="20" />
+                <line x1="30" y1="50" x2="30" y2="55" />
+                <line x1="70" y1="50" x2="70" y2="55" />
+                <line x1="50" y1="50" x2="50" y2="55" />
+                <line x1="25" y1="35" x2="15" y2="35" />
+                <polygon points="15,30 5,30 5,40 15,40" />
+                <line x1="75" y1="35" x2="85" y2="35" />
+                <polygon points="85,30 95,30 95,40 85,40" />
+                <line x1="35" y1="75" x2="20" y2="95" />
+                <line x1="10" y1="95" x2="30" y2="95" />
+                <line x1="65" y1="75" x2="80" y2="95" />
+                <line x1="70" y1="95" x2="90" y2="95" />
+                <line x1="50" y1="75" x2="50" y2="95" />
+                <line x1="40" y1="95" x2="60" y2="95" />
+            </g>
+        </svg>`;
+        const landerSvgDataUrl = "data:image/svg+xml;base64," + btoa(landerSvg3D);
+
+        // [최적화 2] 쓰로틀링 함수: 이벤트 핸들러(패닝/줌) 과부하를 막기 위해 일정 시간마다 한 번만 실행
+        function throttle(func, limit) {
+            let inThrottle;
+            return function() {
+                const args = arguments;
+                const context = this;
+                if (!inThrottle) {
+                    func.apply(context, args);
+                    inThrottle = true;
+                    setTimeout(() => inThrottle = false, limit);
+                }
+            }
+        }
+
+        const throttledUpdate2D = throttle(update2DDeclutter, 50);
+        const throttledUpdate3D = throttle(update3DDeclutter, 50);
+
+        function initMap() {
+            const nasaTrekUrl = 'https://trek.nasa.gov/tiles/Moon/EQ/LRO_WAC_Mosaic_Global_303ppd_v02/1.0.0/default/default028mm/{z}/{y}/{x}.jpg';
+            map2D = L.map('leaflet-map', { 
+                center: [0, 0], 
+                zoom: 1.5, 
+                minZoom: 1, 
+                maxZoom: 8.1, 
+                crs: L.CRS.EPSG4326, 
+                zoomSnap: 0.1, 
+                zoomDelta: 0.5 
+            });
+            L.tileLayer(nasaTrekUrl, { attribution: 'NASA Moon Trek', noWrap: true, maxZoom: 8.1 }).addTo(map2D);
+
+            try {
+                const moonTerrain = new Cesium.EllipsoidTerrainProvider({ ellipsoid: Cesium.Ellipsoid.MOON });
+                map3D = new Cesium.Viewer('cesium-container', {
+                    animation: false, baseLayerPicker: false, fullscreenButton: false, geocoder: false, homeButton: false, infoBox: false, sceneModePicker: false, selectionIndicator: false, timeline: false, navigationHelpButton: false,
+                    mapProjection: new Cesium.GeographicProjection(Cesium.Ellipsoid.MOON),
+                    globe: new Cesium.Globe(Cesium.Ellipsoid.MOON),
+                    terrainProvider: moonTerrain,
+                    imageryProvider: new Cesium.UrlTemplateImageryProvider({
+                        url: nasaTrekUrl, tms: false, 
+                        maximumLevel: 8,
+                        tilingScheme: new Cesium.GeographicTilingScheme({ ellipsoid: Cesium.Ellipsoid.MOON })
+                    })
+                });
+                map3D.scene.skyBox.show = false;
+                map3D.scene.backgroundColor = Cesium.Color.BLACK;
+                map3D.camera.percentageChanged = 0.05; // 카메라 변경 감지 민감도 최적화
+                
+                // [수정] 3D 카메라가 지표면에 더 가까이 접근할 수 있도록 최소 제한 거리 해제 (130km -> 15km)
+                map3D.scene.screenSpaceCameraController.minimumZoomDistance = 15000; 
+                
+                const handler = new Cesium.ScreenSpaceEventHandler(map3D.scene.canvas);
+                handler.setInputAction((click) => {
+                    const pickedObject = map3D.scene.pick(click.position);
+                    if (Cesium.defined(pickedObject) && pickedObject.id && pickedObject.id.moonFeature) {
+                        selectFeature(pickedObject.id.moonFeature, true);
+                    }
+                }, Cesium.ScreenSpaceEventType.LEFT_CLICK);
+
+            } catch (e) { console.warn("Cesium initialization failed", e); }
+
+            // Throttling이 적용된 Declutter 함수 호출
+            map2D.on('zoomend move', throttledUpdate2D);
+            if (map3D) {
+                map3D.camera.changed.addEventListener(throttledUpdate3D);
+            }
+
+            setupToggle();
+            setupMarkerToggle();
+            initRuklChart();
+            setupRuklToggle();
+            setupNav();
+            setupSearch();
+            setupSort();
+            setupDetailControls();
+            renderAllMarkers(); 
+            renderList();
+            loadIauMoonFeatures();
+
+            map2D.on('load', () => document.getElementById('loading').classList.add('hidden'));
+            setTimeout(() => document.getElementById('loading').classList.add('hidden'), 1500);
+        }
+
+        async function loadIauMoonFeatures() {
+            try {
+                const resp = await fetch('/lunar/moon_features.json');
+                if (!resp.ok) return;
+                const payload = await resp.json();
+                if (!payload || !Array.isArray(payload.features) || payload.features.length === 0) return;
+                moonFeatures = payload.features;
+                prepareFeatureSortMeta(moonFeatures);
+                updateNavCounts();
+                const badge = document.getElementById('dataset-badge');
+                if (badge) {
+                    badge.textContent = `NASA LRO · IAU 공식 달 지형 ${moonFeatures.length.toLocaleString()}건`;
+                }
+                renderAllMarkers();
+                renderList();
+                if (currentDetailFeature) {
+                    const updated = moonFeatures.find(f => f.id === currentDetailFeature.id);
+                    if (updated) renderDetailPanel(updated);
+                }
+            } catch (err) {
+                console.warn('IAU moon_features.json load skipped:', err);
+            }
+        }
+
+        function renderAllMarkers() {
+            const sortedFeatures = [...moonFeatures].sort((a, b) => {
+                const pa = a.priority || 3;
+                const pb = b.priority || 3;
+                if (pa !== pb) return pa - pb;
+                return (b.diam || 0) - (a.diam || 0);
+            });
+
+            labelMarkers2D.forEach(m => map2D.removeLayer(m.marker));
+            labelMarkers2D = [];
+            cesiumMarkers = [];
+            if(map3D) map3D.entities.removeAll();
+            ruklEntities3D = []; // 초기화
+
+            sortedFeatures.forEach(feature => {
+                if (['L1', 'L2', 'L3'].includes(feature.id)) return;
+                const shortName = feature.name.split('(')[0].trim();
+                const isLander = feature.types.includes('lander');
+
+                let htmlContent = isLander ? 
+                    `<div class="lander-icon-container">${landerSvg}</div><div class="marker-name lander-name">[${feature.id}]<br>${shortName}</div>` : 
+                    `<div class="marker-id-container">${feature.id}</div><div class="marker-name">${shortName}</div>`;
+
+                const labelIcon = L.divIcon({
+                    className: 'feature-label-icon',
+                    html: htmlContent,
+                    iconSize: isLander ? [28, 28] : [26, 26],
+                    iconAnchor: isLander ? [14, 14] : [13, 13]
+                });
+                const labelMarker = L.marker([feature.lat, feature.lng], { icon: labelIcon, interactive: true });
+                labelMarker.on('click', () => selectFeature(feature, true));
+                
+                labelMarkers2D.push({ 
+                    marker: labelMarker, 
+                    feature: feature, 
+                    featureLatLng: L.latLng(feature.lat, feature.lng),
+                    shortName: shortName 
+                });
+
+                if(map3D) {
+                    const cartesian = Cesium.Cartesian3.fromDegrees(feature.lng, feature.lat, 2000, Cesium.Ellipsoid.MOON);
+                    
+                    let pointOptions = isLander ? 
+                        { billboard: { image: landerSvgDataUrl, width: 28, height: 28, verticalOrigin: Cesium.VerticalOrigin.CENTER, eyeOffset: new Cesium.Cartesian3(0, 0, -100) } } : 
+                        { point: { pixelSize: 26, color: Cesium.Color.BLACK, outlineColor: Cesium.Color.WHITE, outlineWidth: 1.5 }, label: { text: feature.id, font: 'bold 10px Pretendard, sans-serif', fillColor: Cesium.Color.WHITE, verticalOrigin: Cesium.VerticalOrigin.CENTER, horizontalOrigin: Cesium.HorizontalOrigin.CENTER, eyeOffset: new Cesium.Cartesian3(0, 0, -100) } };
+
+                    const pointEntity = map3D.entities.add({
+                        id: `cesium-${feature.id}`,
+                        position: cartesian,
+                        ...pointOptions,
+                        show: false, 
+                        moonFeature: feature
+                    });
+                    
+                    const nameEntity = map3D.entities.add({
+                        id: `cesium-${feature.id}-name`,
+                        position: cartesian,
+                        label: {
+                            text: shortName, font: 'bold 10px Pretendard, sans-serif', fillColor: isLander ? Cesium.Color.GOLD : Cesium.Color.WHITE, style: Cesium.LabelStyle.FILL_AND_OUTLINE, outlineColor: Cesium.Color.BLACK, outlineWidth: 3,
+                            verticalOrigin: Cesium.VerticalOrigin.TOP, horizontalOrigin: Cesium.HorizontalOrigin.CENTER, pixelOffset: new Cesium.Cartesian2(0, 22), eyeOffset: new Cesium.Cartesian3(0, 0, -100)
+                        },
+                        show: false, 
+                        moonFeature: feature
+                    });
+
+                    cesiumMarkers.push({
+                        feature: feature,
+                        shortName: shortName,
+                        cartesian: cartesian,
+                        pointEntity: pointEntity,
+                        nameEntity: nameEntity
+                    });
+                }
+            });
+
+            update2DDeclutter();
+            if (map3D) update3DDeclutter();
+        }
+
+        function update2DDeclutter() {
+            const isMarkerVisible = document.getElementById('marker-toggle').checked;
+            if (!isMarkerVisible) {
+                labelMarkers2D.forEach(item => map2D.removeLayer(item.marker));
+                return;
+            }
+            
+            const zoom = map2D.getZoom();
+            const showNames = zoom >= 5; 
+            const mapContainer = document.getElementById('leaflet-map');
+            
+            if (showNames !== mapContainer.classList.contains('show-names')) {
+                mapContainer.classList.toggle('show-names', showNames);
+            }
+            
+            const boxes = []; 
+            const bounds = map2D.getBounds();
+            
+            labelMarkers2D.forEach(item => {
+                const isVisibleCategory = (currentType === 'luna100' ? item.feature.lunaId : (currentType === 'all' || currentType === 'rukl' || item.feature.types.includes(currentType)));
+
+                if (!isVisibleCategory || !bounds.contains(item.featureLatLng)) {
+                    map2D.removeLayer(item.marker);
+                    return;
+                }
+                
+                const pos = map2D.latLngToContainerPoint(item.featureLatLng);
+                const nameLen = showNames ? item.shortName.length * 11 : 0;
+                const w = Math.max(26, nameLen);
+                const h = showNames ? 42 : 26;
+                
+                let collision = false;
+                for (let i = 0; i < boxes.length; i++) {
+                    let box = boxes[i];
+                    if (Math.abs(pos.x - box.x) < (w + box.w)/2 + 2 && 
+                        Math.abs(pos.y - box.y) < (h + box.h)/2 + 2) {
+                        collision = true;
+                        break;
+                    }
+                }
+                
+                if (collision) {
+                    map2D.removeLayer(item.marker);
+                } else {
+                    if (!map2D.hasLayer(item.marker)) {
+                        map2D.addLayer(item.marker);
+                    }
+                    boxes.push({x: pos.x, y: pos.y, w: w, h: h});
+                }
+            });
+        }
+
+        function update3DDeclutter() {
+            if (!map3D) return;
+            const isMarkerVisible = document.getElementById('marker-toggle').checked;
+            if (!isMarkerVisible) {
+                cesiumMarkers.forEach(item => {
+                    item.pointEntity.show = false;
+                    item.nameEntity.show = false;
+                });
+                return;
+            }
+            
+            const height = map3D.camera.positionCartographic.height;
+            const showNames = height < 1200000.0;
+            const boxes = [];
+            
+            cesiumMarkers.forEach(item => {
+                const isVisibleCategory = (currentType === 'luna100' ? item.feature.lunaId : (currentType === 'all' || currentType === 'rukl' || item.feature.types.includes(currentType)));
+
+                if (!isVisibleCategory) {
+                    item.pointEntity.show = false;
+                    item.nameEntity.show = false;
+                    return;
+                }
+
+                const pos = Cesium.SceneTransforms.wgs84ToWindowCoordinates(map3D.scene, item.cartesian);
+                
+                if (!pos) {
+                    item.pointEntity.show = false;
+                    item.nameEntity.show = false;
+                    return;
+                }
+                
+                const nameLen = showNames ? item.shortName.length * 11 : 0;
+                const w = Math.max(26, nameLen);
+                const h = showNames ? 42 : 26;
+                
+                let collision = false;
+                for (let i = 0; i < boxes.length; i++) {
+                    let box = boxes[i];
+                    if (Math.abs(pos.x - box.x) < (w + box.w)/2 + 2 && 
+                        Math.abs(pos.y - box.y) < (h + box.h)/2 + 2) {
+                        collision = true;
+                        break;
+                    }
+                }
+                
+                if (collision) {
+                    item.pointEntity.show = false;
+                    item.nameEntity.show = false;
+                } else {
+                    item.pointEntity.show = true;
+                    item.nameEntity.show = showNames;
+                    boxes.push({x: pos.x, y: pos.y, w: w, h: h});
+                }
+            });
+        }
+
+        function setupMarkerToggle() {
+            const toggle = document.getElementById('marker-toggle');
+            toggle.addEventListener('change', () => {
+                update2DDeclutter();
+                if (map3D) update3DDeclutter();
+            });
+        }
+
+        function setupRuklToggle() {
+            const toggle = document.getElementById('rukl-toggle');
+            toggle.addEventListener('change', updateRuklVisibility);
+        }
+
+        function updateRuklVisibility() {
+            const show = document.getElementById('rukl-toggle').checked;
+            
+            if (show && !is3D) {
+                if (map2D && !map2D.hasLayer(ruklLayerGroup2D)) map2D.addLayer(ruklLayerGroup2D);
+            } else {
+                if (map2D && map2D.hasLayer(ruklLayerGroup2D)) map2D.removeLayer(ruklLayerGroup2D);
+            }
+            
+            if (map3D && ruklEntities3D) {
+                ruklEntities3D.forEach(ent => ent.show = (show && is3D));
+            }
+        }
+
+        function initRuklChart() {
+            const ruklMapsData = [];
+            const yEdges = [1.0, 0.75, 0.50, 0.25, 0.0, -0.25, -0.50, -0.75, -1.0];
+            const rowMapCounts = [7, 9, 11, 11, 11, 11, 9, 7];
+            let ruklMapId = 1;
+
+            for (let r = 0; r < 8; r++) {
+                const yTop = yEdges[r];
+                const yBottom = yEdges[r+1];
+                const numMaps = rowMapCounts[r];
+                
+                for (let c = 0; c < numMaps; c++) {
+                    const xCenterIdx = c - (numMaps - 1) / 2;
+                    const xLeft = (xCenterIdx * 2 - 1) / 11;
+                    const xRight = (xCenterIdx * 2 + 1) / 11;
+                    
+                    let yCenter = (yTop + yBottom) / 2;
+                    let max_X = Math.sqrt(Math.max(0, 1 - yCenter * yCenter));
+                    let valid_X_left = Math.max(xLeft, -max_X);
+                    let valid_X_right = Math.min(xRight, max_X);
+                    let xCenter = (valid_X_left + valid_X_right) / 2;
+
+                    let latCenter = Math.asin(yCenter) * 180 / Math.PI;
+                    let lonCenter = Math.asin(xCenter / Math.cos(Math.asin(yCenter))) * 180 / Math.PI;
+
+                    const pts = [];
+                    const steps = 15;
+                    
+                    const getLatLon = (x, y) => {
+                        let safeY = Math.max(-0.99999, Math.min(0.99999, y));
+                        let lat = Math.asin(safeY);
+                        let maxCos = Math.cos(lat);
+                        let ratio = maxCos !== 0 ? x / maxCos : 0;
+                        ratio = Math.max(-1.0, Math.min(1.0, ratio));
+                        let lon = Math.asin(ratio);
+                        return [lat * 180 / Math.PI, lon * 180 / Math.PI];
+                    };
+
+                    for (let i = 0; i <= steps; i++) pts.push(getLatLon(xLeft + (xRight - xLeft) * (i / steps), yTop));
+                    for (let i = 1; i <= steps; i++) pts.push(getLatLon(xRight, yTop - (yTop - yBottom) * (i / steps)));
+                    for (let i = 1; i <= steps; i++) pts.push(getLatLon(xRight - (xRight - xLeft) * (i / steps), yBottom));
+                    for (let i = 1; i <= steps; i++) pts.push(getLatLon(xLeft, yBottom + (yTop - yBottom) * (i / steps)));
+
+                    ruklMapsData.push({ id: ruklMapId++, latCenter, lonCenter, pts });
+                }
+            }
+
+            ruklMapsData.forEach(mapData => {
+                const polygon = L.polygon(mapData.pts, {
+                    color: '#00ffff', weight: 1.5, fill: false, opacity: 0.4, interactive: false
+                });
+                const label = L.marker([mapData.latCenter, mapData.lonCenter], {
+                    icon: L.divIcon({
+                        className: 'rukl-label',
+                        html: mapData.id.toString(),
+                        iconSize: [30, 30],
+                        iconAnchor: [15, 15]
+                    }),
+                    interactive: false
+                });
+                ruklLayerGroup2D.addLayer(polygon);
+                ruklLayerGroup2D.addLayer(label);
+
+                // [최적화 4] 3D 격자 생성 시 예외 보호 로직 철저히 적용
+                if (map3D) {
+                    const positions = [];
+                    let lastPos = null;
+                    mapData.pts.forEach(p => {
+                        if (p && !isNaN(p[0]) && !isNaN(p[1])) {
+                            const currentPos = Cesium.Cartesian3.fromDegrees(p[1], p[0], 15000, Cesium.Ellipsoid.MOON);
+                            if (currentPos && (!lastPos || Cesium.Cartesian3.distance(lastPos, currentPos) > 10.0)) {
+                                positions.push(currentPos);
+                                lastPos = currentPos;
+                            }
+                        }
+                    });
+
+                    // 유효한 좌표가 2개 이상일 때만 선을 그림
+                    if (positions.length >= 2) {
+                        const polylineEntity = map3D.entities.add({
+                            show: false, 
+                            polyline: {
+                                positions: positions,
+                                width: 2.0,
+                                material: Cesium.Color.CYAN.withAlpha(0.6),
+                                arcType: Cesium.ArcType.NONE 
+                            }
+                        });
+                        ruklEntities3D.push(polylineEntity);
+                    }
+
+                    if (!isNaN(mapData.lonCenter) && !isNaN(mapData.latCenter)) {
+                        const labelEntity = map3D.entities.add({
+                            show: false,
+                            position: Cesium.Cartesian3.fromDegrees(mapData.lonCenter, mapData.latCenter, 15000, Cesium.Ellipsoid.MOON),
+                            label: {
+                                text: mapData.id.toString(),
+                                font: 'bold 16px Pretendard, sans-serif',
+                                fillColor: Cesium.Color.CYAN,
+                                outlineColor: Cesium.Color.BLACK,
+                                outlineWidth: 3,
+                                style: Cesium.LabelStyle.FILL_AND_OUTLINE,
+                                verticalOrigin: Cesium.VerticalOrigin.CENTER,
+                                horizontalOrigin: Cesium.HorizontalOrigin.CENTER
+                            }
+                        });
+                        ruklEntities3D.push(labelEntity);
+                    }
+                }
+            });
+
+            ruklFeatures = ruklMapsData.map(mapData => ({
+                id: `R${mapData.id}`,
+                ruklId: mapData.id,
+                name: `뤼클 챠트 ${mapData.id}구역`,
+                lat: mapData.latCenter,
+                lng: mapData.lonCenter,
+                types: ['rukl'],
+                diam: 450, 
+                desc: `달 앞면 76개 관측 구역 중 제${mapData.id}구역`
+            }));
+        }
+
+        function applyTabToggleLogic(oldType, newType) {
+            if (oldType === newType) return;
+            
+            const ruklToggle = document.getElementById('rukl-toggle');
+            const markerToggle = document.getElementById('marker-toggle');
+
+            if (newType === 'rukl') {
+                savedToggleStates = {
+                    rukl: ruklToggle.checked,
+                    marker: markerToggle.checked
+                };
+                ruklToggle.checked = true;
+                markerToggle.checked = true;
+                updateRuklVisibility();
+            } else if (oldType === 'rukl') {
+                if (savedToggleStates) {
+                    ruklToggle.checked = savedToggleStates.rukl;
+                    markerToggle.checked = savedToggleStates.marker;
+                    savedToggleStates = null; 
+                    updateRuklVisibility();
+                }
+            }
+        }
+
+        function setupToggle() {
+            const btn2D = document.getElementById('btn-2d'), btn3D = document.getElementById('btn-3d'), body = document.body;
+            btn2D.addEventListener('click', () => {
+                if (!is3D) return; is3D = false;
+                btn2D.classList.add('active'); btn3D.classList.remove('active'); body.classList.remove('is-3d');
+                if (map2D) map2D.setView([0, 0], 1.5, { animate: false }); 
+                updateRuklVisibility();
+            });
+            btn3D.addEventListener('click', () => {
+                if (is3D) return; is3D = true;
+                btn3D.classList.add('active'); btn2D.classList.remove('active'); body.classList.add('is-3d');
+                if (map3D) flyTo3D(0, 0, 3.5, true); 
+                
+                if (currentType === 'rukl') {
+                    applyTabToggleLogic(currentType, 'all'); 
+                    currentType = 'all';
+                    searchQuery = '';
+                    document.getElementById('search-input').value = '';
+                    document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
+                    document.querySelector('.nav-btn[data-type="all"]').classList.add('active');
+                    renderList();
+                    update2DDeclutter();
+                    update3DDeclutter();
+                }
+
+                updateRuklVisibility();
+            });
+        }
+
+        function flyTo3D(lat, lng, zoom, instant = false) {
+            if (!map3D) return;
+            const range = 35000 * Math.pow(2, 10 - zoom);
+            
+            const center = Cesium.Cartesian3.fromDegrees(lng, lat, 0, Cesium.Ellipsoid.MOON);
+            const heading = Cesium.Math.toRadians(0);
+            const pitch = Cesium.Math.toRadians(-90); 
+
+            if (instant) {
+                map3D.camera.lookAt(center, new Cesium.HeadingPitchRange(heading, pitch, range));
+                map3D.camera.lookAtTransform(Cesium.Matrix4.IDENTITY); 
+            } else {
+                map3D.camera.flyToBoundingSphere(new Cesium.BoundingSphere(center, 0), {
+                    offset: new Cesium.HeadingPitchRange(heading, pitch, range),
+                    duration: 1.5
+                });
+            }
+        }
+
+        function updateNavCounts() {
+            const btns = document.querySelectorAll('.nav-btn[data-type]');
+            const counts = {
+                all: moonFeatures.length, 
+                sea: moonFeatures.filter(f => f.types.includes('sea')).length, 
+                mountain: moonFeatures.filter(f => f.types.includes('mountain')).length,
+                crater: moonFeatures.filter(f => f.types.includes('crater')).length, 
+                volcanic: moonFeatures.filter(f => f.types.includes('volcanic')).length, 
+                lander: moonFeatures.filter(f => f.types.includes('lander')).length,
+                luna100: moonFeatures.filter(f => f.lunaId).length,
+                rukl: 76
+            };
+            btns.forEach(btn => { const type = btn.getAttribute('data-type'); const countSpan = btn.querySelector('.count'); if (countSpan) countSpan.textContent = `(${counts[type]})`; });
+        }
+
+        function setupNav() {
+            const homeBtn = document.getElementById('btn-home'), btns = document.querySelectorAll('.nav-btn[data-type]');
+            updateNavCounts();
+
+            const reset = () => {
+                closeFeatureDetail(false);
+                if (currentType !== 'all') {
+                    applyTabToggleLogic(currentType, 'all');
+                }
+                currentType = 'all'; searchQuery = ''; currentSort = 'type';
+                selectedFeatureId = null;
+                isZoomedOut = false;
+                document.getElementById('search-input').value = ''; 
+                document.getElementById('sort-select').value = 'type'; 
+                
+                btns.forEach(b => b.classList.toggle('active', b.getAttribute('data-type') === 'all'));
+                
+                savedToggleStates = null;
+                const ruklToggle = document.getElementById('rukl-toggle');
+                if (ruklToggle.checked) {
+                    ruklToggle.checked = false;
+                    updateRuklVisibility();
+                }
+
+                renderList();
+                document.getElementById('feature-list').scrollTop = 0;
+                
+                update2DDeclutter(); 
+                if (map3D) update3DDeclutter();
+                
+                if (is3D) flyTo3D(0, 0, 3.5); else map2D.flyTo([0, 0], 1.5, { duration: 1.5 });
+            };
+            
+            if (homeBtn) homeBtn.addEventListener('click', reset);
+            const appTitle = document.getElementById('app-title');
+            if (appTitle) appTitle.addEventListener('click', reset);
+            
+            btns.forEach(btn => btn.addEventListener('click', () => {
+                const newType = btn.getAttribute('data-type');
+                closeFeatureDetail(false);
+                if (currentType === newType) return; 
+
+                applyTabToggleLogic(currentType, newType);
+
+                btns.forEach(b => b.classList.remove('active')); btn.classList.add('active');
+                currentType = newType; 
+                searchQuery = '';
+                document.getElementById('search-input').value = '';
+
+                currentSort = 'type'; document.getElementById('sort-select').value = 'type';
+                renderList();
+                
+                document.getElementById('feature-list').scrollTop = 0;
+
+                update2DDeclutter(); 
+                if (map3D) update3DDeclutter();
+            }));
+        }
+
+        function setupSearch() {
+            const btn = document.getElementById('search-btn'), input = document.getElementById('search-input');
+            const search = () => {
+                closeFeatureDetail(false);
+                searchQuery = input.value.toLowerCase().trim();
+                renderList();
+            };
+            btn.addEventListener('click', search);
+            input.addEventListener('keyup', (e) => { if (e.key === 'Enter') search(); });
+        }
+
+        function setupSort() { document.getElementById('sort-select').addEventListener('change', (e) => { currentSort = e.target.value; renderList(); }); }
+
+        function setupDetailControls() {
+            const backBtn = document.getElementById('btn-back-to-list');
+            if (backBtn) {
+                backBtn.addEventListener('click', () => closeFeatureDetail(true));
+            }
+            const zoomBtn = document.getElementById('btn-detail-zoom');
+            if (zoomBtn) {
+                zoomBtn.addEventListener('click', () => {
+                    if (!currentDetailFeature) return;
+                    isZoomedOut = !isZoomedOut;
+                    flyToFeature(currentDetailFeature, isZoomedOut);
+                    updateDetailZoomButton();
+                });
+            }
+        }
+
+        function updateDetailZoomButton() {
+            const lbl = document.getElementById('detail-zoom-label');
+            if (lbl) lbl.textContent = isZoomedOut ? '지형 확대' : '전체 보기';
+        }
+
+        function closeFeatureDetail(restoreScroll = true) {
+            currentDetailFeature = null;
+            if (detailMiniMap) {
+                try { detailMiniMap.remove(); } catch (_) {}
+                detailMiniMap = null;
+            }
+            const detailPanel = document.getElementById('detail-panel');
+            const listPanel = document.getElementById('list-panel');
+            if (detailPanel) detailPanel.classList.remove('active');
+            if (listPanel) listPanel.classList.remove('is-hidden');
+            if (restoreScroll) {
+                const listEl = document.getElementById('feature-list');
+                if (listEl) listEl.scrollTop = savedListScrollTop;
+            }
+        }
+
+        function escapeHtml(s) {
+            return String(s ?? '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;');
+        }
+
+        function formatLunarCoords(lat, lng) {
+            const latStr = lat >= 0 ? `북위 ${Math.abs(lat).toFixed(2)}°` : `남위 ${Math.abs(lat).toFixed(2)}°`;
+            const lngStr = lng >= 0 ? `동경 ${Math.abs(lng).toFixed(2)}°` : `서경 ${Math.abs(lng).toFixed(2)}°`;
+            return `${latStr}, ${lngStr}`;
+        }
+
+        function buildDifficultyDots(level = 2) {
+            const lv = Math.max(1, Math.min(5, Number(level) || 2));
+            let dots = '';
+            for (let i = 1; i <= 5; i++) {
+                const color = i <= lv ? (lv >= 4 ? '#f59e0b' : '#38bdf8') : '#334155';
+                dots += `<span style="display:inline-block;width:7px;height:7px;border-radius:50%;background:${color};margin-right:2px;"></span>`;
+            }
+            return dots;
+        }
+
+        function renderDetailPanel(feature) {
+            currentDetailFeature = feature;
+            const listEl = document.getElementById('feature-list');
+            const listPanel = document.getElementById('list-panel');
+            const detailPanel = document.getElementById('detail-panel');
+            const scrollEl = document.getElementById('detail-scroll');
+            if (!detailPanel || !scrollEl) return;
+
+            if (listPanel && !listPanel.classList.contains('is-hidden') && listEl) {
+                savedListScrollTop = listEl.scrollTop;
+            }
+            if (listPanel) listPanel.classList.add('is-hidden');
+            detailPanel.classList.add('active');
+            updateDetailZoomButton();
+
+            if (detailMiniMap) {
+                try { detailMiniMap.remove(); } catch (_) {}
+                detailMiniMap = null;
+            }
+
+            const isRuklZone = feature.types && feature.types.includes('rukl');
+            const ruklNum = isRuklZone ? feature.ruklId : (feature.ruklId || getRuklChartId(feature.lat, feature.lng));
+            const displayId = feature.lunaId && feature.id !== feature.lunaId
+                ? `${feature.id} / ${feature.lunaId}`
+                : isRuklZone ? `R${feature.ruklId}` : feature.id;
+
+            if (isRuklZone) {
+                const zoneMembers = moonFeatures
+                    .filter(f => (f.ruklId || getRuklChartId(f.lat, f.lng)) === feature.ruklId && !['L1', 'L2', 'L3'].includes(f.id))
+                    .sort((a, b) => (a.priority || 3) - (b.priority || 3) || (b.diam || 0) - (a.diam || 0));
+
+                scrollEl.innerHTML = `
+                    <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:8px;">
+                        <span style="background:#0891b2;color:#fff;font-size:0.72rem;font-weight:800;padding:2px 8px;border-radius:6px;">뤼클 제${feature.ruklId}구역</span>
+                        <span style="color:#94a3b8;font-size:0.74rem;font-family:monospace;">${formatLunarCoords(feature.lat, feature.lng)}</span>
+                    </div>
+                    <h2 style="margin:0 0 6px;font-size:1.15rem;font-weight:800;color:#f8fafc;">${escapeHtml(feature.name)}</h2>
+                    <p style="margin:0;font-size:0.82rem;color:#94a3b8;line-height:1.55;">${escapeHtml(feature.desc)} · 이 구역 내 IAU 공인 주요 지형 <strong style="color:#38bdf8;">${zoneMembers.length}개</strong></p>
+
+                    <div class="detail-minimap-wrap"><div id="detail-minimap"></div></div>
+
+                    <div class="detail-section-card">
+                        <div style="font-size:0.8rem;font-weight:800;color:#e2e8f0;margin-bottom:8px;">📍 이 구역의 주요 지형 (${zoneMembers.length})</div>
+                        <div id="rukl-zone-members" style="display:flex;flex-direction:column;gap:6px;"></div>
+                    </div>
+                `;
+
+                const membersWrap = document.getElementById('rukl-zone-members');
+                if (membersWrap) {
+                    if (zoneMembers.length === 0) {
+                        membersWrap.innerHTML = '<div style="font-size:0.78rem;color:#64748b;">등록된 주요 지형이 없습니다.</div>';
+                    } else {
+                        zoneMembers.forEach(mf => {
+                            const btn = document.createElement('button');
+                            btn.type = 'button';
+                            btn.className = 'rukl-member-btn';
+                            btn.innerHTML = `
+                                <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:0.8rem;font-weight:600;">
+                                    <span style="color:#60a5fa;font-size:0.72rem;font-weight:700;margin-right:5px;">${escapeHtml(mf.lunaId || mf.id)}</span>${escapeHtml(mf.name)}
+                                </span>
+                                <span style="font-size:0.72rem;color:#94a3b8;white-space:nowrap;font-family:monospace;">${mf.diam ? `Ø${mf.diam}km` : ''}</span>
+                            `;
+                            btn.addEventListener('click', () => selectFeature(mf, true));
+                            membersWrap.appendChild(btn);
+                        });
+                    }
+                }
+            } else {
+                const detailDesc = feature.detailDesc || feature.desc || '';
+                const wikiSummary = feature.wikiSummaryKo && feature.wikiSummaryKo !== detailDesc ? feature.wikiSummaryKo : '';
+                const wikiSlug = feature.wikiKey || (feature.enName ? feature.enName.replace(/\s+/g, '_') : '');
+                const wikiUrl = feature.wikiKoTitle
+                    ? `https://ko.wikipedia.org/wiki/${encodeURIComponent(feature.wikiKoTitle)}`
+                    : wikiSlug
+                    ? `https://en.wikipedia.org/wiki/${encodeURIComponent(wikiSlug)}`
+                    : `https://en.wikipedia.org/wiki/Special:Search?search=${encodeURIComponent(feature.enName || feature.name)}`;
+                const googleUrl = `https://www.google.com/search?q=${encodeURIComponent('달 ' + (feature.koName || feature.name))}`;
+
+                scrollEl.innerHTML = `
+                    <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:8px;">
+                        <span style="background:#2563eb;color:#fff;font-size:0.7rem;font-weight:800;padding:2px 7px;border-radius:6px;">${escapeHtml(displayId)}</span>
+                        ${feature.lunaId ? `<span style="background:rgba(245,158,11,0.2);color:#fcd34d;border:1px solid rgba(245,158,11,0.4);font-size:0.68rem;font-weight:800;padding:2px 7px;border-radius:999px;">🏆 Luna 100 · ${escapeHtml(feature.lunaId)}</span>` : ''}
+                        ${ruklNum ? `<span style="background:rgba(6,182,212,0.16);color:#67e8f9;border:1px solid rgba(6,182,212,0.35);font-size:0.68rem;font-weight:700;padding:2px 7px;border-radius:999px;">Rükl R${ruklNum}</span>` : ''}
+                        ${feature.iauTypeKo ? `<span style="background:#1e293b;color:#cbd5e1;border:1px solid #334155;font-size:0.68rem;font-weight:700;padding:2px 7px;border-radius:999px;">${escapeHtml(feature.iauTypeKo)}${feature.iauType ? ` (${escapeHtml(feature.iauType)})` : ''}</span>` : ''}
+                    </div>
+
+                    <h2 style="margin:0 0 6px;font-size:1.12rem;font-weight:800;color:#f8fafc;line-height:1.3;">${escapeHtml(feature.name)}</h2>
+
+                    ${feature.bestMoonAge ? `
+                        <div style="display:inline-flex;align-items:center;gap:6px;background:rgba(56,189,248,0.12);border:1px solid rgba(56,189,248,0.3);color:#bae6fd;font-size:0.74rem;font-weight:700;padding:5px 9px;border-radius:8px;margin-bottom:8px;">
+                            <span>🌙</span>
+                            <span>추천 월령: ${escapeHtml(feature.bestMoonAge)}</span>
+                        </div>
+                    ` : ''}
+
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:0.74rem;color:#94a3b8;margin-bottom:8px;">
+                        <span>${escapeHtml(feature.sig || feature.iauTypeKo || '달 지형')}</span>
+                        <span style="display:inline-flex;align-items:center;gap:4px;">
+                            <span>난이도</span>
+                            <span>${buildDifficultyDots(feature.difficulty)}</span>
+                        </span>
+                    </div>
+
+                    <p style="margin:0;font-size:0.83rem;color:#e2e8f0;line-height:1.6;">${escapeHtml(detailDesc)}</p>
+                    ${wikiSummary ? `<p style="margin:8px 0 0;font-size:0.78rem;color:#94a3b8;line-height:1.58;padding-top:8px;border-top:1px dashed #24344e;">${escapeHtml(wikiSummary)}</p>` : ''}
+
+                    <div class="detail-minimap-wrap"><div id="detail-minimap"></div></div>
+
+                    <div class="detail-section-card">
+                        <div style="font-size:0.8rem;font-weight:800;color:#f8fafc;margin-bottom:8px;display:flex;align-items:center;gap:6px;">
+                            <span>🏛️</span>
+                            <span>IAU 공식 명칭 · 제원</span>
+                        </div>
+                        <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px 10px;font-size:0.75rem;">
+                            <div><span style="color:#64748b;display:block;font-size:0.68rem;">월면 좌표</span><span style="color:#e2e8f0;font-family:monospace;">${formatLunarCoords(feature.lat, feature.lng)}</span></div>
+                            <div><span style="color:#64748b;display:block;font-size:0.68rem;">지름 / 규모</span><span style="color:#e2e8f0;font-family:monospace;">${feature.diam ? `${feature.diam} km` : '광역'}</span></div>
+                            ${feature.lacQuad ? `<div><span style="color:#64748b;display:block;font-size:0.68rem;">USGS LAC 구역</span><span style="color:#cbd5e1;">${escapeHtml(feature.lacQuad)}</span></div>` : ''}
+                            ${feature.iauApprovalYear ? `<div><span style="color:#64748b;display:block;font-size:0.68rem;">IAU 공식 승인</span><span style="color:#cbd5e1;">${feature.iauApprovalYear}년</span></div>` : ''}
+                        </div>
+                        ${feature.iauOrigin ? `
+                            <div style="margin-top:8px;padding-top:8px;border-top:1px solid #24344e;font-size:0.75rem;color:#cbd5e1;line-height:1.5;">
+                                <span style="color:#60a5fa;font-weight:700;margin-right:4px;">명칭 유래:</span>${escapeHtml(feature.iauOrigin)}
+                            </div>
+                        ` : ''}
+                    </div>
+
+                    ${(feature.obsTiming || feature.obsVisual || feature.obsPhoto) ? `
+                        <div class="detail-section-card">
+                            <div style="font-size:0.82rem;font-weight:800;color:#f8fafc;margin-bottom:8px;display:flex;align-items:center;gap:6px;">
+                                <span>🔭</span>
+                                <span>실전 망원경 관측 가이드</span>
+                            </div>
+                            ${feature.obsTiming ? `<div style="background:#0f172a;border:1px solid #1e293b;border-radius:8px;padding:9px 10px;margin-bottom:7px;"><div style="font-size:0.74rem;font-weight:800;color:#60a5fa;margin-bottom:3px;">⏱️ 최적의 관측 타이밍</div><div style="font-size:0.78rem;color:#cbd5e1;line-height:1.55;">${escapeHtml(feature.obsTiming)}</div></div>` : ''}
+                            ${feature.obsVisual ? `<div style="background:#0f172a;border:1px solid #1e293b;border-radius:8px;padding:9px 10px;margin-bottom:7px;"><div style="font-size:0.74rem;font-weight:800;color:#38bdf8;margin-bottom:3px;">👀 무엇을 봐야 할까? (안시 관측)</div><div style="font-size:0.78rem;color:#cbd5e1;line-height:1.55;">${escapeHtml(feature.obsVisual)}</div></div>` : ''}
+                            ${feature.obsPhoto ? `<div style="background:#0f172a;border:1px solid #1e293b;border-radius:8px;padding:9px 10px;margin-bottom:8px;"><div style="font-size:0.74rem;font-weight:800;color:#a78bfa;margin-bottom:3px;">📸 사진 촬영 팁</div><div style="font-size:0.78rem;color:#cbd5e1;line-height:1.55;">${escapeHtml(feature.obsPhoto)}</div></div>` : ''}
+                            ${feature.recommendedMag ? `<div style="font-size:0.74rem;color:#93c5fd;font-weight:700;padding-top:4px;">🔎 추천 배율: ${escapeHtml(feature.recommendedMag)}</div>` : ''}
+                        </div>
+                    ` : ''}
+
+                    <div style="margin-top:12px;display:flex;flex-wrap:wrap;gap:6px;">
+                        ${feature.iauLink ? `<a href="${escapeHtml(feature.iauLink)}" target="_blank" rel="noopener noreferrer" class="detail-chip-btn">🏛️ USGS IAU 공식 문서</a>` : ''}
+                        <a href="${escapeHtml(wikiUrl)}" target="_blank" rel="noopener noreferrer" class="detail-chip-btn">🌐 위키백과</a>
+                        <a href="${escapeHtml(googleUrl)}" target="_blank" rel="noopener noreferrer" class="detail-chip-btn">🔍 구글 검색</a>
+                    </div>
+                `;
+            }
+
+            scrollEl.scrollTop = 0;
+
+            // Mount close-up NASA LRO mini-map inside detail view
+            setTimeout(() => {
+                const miniEl = document.getElementById('detail-minimap');
+                if (!miniEl || !currentDetailFeature || currentDetailFeature.id !== feature.id) return;
+                try {
+                    const isPolar = Math.abs(feature.lat) >= 72 || ['L1', 'L2', 'L3'].includes(feature.id);
+                    if (isPolar) {
+                        detailMiniMap = L.map(miniEl, { crs: L.CRS.EPSG3857, zoomControl: false, attributionControl: false, scrollWheelZoom: false });
+                        L.tileLayer('https://cartocdn-gusc.global.ssl.fastly.net/opmbuilder/api/v1/map/named/opm-moon-basemap-v0-1/all/{z}/{x}/{y}.png', { maxNativeZoom: 7, maxZoom: 10 }).addTo(detailMiniMap);
+                    } else {
+                        detailMiniMap = L.map(miniEl, { crs: L.CRS.EPSG4326, zoomControl: false, attributionControl: false, scrollWheelZoom: false });
+                        L.tileLayer('https://trek.nasa.gov/tiles/Moon/EQ/LRO_WAC_Mosaic_Global_303ppd_v02/1.0.0/default/default028mm/{z}/{y}/{x}.jpg', { maxNativeZoom: 8, maxZoom: 10, noWrap: true }).addTo(detailMiniMap);
+                    }
+                    if (['L1', 'L2', 'L3'].includes(feature.id)) {
+                        detailMiniMap.setView([0, 0], 1.5, { animate: false });
+                    } else {
+                        const viewDiam = Math.max(feature.diam || 25, 25) * 1.9;
+                        const dLat = (viewDiam / 2) / 30.32;
+                        const cosLat = Math.cos((feature.lat * Math.PI) / 180);
+                        const dLng = cosLat > 0.08 ? (viewDiam / 2) / (30.32 * cosLat) : dLat * 2;
+                        detailMiniMap.fitBounds([[feature.lat - dLat, feature.lng - dLng], [feature.lat + dLat, feature.lng + dLng]], { animate: false });
+                        L.circleMarker([feature.lat, feature.lng], { radius: 6, color: '#38bdf8', weight: 2, fillOpacity: 0.2 }).addTo(detailMiniMap);
+                    }
+                } catch (_) {}
+            }, 60);
+        }
+
+        function getRuklChartId(lat, lng) {
+            let normLng = lng;
+            while (normLng > 180) normLng -= 360;
+            while (normLng < -180) normLng += 360;
+            if (Math.abs(normLng) > 90) return null; 
+
+            const latRad = lat * Math.PI / 180;
+            const lngRad = normLng * Math.PI / 180;
+
+            const y = Math.sin(latRad);
+            const x = Math.cos(latRad) * Math.sin(lngRad);
+
+            const yEdges = [1.0, 0.75, 0.50, 0.25, 0.0, -0.25, -0.50, -0.75, -1.0];
+            const rowMapCounts = [7, 9, 11, 11, 11, 11, 9, 7];
+            let ruklMapId = 1;
+
+            for (let r = 0; r < 8; r++) {
+                const yTop = yEdges[r];
+                const yBottom = yEdges[r+1];
+                const numMaps = rowMapCounts[r];
+
+                if (y <= yTop + 0.0001 && y >= yBottom - 0.0001) {
+                    for (let c = 0; c < numMaps; c++) {
+                        const xCenterIdx = c - (numMaps - 1) / 2;
+                        let xLeft = (xCenterIdx * 2 - 1) / 11;
+                        let xRight = (xCenterIdx * 2 + 1) / 11;
+
+                        if (c === 0) xLeft = -1.1; 
+                        if (c === numMaps - 1) xRight = 1.1; 
+
+                        if (x >= xLeft - 0.0001 && x <= xRight + 0.0001) {
+                            return ruklMapId + c;
+                        }
+                    }
+                }
+                ruklMapId += numMaps;
+            }
+            return null;
+        }
+
+        function renderList() {
+            const listContainer = document.getElementById('feature-list');
+            listContainer.innerHTML = '';
+            
+            const sortControls = document.getElementById('sort-controls');
+            // [최적화 3] Fragment를 이용하여 한 번에 DOM 렌더링
+            const fragment = document.createDocumentFragment();
+
+            if (currentType === 'rukl') {
+                sortControls.style.display = 'none';
+                const wikiLink = document.createElement('a');
+                wikiLink.href = 'https://the-moon.us/wiki/R%C3%BCkl_Index_Map';
+                wikiLink.target = '_blank';
+                wikiLink.className = 'flex justify-start items-center gap-3 mx-[20px] my-3 px-3 py-2 bg-black hover:bg-slate-800 text-white font-bold rounded-md border-2 border-white transition-colors text-sm';
+                wikiLink.style.textDecoration = 'none';
+                wikiLink.innerHTML = `
+                    <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" class="text-white">
+                        <polyline points="2 4 7 20 12 10 17 20 22 4"></polyline>
+                    </svg>
+                    <span>The Moon Wiki</span>
+                `;
+                fragment.appendChild(wikiLink);
+            } else {
+                sortControls.style.display = 'flex';
+            }
+
+            const sourceFeatures = (currentType === 'rukl') ? ruklFeatures : moonFeatures;
+            let filtered = sourceFeatures.filter(f => (currentType === 'luna100' ? f.lunaId : (currentType === 'all' || f.types.includes(currentType))));
+            
+            if (searchQuery) {
+                filtered = filtered.filter(f => {
+                    const hay = `${f.name} ${f.enName || ''} ${f.id} ${f.lunaId || ''} ${f.lacQuad || ''} ${f.iauTypeKo || ''} ${f.desc || ''}`.toLowerCase();
+                    return hay.includes(searchQuery);
+                });
+            }
+
+            if (currentSort === 'name') {
+                filtered.sort((a, b) => a.name.localeCompare(b.name));
+            } else if (currentSort === 'priority') {
+                filtered.sort((a, b) => ((a.priority || 3) - (b.priority || 3)) || ((b.diam || 0) - (a.diam || 0)));
+            } else if (currentSort === 'diam') {
+                filtered.sort((a, b) => (b.diam || 0) - (a.diam || 0));
+            } else {
+                if (currentType === 'luna100') {
+                    filtered.sort((a, b) => a.lunaNum - b.lunaNum); // 캐싱된 숫자로 빠르게 정렬
+                } else if (currentType === 'rukl') {
+                    filtered.sort((a, b) => a.ruklId - b.ruklId);
+                } else {
+                    filtered.sort((a, b) => {
+                        // 캐싱된 접두사와 숫자로 빠르게 정렬
+                        if(a.typeStr !== b.typeStr) return a.typeStr.localeCompare(b.typeStr);
+                        return a.typeNum - b.typeNum;
+                    });
+                }
+            }
+
+            if (filtered.length === 0) { 
+                const emptyMsg = document.createElement('div');
+                emptyMsg.style.padding = '20px';
+                emptyMsg.style.color = '#94a3b8';
+                emptyMsg.style.textAlign = 'center';
+                emptyMsg.textContent = '결과 없음';
+                fragment.appendChild(emptyMsg);
+            } else {
+                filtered.forEach(feature => {
+                    const item = document.createElement('div');
+                    item.className = 'feature-item';
+                    item.id = `item-${feature.id}`;
+                    
+                    let displayId = (currentType === 'luna100') ? feature.lunaId : 
+                                    (currentType === 'rukl') ? `구역 ${feature.ruklId}` :
+                                    (feature.lunaId && feature.id !== feature.lunaId ? `${feature.id} / ${feature.lunaId}` : feature.id);
+                    
+                    let ruklTag = '';
+                    if (currentType !== 'rukl') {
+                        let ruklNum = feature.types.includes('rukl') ? feature.ruklId : (feature.ruklId || getRuklChartId(feature.lat, feature.lng));
+                        ruklTag = ruklNum ? `<span class="rukl-tag" title="뤼클 챠트 번호">R${ruklNum}</span>` : '';
+                    }
+                    const diamTag = feature.diam && currentType !== 'rukl'
+                        ? `<span style="font-size:0.68rem;color:#64748b;margin-left:6px;font-family:monospace;">Ø${feature.diam}km</span>`
+                        : '';
+                    const lunaBadge = (feature.lunaId && currentType !== 'luna100')
+                        ? `<span class="luna-mini-badge">${feature.lunaId}</span>`
+                        : '';
+
+                    item.innerHTML = `<div class="feature-id-container"><span class="feature-id" style="display:inline-block; margin-bottom:0;">${displayId}</span>${lunaBadge}${diamTag}${ruklTag}</div><div class="feature-name">${feature.name}</div><div class="feature-desc">${feature.desc}</div>`;
+                    item.addEventListener('click', () => selectFeature(feature, true));
+                    fragment.appendChild(item);
+                });
+            }
+
+            listContainer.appendChild(fragment); // 최적화: 만들어진 DOM을 한 번에 리스트 컨테이너에 삽입
+        }
+
+        let blinkTimeoutId = null;
+        let blinkIntervalId = null;
+        let blinkEntity2D = null;
+        let blinkEntity3D = null;
+
+        function clearBlinkingCircle() {
+            if (blinkTimeoutId) { clearTimeout(blinkTimeoutId); blinkTimeoutId = null; }
+            if (blinkIntervalId) { clearInterval(blinkIntervalId); blinkIntervalId = null; }
+            if (blinkEntity2D && map2D) { 
+                map2D.removeLayer(blinkEntity2D); 
+                blinkEntity2D = null; 
+            }
+            if (blinkEntity3D && map3D) { 
+                map3D.entities.remove(blinkEntity3D); 
+                blinkEntity3D = null; 
+            }
+        }
+
+        function showBlinkingCircle(feature) {
+            clearBlinkingCircle(); 
+            const actualRadius = (feature.diam || 10) * 1000 / 2;
+            const radiusMeters = Math.max(actualRadius, 15000); 
+
+            if (is3D && map3D) {
+                blinkEntity3D = map3D.entities.add({
+                    position: Cesium.Cartesian3.fromDegrees(feature.lng, feature.lat, 0, Cesium.Ellipsoid.MOON),
+                    ellipse: {
+                        semiMinorAxis: radiusMeters,
+                        semiMajorAxis: radiusMeters,
+                        material: Cesium.Color.DODGERBLUE.withAlpha(0.5),
+                        outline: true,
+                        outlineColor: Cesium.Color.DODGERBLUE,
+                        outlineWidth: 4,
+                        height: 5000 
+                    }
+                });
+
+                let toggles = 0;
+                blinkIntervalId = setInterval(() => {
+                    toggles++;
+                    if(blinkEntity3D) blinkEntity3D.show = (toggles % 2 === 0);
+                    if (toggles >= 5) clearBlinkingCircle();
+                }, 400);
+
+            } else if (!is3D && map2D) {
+                blinkEntity2D = L.circle([feature.lat, feature.lng], {
+                    color: '#1e90ff',
+                    fillColor: '#1e90ff',
+                    fillOpacity: 0.5,
+                    radius: radiusMeters,
+                    weight: 3
+                }).addTo(map2D);
+
+                let toggles = 0;
+                blinkIntervalId = setInterval(() => {
+                    toggles++;
+                    if (blinkEntity2D) {
+                        if (toggles % 2 === 0) map2D.addLayer(blinkEntity2D);
+                        else map2D.removeLayer(blinkEntity2D);
+                    }
+                    if (toggles >= 5) clearBlinkingCircle();
+                }, 400);
+            }
+        }
+
+        function flyToFeature(feature, zoomOut = false) {
+            clearBlinkingCircle();
+            let targetZoom;
+            let willBlink = false;
+
+            if (zoomOut) {
+                targetZoom = is3D ? 3.5 : 1.5;
+                willBlink = true;
+            } else {
+                if (is3D) {
+                    targetZoom = 6.5;
+                    if (feature.types && feature.types.includes('lander')) {
+                        targetZoom = 9.8;
+                    } else if (feature.diam) {
+                        targetZoom = Math.max(2.5, Math.min(14.5 - Math.log2(feature.diam), 9.5));
+                    }
+                } else {
+                    targetZoom = 5.0;
+                    if (feature.types && feature.types.includes('lander')) {
+                        targetZoom = 8.1;
+                    } else if (feature.diam) {
+                        targetZoom = Math.max(1.8, Math.min(13.0 - Math.log2(feature.diam), 8.1));
+                    }
+                }
+            }
+
+            if (is3D) {
+                flyTo3D(feature.lat, feature.lng, targetZoom);
+            } else {
+                map2D.flyTo([feature.lat, feature.lng], targetZoom, { animate: true, duration: 1.5 });
+            }
+
+            if (willBlink) {
+                blinkTimeoutId = setTimeout(() => {
+                    showBlinkingCircle(feature);
+                }, 1700);
+            }
+        }
+
+        function selectFeature(feature, updateMap = false) {
+            let element = document.getElementById(`item-${feature.id}`);
+            
+            if (!element && updateMap && (!feature.types || !feature.types.includes('rukl'))) {
+                const newType = 'all';
+                if (currentType !== newType) {
+                    applyTabToggleLogic(currentType, newType); 
+                    currentType = newType;
+                    searchQuery = ''; renderList();
+                    document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
+                    document.querySelector(`.nav-btn[data-type="${currentType}"]`).classList.add('active');
+                    element = document.getElementById(`item-${feature.id}`);
+                    update2DDeclutter(); 
+                    if (map3D) update3DDeclutter();
+                }
+            }
+
+            document.querySelectorAll('.feature-item').forEach(el => el.classList.remove('active'));
+            if (element) { element.classList.add('active'); }
+
+            selectedFeatureId = feature.id;
+            isZoomedOut = false;
+
+            // Show rich detail view in place of list (like Luna 100)
+            renderDetailPanel(feature);
+
+            if (updateMap) {
+                flyToFeature(feature, false);
+            }
+        }
+        
+        document.addEventListener('DOMContentLoaded', initMap);
+    </script>
+</body>
+</html>

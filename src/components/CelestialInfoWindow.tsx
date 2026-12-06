@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   ArrowLeftToLine,
@@ -8,12 +8,14 @@ import {
   BookOpen,
   Calendar,
   CheckCircle2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Circle,
   Crosshair,
   ExternalLink,
   Loader2,
+  Map as MapIcon,
   MapPin,
   Maximize2,
   Navigation,
@@ -23,8 +25,10 @@ import {
   Route,
   Share2,
   Star,
+  Sun,
   Target,
   Trash2,
+  Trophy,
   Wrench,
   X,
 } from 'lucide-react';
@@ -97,6 +101,8 @@ import {
 } from '../utils/supernovae';
 import { getUiTheme } from '../utils/themeClasses';
 import { CobsLightcurveChart } from './CobsLightcurveChart';
+import { LunarToolMode } from './LunarToolModal';
+import { SolarWeatherPanel, SolarWeatherTab } from './SolarWeatherPanel';
 import { TargetShareModal } from './TargetShareModal';
 
 const IAU_CONSTELLATION_NAMES: Record<string, string> = {
@@ -236,6 +242,10 @@ export interface CelestialInfoWindowProps {
   onStartStarHopFromGuide?: (guide: StarHopGuide) => void;
   onClearInteractiveStarHop?: () => void;
   onSelectObject?: (item: SelectedItem) => void;
+  onOpenLunarTool?: (mode: LunarToolMode) => void;
+  onOpenSolarWeather?: (tab?: SolarWeatherTab) => void;
+  onScrubTime?: (nextTimestampMs: number) => void;
+  onJumpToNow?: () => void;
 }
 
 export function CelestialInfoWindow({
@@ -274,10 +284,22 @@ export function CelestialInfoWindow({
   onStartStarHopFromGuide,
   onClearInteractiveStarHop,
   onSelectObject,
+  onOpenLunarTool,
+  onOpenSolarWeather,
+  onScrubTime,
+  onJumpToNow,
 }: CelestialInfoWindowProps) {
   const ui = getUiTheme(theme);
   const [detailTargetListId, setDetailTargetListId] = useState<string>('__tonight__');
   const [shareOpen, setShareOpen] = useState(false);
+  const [solarWeatherExpanded, setSolarWeatherExpanded] = useState(true);
+  const [altGraphDragging, setAltGraphDragging] = useState(false);
+  const altDragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startMs: number;
+    width: number;
+  } | null>(null);
   const [detailLogDraft, setDetailLogDraft] = useState<{
     id: string | null;
     observedAtLocal: string;
@@ -1054,17 +1076,20 @@ export function CelestialInfoWindow({
     nameLanguage,
   ]);
 
-  // Compact SVG polyline for 24h altitude curve + solar day/twilight/night bar
+  // Compact SVG polyline for 24h altitude curve (-10°..+90° clamped) with full-height sky-phase background
   const svgW = 230;
-  const curveH = 74;
-  const barGap = 5;
-  const barH = 9;
-  const barY = curveH + barGap;
-  const svgH = barY + barH;
+  const svgH = 88;
+  const plotTop = 14;
+  const plotBottom = svgH - 2;
+  const plotH = plotBottom - plotTop;
   const offsetToX = (offsetHours: number) => ((offsetHours + 12) / 24) * svgW;
-  const altToY = (alt: number) => curveH / 2 - (alt / 90) * (curveH / 2 - 5);
+  const altToY = (alt: number) => {
+    const clamped = Math.max(-10, Math.min(90, alt));
+    return plotTop + ((90 - clamped) / 100) * plotH;
+  };
   const horizonY = altToY(0);
   const optimalY = altToY(30);
+  const alt60Y = altToY(60);
   const altCurve = altProfile.points;
   const curvePoints = altCurve
     .map((pt) => `${offsetToX(pt.offsetHours).toFixed(1)},${altToY(pt.altDeg).toFixed(1)}`)
@@ -1073,6 +1098,11 @@ export function CelestialInfoWindow({
   const nowX = offsetToX(0);
   const nowY = nowPoint ? altToY(nowPoint.altDeg) : horizonY;
   const maxAlt = altProfile.maxAlt;
+  const centerDateTimeLabel = (() => {
+    const d = new Date(obsTimeMs);
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  })();
 
   const strokeColor =
     theme === 'red' ? '#EF4444' : theme === 'white' ? '#2563EB' : '#06B6D4';
@@ -1087,10 +1117,23 @@ export function CelestialInfoWindow({
       ? 'rgba(18,3,3,0.92)'
       : 'rgba(10,16,28,0.92)';
   const dayBarFill =
-    theme === 'red' ? '#B91C1C' : '#7DD3FC';
+    theme === 'red'
+      ? 'rgba(185, 28, 28, 0.34)'
+      : theme === 'white'
+      ? 'rgba(125, 211, 252, 0.36)'
+      : 'rgba(56, 189, 248, 0.24)';
   const twilightBarFill =
-    theme === 'red' ? '#5C1111' : theme === 'white' ? '#64748B' : '#475569';
-  const nightBarFill = '#000000';
+    theme === 'red'
+      ? 'rgba(127, 29, 29, 0.26)'
+      : theme === 'white'
+      ? 'rgba(148, 163, 184, 0.30)'
+      : 'rgba(99, 102, 241, 0.22)';
+  const nightBarFill =
+    theme === 'red'
+      ? 'rgba(10, 1, 1, 0.78)'
+      : theme === 'white'
+      ? 'rgba(15, 23, 42, 0.22)'
+      : 'rgba(2, 6, 23, 0.72)';
   const clampLabelX = (x: number) => Math.max(24, Math.min(svgW - 24, x));
 
   const targetMeta = getSelectedObjectMeta(selected);
@@ -1466,6 +1509,32 @@ export function CelestialInfoWindow({
             </div>
           );
         })()}
+
+        {/* Moon Dedicated Tools: Lunar 100 Challenge & Lunar Explorer */}
+        {selected.kind === 'planet' && selected.data.id === 'Moon' && onOpenLunarTool && (
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              onClick={() => onOpenLunarTool('luna100')}
+              title="루나 100 챌린지 창 열기 (성도 중앙)"
+              className={`py-1.5 px-2 border text-[10.5px] tracking-[-0.04em] font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer ${ui.buttonActive}`}
+              style={{ borderRadius: '5px' }}
+            >
+              <Trophy className="w-3.5 h-3.5 shrink-0" />
+              <span>루나 100 챌린지</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenLunarTool('lunarexplorer')}
+              title="달 지형 탐색 (2D/3D 달 지도) 창 열기 (성도 중앙)"
+              className={`py-1.5 px-2 border text-[10.5px] tracking-[-0.04em] font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer ${ui.buttonIdle}`}
+              style={{ borderRadius: '5px' }}
+            >
+              <MapIcon className="w-3.5 h-3.5 shrink-0" />
+              <span>달 지형</span>
+            </button>
+          </div>
+        )}
 
         {/* Precision Telemetry Grid */}
         <div
@@ -2341,6 +2410,35 @@ export function CelestialInfoWindow({
             );
           })()}
 
+        {/* Real-Time Sun (NASA SDO) & Space Weather / Aurora (NOAA SWPC) */}
+        {selected.kind === 'planet' && selected.data.id === 'Sun' && (
+          <div className={`border p-2 space-y-2 ${ui.border}`} style={{ borderRadius: '6px' }}>
+            <button
+              type="button"
+              onClick={() => setSolarWeatherExpanded((v) => !v)}
+              aria-expanded={solarWeatherExpanded}
+              className={`w-full flex items-center justify-between gap-1.5 text-left font-semibold text-[11px] cursor-pointer ${ui.textPrimary}`}
+            >
+              <span className="flex items-center gap-1.5 min-w-0">
+                <Sun className={`w-3.5 h-3.5 shrink-0 ${ui.accentText}`} />
+                <span className="truncate">실시간 태양 · 우주날씨</span>
+              </span>
+              <ChevronDown
+                className={`w-3.5 h-3.5 shrink-0 transition-transform ${
+                  solarWeatherExpanded ? '' : '-rotate-90'
+                } ${ui.textMuted}`}
+              />
+            </button>
+            {solarWeatherExpanded && (
+              <SolarWeatherPanel
+                theme={theme}
+                compact
+                onExpandModal={(tab) => onOpenSolarWeather?.(tab)}
+              />
+            )}
+          </div>
+        )}
+
         {/* COBS (Comet Observation Database) Live Details & Recent Observations */}
         {selected.kind === 'planet' &&
           selected.data.group === 'comet' &&
@@ -2816,12 +2914,56 @@ export function CelestialInfoWindow({
         {/* 24-Hour Altitude Curve */}
         <div className={`border p-2 space-y-1.5 ${ui.border}`} style={{ borderRadius: '6px' }}>
           <div className="flex items-center justify-between gap-1">
-            <span className={`font-semibold whitespace-nowrap tracking-[-0.05em] ${ui.textPrimary}`}>
-              24시간 고도
-            </span>
-            <span className={`font-mono text-[9.5px] tracking-[-0.04em] tabular-nums whitespace-nowrap ${ui.textMuted}`}>
-              최고 {maxAlt.altDeg.toFixed(0)}° ({maxAlt.label})
-            </span>
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span className={`font-semibold whitespace-nowrap tracking-[-0.05em] ${ui.textPrimary}`}>
+                24시간 고도
+              </span>
+              {(onJumpToNow || onScrubTime) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (onJumpToNow) {
+                      onJumpToNow();
+                    } else if (onScrubTime) {
+                      onScrubTime(Date.now());
+                    }
+                  }}
+                  title="현재 시각으로 이동"
+                  className={`px-1.5 py-0.5 text-[9.5px] font-semibold leading-none whitespace-nowrap border transition-colors cursor-pointer ${
+                    !observer.useLiveTime
+                      ? theme === 'white'
+                        ? 'bg-blue-50 border-blue-300 text-blue-700 hover:bg-blue-100'
+                        : theme === 'red'
+                        ? 'bg-red-900/70 border-red-500/80 text-red-100 hover:bg-red-800/80'
+                        : 'bg-cyan-950/70 border-cyan-400/60 text-cyan-200 hover:bg-cyan-900/70'
+                      : theme === 'white'
+                      ? 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                      : theme === 'red'
+                      ? 'bg-red-950/50 border-red-900/70 text-red-300/85 hover:bg-red-900/60 hover:text-red-100'
+                      : 'bg-slate-900/70 border-slate-700/80 text-slate-300 hover:bg-slate-800 hover:text-white'
+                  }`}
+                  style={{ borderRadius: '4px' }}
+                >
+                  현재시간
+                </button>
+              )}
+            </div>
+            {onScrubTime ? (
+              <button
+                type="button"
+                onClick={() =>
+                  onScrubTime(obsTimeMs + maxAlt.offsetHours * 3600 * 1000)
+                }
+                title="클릭하여 최고 고도(남중) 시각으로 이동"
+                className={`font-mono text-[9.5px] tracking-[-0.04em] tabular-nums whitespace-nowrap hover:underline cursor-pointer ${ui.textMuted}`}
+              >
+                최고 {maxAlt.altDeg.toFixed(0)}° ({maxAlt.label})
+              </button>
+            ) : (
+              <span className={`font-mono text-[9.5px] tracking-[-0.04em] tabular-nums whitespace-nowrap ${ui.textMuted}`}>
+                최고 {maxAlt.altDeg.toFixed(0)}° ({maxAlt.label})
+              </span>
+            )}
           </div>
           {altProfile.isCircumpolar ? (
             <div className={`text-[10.5px] font-medium ${ui.textSecondary}`}>
@@ -2833,13 +2975,28 @@ export function CelestialInfoWindow({
             </div>
           ) : (
             <div className="grid grid-cols-2 gap-1.5">
-              <div
-                className={`flex items-center justify-between gap-1 px-2 py-1 border ${
+              <button
+                type="button"
+                disabled={!altProfile.primaryRise || !onScrubTime}
+                onClick={() => {
+                  if (!altProfile.primaryRise || !onScrubTime) return;
+                  onScrubTime(obsTimeMs + altProfile.primaryRise.offsetHours * 3600 * 1000);
+                }}
+                title={
+                  altProfile.primaryRise && onScrubTime
+                    ? `클릭하여 뜨는 시각(${altProfile.primaryRise.label})으로 이동`
+                    : undefined
+                }
+                className={`flex items-center justify-between gap-1 px-2 py-1 border text-left transition-all ${
+                  altProfile.primaryRise && onScrubTime
+                    ? 'cursor-pointer hover:brightness-110 active:scale-[0.98]'
+                    : 'cursor-default opacity-80'
+                } ${
                   theme === 'white'
-                    ? 'bg-emerald-50 border-emerald-200'
+                    ? 'bg-emerald-50 border-emerald-200 hover:bg-emerald-100/80'
                     : theme === 'red'
-                    ? 'bg-red-950/60 border-red-800/70'
-                    : 'bg-emerald-950/45 border-emerald-500/35'
+                    ? 'bg-red-950/60 border-red-800/70 hover:border-red-600/80'
+                    : 'bg-emerald-950/45 border-emerald-500/35 hover:border-emerald-400/70'
                 }`}
                 style={{ borderRadius: '4px' }}
               >
@@ -2860,14 +3017,29 @@ export function CelestialInfoWindow({
                 >
                   {altProfile.primaryRise?.label ?? '--:--'}
                 </span>
-              </div>
-              <div
-                className={`flex items-center justify-between gap-1 px-2 py-1 border ${
+              </button>
+              <button
+                type="button"
+                disabled={!altProfile.primarySet || !onScrubTime}
+                onClick={() => {
+                  if (!altProfile.primarySet || !onScrubTime) return;
+                  onScrubTime(obsTimeMs + altProfile.primarySet.offsetHours * 3600 * 1000);
+                }}
+                title={
+                  altProfile.primarySet && onScrubTime
+                    ? `클릭하여 지는 시각(${altProfile.primarySet.label})으로 이동`
+                    : undefined
+                }
+                className={`flex items-center justify-between gap-1 px-2 py-1 border text-left transition-all ${
+                  altProfile.primarySet && onScrubTime
+                    ? 'cursor-pointer hover:brightness-110 active:scale-[0.98]'
+                    : 'cursor-default opacity-80'
+                } ${
                   theme === 'white'
-                    ? 'bg-amber-50 border-amber-200'
+                    ? 'bg-amber-50 border-amber-200 hover:bg-amber-100/80'
                     : theme === 'red'
-                    ? 'bg-red-950/35 border-red-900/65'
-                    : 'bg-amber-950/45 border-amber-500/35'
+                    ? 'bg-red-950/35 border-red-900/65 hover:border-red-600/80'
+                    : 'bg-amber-950/45 border-amber-500/35 hover:border-amber-400/70'
                 }`}
                 style={{ borderRadius: '4px' }}
               >
@@ -2888,117 +3060,73 @@ export function CelestialInfoWindow({
                 >
                   {altProfile.primarySet?.label ?? '--:--'}
                 </span>
-              </div>
+              </button>
             </div>
           )}
           <svg
             viewBox={`0 0 ${svgW} ${svgH}`}
-            className="w-full overflow-visible"
+            className={`w-full overflow-visible select-none touch-none ${
+              onScrubTime
+                ? altGraphDragging
+                  ? 'cursor-grabbing'
+                  : 'cursor-ew-resize'
+                : ''
+            }`}
             style={{ height: `${svgH}px` }}
+            onPointerDown={(e) => {
+              if (!onScrubTime || e.button !== 0) return;
+              const rect = e.currentTarget.getBoundingClientRect();
+              if (rect.width <= 0) return;
+              e.currentTarget.setPointerCapture(e.pointerId);
+              altDragRef.current = {
+                pointerId: e.pointerId,
+                startX: e.clientX,
+                startMs: obsTimeMs,
+                width: rect.width,
+              };
+              setAltGraphDragging(true);
+            }}
+            onPointerMove={(e) => {
+              const drag = altDragRef.current;
+              if (!drag || !onScrubTime || drag.pointerId !== e.pointerId) return;
+              const dx = e.clientX - drag.startX;
+              if (Math.abs(dx) < 1) return;
+              const deltaHours = -(dx / drag.width) * 24;
+              onScrubTime(drag.startMs + deltaHours * 3600 * 1000);
+            }}
+            onPointerUp={(e) => {
+              if (altDragRef.current?.pointerId === e.pointerId) {
+                altDragRef.current = null;
+                setAltGraphDragging(false);
+                if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                  e.currentTarget.releasePointerCapture(e.pointerId);
+                }
+              }
+            }}
+            onPointerCancel={(e) => {
+              if (altDragRef.current?.pointerId === e.pointerId) {
+                altDragRef.current = null;
+                setAltGraphDragging(false);
+              }
+            }}
+            onDoubleClick={(e) => {
+              if (!onScrubTime) return;
+              const rect = e.currentTarget.getBoundingClientRect();
+              if (rect.width <= 0) return;
+              const relX = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+              const offsetHours = (relX - 0.5) * 24;
+              onScrubTime(obsTimeMs + offsetHours * 3600 * 1000);
+            }}
           >
+            <title>좌우로 드래그해 시간 이동 · 더블클릭으로 해당 시각을 중심으로 이동</title>
             <defs>
-              <clipPath id="nox-sky-phase-bar-clip">
-                <rect x={0} y={barY} width={svgW} height={barH} rx={2.5} ry={2.5} />
+              <clipPath id="nox-sky-phase-bg-clip">
+                <rect x={0} y={plotTop} width={svgW} height={plotH} rx={3} ry={3} />
               </clipPath>
             </defs>
-            <line
-              x1={0}
-              y1={optimalY}
-              x2={svgW}
-              y2={optimalY}
-              stroke="currentColor"
-              strokeOpacity={0.18}
-              strokeDasharray="3 3"
-            />
-            <line
-              x1={0}
-              y1={horizonY}
-              x2={svgW}
-              y2={horizonY}
-              stroke="currentColor"
-              strokeOpacity={0.4}
-            />
-            <line
-              x1={nowX}
-              y1={2}
-              x2={nowX}
-              y2={barY + barH}
-              stroke={strokeColor}
-              strokeOpacity={0.28}
-              strokeWidth={0.9}
-              strokeDasharray="2 2"
-            />
-            <polyline fill="none" stroke={strokeColor} strokeWidth={1.6} points={curvePoints} />
-            {altProfile.rises.map((crossing, idx) => {
-              const cx = offsetToX(crossing.offsetHours);
-              const isPrimary = altProfile.primaryRise === crossing;
-              return (
-                <g key={`rise-${idx}`}>
-                  <circle
-                    cx={cx}
-                    cy={horizonY}
-                    r={3}
-                    fill={riseColor}
-                    stroke={labelHaloColor}
-                    strokeWidth={1.1}
-                  />
-                  {isPrimary && (
-                    <text
-                      x={clampLabelX(cx)}
-                      y={horizonY - 12}
-                      textAnchor="middle"
-                      fontSize={9.8}
-                      fontWeight={700}
-                      fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
-                      fill={riseColor}
-                      stroke={labelHaloColor}
-                      strokeWidth={3}
-                      strokeLinejoin="round"
-                      paintOrder="stroke"
-                    >
-                      ↑{crossing.label}
-                    </text>
-                  )}
-                </g>
-              );
-            })}
-            {altProfile.sets.map((crossing, idx) => {
-              const cx = offsetToX(crossing.offsetHours);
-              const isPrimary = altProfile.primarySet === crossing;
-              return (
-                <g key={`set-${idx}`}>
-                  <circle
-                    cx={cx}
-                    cy={horizonY}
-                    r={3}
-                    fill={setColor}
-                    stroke={labelHaloColor}
-                    strokeWidth={1.1}
-                  />
-                  {isPrimary && (
-                    <text
-                      x={clampLabelX(cx)}
-                      y={horizonY + 18}
-                      textAnchor="middle"
-                      fontSize={9.8}
-                      fontWeight={700}
-                      fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
-                      fill={setColor}
-                      stroke={labelHaloColor}
-                      strokeWidth={3}
-                      strokeLinejoin="round"
-                      paintOrder="stroke"
-                    >
-                      ↓{crossing.label}
-                    </text>
-                  )}
-                </g>
-              );
-            })}
-            <circle cx={nowX} cy={nowY} r={3} fill={strokeColor} />
 
-            {/* Day (transparent) / Twilight (mid-tone) / Night (black) bar */}
-            <g clipPath="url(#nox-sky-phase-bar-clip)">
+            {/* Full-height Day / Twilight / Night background bands */}
+            <g clipPath="url(#nox-sky-phase-bg-clip)">
               {altProfile.skySegments.map((seg, idx) => {
                 const x1 = offsetToX(seg.startOffsetHours);
                 const x2 = offsetToX(seg.endOffsetHours);
@@ -3019,42 +3147,237 @@ export function CelestialInfoWindow({
                   <rect
                     key={`sky-seg-${idx}`}
                     x={x1}
-                    y={barY}
+                    y={plotTop}
                     width={w}
-                    height={barH}
+                    height={plotH}
                     fill={fill}
                   >
                     <title>{phaseTitle}</title>
                   </rect>
                 );
               })}
+
+              {/* Subtle gridlines (+60°, +30°, 0° horizon) */}
+              <line
+                x1={0}
+                y1={alt60Y}
+                x2={svgW}
+                y2={alt60Y}
+                stroke="currentColor"
+                strokeOpacity={0.14}
+                strokeDasharray="2 3"
+              />
+              <line
+                x1={0}
+                y1={optimalY}
+                x2={svgW}
+                y2={optimalY}
+                stroke="currentColor"
+                strokeOpacity={0.24}
+                strokeDasharray="3 3"
+              />
+              <line
+                x1={0}
+                y1={horizonY}
+                x2={svgW}
+                y2={horizonY}
+                stroke="currentColor"
+                strokeOpacity={0.5}
+                strokeWidth={0.9}
+              />
+
+              {/* Altitude Curve (flattened at -10° floor) */}
+              <polyline
+                fill="none"
+                stroke={strokeColor}
+                strokeWidth={1.75}
+                strokeLinejoin="round"
+                strokeLinecap="round"
+                points={curvePoints}
+              />
             </g>
+
+            {/* Plot border */}
             <rect
               x={0.4}
-              y={barY + 0.4}
+              y={plotTop + 0.4}
               width={svgW - 0.8}
-              height={barH - 0.8}
-              rx={2.5}
-              ry={2.5}
+              height={plotH - 0.8}
+              rx={3}
+              ry={3}
               fill="none"
               stroke="currentColor"
-              strokeOpacity={0.35}
+              strokeOpacity={0.32}
               strokeWidth={0.8}
             />
+
+            {/* Center Current Date & Time Playhead */}
             <line
               x1={nowX}
-              y1={barY}
+              y1={plotTop - 1}
               x2={nowX}
-              y2={barY + barH}
+              y2={plotBottom}
               stroke={strokeColor}
-              strokeWidth={1.2}
+              strokeOpacity={0.85}
+              strokeWidth={1.15}
+              strokeDasharray="2.5 2"
+            />
+            <g>
+              <rect
+                x={nowX - 36}
+                y={0.5}
+                width={72}
+                height={12}
+                rx={3}
+                fill={
+                  theme === 'white'
+                    ? '#EFF6FF'
+                    : theme === 'red'
+                    ? '#2A0505'
+                    : '#0C1A2E'
+                }
+                stroke={strokeColor}
+                strokeWidth={0.8}
+              />
+              <text
+                x={nowX}
+                y={9.2}
+                textAnchor="middle"
+                fontSize={8.4}
+                fontWeight={700}
+                fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                fill={strokeColor}
+              >
+                {centerDateTimeLabel}
+              </text>
+            </g>
+
+            {/* Centered Altitude Scale Numbers (60°, 30°, 0°) */}
+            <g pointerEvents="none">
+              {[
+                { label: '60°', y: alt60Y, strong: false },
+                { label: '30°', y: optimalY, strong: false },
+                { label: '0°', y: horizonY, strong: true },
+              ].map((tick) => (
+                <text
+                  key={`alt-tick-${tick.label}`}
+                  x={nowX}
+                  y={tick.y + 2.7}
+                  textAnchor="middle"
+                  fontSize={7.8}
+                  fontWeight={tick.strong ? 700 : 600}
+                  fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                  fill={
+                    tick.strong
+                      ? theme === 'white'
+                        ? '#0F172A'
+                        : theme === 'red'
+                        ? '#FEE2E2'
+                        : '#F8FAFC'
+                      : theme === 'white'
+                      ? '#334155'
+                      : theme === 'red'
+                      ? '#FCA5A5'
+                      : '#CBD5E1'
+                  }
+                  stroke={labelHaloColor}
+                  strokeWidth={3}
+                  strokeLinejoin="round"
+                  paintOrder="stroke"
+                >
+                  {tick.label}
+                </text>
+              ))}
+            </g>
+
+            {/* Rise & Set Markers */}
+            {altProfile.rises.map((crossing, idx) => {
+              const cx = offsetToX(crossing.offsetHours);
+              const isPrimary = altProfile.primaryRise === crossing;
+              return (
+                <g key={`rise-${idx}`}>
+                  <circle
+                    cx={cx}
+                    cy={horizonY}
+                    r={3}
+                    fill={riseColor}
+                    stroke={labelHaloColor}
+                    strokeWidth={1.1}
+                  />
+                  {isPrimary && (
+                    <text
+                      x={clampLabelX(cx)}
+                      y={horizonY - 8}
+                      textAnchor="middle"
+                      fontSize={9.4}
+                      fontWeight={700}
+                      fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                      fill={riseColor}
+                      stroke={labelHaloColor}
+                      strokeWidth={3}
+                      strokeLinejoin="round"
+                      paintOrder="stroke"
+                    >
+                      ↑{crossing.label}
+                    </text>
+                  )}
+                </g>
+              );
+            })}
+            {altProfile.sets.map((crossing, idx) => {
+              const cx = offsetToX(crossing.offsetHours);
+              const isPrimary = altProfile.primarySet === crossing;
+              const primaryRiseX = altProfile.primaryRise
+                ? offsetToX(altProfile.primaryRise.offsetHours)
+                : null;
+              const setLabelY =
+                primaryRiseX !== null && Math.abs(cx - primaryRiseX) < 40
+                  ? horizonY - 20
+                  : horizonY - 8;
+              return (
+                <g key={`set-${idx}`}>
+                  <circle
+                    cx={cx}
+                    cy={horizonY}
+                    r={3}
+                    fill={setColor}
+                    stroke={labelHaloColor}
+                    strokeWidth={1.1}
+                  />
+                  {isPrimary && (
+                    <text
+                      x={clampLabelX(cx)}
+                      y={setLabelY}
+                      textAnchor="middle"
+                      fontSize={9.4}
+                      fontWeight={700}
+                      fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                      fill={setColor}
+                      stroke={labelHaloColor}
+                      strokeWidth={3}
+                      strokeLinejoin="round"
+                      paintOrder="stroke"
+                    >
+                      ↓{crossing.label}
+                    </text>
+                  )}
+                </g>
+              );
+            })}
+            <circle
+              cx={nowX}
+              cy={nowY}
+              r={3.2}
+              fill={strokeColor}
+              stroke={labelHaloColor}
+              strokeWidth={1}
             />
           </svg>
           <div
             className={`flex justify-between text-[9.5px] font-mono tracking-[-0.05em] tabular-nums ${ui.textMuted}`}
           >
             <span>-12h</span>
-            <span>0° 지평 · +30°</span>
+            <span>-10°~90° · 드래그·더블클릭 시간 이동</span>
             <span>+12h</span>
           </div>
           <div

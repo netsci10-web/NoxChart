@@ -1140,7 +1140,8 @@ function scanSubtree(root: Node, lang: Exclude<UiLanguageCode, 'ko'>): void {
       if (isInsideSkippedSubtree(rootEl)) return;
       processElementAttrs(rootEl, lang);
 
-      const walker = document.createTreeWalker(
+      const doc = rootEl.ownerDocument ?? document;
+      const walker = doc.createTreeWalker(
         rootEl,
         NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT
       );
@@ -1210,6 +1211,13 @@ function scheduleSafetySweep(lang: Exclude<UiLanguageCode, 'ko'>, delayMs = 450)
     sweepTimer = null;
     if (currentLang !== lang || typeof document === 'undefined' || !document.body) return;
     scanSubtree(document.body, lang);
+    for (const root of Array.from(externalRoots)) {
+      if (root.isConnected) {
+        scanSubtree(root, lang);
+      } else {
+        externalRoots.delete(root);
+      }
+    }
   }, delayMs);
 }
 
@@ -1304,6 +1312,16 @@ async function flushQueueBatch(targetLang: Exclude<UiLanguageCode, 'ko'>): Promi
   }
 }
 
+const OBSERVER_CONFIG: MutationObserverInit = {
+  childList: true,
+  subtree: true,
+  characterData: true,
+  attributes: true,
+  attributeFilter: ['title', 'placeholder'],
+};
+
+const externalRoots = new Set<HTMLElement>();
+
 function startObserver(): void {
   if (typeof document === 'undefined' || observer) return;
   observer = new MutationObserver((mutations) => {
@@ -1336,13 +1354,31 @@ function startObserver(): void {
     }
   });
 
-  observer.observe(document.body, {
-    childList: true,
-    subtree: true,
-    characterData: true,
-    attributes: true,
-    attributeFilter: ['title', 'placeholder'],
-  });
+  observer.observe(document.body, OBSERVER_CONFIG);
+  for (const root of Array.from(externalRoots)) {
+    if (root.isConnected) {
+      observer.observe(root, OBSERVER_CONFIG);
+    } else {
+      externalRoots.delete(root);
+    }
+  }
+}
+
+export function attachExternalTranslationRoot(root: HTMLElement): () => void {
+  externalRoots.add(root);
+  if (currentLang !== 'ko' && root.isConnected) {
+    startObserver();
+    try {
+      observer?.observe(root, OBSERVER_CONFIG);
+    } catch {
+      // Ignore cross-realm observe error
+    }
+    scanSubtree(root, currentLang);
+    scheduleSafetySweep(currentLang, 350);
+  }
+  return () => {
+    externalRoots.delete(root);
+  };
 }
 
 function stopObserver(): void {
@@ -1398,6 +1434,13 @@ export function setUiLanguage(nextLang: UiLanguageCode): void {
   if (typeof document !== 'undefined' && document.body) {
     startObserver();
     scanSubtree(document.body, nextLang);
+    for (const root of Array.from(externalRoots)) {
+      if (root.isConnected) {
+        scanSubtree(root, nextLang);
+      } else {
+        externalRoots.delete(root);
+      }
+    }
     // Secondary sweep catches any React re-renders triggered by synchronized starLabelLanguage change
     scheduleSafetySweep(nextLang, 350);
   }
@@ -1436,5 +1479,12 @@ export function clearTranslationCache(): void {
   if (currentLang !== 'ko' && typeof document !== 'undefined' && document.body) {
     restoreAllToKorean();
     scanSubtree(document.body, currentLang);
+    for (const root of Array.from(externalRoots)) {
+      if (root.isConnected) {
+        scanSubtree(root, currentLang);
+      } else {
+        externalRoots.delete(root);
+      }
+    }
   }
 }

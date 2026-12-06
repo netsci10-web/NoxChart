@@ -3758,6 +3758,243 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
     res.json({ targetLang, translations });
   });
 
+  // ── Real-Time Space Weather & Solar Activity (NASA SDO / NOAA SWPC) ──────────
+  type SpaceWeatherSummaryCache = {
+    fetchedAt: number;
+    payload: {
+      fetchedAt: string;
+      regionsDate: string | null;
+      regions: Array<{
+        region: number;
+        location: string;
+        latitude: number | null;
+        longitude: number | null;
+        area: number | null;
+        spotCount: number | null;
+        magClass: string | null;
+        spotClass: string | null;
+        cFlareProb: number | null;
+        mFlareProb: number | null;
+        xFlareProb: number | null;
+        protonProb: number | null;
+      }>;
+      solarWindSpeedKms: number | null;
+      solarWindSpeedTime: string | null;
+      bzNt: number | null;
+      btNt: number | null;
+      magFieldTime: string | null;
+      kpIndex: number | null;
+      kpTime: string | null;
+      kpSeries: Array<{ time: string; kp: number }>;
+    };
+  };
+  let spaceWeatherCache: SpaceWeatherSummaryCache | null = null;
+  const SPACE_WEATHER_TTL_MS = 5 * 60 * 1000;
+
+  async function fetchNoaaJson(url: string, timeoutMs = 8000): Promise<unknown> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const resp = await fetch(url, {
+        signal: controller.signal,
+        headers: { 'User-Agent': 'NoxChart/1.0 (+spaceweather)' },
+      });
+      if (!resp.ok) return null;
+      return await resp.json();
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  function parseHelioLocation(loc: string | undefined): { lat: number | null; lon: number | null } {
+    if (!loc || typeof loc !== 'string') return { lat: null, lon: null };
+    const m = /^([NS])(\d{1,2})([EW])(\d{1,2})$/i.exec(loc.trim());
+    if (!m) return { lat: null, lon: null };
+    const lat = (m[1].toUpperCase() === 'S' ? -1 : 1) * Number(m[2]);
+    // Solar convention: West limb is +X (right on North-up SDO disk), East limb is -X (left)
+    const lon = (m[3].toUpperCase() === 'W' ? 1 : -1) * Number(m[4]);
+    return { lat, lon };
+  }
+
+  app.get('/api/spaceweather/summary', async (req, res) => {
+    const forceRefresh = req.query.refresh === '1';
+    if (
+      !forceRefresh &&
+      spaceWeatherCache &&
+      Date.now() - spaceWeatherCache.fetchedAt < SPACE_WEATHER_TTL_MS
+    ) {
+      res.setHeader('Cache-Control', 'public, max-age=120');
+      res.json(spaceWeatherCache.payload);
+      return;
+    }
+
+    const [regionsRaw, windSpeedRaw, magFieldRaw, kpRaw] = await Promise.all([
+      fetchNoaaJson('https://services.swpc.noaa.gov/json/solar_regions.json'),
+      fetchNoaaJson('https://services.swpc.noaa.gov/products/summary/solar-wind-speed.json'),
+      fetchNoaaJson('https://services.swpc.noaa.gov/products/summary/solar-wind-mag-field.json'),
+      fetchNoaaJson('https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json'),
+    ]);
+
+    // 1. Parse latest date's active solar regions
+    let regionsDate: string | null = null;
+    const regions: SpaceWeatherSummaryCache['payload']['regions'] = [];
+    if (Array.isArray(regionsRaw) && regionsRaw.length > 0) {
+      let latestDate = '';
+      for (const row of regionsRaw) {
+        if (row && typeof row === 'object' && typeof (row as Record<string, unknown>).observed_date === 'string') {
+          const d = (row as Record<string, string>).observed_date;
+          if (d > latestDate) latestDate = d;
+        }
+      }
+      regionsDate = latestDate || null;
+      const seenRegion = new Set<number>();
+      for (const row of regionsRaw) {
+        if (!row || typeof row !== 'object') continue;
+        const rec = row as Record<string, unknown>;
+        if (latestDate && rec.observed_date !== latestDate) continue;
+        const regNum = Number(rec.region);
+        if (!Number.isFinite(regNum) || regNum <= 0 || seenRegion.has(regNum)) continue;
+        seenRegion.add(regNum);
+        const locStr = typeof rec.location === 'string' ? rec.location.trim() : '';
+        const parsedLoc = parseHelioLocation(locStr);
+        const latNum = Number.isFinite(Number(rec.latitude)) ? Number(rec.latitude) : parsedLoc.lat;
+        // Note: NOAA solar_regions.json uses longitude as West-positive (or E/W in location string); prefer parsedLoc for disk placement
+        const lonNum =
+          parsedLoc.lon !== null
+            ? parsedLoc.lon
+            : Number.isFinite(Number(rec.longitude))
+            ? Number(rec.longitude)
+            : null;
+        const numOrNull = (v: unknown) => {
+          if (v === null || v === undefined || v === '') return null;
+          const n = Number(v);
+          return Number.isFinite(n) ? n : null;
+        };
+        regions.push({
+          region: regNum,
+          location: locStr || '—',
+          latitude: latNum,
+          longitude: lonNum,
+          area: numOrNull(rec.area),
+          spotCount: numOrNull(rec.number_spots),
+          magClass: typeof rec.mag_class === 'string' && rec.mag_class.trim() ? rec.mag_class.trim() : null,
+          spotClass: typeof rec.spot_class === 'string' && rec.spot_class.trim() ? rec.spot_class.trim() : null,
+          cFlareProb: numOrNull(rec.c_flare_probability),
+          mFlareProb: numOrNull(rec.m_flare_probability),
+          xFlareProb: numOrNull(rec.x_flare_probability),
+          protonProb: numOrNull(rec.proton_probability),
+        });
+      }
+      regions.sort((a, b) => (b.area ?? 0) - (a.area ?? 0));
+    }
+
+    // 2. Solar wind speed
+    let solarWindSpeedKms: number | null = null;
+    let solarWindSpeedTime: string | null = null;
+    if (windSpeedRaw && typeof windSpeedRaw === 'object') {
+      const ws = windSpeedRaw as Record<string, unknown>;
+      const val = Number(ws.WindSpeed);
+      if (Number.isFinite(val)) solarWindSpeedKms = val;
+      if (typeof ws.TimeStamp === 'string') solarWindSpeedTime = ws.TimeStamp;
+    }
+
+    // 3. Solar wind magnetic field (Bt, Bz)
+    let bzNt: number | null = null;
+    let btNt: number | null = null;
+    let magFieldTime: string | null = null;
+    if (magFieldRaw && typeof magFieldRaw === 'object') {
+      const mf = magFieldRaw as Record<string, unknown>;
+      const bz = Number(mf.Bz);
+      const bt = Number(mf.Bt);
+      if (Number.isFinite(bz)) bzNt = bz;
+      if (Number.isFinite(bt)) btNt = bt;
+      if (typeof mf.TimeStamp === 'string') magFieldTime = mf.TimeStamp;
+    }
+
+    // 4. Planetary K-index (last 8 intervals = 24h)
+    let kpIndex: number | null = null;
+    let kpTime: string | null = null;
+    const kpSeries: Array<{ time: string; kp: number }> = [];
+    if (Array.isArray(kpRaw) && kpRaw.length > 1) {
+      const rows = kpRaw.slice(1);
+      for (const row of rows.slice(-8)) {
+        if (!Array.isArray(row) || row.length < 2) continue;
+        const t = String(row[0] ?? '');
+        const kp = Number(row[1]);
+        if (Number.isFinite(kp)) {
+          kpSeries.push({ time: t, kp });
+        }
+      }
+      if (kpSeries.length > 0) {
+        const last = kpSeries[kpSeries.length - 1];
+        kpIndex = last.kp;
+        kpTime = last.time;
+      }
+    }
+
+    const payload: SpaceWeatherSummaryCache['payload'] = {
+      fetchedAt: new Date().toISOString(),
+      regionsDate,
+      regions,
+      solarWindSpeedKms,
+      solarWindSpeedTime,
+      bzNt,
+      btNt,
+      magFieldTime,
+      kpIndex,
+      kpTime,
+      kpSeries,
+    };
+
+    spaceWeatherCache = { fetchedAt: Date.now(), payload };
+    res.setHeader('Cache-Control', 'public, max-age=120');
+    res.json(payload);
+  });
+
+  const ALLOWED_SPACEWEATHER_IMAGES: Record<string, string> = {
+    hmiic_512: 'https://sdo.gsfc.nasa.gov/assets/img/latest/latest_512_HMIIC.jpg',
+    hmiic_1024: 'https://sdo.gsfc.nasa.gov/assets/img/latest/latest_1024_HMIIC.jpg',
+    hmii_512: 'https://sdo.gsfc.nasa.gov/assets/img/latest/latest_512_HMII.jpg',
+    hmii_1024: 'https://sdo.gsfc.nasa.gov/assets/img/latest/latest_1024_HMII.jpg',
+    aia304_512: 'https://sdo.gsfc.nasa.gov/assets/img/latest/latest_512_0304.jpg',
+    aia304_1024: 'https://sdo.gsfc.nasa.gov/assets/img/latest/latest_1024_0304.jpg',
+    aurora_north: 'https://services.swpc.noaa.gov/images/animations/ovation/north/latest.jpg',
+    aurora_south: 'https://services.swpc.noaa.gov/images/animations/ovation/south/latest.jpg',
+  };
+
+  app.get('/api/spaceweather/image', async (req, res) => {
+    const key = typeof req.query.key === 'string' ? req.query.key.trim() : '';
+    const upstreamUrl = ALLOWED_SPACEWEATHER_IMAGES[key];
+    if (!upstreamUrl) {
+      res.status(400).json({ error: '지원하지 않는 태양·오로라 이미지 키입니다.' });
+      return;
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 12000);
+    try {
+      const bucket = Math.floor(Date.now() / 900000);
+      const resp = await fetch(`${upstreamUrl}?t=${bucket}`, {
+        signal: controller.signal,
+        headers: { 'User-Agent': 'NoxChart/1.0 (+spaceweather-img)' },
+      });
+      if (!resp.ok) {
+        res.status(502).json({ error: '원천 이미지 서버 응답 오류' });
+        return;
+      }
+      const contentType = resp.headers.get('content-type') || 'image/jpeg';
+      const arrBuf = await resp.arrayBuffer();
+      res.setHeader('Content-Type', contentType);
+      res.setHeader('Cache-Control', 'public, max-age=600');
+      res.send(Buffer.from(arrBuf));
+    } catch {
+      res.status(504).json({ error: '이미지 불러오기 시간 초과' });
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+
   if (!effectiveIsProd) {
     const { createServer: createViteServer } = await import('vite');
     const disableHmr = process.env.DISABLE_HMR === 'true';

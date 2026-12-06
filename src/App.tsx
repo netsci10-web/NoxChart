@@ -42,10 +42,12 @@ import {
 import { auth, signInWithGoogle, signOutUser } from './firebase';
 import { CelestialInfoWindow } from './components/CelestialInfoWindow';
 import { ControlSidebar } from './components/ControlSidebar';
+import { LunarToolModal, LunarToolMode } from './components/LunarToolModal';
 import { NewAsterismModal } from './components/NewAsterismModal';
 import { ObjectInspector } from './components/ObjectInspector';
 import { ObservingSiteMapModal } from './components/ObservingSiteMapModal';
 import { QuickExploreModal } from './components/QuickExploreModal';
+import { SolarWeatherModal, SolarWeatherTab } from './components/SolarWeatherPanel';
 import { StarChartCanvas, StarChartCanvasHandle } from './components/StarChartCanvas';
 import { TimeControlBar } from './components/TimeControlBar';
 import { TourGuideOverlay } from './components/TourGuideOverlay';
@@ -1579,6 +1581,11 @@ export default function App() {
   const headerRef = useRef<HTMLElement>(null);
   const headerContentRef = useRef<HTMLDivElement>(null);
   const [quickSearchOpen, setQuickSearchOpen] = useState(false);
+  const [lunarToolMode, setLunarToolMode] = useState<LunarToolMode | null>(null);
+  const [solarWeatherModal, setSolarWeatherModal] = useState<{
+    open: boolean;
+    tab: SolarWeatherTab;
+  }>({ open: false, tab: 'sun' });
   const [headerToolbarVisibility, setHeaderToolbarVisibility] = useState<HeaderToolbarVisibility>(
     () => loadHeaderToolbarVisibility()
   );
@@ -9309,6 +9316,10 @@ export default function App() {
               onToggleStarHopMode={handleToggleStarHopMode}
               onToggleAsterismMode={handleToggleAsterismMode}
               onOpenQuickSearch={() => setQuickSearchOpen(true)}
+              onOpenLunarTool={(mode) => setLunarToolMode(mode)}
+              onOpenSolarWeather={(tab) =>
+                setSolarWeatherModal({ open: true, tab: tab ?? 'sun' })
+              }
               onToggleSessionItem={handleToggleSessionItem}
               onJumpCardinal={handleJumpCardinal}
               asterismMode={asterismMode}
@@ -9402,6 +9413,19 @@ export default function App() {
               onSelect={(item, opts) => handleSelect(item, opts)}
               onUnlockCenter={handleUnlockCenter}
             />
+            <LunarToolModal
+              mode={lunarToolMode}
+              onChangeMode={setLunarToolMode}
+              onClose={() => setLunarToolMode(null)}
+              theme={theme}
+              observer={observer}
+            />
+            <SolarWeatherModal
+              open={solarWeatherModal.open}
+              initialTab={solarWeatherModal.tab}
+              onClose={() => setSolarWeatherModal((prev) => ({ ...prev, open: false }))}
+              theme={theme}
+            />
             {selected && detailWindowOpen && !tourState.active && (
               <CelestialInfoWindow
                 selected={selected}
@@ -9450,6 +9474,28 @@ export default function App() {
                 onSelectObject={(item) => {
                   setSelected(item);
                   setDetailWindowOpen(true);
+                }}
+                onOpenLunarTool={(mode) => setLunarToolMode(mode)}
+                onOpenSolarWeather={(tab) =>
+                  setSolarWeatherModal({ open: true, tab: tab ?? 'sun' })
+                }
+                onScrubTime={(nextTimestampMs) => {
+                  handleChangeObserver((prev) => ({
+                    ...prev,
+                    timestampMs: nextTimestampMs,
+                    useLiveTime: false,
+                    isPlaying: false,
+                  }));
+                }}
+                onJumpToNow={() => {
+                  const now = Date.now();
+                  handleChangeObserver((prev) => ({
+                    ...prev,
+                    useLiveTime: true,
+                    isPlaying: true,
+                    timeRateSecPerSec: 1,
+                    timestampMs: now,
+                  }));
                 }}
               />
             )}
