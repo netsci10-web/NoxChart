@@ -46,6 +46,8 @@ import {
   StarHopRenderContext,
   ThemeMode,
 } from '../types/astronomy';
+import { computeJupiterSystem, GalileanMoonState } from './jupiterSatellites';
+import { computeSaturnSystem, SaturnMoonState } from './saturnSystem';
 import { drawStarHopOverlay } from './starHopping';
 import {
   angularDistanceDeg,
@@ -3040,8 +3042,10 @@ function renderStarChartPass(
     isLandmark?: boolean;
     isImportant?: boolean;
     preferSide?: LabelPreferSide;
+    ignoreCircularObstacles?: boolean;
   };
   const labelCandidates: LabelCandidate[] = [];
+  const occludingBodyDiscs: Array<{ id: string; x: number; y: number; r: number }> = [];
 
   // 7. Deep Sky Objects (Messier + Caldwell + OpenNGC NGC/IC + Barnard/LDN Dark Nebulae)
   const dsoMagCutoff = getDsoLimitingMagnitude(view.fsz, layers.dsoMagOffset);
@@ -4605,13 +4609,78 @@ function renderStarChartPass(
     const solarBodies = getSolarSystemBodies(obsTimeMs);
     const sunBody = solarBodies.find((b) => b.id === 'Sun');
     const planetRenderer = getPlanetRenderer();
+
+    // Compute exact 3D Galilean & Saturnian satellite states for transits, shadow transits, occultations & eclipses
+    const jupSysState = computeJupiterSystem(obsTimeMs);
+    const jupMoonStateMap = new Map<string, GalileanMoonState>(
+      jupSysState.moons.map((gm) => [gm.id as string, gm])
+    );
+    const jupShadowUniforms: Array<[number, number, number, number]> = jupSysState.moons
+      .filter((gm) => gm.isShadowTransiting)
+      .map((gm) => [gm.pBody[0], gm.pBody[1], gm.pBody[2], gm.radiusRj]);
+
+    const satSysState = computeSaturnSystem(obsTimeMs);
+    const satMoonStateMap = new Map<string, SaturnMoonState>(
+      satSysState.moons.map((sm) => [sm.id as string, sm])
+    );
+    const satShadowUniforms: Array<[number, number, number, number]> = satSysState.moons
+      .filter((sm) => sm.isShadowTransiting)
+      .map((sm) => [sm.pBody[0], sm.pBody[1], sm.pBody[2], sm.radiusRs]);
+
+    // Z-order Jupiter's 4 Galilean moons and Saturn's 6 major moons around their host planets:
+    // behind host (z > 0) BEFORE host, in-front (z <= 0) AFTER host
+    const galileanBodies = solarBodies.filter(
+      (b) => b.group === 'moon' && b.parentId === 'Jupiter' && jupMoonStateMap.has(b.id)
+    );
+    const saturnianBodies = solarBodies.filter(
+      (b) => b.group === 'moon' && b.parentId === 'Saturn' && satMoonStateMap.has(b.id)
+    );
+    const orderedSolarBodies: typeof solarBodies = [];
+    for (const b of solarBodies) {
+      if (
+        (b.group === 'moon' && b.parentId === 'Jupiter' && jupMoonStateMap.has(b.id)) ||
+        (b.group === 'moon' && b.parentId === 'Saturn' && satMoonStateMap.has(b.id))
+      ) {
+        continue;
+      }
+      if (b.id === 'Jupiter') {
+        for (const gb of galileanBodies) {
+          const gm = jupMoonStateMap.get(gb.id);
+          if (gm && gm.z > 0) orderedSolarBodies.push(gb);
+        }
+        orderedSolarBodies.push(b);
+        for (const gb of galileanBodies) {
+          const gm = jupMoonStateMap.get(gb.id);
+          if (!gm || gm.z <= 0) orderedSolarBodies.push(gb);
+        }
+      } else if (b.id === 'Saturn') {
+        for (const sb of saturnianBodies) {
+          const sm = satMoonStateMap.get(sb.id);
+          if (sm && sm.z > 0) orderedSolarBodies.push(sb);
+        }
+        orderedSolarBodies.push(b);
+        for (const sb of saturnianBodies) {
+          const sm = satMoonStateMap.get(sb.id);
+          if (!sm || sm.z <= 0) orderedSolarBodies.push(sb);
+        }
+      } else {
+        orderedSolarBodies.push(b);
+      }
+    }
+
     ctx.save();
-    for (const body of solarBodies) {
+    for (const body of orderedSolarBodies) {
       if (!isSolarGroupVisible(body.group)) continue;
       const isSelected = selected?.kind === 'planet' && selected.data.id === body.id;
       const isPlanetaryMoon = body.group === 'moon' && body.id !== 'Moon';
+      const moonPhenomState = isPlanetaryMoon
+        ? jupMoonStateMap.get(body.id) ?? satMoonStateMap.get(body.id) ?? null
+        : null;
       const isComet = body.group === 'comet';
       const isMinorBody = body.group === 'dwarf' || body.group === 'asteroid';
+
+      // Occulted Galilean & Saturnian moons are physically hidden behind their host planet's disc
+      if (moonPhenomState?.isOcculted) continue;
 
       // Visibility gating so wide-field views stay clean while zoomed/selected targets shine
       if (isPlanetaryMoon && !isSelected && view.fsz > 12) continue;
@@ -4673,7 +4742,10 @@ function renderStarChartPass(
         Callisto: 2410.3,
         Titan: 2574.7,
         Rhea: 763.8,
+        Dione: 561.4,
+        Tethys: 531.1,
         Enceladus: 252.1,
+        Iapetus: 734.5,
         Titania: 788.4,
         Oberon: 761.4,
         Triton: 1353.4,
@@ -4726,7 +4798,8 @@ function renderStarChartPass(
             : '#1D4ED8'
           : body.color;
 
-      ctx.globalAlpha = (dimmed ? 0.2 : 1.0) * bodyExtAlpha;
+      const eclipseAlpha = moonPhenomState?.isEclipsed ? 0.24 : 1.0;
+      ctx.globalAlpha = (dimmed ? 0.2 : 1.0) * bodyExtAlpha * eclipseAlpha;
 
       if (isComet) {
         drawCometVisualization({
@@ -4761,12 +4834,18 @@ function renderStarChartPass(
         ctx.fill();
         ctx.restore();
       } else if (isPlanetaryMoon) {
-        // Crisp planetary moon disk (scales accurately at planetary zoom)
+        // Crisp planetary moon disk (scales accurately at planetary zoom; transiting moons stand out against cloud bands)
         ctx.save();
-        ctx.strokeStyle = palette.starHaloStroke;
-        ctx.lineWidth = 1.0;
+        ctx.strokeStyle = moonPhenomState?.isTransiting
+          ? theme === 'white'
+            ? 'rgba(15, 23, 42, 0.85)'
+            : 'rgba(5, 8, 16, 0.85)'
+          : palette.starHaloStroke;
+        ctx.lineWidth = moonPhenomState?.isTransiting ? 1.25 : 1.0;
         const moonR = isSelected ? Math.max(3.4, baseR) : baseR;
-        if (moonR >= 6 && theme !== 'red') {
+        if (moonPhenomState?.isEclipsed) {
+          ctx.fillStyle = theme === 'red' ? '#7F1D1D' : '#64748B';
+        } else if (moonR >= 6 && theme !== 'red') {
           const mg = ctx.createRadialGradient(
             pt.x - moonR * 0.25,
             pt.y - moonR * 0.25,
@@ -4847,8 +4926,46 @@ function renderStarChartPass(
           skyEastX,
           skyEastY,
           obsTimeMs,
-          theme
+          theme,
+          body.id === 'Jupiter'
+            ? jupShadowUniforms
+            : body.id === 'Saturn'
+            ? satShadowUniforms
+            : undefined
         );
+
+        // Compute Jupiter screen basis for 2D fallback shadow transits & zoomed shadow labels
+        const jupPaRad = body.id === 'Jupiter' ? jupSysState.northPolePaDeg * DEG2RAD : 0;
+        const jupCosP = Math.cos(jupPaRad);
+        const jupSinP = Math.sin(jupPaRad);
+        const jupNorthX = skyNorthX * jupCosP + skyEastX * jupSinP;
+        const jupNorthY = skyNorthY * jupCosP + skyEastY * jupSinP;
+        const jupWestX = -skyEastX * jupCosP + skyNorthX * jupSinP;
+        const jupWestY = -skyEastY * jupCosP + skyNorthY * jupSinP;
+
+        if (body.id === 'Jupiter' && layers.showSolarSystemLabels && !dimmed && baseR >= 18) {
+          for (const gm of jupSysState.moons) {
+            if (!gm.isShadowTransiting || gm.shadowX === null || gm.shadowY === null) continue;
+            const sx = pt.x + (gm.shadowX * jupWestX + gm.shadowY * jupNorthX) * baseR;
+            const sy = pt.y + (gm.shadowX * jupWestY + gm.shadowY * jupNorthY) * baseR;
+            if (sx >= 0 && sx <= width && sy >= 0 && sy <= height) {
+              const shText =
+                nameLang === 'en' ? `${gm.name} Sh` : `${gm.koName} 영`;
+              labelCandidates.push({
+                priority: -465,
+                text: shText,
+                x: sx,
+                y: sy,
+                radius: Math.max(3, baseR * Math.max(gm.radiusRj, 0.032) + 2),
+                color: theme === 'red' ? '#FCA5A5' : theme === 'white' ? '#0F172A' : '#FDE68A',
+                font: '600 9.5px "Pretendard", "IBM Plex Sans", sans-serif',
+                kind: 'solar',
+                isImportant: true,
+                ignoreCircularObstacles: true,
+              });
+            }
+          }
+        }
 
         if (!rendered3D) {
         // Fallback 2D vector planet surface while WebGL textures load
@@ -5003,6 +5120,20 @@ function renderStarChartPass(
           limbGrad.addColorStop(1, 'rgba(12,10,8,0.58)');
           ctx.fillStyle = limbGrad;
           ctx.fillRect(pt.x - baseR, pt.y - baseR, baseR * 2, baseR * 2);
+
+          // 2D fallback Galilean moon shadow transits on Jupiter's disc
+          if (baseR >= 7) {
+            for (const gm of jupSysState.moons) {
+              if (!gm.isShadowTransiting || gm.shadowX === null || gm.shadowY === null) continue;
+              const sx = pt.x + (gm.shadowX * jupWestX + gm.shadowY * jupNorthX) * baseR;
+              const sy = pt.y + (gm.shadowX * jupWestY + gm.shadowY * jupNorthY) * baseR;
+              const sr = Math.max(1.4, baseR * Math.max(gm.radiusRj, 0.032));
+              ctx.fillStyle = theme === 'red' ? 'rgba(20, 0, 0, 0.94)' : 'rgba(3, 5, 10, 0.94)';
+              ctx.beginPath();
+              ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+              ctx.fill();
+            }
+          }
         } else if (body.id === 'Mars') {
           const marsGrad = ctx.createRadialGradient(
             pt.x - baseR * 0.25,
@@ -5121,6 +5252,17 @@ function renderStarChartPass(
         ctx.stroke();
       }
 
+      // Register solid major solar-system discs (Sun, Moon, planets) as occluders for background star/DSO labels & hit-targets
+      if (!isMinorBody && !isComet && !isPlanetaryMoon && baseR >= 3) {
+        occludingBodyDiscs.push({
+          id: body.id,
+          x: pt.x,
+          y: pt.y,
+          r: baseR + 1.5,
+        });
+        placer.registerCircularObstacle(pt.x, pt.y, baseR + 2);
+      }
+
       targets.push({
         kind: 'planet',
         id: body.id,
@@ -5150,7 +5292,20 @@ function renderStarChartPass(
             : isPlanetaryMoon
             ? '#E2E8F0'
             : '#FDE68A';
-        const solarDisplayName = formatObjectDisplayName(body.koName, body.name, body.id, nameLang);
+        const baseDisplayName = formatObjectDisplayName(body.koName, body.name, body.id, nameLang);
+        const phenomSuffix =
+          moonPhenomState && view.fsz <= 3
+            ? moonPhenomState.isTransiting
+              ? nameLang === 'en'
+                ? ' (Tr)'
+                : ' (경과)'
+              : moonPhenomState.isEclipsed
+              ? nameLang === 'en'
+                ? ' (Ecl)'
+                : ' (식)'
+              : ''
+            : '';
+        const solarDisplayName = `${baseDisplayName}${phenomSuffix}`;
         const isSolarHovered = hoveredId === body.id;
         const inSolarSession = sessionIds.has(body.id);
         labelCandidates.push({
@@ -5172,7 +5327,13 @@ function renderStarChartPass(
               : '600 11px "Pretendard", "IBM Plex Sans", sans-serif',
           kind: 'solar',
           mag: body.mag,
-          isImportant: isSelected || isSolarHovered || inSolarSession || (!isMinorBody && !isPlanetaryMoon),
+          isImportant:
+            isSelected ||
+            isSolarHovered ||
+            inSolarSession ||
+            (!isMinorBody && !isPlanetaryMoon) ||
+            Boolean(moonPhenomState?.isTransiting),
+          ignoreCircularObstacles: Boolean(moonPhenomState?.isTransiting) || (!isMinorBody && !isComet && !isPlanetaryMoon),
         });
       }
     }
@@ -7138,6 +7299,33 @@ function renderStarChartPass(
   }
 
   // 12. Collision-Free Label Pass (dynamic star vs DSO priority + integer-snapped halo legibility)
+  // Occlude background star/DSO/double labels and hover/click hit targets lying behind Moon, Sun, or planet discs
+  if (occludingBodyDiscs.length > 0) {
+    const isBehindSolidBody = (px: number, py: number, pad = 0): boolean => {
+      for (let i = 0; i < occludingBodyDiscs.length; i++) {
+        const d = occludingBodyDiscs[i];
+        const rr = d.r + pad;
+        const dx = px - d.x;
+        const dy = py - d.y;
+        if (dx * dx + dy * dy <= rr * rr) return true;
+      }
+      return false;
+    };
+
+    for (let i = targets.length - 1; i >= 0; i--) {
+      const t = targets[i];
+      if (t.kind !== 'planet' && isBehindSolidBody(t.x, t.y, 0)) {
+        targets.splice(i, 1);
+      }
+    }
+    for (let i = labelCandidates.length - 1; i >= 0; i--) {
+      const c = labelCandidates[i];
+      if (c.kind !== 'solar' && isBehindSolidBody(c.x, c.y, 1.5)) {
+        labelCandidates.splice(i, 1);
+      }
+    }
+  }
+
   // Register every labeled star/DSO target as an obstacle so no label ever obscures a target symbol
   for (const cand of labelCandidates) {
     if (cand.placementMode === 'horizontalSides') {
@@ -7182,6 +7370,7 @@ function renderStarChartPass(
       {
         preferSide: cand.preferSide,
         allowExtendedSearch: cand.isImportant,
+        ignoreCircularObstacles: cand.ignoreCircularObstacles,
       }
     );
     if (pos) {

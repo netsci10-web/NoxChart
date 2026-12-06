@@ -55,7 +55,7 @@ import {
   formatCatalogCode,
   formatObjectDisplayName,
 } from '../utils/catalogNames';
-import { getSolarSystemBodies } from '../utils/solarSystem';
+import { getSolarSystemBodies, resolveSelectedCenterCoords } from '../utils/solarSystem';
 import { BuiltInAsterismPreset } from '../utils/asterismStorage';
 import { GuidedTourState, TourStop } from '../utils/tonightTour';
 import { getUiTheme } from '../utils/themeClasses';
@@ -649,10 +649,11 @@ export function ObjectInspector({
 
   const jumpToSessionObject = (item: SelectedItem) => {
     onSelect(item);
+    const centerCoords = resolveSelectedCenterCoords(item, observer.timestampMs);
     onChangeView((p) => ({
       ...p,
-      ra: ((item.data.ra / 15) % 24 + 24) % 24,
-      dec: item.data.dec,
+      ra: ((centerCoords.ra / 15) % 24 + 24) % 24,
+      dec: centerCoords.dec,
       fsz:
         item.kind === 'dso'
           ? 12

@@ -1,4 +1,4 @@
-import { LayerSettings, SolarSystemBody, SolarSystemGroup } from '../types/astronomy';
+import { LayerSettings, SelectedItem, SolarSystemBody, SolarSystemGroup } from '../types/astronomy';
 import { DEG2RAD, RAD2DEG } from './astronomy';
 import {
   deleteUnifiedSubfolderFile,
@@ -12,6 +12,8 @@ import {
   fetchDirectMpcCometJson,
   parseMpcCometJsonData,
 } from './cometModule';
+import { computeJupiterSystem, JUPITER_EQ_RADIUS_KM } from './jupiterSatellites';
+import { computeSaturnSystem, SATURN_EQ_RADIUS_KM } from './saturnSystem';
 
 const norm360 = (deg: number) => ((deg % 360) + 360) % 360;
 const KM_PER_AU = 149597870.7;
@@ -1720,19 +1722,19 @@ const PLANETARY_MOONS: PlanetaryMoonDef[] = [
     baseMag: 5.65,
     refDistAu: 4.2,
   },
-  // Saturn Moons (토성 위성)
+  // Saturn Moons (토성 주요 6대 위성 — JPL SAT441 3D 좌표 연동)
   {
     id: 'Titan',
     name: 'Titan (S VI)',
     koName: '타이탄',
     parentId: 'Saturn',
     category: '토성 위성',
-    color: '#FBBF24',
-    semiMajorKm: 1221870,
-    periodDays: 15.945421,
+    color: '#F59E0B',
+    semiMajorKm: 1221941,
+    periodDays: 15.945448,
     phaseJ2000Deg: 163.3,
-    paDeg: 21,
-    tiltFrac: 0.22,
+    paDeg: 4,
+    tiltFrac: 0.11,
     baseMag: 8.4,
     refDistAu: 8.5,
   },
@@ -1742,13 +1744,43 @@ const PLANETARY_MOONS: PlanetaryMoonDef[] = [
     koName: '레아',
     parentId: 'Saturn',
     category: '토성 위성',
-    color: '#E2E8F0',
-    semiMajorKm: 527108,
-    periodDays: 4.518212,
+    color: '#34D399',
+    semiMajorKm: 527214,
+    periodDays: 4.517503,
     phaseJ2000Deg: 42.8,
-    paDeg: 21,
-    tiltFrac: 0.22,
+    paDeg: 4,
+    tiltFrac: 0.11,
     baseMag: 9.7,
+    refDistAu: 8.5,
+  },
+  {
+    id: 'Dione',
+    name: 'Dione (S IV)',
+    koName: '디오네',
+    parentId: 'Saturn',
+    category: '토성 위성',
+    color: '#C084FC',
+    semiMajorKm: 377654,
+    periodDays: 2.736915,
+    phaseJ2000Deg: 0,
+    paDeg: 4,
+    tiltFrac: 0.11,
+    baseMag: 10.4,
+    refDistAu: 8.5,
+  },
+  {
+    id: 'Tethys',
+    name: 'Tethys (S III)',
+    koName: '테티스',
+    parentId: 'Saturn',
+    category: '토성 위성',
+    color: '#A5B4FC',
+    semiMajorKm: 294975,
+    periodDays: 1.887802,
+    phaseJ2000Deg: 0,
+    paDeg: 4,
+    tiltFrac: 0.11,
+    baseMag: 10.2,
     refDistAu: 8.5,
   },
   {
@@ -1757,13 +1789,28 @@ const PLANETARY_MOONS: PlanetaryMoonDef[] = [
     koName: '엔셀라두스',
     parentId: 'Saturn',
     category: '토성 위성',
-    color: '#F8FAFC',
-    semiMajorKm: 238020,
+    color: '#67E8F9',
+    semiMajorKm: 238400,
     periodDays: 1.370218,
     phaseJ2000Deg: 112.5,
-    paDeg: 21,
-    tiltFrac: 0.22,
+    paDeg: 4,
+    tiltFrac: 0.11,
     baseMag: 11.7,
+    refDistAu: 8.5,
+  },
+  {
+    id: 'Iapetus',
+    name: 'Iapetus (S VIII)',
+    koName: '이아페투스',
+    parentId: 'Saturn',
+    category: '토성 위성',
+    color: '#F472B6',
+    semiMajorKm: 3558937,
+    periodDays: 79.330183,
+    phaseJ2000Deg: 0,
+    paDeg: 15,
+    tiltFrac: 0.25,
+    baseMag: 11.0,
     refDistAu: 8.5,
   },
   // Uranus Moons (천왕성 위성)
@@ -2100,23 +2147,64 @@ export function getSolarSystemBodies(timestampMs: number): SolarSystemBody[] {
     // Emit this host body's moons right after it (e.g. Mars -> Phobos/Deimos -> Jupiter -> Io/Europa/...)
     const hostMoons = moonsByParent.get(el.id);
     if (hostMoons) {
+      // For Jupiter's 4 Galilean satellites and Saturn's 6 major satellites,
+      // use exact 3D coordinates aligned with each planet's IAU north pole position angle
+      // so the main star chart matches the Jupiter & Saturn simulators 1:1.
+      const jupSys = el.id === 'Jupiter' ? computeJupiterSystem(timestampMs) : null;
+      const jupMoonMap = jupSys
+        ? new Map(jupSys.moons.map((gm) => [gm.id as string, gm]))
+        : null;
+      const jupCosP = jupSys ? Math.cos(jupSys.northPolePaDeg * DEG2RAD) : 1;
+      const jupSinP = jupSys ? Math.sin(jupSys.northPolePaDeg * DEG2RAD) : 0;
+      const jupRjDeg = jupSys
+        ? ((JUPITER_EQ_RADIUS_KM / KM_PER_AU) / Math.max(0.3, body.distAu)) * RAD2DEG
+        : 0;
+
+      const satSys = el.id === 'Saturn' ? computeSaturnSystem(timestampMs) : null;
+      const satMoonMap = satSys
+        ? new Map(satSys.moons.map((sm) => [sm.id as string, sm]))
+        : null;
+      const satCosP = satSys ? Math.cos(satSys.northPolePaDeg * DEG2RAD) : 1;
+      const satSinP = satSys ? Math.sin(satSys.northPolePaDeg * DEG2RAD) : 0;
+      const satRsDeg = satSys
+        ? ((SATURN_EQ_RADIUS_KM / KM_PER_AU) / Math.max(0.3, body.distAu)) * RAD2DEG
+        : 0;
+
       for (const m of hostMoons) {
-        const angRad = (m.phaseJ2000Deg + (dJ2000 / m.periodDays) * 360) * DEG2RAD;
-        const maxSepDeg = ((m.semiMajorKm / KM_PER_AU) / Math.max(0.3, body.distAu)) * RAD2DEG;
+        const gm = jupMoonMap?.get(m.id);
+        const sm = satMoonMap?.get(m.id);
+        let dEastDeg: number;
+        let dNorthDeg: number;
+        let moonMag: number;
 
-        // Projected offset in equatorial plane (x along orbit line, y perpendicular)
-        const xOrb = Math.sin(angRad) * maxSepDeg;
-        const yOrb = Math.cos(angRad) * maxSepDeg * m.tiltFrac;
-        const paRad = m.paDeg * DEG2RAD;
+        if (gm && jupSys) {
+          // Camera frame (+x West, +y North) rotated by Jupiter's North Pole PA into sky (East, North)
+          dEastDeg = (-gm.x * jupCosP + gm.y * jupSinP) * jupRjDeg;
+          dNorthDeg = (gm.x * jupSinP + gm.y * jupCosP) * jupRjDeg;
+          moonMag = gm.mag;
+        } else if (sm && satSys) {
+          // Camera frame (+x West, +y North) rotated by Saturn's North Pole PA into sky (East, North)
+          dEastDeg = (-sm.x * satCosP + sm.y * satSinP) * satRsDeg;
+          dNorthDeg = (sm.x * satSinP + sm.y * satCosP) * satRsDeg;
+          moonMag = sm.mag;
+        } else {
+          const angRad = (m.phaseJ2000Deg + (dJ2000 / m.periodDays) * 360) * DEG2RAD;
+          const maxSepDeg = ((m.semiMajorKm / KM_PER_AU) / Math.max(0.3, body.distAu)) * RAD2DEG;
 
-        // Rotate by equatorial PA into sky East/North offsets
-        const dEastDeg = xOrb * Math.cos(paRad) - yOrb * Math.sin(paRad);
-        const dNorthDeg = xOrb * Math.sin(paRad) + yOrb * Math.cos(paRad);
+          // Projected offset in equatorial plane (x along orbit line, y perpendicular)
+          const xOrb = Math.sin(angRad) * maxSepDeg;
+          const yOrb = Math.cos(angRad) * maxSepDeg * m.tiltFrac;
+          const paRad = m.paDeg * DEG2RAD;
+
+          // Rotate by equatorial PA into sky East/North offsets
+          dEastDeg = xOrb * Math.cos(paRad) - yOrb * Math.sin(paRad);
+          dNorthDeg = xOrb * Math.sin(paRad) + yOrb * Math.cos(paRad);
+          moonMag = m.baseMag + 5 * Math.log10(Math.max(0.25, body.distAu / m.refDistAu));
+        }
 
         const cosDec = Math.max(0.15, Math.cos(body.dec * DEG2RAD));
         const ra = norm360(body.ra + dEastDeg / cosDec);
         const dec = Math.max(-89.9, Math.min(89.9, body.dec + dNorthDeg));
-        const moonMag = m.baseMag + 5 * Math.log10(Math.max(0.25, body.distAu / m.refDistAu));
 
         bodies.push({
           id: m.id,
@@ -2270,25 +2358,76 @@ export function getSolarSystemOrbitTracks(timestampMs: number): SolarSystemOrbit
   // 2. Planetary Moon closed orbital ellipses around their host planet at current epoch
   const jd = baseMs / DAY_MS + 2440587.5;
   const dJ2000 = jd - J2000_JD;
+  const satSysOrbit = computeSaturnSystem(baseMs);
+  const jupSysOrbit = computeJupiterSystem(baseMs);
   for (const m of PLANETARY_MOONS) {
     const parent = bodyById.get(m.parentId);
     if (!parent) continue;
     const maxSepDeg = ((m.semiMajorKm / KM_PER_AU) / Math.max(0.3, parent.distAu)) * RAD2DEG;
-    const paRad = m.paDeg * DEG2RAD;
     const cosDec = Math.max(0.15, Math.cos(parent.dec * DEG2RAD));
-    const curAngDeg = m.phaseJ2000Deg + (dJ2000 / m.periodDays) * 360;
     const pts: { raDeg: number; decDeg: number }[] = [];
-    const steps = 40;
-    for (let i = 0; i <= steps; i++) {
-      const angRad = (curAngDeg + (i / steps) * 360) * DEG2RAD;
-      const xOrb = Math.sin(angRad) * maxSepDeg;
-      const yOrb = Math.cos(angRad) * maxSepDeg * m.tiltFrac;
-      const dEastDeg = xOrb * Math.cos(paRad) - yOrb * Math.sin(paRad);
-      const dNorthDeg = xOrb * Math.sin(paRad) + yOrb * Math.cos(paRad);
-      pts.push({
-        raDeg: norm360(parent.ra + dEastDeg / cosDec),
-        decDeg: Math.max(-89.9, Math.min(89.9, parent.dec + dNorthDeg)),
-      });
+    const steps = 48;
+
+    if (m.parentId === 'Saturn' && m.id !== 'Iapetus') {
+      const cosP = Math.cos(satSysOrbit.northPolePaDeg * DEG2RAD);
+      const sinP = Math.sin(satSysOrbit.northPolePaDeg * DEG2RAD);
+      const sinB = Math.sin(satSysOrbit.ringTiltDeg * DEG2RAD);
+      for (let i = 0; i <= steps; i++) {
+        const angRad = (i / steps) * Math.PI * 2;
+        const xCam = Math.cos(angRad) * maxSepDeg;
+        const yCam = Math.sin(angRad) * maxSepDeg * sinB;
+        const dEastDeg = -xCam * cosP + yCam * sinP;
+        const dNorthDeg = xCam * sinP + yCam * cosP;
+        pts.push({
+          raDeg: norm360(parent.ra + dEastDeg / cosDec),
+          decDeg: Math.max(-89.9, Math.min(89.9, parent.dec + dNorthDeg)),
+        });
+      }
+    } else if (m.parentId === 'Saturn' && m.id === 'Iapetus') {
+      // Sample Iapetus's inclined 15.8° orbit over one full 79.33-day period around baseMs
+      const satRsDeg = ((SATURN_EQ_RADIUS_KM / KM_PER_AU) / Math.max(0.3, parent.distAu)) * RAD2DEG;
+      const cosP = Math.cos(satSysOrbit.northPolePaDeg * DEG2RAD);
+      const sinP = Math.sin(satSysOrbit.northPolePaDeg * DEG2RAD);
+      for (let i = 0; i <= steps; i++) {
+        const sampleSys = computeSaturnSystem(baseMs + (i / steps) * m.periodDays * DAY_MS);
+        const im = sampleSys.moons.find((mm) => mm.id === 'Iapetus');
+        if (!im) continue;
+        const dEastDeg = (-im.x * cosP + im.y * sinP) * satRsDeg;
+        const dNorthDeg = (im.x * sinP + im.y * cosP) * satRsDeg;
+        pts.push({
+          raDeg: norm360(parent.ra + dEastDeg / cosDec),
+          decDeg: Math.max(-89.9, Math.min(89.9, parent.dec + dNorthDeg)),
+        });
+      }
+    } else if (m.parentId === 'Jupiter') {
+      const cosP = Math.cos(jupSysOrbit.northPolePaDeg * DEG2RAD);
+      const sinP = Math.sin(jupSysOrbit.northPolePaDeg * DEG2RAD);
+      const sinB = Math.sin(jupSysOrbit.subEarthLatDeg * DEG2RAD);
+      for (let i = 0; i <= steps; i++) {
+        const angRad = (i / steps) * Math.PI * 2;
+        const xCam = Math.cos(angRad) * maxSepDeg;
+        const yCam = Math.sin(angRad) * maxSepDeg * sinB;
+        const dEastDeg = -xCam * cosP + yCam * sinP;
+        const dNorthDeg = xCam * sinP + yCam * cosP;
+        pts.push({
+          raDeg: norm360(parent.ra + dEastDeg / cosDec),
+          decDeg: Math.max(-89.9, Math.min(89.9, parent.dec + dNorthDeg)),
+        });
+      }
+    } else {
+      const paRad = m.paDeg * DEG2RAD;
+      const curAngDeg = m.phaseJ2000Deg + (dJ2000 / m.periodDays) * 360;
+      for (let i = 0; i <= steps; i++) {
+        const angRad = (curAngDeg + (i / steps) * 360) * DEG2RAD;
+        const xOrb = Math.sin(angRad) * maxSepDeg;
+        const yOrb = Math.cos(angRad) * maxSepDeg * m.tiltFrac;
+        const dEastDeg = xOrb * Math.cos(paRad) - yOrb * Math.sin(paRad);
+        const dNorthDeg = xOrb * Math.sin(paRad) + yOrb * Math.cos(paRad);
+        pts.push({
+          raDeg: norm360(parent.ra + dEastDeg / cosDec),
+          decDeg: Math.max(-89.9, Math.min(89.9, parent.dec + dNorthDeg)),
+        });
+      }
     }
     tracks.push({
       id: m.id,
@@ -2435,5 +2574,59 @@ export function getSolarSystemDailyTrail(
   dailyTrailCache.set(cacheKey, trail);
   return trail;
 }
+
+/**
+ * Resolve the sky-centering target body for a SolarSystemBody.
+ * For planetary moons (e.g. Io -> Jupiter, Titan -> Saturn, Phobos -> Mars, Charon -> Pluto),
+ * returns the host planet so the star chart centers/locks on the host planet
+ * while keeping the moon selected for inspection.
+ * Earth's Moon (parentId === 'Earth') and non-moons return themselves.
+ */
+export function resolveCenterTargetBody(
+  body: SolarSystemBody,
+  timestampMs: number,
+  bodiesCache?: SolarSystemBody[]
+): SolarSystemBody {
+  if (body.group === 'moon' && body.parentId && body.parentId !== 'Earth') {
+    const list = bodiesCache ?? getSolarSystemBodies(timestampMs);
+    const parent = list.find((b) => b.id === body.parentId);
+    if (parent) return parent;
+  }
+  return body;
+}
+
+/**
+ * Resolve the RA/Dec centering coordinates for any SelectedItem,
+ * mapping planetary moons to their host planet's coordinates.
+ */
+export function resolveSelectedCenterCoords(
+  item: SelectedItem,
+  timestampMs: number,
+  bodiesCache?: SolarSystemBody[]
+): { ra: number; dec: number; centerBody?: SolarSystemBody } {
+  if (item.kind === 'planet') {
+    const centerBody = resolveCenterTargetBody(item.data, timestampMs, bodiesCache);
+    return { ra: centerBody.ra, dec: centerBody.dec, centerBody };
+  }
+  return { ra: item.data.ra, dec: item.data.dec };
+}
+
+/**
+ * Canonical center-target identity key so switching selection between a host planet
+ * and one of its moons preserves active center-lock tracking on the host planet.
+ */
+export function getSelectedCenterTargetKey(item: SelectedItem | null): string | null {
+  if (!item) return null;
+  if (
+    item.kind === 'planet' &&
+    item.data.group === 'moon' &&
+    item.data.parentId &&
+    item.data.parentId !== 'Earth'
+  ) {
+    return `planet:${item.data.parentId}`;
+  }
+  return `${item.kind}:${item.data.id}`;
+}
+
 
 

@@ -321,7 +321,7 @@ export const LunarToolModal: React.FC<LunarToolModalProps> = ({
                 }`}
               >
                 <MapIcon className="w-3 h-3 shrink-0" />
-                <span>달 지형</span>
+                <span>달 지형 탐색</span>
               </button>
             </div>
 

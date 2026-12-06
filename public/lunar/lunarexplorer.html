@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>달 지형 사전</title>
+    <title>달 지형 탐색</title>
     <!-- Leaflet CSS for 2D Map -->
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
     
@@ -289,8 +289,7 @@
             margin-bottom: 4px;
         }
 
-        /* 3D 모드에서 뤼클챠트 숨김 */
-        body.is-3d .rukl-ui { display: none !important; }
+        /* 3D 모드에서도 뤼클챠트 UI 및 3D 격자 표시 유지 */
 
         /* 착륙선 커스텀 스타일 */
         .lander-name { color: #fbbf24 !important; }
@@ -312,7 +311,7 @@
         <div class="top-left-group">
             <h1 id="app-title" style="cursor: pointer;" title="초기 화면으로 되돌리기">
                 <span style="font-size:1rem;">🗺️</span>
-                <span>달 지형 사전</span>
+                <span>달 지형 탐색</span>
             </h1>
             <p class="hidden lg:block" id="dataset-badge">NASA LRO · IAU 공식 달 지형 데이터베이스</p>
         </div>
@@ -867,9 +866,13 @@
 
             labelMarkers2D.forEach(m => map2D.removeLayer(m.marker));
             labelMarkers2D = [];
+            if (map3D) {
+                cesiumMarkers.forEach(item => {
+                    if (item.pointEntity) map3D.entities.remove(item.pointEntity);
+                    if (item.nameEntity) map3D.entities.remove(item.nameEntity);
+                });
+            }
             cesiumMarkers = [];
-            if(map3D) map3D.entities.removeAll();
-            ruklEntities3D = []; // 초기화
 
             sortedFeatures.forEach(feature => {
                 if (['L1', 'L2', 'L3'].includes(feature.id)) return;
@@ -990,6 +993,7 @@
 
         function update3DDeclutter() {
             if (!map3D) return;
+            updateRukl3DLabelVisibility();
             const isMarkerVisible = document.getElementById('marker-toggle').checked;
             if (!isMarkerVisible) {
                 cesiumMarkers.forEach(item => {
@@ -1058,6 +1062,22 @@
             toggle.addEventListener('change', updateRuklVisibility);
         }
 
+        function updateRukl3DLabelVisibility() {
+            if (!map3D || !ruklEntities3D || ruklEntities3D.length === 0) return;
+            const show = document.getElementById('rukl-toggle').checked && is3D;
+            let occluder = null;
+            if (show && map3D.camera && map3D.camera.positionWC) {
+                occluder = new Cesium.EllipsoidalOccluder(Cesium.Ellipsoid.MOON, map3D.camera.positionWC);
+            }
+            ruklEntities3D.forEach(ent => {
+                if (ent._ruklLabelPos) {
+                    ent.show = Boolean(show && (!occluder || occluder.isPointVisible(ent._ruklLabelPos)));
+                } else {
+                    ent.show = show;
+                }
+            });
+        }
+
         function updateRuklVisibility() {
             const show = document.getElementById('rukl-toggle').checked;
             
@@ -1067,9 +1087,7 @@
                 if (map2D && map2D.hasLayer(ruklLayerGroup2D)) map2D.removeLayer(ruklLayerGroup2D);
             }
             
-            if (map3D && ruklEntities3D) {
-                ruklEntities3D.forEach(ent => ent.show = (show && is3D));
-            }
+            updateRukl3DLabelVisibility();
         }
 
         function initRuklChart() {
@@ -1135,13 +1153,13 @@
                 ruklLayerGroup2D.addLayer(polygon);
                 ruklLayerGroup2D.addLayer(label);
 
-                // [최적화 4] 3D 격자 생성 시 예외 보호 로직 철저히 적용
+                // 3D 구면 위 뤼클 격자선 및 번호 라벨 생성
                 if (map3D) {
                     const positions = [];
                     let lastPos = null;
                     mapData.pts.forEach(p => {
                         if (p && !isNaN(p[0]) && !isNaN(p[1])) {
-                            const currentPos = Cesium.Cartesian3.fromDegrees(p[1], p[0], 15000, Cesium.Ellipsoid.MOON);
+                            const currentPos = Cesium.Cartesian3.fromDegrees(p[1], p[0], 6000, Cesium.Ellipsoid.MOON);
                             if (currentPos && (!lastPos || Cesium.Cartesian3.distance(lastPos, currentPos) > 10.0)) {
                                 positions.push(currentPos);
                                 lastPos = currentPos;
@@ -1149,14 +1167,17 @@
                         }
                     });
 
-                    // 유효한 좌표가 2개 이상일 때만 선을 그림
+                    // 닫힌 사각 구역 테두리 완성
                     if (positions.length >= 2) {
+                        if (Cesium.Cartesian3.distance(positions[0], positions[positions.length - 1]) > 10.0) {
+                            positions.push(positions[0]);
+                        }
                         const polylineEntity = map3D.entities.add({
                             show: false, 
                             polyline: {
                                 positions: positions,
-                                width: 2.0,
-                                material: Cesium.Color.CYAN.withAlpha(0.6),
+                                width: 1.8,
+                                material: Cesium.Color.CYAN.withAlpha(0.75),
                                 arcType: Cesium.ArcType.NONE 
                             }
                         });
@@ -1164,20 +1185,23 @@
                     }
 
                     if (!isNaN(mapData.lonCenter) && !isNaN(mapData.latCenter)) {
+                        const labelPos = Cesium.Cartesian3.fromDegrees(mapData.lonCenter, mapData.latCenter, 8000, Cesium.Ellipsoid.MOON);
                         const labelEntity = map3D.entities.add({
                             show: false,
-                            position: Cesium.Cartesian3.fromDegrees(mapData.lonCenter, mapData.latCenter, 15000, Cesium.Ellipsoid.MOON),
+                            position: labelPos,
                             label: {
                                 text: mapData.id.toString(),
-                                font: 'bold 16px Pretendard, sans-serif',
+                                font: 'bold 14px Pretendard, sans-serif',
                                 fillColor: Cesium.Color.CYAN,
                                 outlineColor: Cesium.Color.BLACK,
                                 outlineWidth: 3,
                                 style: Cesium.LabelStyle.FILL_AND_OUTLINE,
                                 verticalOrigin: Cesium.VerticalOrigin.CENTER,
-                                horizontalOrigin: Cesium.HorizontalOrigin.CENTER
+                                horizontalOrigin: Cesium.HorizontalOrigin.CENTER,
+                                disableDepthTestDistance: 0
                             }
                         });
+                        labelEntity._ruklLabelPos = labelPos;
                         ruklEntities3D.push(labelEntity);
                     }
                 }
@@ -1230,20 +1254,10 @@
             btn3D.addEventListener('click', () => {
                 if (is3D) return; is3D = true;
                 btn3D.classList.add('active'); btn2D.classList.remove('active'); body.classList.add('is-3d');
-                if (map3D) flyTo3D(0, 0, 3.5, true); 
-                
-                if (currentType === 'rukl') {
-                    applyTabToggleLogic(currentType, 'all'); 
-                    currentType = 'all';
-                    searchQuery = '';
-                    document.getElementById('search-input').value = '';
-                    document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
-                    document.querySelector('.nav-btn[data-type="all"]').classList.add('active');
-                    renderList();
-                    update2DDeclutter();
+                if (map3D) {
+                    flyTo3D(0, 0, 3.5, true);
                     update3DDeclutter();
                 }
-
                 updateRuklVisibility();
             });
         }

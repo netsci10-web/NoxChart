@@ -315,6 +315,10 @@ uniform float u_ringStyle;      // 1.0 Saturn, 2.0 Uranus
 uniform float u_redMode;        // 1.0 for scotopic red night vision mode
 uniform float u_whiteMode;      // 1.0 for light print theme
 uniform vec2  u_vClamp;         // [vMin, vMax] texture latitude clamp
+uniform vec4  u_moonShadow0;    // (pBody.xyz in Re, moonRadiusRe; <=0 inactive)
+uniform vec4  u_moonShadow1;
+uniform vec4  u_moonShadow2;
+uniform vec4  u_moonShadow3;
 
 const float PI = 3.14159265359;
 
@@ -384,6 +388,20 @@ vec3 applyTheme(vec3 rgb) {
   return rgb;
 }
 
+// Analytical 3D ray-traced satellite shadow transit (umbra + soft penumbra) in planet body frame
+float evalMoonShadow(vec3 pBody, vec3 lBody, vec4 moonData) {
+  if (moonData.w <= 0.0) return 1.0;
+  vec3 toMoon = moonData.xyz - pBody;
+  float proj = dot(toMoon, lBody);
+  if (proj <= 0.0) return 1.0;
+  vec3 perp = toMoon - lBody * proj;
+  float dPerp = length(perp);
+  float rEff = max(moonData.w, 0.026);
+  float pen = proj * 0.001 + 0.011;
+  float s = smoothstep(rEff - pen * 0.35, rEff + pen, dPerp);
+  return mix(0.03, 1.0, s);
+}
+
 void main() {
   vec2 xy = v_uv * u_canvasExtent;
   float pxAA = max(0.012, u_canvasExtent / 140.0);
@@ -450,13 +468,13 @@ void main() {
       float limbDark = mix(0.64, 1.05, pow(mu, 0.36));
 
       // Ring shadow cast onto Saturn's cloud deck
+      vec3 lBodyLight = normalize(camToBody(u_lightDir));
       float ringShadow = 1.0;
       if (u_ringInner > 0.5) {
-        vec3 lBody = camToBody(u_lightDir);
-        if (abs(lBody.y) > 0.004) {
-          float tRing = -pBody.y / lBody.y;
+        if (abs(lBodyLight.y) > 0.004) {
+          float tRing = -pBody.y / lBodyLight.y;
           if (tRing > 0.0) {
-            vec3 hitR = pBody + lBody * tRing;
+            vec3 hitR = pBody + lBodyLight * tRing;
             float rr = length(hitR.xz);
             if (rr >= u_ringInner && rr <= u_ringOuter) {
               vec4 rSample = evalRing(rr);
@@ -466,11 +484,21 @@ void main() {
         }
       }
 
-      float illum = max(u_earthshine * (0.6 + 0.4 * mu), diffuse * litSoft * ringShadow * 1.12);
+      // Satellite shadow transits (e.g. Jupiter's 4 Galilean moons casting crisp shadows on cloud tops)
+      float moonShadow = 1.0;
+      moonShadow *= evalMoonShadow(pBody, lBodyLight, u_moonShadow0);
+      moonShadow *= evalMoonShadow(pBody, lBodyLight, u_moonShadow1);
+      moonShadow *= evalMoonShadow(pBody, lBodyLight, u_moonShadow2);
+      moonShadow *= evalMoonShadow(pBody, lBodyLight, u_moonShadow3);
+
+      float illum = max(
+        u_earthshine * (0.6 + 0.4 * mu) * moonShadow,
+        diffuse * litSoft * ringShadow * moonShadow * 1.12
+      );
       sphereCol = albedo * illum * limbDark;
 
       // Subtle atmospheric forward limb rim on sunlit crescent side
-      float rim = pow(1.0 - mu, 3.0) * max(0.0, ndotl) * 0.14;
+      float rim = pow(1.0 - mu, 3.0) * max(0.0, ndotl) * moonShadow * 0.14;
       sphereCol += albedo * rim;
     }
   }
@@ -613,6 +641,10 @@ class WebGLPlanetEngine {
         'u_redMode',
         'u_whiteMode',
         'u_vClamp',
+        'u_moonShadow0',
+        'u_moonShadow1',
+        'u_moonShadow2',
+        'u_moonShadow3',
       ];
       for (const name of uNames) {
         this.uniforms[name] = gl.getUniformLocation(prog, name);
@@ -728,7 +760,8 @@ class WebGLPlanetEngine {
     skyEastX: number,
     skyEastY: number,
     timestampMs: number,
-    theme: ThemeMode
+    theme: ThemeMode,
+    moonShadows?: Array<[number, number, number, number]>
   ): boolean {
     const gl = this.gl;
     const canvas = this.canvas;
@@ -783,6 +816,14 @@ class WebGLPlanetEngine {
     gl.uniform1f(this.uniforms.u_whiteMode, theme === 'white' ? 1.0 : 0.0);
     const vClamp = def.uvVClamp ?? [0.005, 0.995];
     gl.uniform2f(this.uniforms.u_vClamp, vClamp[0], vClamp[1]);
+    for (let i = 0; i < 4; i++) {
+      const ms = moonShadows?.[i];
+      if (ms) {
+        gl.uniform4f(this.uniforms[`u_moonShadow${i}`], ms[0], ms[1], ms[2], ms[3]);
+      } else {
+        gl.uniform4f(this.uniforms[`u_moonShadow${i}`], 0, 0, 0, -1);
+      }
+    }
 
     gl.drawArrays(gl.TRIANGLES, 0, 6);
 

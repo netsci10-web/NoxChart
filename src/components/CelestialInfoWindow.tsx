@@ -13,6 +13,7 @@ import {
   ChevronRight,
   Circle,
   Crosshair,
+  Expand,
   ExternalLink,
   Loader2,
   Map as MapIcon,
@@ -101,7 +102,12 @@ import {
 } from '../utils/supernovae';
 import { getUiTheme } from '../utils/themeClasses';
 import { CobsLightcurveChart } from './CobsLightcurveChart';
+import { CelestialTelemetryGrid, TelemetryRowItem } from './CelestialTelemetryGrid';
 import { LunarToolMode } from './LunarToolModal';
+import { JupiterSimulatorPanel } from './JupiterSimulatorPanel';
+import { SaturnSimulatorPanel } from './SaturnSimulatorPanel';
+import { MarsSimulatorPanel } from './MarsSimulatorPanel';
+import { InferiorPlanetSimulatorPanel } from './InferiorPlanetSimulatorPanel';
 import { SolarWeatherPanel, SolarWeatherTab } from './SolarWeatherPanel';
 import { TargetShareModal } from './TargetShareModal';
 
@@ -293,6 +299,9 @@ export function CelestialInfoWindow({
   const [detailTargetListId, setDetailTargetListId] = useState<string>('__tonight__');
   const [shareOpen, setShareOpen] = useState(false);
   const [solarWeatherExpanded, setSolarWeatherExpanded] = useState(true);
+  const [solarRefreshTick, setSolarRefreshTick] = useState(0);
+  const [solarActiveTab, setSolarActiveTab] = useState<SolarWeatherTab>('sun');
+  const [solarLoading, setSolarLoading] = useState(false);
   const [altGraphDragging, setAltGraphDragging] = useState(false);
   const altDragRef = useRef<{
     pointerId: number;
@@ -332,6 +341,73 @@ export function CelestialInfoWindow({
 
   const [dsoPhotoStatus, setDsoPhotoStatus] = useState<'loading' | 'loaded' | 'error'>('loading');
   const [dsoPhotoModalOpen, setDsoPhotoModalOpen] = useState(false);
+
+  const isJupiterSelected = selected.kind === 'planet' && selected.data.id === 'Jupiter';
+  const isSaturnSelected = selected.kind === 'planet' && selected.data.id === 'Saturn';
+  const isMarsSelected = selected.kind === 'planet' && selected.data.id === 'Mars';
+  const isMercurySelected = selected.kind === 'planet' && selected.data.id === 'Mercury';
+  const isVenusSelected = selected.kind === 'planet' && selected.data.id === 'Venus';
+  const hasPlanetSimulator =
+    isJupiterSelected ||
+    isSaturnSelected ||
+    isMarsSelected ||
+    isMercurySelected ||
+    isVenusSelected;
+  const planetSimMeta = isJupiterSelected
+    ? {
+        tabAria: '목성 정보 탭',
+        tabLabel: '4대 위성 & 시뮬레이터',
+        modalAria: '목성 4대 갈릴레이 위성 & 대적점 관측 시뮬레이터',
+        modalTitle: '목성 (Jupiter) · 4대 갈릴레이 위성 & 대적점 시뮬레이터',
+        modalSubtitle: 'Sky & Telescope 스타일 실시간 배치 · 궤적 그래프 · 경과/영현상/엄폐/식 타임라인',
+      }
+    : isSaturnSelected
+    ? {
+        tabAria: '토성 정보 탭',
+        tabLabel: '고리 & 위성 시뮬레이터',
+        modalAria: '토성 고리 기울기 & 주요 5대 위성 관측 시뮬레이터',
+        modalTitle: '토성 (Saturn) · 실시간 고리 기울기 & 주요 5대 위성 시뮬레이터',
+        modalSubtitle: '실시간 고리 기울기(B) · 카시니 간극 · 5대 위성(+이아페투스) 입체 배치 & 이각 그래프',
+      }
+    : isMarsSelected
+    ? {
+        tabAria: '화성 정보 탭',
+        tabLabel: '자전 · 극관 시뮬레이터',
+        modalAria: '화성 자전 · 극관 · 위상 & 지형 관측 시뮬레이터',
+        modalTitle: '화성 (Mars) · 실시간 자전 · 극관 · 알베도 지형 시뮬레이터',
+        modalSubtitle: '중앙자오선 경도(CM) · 계절별 극관 크기 · 6대 핵심 지형 통과 시간표 & 충 카운트다운',
+      }
+    : isMercurySelected
+    ? {
+        tabAria: '수성 정보 탭',
+        tabLabel: '위상 · 이각 시뮬레이터',
+        modalAria: '수성 위상 · 시직경 · 공전 궤도 & 박명 고도 시뮬레이터',
+        modalTitle: '수성 (Mercury) · 위상 · 시직경 · 공전 궤도 & 박명 시뮬레이터',
+        modalSubtitle: '고정 축척 위상 비교 · 공전 미니맵 · 일출/일몰 박명 고도 & 최적 관측창 가이드',
+      }
+    : {
+        tabAria: '금성 정보 탭',
+        tabLabel: '위상 · 이각 시뮬레이터',
+        modalAria: '금성 위상 · 시직경 · 공전 궤도 & 박명 고도 시뮬레이터',
+        modalTitle: '금성 (Venus) · 위상 · 시직경 역전 · 공전 궤도 시뮬레이터',
+        modalSubtitle: '고정 축척 6.6배 크기 비교 · 공전 미니맵 · 위상/시직경 역전 곡선 & 박명 고도 가이드',
+      };
+  const [planetSimTab, setPlanetSimTab] = useState<'info' | 'simulator'>('info');
+  const [planetSimExpanded, setPlanetSimExpanded] = useState(false);
+
+  useEffect(() => {
+    setPlanetSimTab('info');
+    setPlanetSimExpanded(false);
+  }, [selected.kind, selected.data.id]);
+
+  useEffect(() => {
+    if (!planetSimExpanded) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPlanetSimExpanded(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [planetSimExpanded]);
 
   const selectedCometDes =
     selected.kind === 'planet' && selected.data.group === 'comet'
@@ -1204,7 +1280,9 @@ export function CelestialInfoWindow({
       aria-label="천체 정보"
       onPointerDown={(e) => e.stopPropagation()}
       onWheel={(e) => e.stopPropagation()}
-      className={`no-print absolute z-20 top-14 w-[286px] max-h-[calc(100%-68px)] border shadow-2xl backdrop-blur-md flex flex-col overflow-hidden transition-[left,right] duration-200 ${ui.panel}`}
+      className={`no-print absolute z-20 top-14 ${
+        hasPlanetSimulator && planetSimTab === 'simulator' ? 'w-[376px]' : 'w-[286px]'
+      } max-w-[calc(100vw-24px)] max-h-[calc(100%-68px)] border shadow-2xl backdrop-blur-md flex flex-col overflow-hidden transition-[left,right,width] duration-200 ${ui.panel}`}
       style={{
         ...(dockSide === 'left'
           ? { left: `${leftDrawerOpen ? 282 : 12}px` }
@@ -1260,8 +1338,82 @@ export function CelestialInfoWindow({
         </button>
       </div>
 
+      {/* Dedicated Planet Simulator Tabs (Mercury / Venus / Mars / Jupiter / Saturn) */}
+      {hasPlanetSimulator && (
+        <div
+          role="tablist"
+          aria-label={planetSimMeta.tabAria}
+          className={`grid grid-cols-2 gap-1 px-2 py-1.5 border-b shrink-0 ${ui.divider} ${ui.panelMuted}`}
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={planetSimTab === 'info'}
+            onClick={() => setPlanetSimTab('info')}
+            className={`py-1 px-2 border text-[10.5px] font-semibold tracking-[-0.04em] whitespace-nowrap transition-colors cursor-pointer ${
+              planetSimTab === 'info' ? ui.buttonActive : ui.buttonIdle
+            }`}
+            style={{ borderRadius: '5px' }}
+          >
+            기본 정보
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={planetSimTab === 'simulator'}
+            onClick={() => setPlanetSimTab('simulator')}
+            className={`py-1 px-2 border text-[10.5px] font-semibold tracking-[-0.04em] whitespace-nowrap transition-colors cursor-pointer ${
+              planetSimTab === 'simulator' ? ui.buttonActive : ui.buttonIdle
+            }`}
+            style={{ borderRadius: '5px' }}
+          >
+            {planetSimMeta.tabLabel}
+          </button>
+        </div>
+      )}
+
       {/* Scrollable Detail Body */}
       <div className="flex-1 min-h-0 overflow-y-auto astro-scroll p-2.5 text-[11px] space-y-3">
+        {hasPlanetSimulator && planetSimTab === 'simulator' ? (
+          isJupiterSelected ? (
+            <JupiterSimulatorPanel
+              chartTimestampMs={obsTimeMs}
+              theme={theme}
+              expanded={false}
+              onToggleExpanded={() => setPlanetSimExpanded(true)}
+              onApplyToChartTime={onScrubTime}
+            />
+          ) : isSaturnSelected ? (
+            <SaturnSimulatorPanel
+              chartTimestampMs={obsTimeMs}
+              theme={theme}
+              expanded={false}
+              onToggleExpanded={() => setPlanetSimExpanded(true)}
+              onApplyToChartTime={onScrubTime}
+            />
+          ) : isMarsSelected ? (
+            <MarsSimulatorPanel
+              chartTimestampMs={obsTimeMs}
+              theme={theme}
+              expanded={false}
+              onToggleExpanded={() => setPlanetSimExpanded(true)}
+              onApplyToChartTime={onScrubTime}
+            />
+          ) : (
+            <InferiorPlanetSimulatorPanel
+              key={isMercurySelected ? 'Mercury' : 'Venus'}
+              planetId={isMercurySelected ? 'Mercury' : 'Venus'}
+              chartTimestampMs={obsTimeMs}
+              observerLatDeg={observer.lat}
+              observerLonDeg={observer.lon}
+              theme={theme}
+              expanded={false}
+              onToggleExpanded={() => setPlanetSimExpanded(true)}
+              onApplyToChartTime={onScrubTime}
+            />
+          )
+        ) : (
+          <>
         {/* Title, Classification, DSO Thumbnail & All Alternate Names / Catalog Designations */}
         <div className="space-y-1">
           <div className="flex items-start justify-between gap-2">
@@ -1531,260 +1683,259 @@ export function CelestialInfoWindow({
               style={{ borderRadius: '5px' }}
             >
               <MapIcon className="w-3.5 h-3.5 shrink-0" />
-              <span>달 지형</span>
+              <span>달 지형 탐색</span>
             </button>
           </div>
         )}
 
         {/* Precision Telemetry Grid */}
-        <div
-          className={`border divide-y text-[10.5px] ${ui.border} ${ui.divider}`}
-          style={{ borderRadius: '6px' }}
-        >
-          <div className="flex items-center justify-between gap-1 px-2 py-1.5">
-            <span className={`whitespace-nowrap tracking-[-0.06em] shrink-0 ${ui.textMuted}`}>
-              적경 RA
-            </span>
-            <span className="font-mono text-[10px] tracking-[-0.04em] tabular-nums text-right truncate">
-              {formatRA(selected.data.ra)}
-            </span>
-          </div>
-          <div className="flex items-center justify-between gap-1 px-2 py-1.5">
-            <span className={`whitespace-nowrap tracking-[-0.06em] shrink-0 ${ui.textMuted}`}>
-              적위 Dec
-            </span>
-            <span className="font-mono text-[10px] tracking-[-0.04em] tabular-nums text-right truncate">
-              {formatDec(selected.data.dec)}
-            </span>
-          </div>
-          <div className="flex items-center justify-between gap-1 px-2 py-1.5">
-            <span className={`whitespace-nowrap tracking-[-0.06em] shrink-0 ${ui.textMuted}`}>
-              고도 / 방위
-            </span>
-            <span className="font-mono text-[10px] tracking-[-0.04em] tabular-nums text-right truncate">
-              {selectedAltAz.altDeg.toFixed(1)}° / {selectedAltAz.azDeg.toFixed(0)}°(
-              {getCompassDirection(selectedAltAz.azDeg, nameLanguage)})
-            </span>
-          </div>
-          <div className="flex items-center justify-between gap-1 px-2 py-1.5">
-            <span className={`whitespace-nowrap tracking-[-0.06em] shrink-0 ${ui.textMuted}`}>
-              {selected.kind === 'star' && selected.data.gaiaId
-                ? 'Gaia G 등급'
-                : '겉보기 등급'}
-            </span>
-            <span className="font-mono text-[10px] tracking-[-0.04em] tabular-nums text-right">
-              {selected.data.mag.toFixed(2)}m
-            </span>
-          </div>
-          {selected.kind === 'dso' ? (
-            <div className="flex items-center justify-between gap-1 px-2 py-1.5">
-              <span className={`whitespace-nowrap tracking-[-0.06em] shrink-0 ${ui.textMuted}`}>
-                시직경 / PA
-              </span>
-              <span className="font-mono text-[10px] tracking-[-0.04em] tabular-nums text-right truncate">
-                {selected.data.majAx.toFixed(1)}′×{selected.data.minAx.toFixed(1)}′ · {selected.data.pa}°
-              </span>
-            </div>
-          ) : selected.kind === 'planet' ? (
-            <>
-              <div className="flex items-center justify-between gap-1 px-2 py-1.5">
-                <span className={`whitespace-nowrap tracking-[-0.06em] shrink-0 ${ui.textMuted}`}>
-                  지구 거리
-                </span>
-                <span className="font-mono text-[10px] tracking-[-0.04em] tabular-nums text-right truncate">
-                  {selected.data.id === 'Moon'
-                    ? `${Math.round(selected.data.distAu * 149597870.7).toLocaleString()} km`
-                    : `${selected.data.distAu.toFixed(3)} AU`}
-                </span>
-              </div>
-              <div className="flex items-center justify-between gap-1 px-2 py-1.5">
-                <span className={`whitespace-nowrap tracking-[-0.06em] shrink-0 ${ui.textMuted}`}>
-                  위상 / 이각
-                </span>
-                <span className="flex items-center justify-end gap-1 font-mono text-[10px] tracking-[-0.04em] tabular-nums text-right truncate">
-                  {selected.data.group === 'comet' && selected.data.elongationDeg < 20 && (
-                    <span
-                      className={`px-1 py-0.5 rounded font-sans text-[9px] font-medium leading-none shrink-0 ${
-                        theme === 'white'
-                          ? 'bg-amber-100 text-amber-800 border border-amber-300'
-                          : theme === 'red'
-                          ? 'bg-red-950/90 text-red-300 border border-red-800/80'
-                          : 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
-                      }`}
-                    >
-                      태양근접
-                    </span>
-                  )}
-                  <span>
-                    {selected.data.phasePct}% · {selected.data.elongationDeg.toFixed(1)}°
+        {(() => {
+          const altAzText = `${selectedAltAz.altDeg.toFixed(1)}° / ${selectedAltAz.azDeg.toFixed(0)}° (${getCompassDirection(selectedAltAz.azDeg, nameLanguage)})`;
+          const telemetryItems: TelemetryRowItem[] = [
+            {
+              key: 'ra',
+              icon: 'ra',
+              label: '적경 RA',
+              value: formatRA(selected.data.ra),
+              valueTitle: formatRA(selected.data.ra),
+            },
+            {
+              key: 'dec',
+              icon: 'dec',
+              label: '적위 Dec',
+              value: formatDec(selected.data.dec),
+              valueTitle: formatDec(selected.data.dec),
+            },
+            {
+              key: 'altaz',
+              icon: 'altaz',
+              label: '고도 / 방위',
+              value: altAzText,
+              valueTitle: altAzText,
+            },
+            {
+              key: 'mag',
+              icon: 'mag',
+              label:
+                selected.kind === 'star' && selected.data.gaiaId
+                  ? 'Gaia G 등급'
+                  : '겉보기 등급',
+              value: `${selected.data.mag.toFixed(2)}m`,
+              valueTitle: `${selected.data.mag.toFixed(2)}m`,
+              magValue: selected.data.mag,
+            },
+          ];
+
+          if (selected.kind === 'dso') {
+            const sizeText = `${selected.data.majAx.toFixed(1)}′×${selected.data.minAx.toFixed(1)}′ / ${selected.data.pa}°`;
+            telemetryItems.push({
+              key: 'size',
+              icon: 'size',
+              label: '시직경 / PA',
+              value: sizeText,
+              valueTitle: sizeText,
+            });
+          } else if (selected.kind === 'planet') {
+            const distText =
+              selected.data.id === 'Moon'
+                ? `${Math.round(selected.data.distAu * 149597870.7).toLocaleString()} km`
+                : `${selected.data.distAu.toFixed(3)} AU`;
+            telemetryItems.push({
+              key: 'distance',
+              icon: 'distance',
+              label: '지구 거리',
+              value: distText,
+              valueTitle: distText,
+            });
+
+            const phaseText = `${selected.data.phasePct}% / ${selected.data.elongationDeg.toFixed(1)}°`;
+            const isNearSunComet =
+              selected.data.group === 'comet' && selected.data.elongationDeg < 20;
+            telemetryItems.push({
+              key: 'phase',
+              icon: 'phase',
+              label: '위상 / 이각',
+              valueTitle: isNearSunComet ? `태양근접 · ${phaseText}` : phaseText,
+              phasePct: selected.data.phasePct,
+              value: isNearSunComet ? (
+                <span className="inline-flex items-center gap-1 min-w-0">
+                  <span className="truncate">{phaseText}</span>
+                  <span
+                    className={`font-sans text-[9px] font-semibold shrink-0 ${
+                      theme === 'white'
+                        ? 'text-amber-700'
+                        : theme === 'red'
+                        ? 'text-red-300'
+                        : 'text-amber-300'
+                    }`}
+                  >
+                    · 태양근접
                   </span>
                 </span>
-              </div>
-              {selected.data.group === 'comet' && (
-                <>
-                  {selected.data.helioDistAu !== undefined && (
-                    <div className="flex items-center justify-between gap-1 px-2 py-1.5">
-                      <span className={`whitespace-nowrap tracking-[-0.06em] shrink-0 ${ui.textMuted}`}>
-                        태양 거리 (r)
-                      </span>
-                      <span className="font-mono text-[10px] tracking-[-0.04em] tabular-nums text-right truncate">
-                        {selected.data.helioDistAu.toFixed(3)} AU
-                      </span>
-                    </div>
-                  )}
-                  {selected.data.perihelionIso && (
-                    <div className="flex items-center justify-between gap-1 px-2 py-1.5">
-                      <span className={`whitespace-nowrap tracking-[-0.06em] shrink-0 ${ui.textMuted}`}>
-                        근일점 통과
-                      </span>
-                      <span className="font-mono text-[10px] tracking-[-0.04em] tabular-nums text-right truncate">
-                        {selected.data.perihelionIso}
-                      </span>
-                    </div>
-                  )}
-                  {selected.data.eccentricity !== undefined && (
-                    <div className="flex items-center justify-between gap-1 px-2 py-1.5">
-                      <span className={`whitespace-nowrap tracking-[-0.06em] shrink-0 ${ui.textMuted}`}>
-                        이심률 / 이온·먼지 PA
-                      </span>
-                      <span className="font-mono text-[10px] tracking-[-0.04em] tabular-nums text-right truncate">
-                        e={selected.data.eccentricity.toFixed(4)}
-                        {selected.data.cometVector
-                          ? ` · ${selected.data.cometVector.ionTailPaDeg.toFixed(0)}°/${selected.data.cometVector.dustTailPaDeg.toFixed(0)}°`
-                          : selected.data.tailPaDeg !== undefined
-                          ? ` · PA ${selected.data.tailPaDeg.toFixed(0)}°`
-                          : ''}
-                      </span>
-                    </div>
-                  )}
-                  {selected.data.cometVector && (
-                    <div className="flex items-center justify-between gap-1 px-2 py-1.5">
-                      <span className={`whitespace-nowrap tracking-[-0.06em] shrink-0 ${ui.textMuted}`}>
-                        코마 / 꼬리 투영
-                      </span>
-                      <span className="font-mono text-[10px] tracking-[-0.04em] tabular-nums text-right truncate">
-                        Ø{(selected.data.cometVector.comaRadiusArcmin * 2).toFixed(1)}′ · 꼬리{' '}
-                        {selected.data.cometVector.ionTailLengthDeg.toFixed(2)}° (sinψ{' '}
-                        {Math.round(selected.data.cometVector.foreshortening * 100)}%)
-                      </span>
-                    </div>
-                  )}
-                </>
-              )}
-              {selectedPlanetPhys && (
-                <div className="flex items-center justify-between gap-1 px-2 py-1.5">
-                  <span className={`whitespace-nowrap tracking-[-0.06em] shrink-0 ${ui.textMuted}`}>
-                    {selectedPlanetPhys.hasRings ? '고리 / 자전축' : '자전축 PA / B'}
-                  </span>
-                  <span className="font-mono text-[10px] tracking-[-0.04em] tabular-nums text-right truncate">
-                    {selectedPlanetPhys.hasRings
-                      ? `${selectedPlanetPhys.ringTiltDeg >= 0 ? '+' : ''}${selectedPlanetPhys.ringTiltDeg.toFixed(1)}° · PA ${selectedPlanetPhys.northPolePaDeg.toFixed(0)}°`
-                      : `PA ${selectedPlanetPhys.northPolePaDeg.toFixed(0)}° · ${selectedPlanetPhys.subEarthLatDeg >= 0 ? '+' : ''}${selectedPlanetPhys.subEarthLatDeg.toFixed(1)}°`}
-                  </span>
-                </div>
-              )}
-            </>
-          ) : selected.kind === 'double' ? (
-            <>
-              <div className="flex items-center justify-between gap-1 px-2 py-1.5">
-                <span className={`whitespace-nowrap tracking-[-0.06em] shrink-0 ${ui.textMuted}`}>
-                  주성 / 동반성
-                </span>
-                <span className="font-mono text-[10px] tracking-[-0.04em] tabular-nums text-right truncate">
-                  {selected.data.mag1.toFixed(2)}m / {selected.data.mag2.toFixed(2)}m (Δ
-                  {Math.abs(selected.data.mag2 - selected.data.mag1).toFixed(1)})
-                </span>
-              </div>
-              <div className="flex items-center justify-between gap-1 px-2 py-1.5">
-                <span className={`whitespace-nowrap tracking-[-0.06em] shrink-0 ${ui.textMuted}`}>
-                  이격각(ρ) / PA(θ)
-                </span>
-                <span className="font-mono text-[10px] tracking-[-0.04em] tabular-nums text-right truncate">
-                  {selected.data.sep.toFixed(1)}″ · {selected.data.pa}° ({selected.data.lastYear})
-                </span>
-              </div>
-              {selected.data.spec && (
-                <div className="flex items-center justify-between gap-1 px-2 py-1.5">
-                  <span className={`whitespace-nowrap tracking-[-0.06em] shrink-0 ${ui.textMuted}`}>
-                    분광형
-                  </span>
-                  <span className="font-mono text-[10px] tracking-[-0.04em] text-right truncate">
-                    {selected.data.spec}
-                  </span>
-                </div>
-              )}
-            </>
-          ) : selected.data.supernova ? (
-            <div className="flex items-center justify-between gap-1 px-2 py-1.5">
-              <span className={`whitespace-nowrap tracking-[-0.06em] shrink-0 ${ui.textMuted}`}>
-                카탈로그 출처
-              </span>
-              <span className="font-mono text-[10px] tracking-[-0.04em] text-right truncate">
-                Latest Supernovae (Rochester)
-              </span>
-            </div>
-          ) : (
-            <>
-              <div className="flex items-center justify-between gap-1 px-2 py-1.5">
-                <span className={`whitespace-nowrap tracking-[-0.06em] shrink-0 ${ui.textMuted}`}>
-                  색지수 B-V / 분광
-                </span>
-                <span className="font-mono text-[10px] tracking-[-0.04em] tabular-nums text-right truncate">
-                  {(() => {
-                    const bv = selected.data.bv;
-                    const spec =
-                      bv < -0.25
-                        ? 'O형'
-                        : bv < 0.0
-                        ? 'B형'
-                        : bv < 0.3
-                        ? 'A형'
-                        : bv < 0.58
-                        ? 'F형'
-                        : bv < 0.82
-                        ? 'G형'
-                        : bv < 1.4
-                        ? 'K형'
-                        : 'M형';
-                    const teffK = Math.round(
-                      4600 * (1 / (0.92 * Math.max(-0.4, bv) + 1.7) + 1 / (0.92 * Math.max(-0.4, bv) + 0.62))
-                    );
-                    const bvStr = `${bv >= 0 ? '+' : ''}${bv.toFixed(2)}`;
-                    return `${bvStr} · ${spec} (~${teffK.toLocaleString()} K)`;
-                  })()}
-                </span>
-              </div>
-              {selected.data.gaiaId && (
-                <div className="flex items-center justify-between gap-1 px-2 py-1.5">
-                  <span className={`whitespace-nowrap tracking-[-0.06em] shrink-0 ${ui.textMuted}`}>
-                    Gaia Source ID
-                  </span>
-                  <span className="font-mono text-[9.5px] tracking-[-0.04em] tabular-nums text-right select-all truncate">
-                    {selected.data.gaiaId}
-                  </span>
-                </div>
-              )}
-              <div className="flex items-center justify-between gap-1 px-2 py-1.5">
-                <span className={`whitespace-nowrap tracking-[-0.06em] shrink-0 ${ui.textMuted}`}>
-                  카탈로그 출처
-                </span>
-                <span className="font-mono text-[10px] tracking-[-0.04em] text-right truncate">
-                  {selected.data.gaiaId
-                    ? catalogs.localStarCount > 0 && isMagCoveredByLocalCatalog(selected.data.mag)
-                      ? '로컬 별목록 · Gaia DR3'
-                      : 'ESA Gaia DR3 (실시간)'
-                    : selected.data.hip
-                    ? catalogs.localStarCount > 0 &&
-                      selected.data.mag > 8.0 &&
-                      isMagCoveredByLocalCatalog(selected.data.mag)
-                      ? `로컬 별목록 · HIP ${selected.data.hip}`
-                      : `Hipparcos (HIP ${selected.data.hip})`
-                    : selected.data.id}
-                </span>
-              </div>
-            </>
-          )}
-        </div>
+              ) : (
+                phaseText
+              ),
+            });
+
+            if (selected.data.group === 'comet') {
+              if (selected.data.helioDistAu !== undefined) {
+                const helioText = `${selected.data.helioDistAu.toFixed(3)} AU`;
+                telemetryItems.push({
+                  key: 'sunDist',
+                  icon: 'sunDist',
+                  label: '태양 거리 (r)',
+                  value: helioText,
+                  valueTitle: helioText,
+                });
+              }
+              if (selected.data.perihelionIso) {
+                telemetryItems.push({
+                  key: 'perihelion',
+                  icon: 'perihelion',
+                  label: '근일점 통과',
+                  value: selected.data.perihelionIso,
+                  valueTitle: selected.data.perihelionIso,
+                });
+              }
+              if (selected.data.eccentricity !== undefined) {
+                const eccText = `e=${selected.data.eccentricity.toFixed(4)}${
+                  selected.data.cometVector
+                    ? ` / ${selected.data.cometVector.ionTailPaDeg.toFixed(0)}°·${selected.data.cometVector.dustTailPaDeg.toFixed(0)}°`
+                    : selected.data.tailPaDeg !== undefined
+                    ? ` / PA ${selected.data.tailPaDeg.toFixed(0)}°`
+                    : ''
+                }`;
+                telemetryItems.push({
+                  key: 'ecc',
+                  icon: 'comet',
+                  label: '이심률 / 꼬리',
+                  value: eccText,
+                  valueTitle: eccText,
+                });
+              }
+              if (selected.data.cometVector) {
+                const comaText = `Ø${(selected.data.cometVector.comaRadiusArcmin * 2).toFixed(1)}′ / ${selected.data.cometVector.ionTailLengthDeg.toFixed(2)}° (${Math.round(selected.data.cometVector.foreshortening * 100)}%)`;
+                telemetryItems.push({
+                  key: 'coma',
+                  icon: 'comet',
+                  label: '코마 / 꼬리',
+                  value: comaText,
+                  valueTitle: `Ø${(selected.data.cometVector.comaRadiusArcmin * 2).toFixed(1)}′ · 꼬리 ${selected.data.cometVector.ionTailLengthDeg.toFixed(2)}° (sinψ ${Math.round(selected.data.cometVector.foreshortening * 100)}%)`,
+                });
+              }
+            }
+
+            if (selectedPlanetPhys) {
+              const axisText = selectedPlanetPhys.hasRings
+                ? `${selectedPlanetPhys.ringTiltDeg >= 0 ? '+' : ''}${selectedPlanetPhys.ringTiltDeg.toFixed(1)}° / PA ${selectedPlanetPhys.northPolePaDeg.toFixed(0)}°`
+                : `PA ${selectedPlanetPhys.northPolePaDeg.toFixed(0)}° / ${selectedPlanetPhys.subEarthLatDeg >= 0 ? '+' : ''}${selectedPlanetPhys.subEarthLatDeg.toFixed(1)}°`;
+              telemetryItems.push({
+                key: 'axis',
+                icon: 'axis',
+                label: selectedPlanetPhys.hasRings ? '고리 / 자전축' : '자전축 PA / B',
+                value: axisText,
+                valueTitle: axisText,
+              });
+            }
+          } else if (selected.kind === 'double') {
+            const pairText = `${selected.data.mag1.toFixed(2)}m / ${selected.data.mag2.toFixed(2)}m (Δ${Math.abs(selected.data.mag2 - selected.data.mag1).toFixed(1)})`;
+            telemetryItems.push({
+              key: 'doubleMag',
+              icon: 'double',
+              label: '주성 / 동반성',
+              value: pairText,
+              valueTitle: pairText,
+            });
+            const sepText = `${selected.data.sep.toFixed(1)}″ / ${selected.data.pa}° (${selected.data.lastYear})`;
+            telemetryItems.push({
+              key: 'doubleSep',
+              icon: 'sep',
+              label: '이격각 / PA',
+              value: sepText,
+              valueTitle: sepText,
+            });
+            if (selected.data.spec) {
+              telemetryItems.push({
+                key: 'doubleSpec',
+                icon: 'spectral',
+                label: '분광형',
+                value: selected.data.spec,
+                valueTitle: selected.data.spec,
+              });
+            }
+          } else if (selected.data.supernova) {
+            telemetryItems.push({
+              key: 'snCatalog',
+              icon: 'catalog',
+              label: '카탈로그 출처',
+              value: 'Latest Supernovae (Rochester)',
+              valueTitle: 'Latest Supernovae (Rochester)',
+            });
+          } else {
+            const bv = selected.data.bv;
+            const spec =
+              bv < -0.25
+                ? 'O형'
+                : bv < 0.0
+                ? 'B형'
+                : bv < 0.3
+                ? 'A형'
+                : bv < 0.58
+                ? 'F형'
+                : bv < 0.82
+                ? 'G형'
+                : bv < 1.4
+                ? 'K형'
+                : 'M형';
+            const teffK = Math.round(
+              4600 *
+                (1 / (0.92 * Math.max(-0.4, bv) + 1.7) +
+                  1 / (0.92 * Math.max(-0.4, bv) + 0.62))
+            );
+            const bvStr = `${bv >= 0 ? '+' : ''}${bv.toFixed(2)}`;
+            const spectralText = `${bvStr} / ${spec} (~${teffK.toLocaleString()} K)`;
+            telemetryItems.push({
+              key: 'spectral',
+              icon: 'spectral',
+              label: '색지수 / 분광',
+              value: spectralText,
+              valueTitle: spectralText,
+              bvValue: bv,
+            });
+
+            if (selected.data.gaiaId) {
+              telemetryItems.push({
+                key: 'gaiaId',
+                icon: 'catalog',
+                label: 'Gaia ID',
+                value: selected.data.gaiaId,
+                valueTitle: `Gaia Source ID: ${selected.data.gaiaId}`,
+                selectAll: true,
+              });
+            }
+
+            const catalogText = selected.data.gaiaId
+              ? catalogs.localStarCount > 0 && isMagCoveredByLocalCatalog(selected.data.mag)
+                ? '로컬 별목록 · Gaia DR3'
+                : 'ESA Gaia DR3 (실시간)'
+              : selected.data.hip
+              ? catalogs.localStarCount > 0 &&
+                selected.data.mag > 8.0 &&
+                isMagCoveredByLocalCatalog(selected.data.mag)
+                ? `로컬 별목록 · HIP ${selected.data.hip}`
+                : `Hipparcos (HIP ${selected.data.hip})`
+              : selected.data.id;
+            telemetryItems.push({
+              key: 'catalog',
+              icon: 'catalog',
+              label: '카탈로그 출처',
+              value: catalogText,
+              valueTitle: catalogText,
+            });
+          }
+
+          return <CelestialTelemetryGrid items={telemetryItems} theme={theme} />;
+        })()}
 
         {/* Live Supernova Observation Info (Rochester Astronomy) */}
         {selected.kind === 'star' &&
@@ -2413,26 +2564,64 @@ export function CelestialInfoWindow({
         {/* Real-Time Sun (NASA SDO) & Space Weather / Aurora (NOAA SWPC) */}
         {selected.kind === 'planet' && selected.data.id === 'Sun' && (
           <div className={`border p-2 space-y-2 ${ui.border}`} style={{ borderRadius: '6px' }}>
-            <button
-              type="button"
-              onClick={() => setSolarWeatherExpanded((v) => !v)}
-              aria-expanded={solarWeatherExpanded}
-              className={`w-full flex items-center justify-between gap-1.5 text-left font-semibold text-[11px] cursor-pointer ${ui.textPrimary}`}
-            >
-              <span className="flex items-center gap-1.5 min-w-0">
+            <div className="flex items-center justify-between gap-1">
+              <button
+                type="button"
+                onClick={() => setSolarWeatherExpanded((v) => !v)}
+                aria-expanded={solarWeatherExpanded}
+                className={`flex items-center gap-1.5 min-w-0 text-left font-semibold text-[11px] tracking-[-0.04em] cursor-pointer ${ui.textPrimary}`}
+              >
                 <Sun className={`w-3.5 h-3.5 shrink-0 ${ui.accentText}`} />
                 <span className="truncate">실시간 태양 · 우주날씨</span>
-              </span>
-              <ChevronDown
-                className={`w-3.5 h-3.5 shrink-0 transition-transform ${
-                  solarWeatherExpanded ? '' : '-rotate-90'
-                } ${ui.textMuted}`}
-              />
-            </button>
+              </button>
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!solarWeatherExpanded) setSolarWeatherExpanded(true);
+                    setSolarRefreshTick((v) => v + 1);
+                  }}
+                  title="최신 태양·우주날씨 데이터 새로고침"
+                  aria-label="새로고침"
+                  className={`h-5 px-1.5 rounded border flex items-center justify-center text-[9.5px] font-medium cursor-pointer transition-colors ${ui.buttonIdle}`}
+                >
+                  <RefreshCw className={`w-2.5 h-2.5 ${solarLoading ? 'animate-spin' : ''}`} />
+                </button>
+                {onOpenSolarWeather && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenSolarWeather(solarActiveTab)}
+                    title="성도 가운데에 고해상도 창으로 크게 보기"
+                    aria-label="실시간 태양 크게 보기"
+                    className={`h-5 px-1.5 rounded border flex items-center gap-1 text-[9.5px] font-medium whitespace-nowrap cursor-pointer transition-colors ${ui.buttonIdle}`}
+                  >
+                    <Expand className="w-2.5 h-2.5 shrink-0" />
+                    <span>크게 보기</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setSolarWeatherExpanded((v) => !v)}
+                  aria-expanded={solarWeatherExpanded}
+                  aria-label={solarWeatherExpanded ? '접기' : '펼치기'}
+                  className={`p-0.5 cursor-pointer ${ui.textMuted}`}
+                >
+                  <ChevronDown
+                    className={`w-3.5 h-3.5 shrink-0 transition-transform ${
+                      solarWeatherExpanded ? '' : '-rotate-90'
+                    }`}
+                  />
+                </button>
+              </div>
+            </div>
             {solarWeatherExpanded && (
               <SolarWeatherPanel
                 theme={theme}
                 compact
+                hideCompactActions
+                refreshSignal={solarRefreshTick}
+                onTabChange={setSolarActiveTab}
+                onLoadingChange={setSolarLoading}
                 onExpandModal={(tab) => onOpenSolarWeather?.(tab)}
               />
             )}
@@ -3938,6 +4127,8 @@ export function CelestialInfoWindow({
             전체 관측기록 탭에서 관리 ({observationLogStore.logs.length}건) →
           </button>
         </div>
+          </>
+        )}
       </div>
 
       <TargetShareModal
@@ -4015,6 +4206,87 @@ export function CelestialInfoWindow({
                 <span className="absolute bottom-2 right-2 px-1.5 py-0.5 rounded bg-black/65 text-[9.5px] font-mono text-white/80">
                   CDS Aladin · DSS2 Color (N↑ E←)
                 </span>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {planetSimExpanded &&
+        hasPlanetSimulator &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-xs p-3 sm:p-5"
+            onClick={() => setPlanetSimExpanded(false)}
+            role="dialog"
+            aria-modal="true"
+            aria-label={planetSimMeta.modalAria}
+          >
+            <div
+              className={`border shadow-2xl flex flex-col overflow-hidden w-full max-w-[680px] max-h-[90vh] ${ui.panel}`}
+              style={{ borderRadius: '10px' }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div
+                className={`flex items-center justify-between gap-2 px-3.5 py-2.5 border-b shrink-0 ${ui.divider}`}
+              >
+                <div className="min-w-0">
+                  <div className={`text-[13px] font-semibold truncate ${ui.textPrimary}`}>
+                    {planetSimMeta.modalTitle}
+                  </div>
+                  <div className={`text-[10.5px] ${ui.textMuted}`}>
+                    {planetSimMeta.modalSubtitle}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPlanetSimExpanded(false)}
+                  aria-label="시뮬레이터 확대 창 닫기"
+                  className={`p-1.5 border transition-colors cursor-pointer shrink-0 ${ui.buttonIdle}`}
+                  style={{ borderRadius: '5px' }}
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <div className="flex-1 min-h-0 overflow-y-auto astro-scroll p-3.5 text-[11.5px]">
+                {isJupiterSelected ? (
+                  <JupiterSimulatorPanel
+                    chartTimestampMs={obsTimeMs}
+                    theme={theme}
+                    expanded={true}
+                    onToggleExpanded={() => setPlanetSimExpanded(false)}
+                    onApplyToChartTime={onScrubTime}
+                  />
+                ) : isSaturnSelected ? (
+                  <SaturnSimulatorPanel
+                    chartTimestampMs={obsTimeMs}
+                    theme={theme}
+                    expanded={true}
+                    onToggleExpanded={() => setPlanetSimExpanded(false)}
+                    onApplyToChartTime={onScrubTime}
+                  />
+                ) : isMarsSelected ? (
+                  <MarsSimulatorPanel
+                    chartTimestampMs={obsTimeMs}
+                    theme={theme}
+                    expanded={true}
+                    onToggleExpanded={() => setPlanetSimExpanded(false)}
+                    onApplyToChartTime={onScrubTime}
+                  />
+                ) : (
+                  <InferiorPlanetSimulatorPanel
+                    key={`exp_${isMercurySelected ? 'Mercury' : 'Venus'}`}
+                    planetId={isMercurySelected ? 'Mercury' : 'Venus'}
+                    chartTimestampMs={obsTimeMs}
+                    observerLatDeg={observer.lat}
+                    observerLonDeg={observer.lon}
+                    theme={theme}
+                    expanded={true}
+                    onToggleExpanded={() => setPlanetSimExpanded(false)}
+                    onApplyToChartTime={onScrubTime}
+                  />
+                )}
               </div>
             </div>
           </div>,

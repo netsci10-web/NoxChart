@@ -11,6 +11,7 @@ export type LabelPreferSide = 'auto' | 'right' | 'left';
 export interface LabelPlacementOptions {
   preferSide?: LabelPreferSide;
   allowExtendedSearch?: boolean;
+  ignoreCircularObstacles?: boolean;
 }
 
 export interface DynamicLabelPriorityContext {
@@ -333,6 +334,7 @@ export class LabelPlacer {
   private readonly cellSize = 50;
   private obstacleGrid = new Map<string, BoundingBox[]>();
   private labelGrid = new Map<string, BoundingBox[]>();
+  private circularObstacles: Array<{ cx: number; cy: number; r: number }> = [];
   private readonly labelGapX = 3;
   private readonly labelGapY = 2;
 
@@ -377,7 +379,22 @@ export class LabelPlacer {
     return false;
   }
 
-  public isOverlapping(box: BoundingBox): boolean {
+  private overlapsCircularObstacles(box: BoundingBox): boolean {
+    for (let i = 0; i < this.circularObstacles.length; i++) {
+      const obs = this.circularObstacles[i];
+      const closestX = Math.max(box.x1, Math.min(obs.cx, box.x2));
+      const closestY = Math.max(box.y1, Math.min(obs.cy, box.y2));
+      const dx = closestX - obs.cx;
+      const dy = closestY - obs.cy;
+      if (dx * dx + dy * dy < obs.r * obs.r) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  public isOverlapping(box: BoundingBox, ignoreCircularObstacles = false): boolean {
+    if (!ignoreCircularObstacles && this.overlapsCircularObstacles(box)) return true;
     if (this.overlapsGrid(this.obstacleGrid, box)) return true;
     const paddedLabelBox: BoundingBox = {
       x1: box.x1 - this.labelGapX,
@@ -399,6 +416,16 @@ export class LabelPlacer {
       x2: cx + r,
       y2: cy + r,
     });
+  }
+
+  /**
+   * Register solid foreground solar-system discs (Moon, Sun, planets) as circular obstacles
+   * so background star/DSO labels never spill across their discs.
+   */
+  public registerCircularObstacle(cx: number, cy: number, radius: number): void {
+    if (radius > 0) {
+      this.circularObstacles.push({ cx, cy, r: radius });
+    }
   }
 
   /**
@@ -507,7 +534,7 @@ export class LabelPlacer {
       }
 
       const box: BoundingBox = { x1, y1, x2, y2 };
-      if (!this.isOverlapping(box)) {
+      if (!this.isOverlapping(box, Boolean(options?.ignoreCircularObstacles))) {
         this.insertIntoGrid(this.labelGrid, box);
         return { x: x1, y: y1 };
       }

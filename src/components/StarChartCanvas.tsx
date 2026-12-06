@@ -97,7 +97,12 @@ import { formatCatalogCode, formatObjectDisplayName } from '../utils/catalogName
 import { renderStarChart, RenderResult } from '../utils/chartRenderer';
 import { subscribeConstellationArtLoad } from '../utils/constellationArtRenderer';
 import { getPlanetRenderer } from '../utils/planetRenderer';
-import { getSolarSystemBodies, subscribeMpcAsteroids } from '../utils/solarSystem';
+import {
+  getSolarSystemBodies,
+  resolveCenterTargetBody,
+  resolveSelectedCenterCoords,
+  subscribeMpcAsteroids,
+} from '../utils/solarSystem';
 import { getUiTheme } from '../utils/themeClasses';
 import { AsterismToolbox } from './AsterismToolbox';
 import { HipsBackground, HipsBackgroundHandle } from './HipsBackground';
@@ -2767,7 +2772,8 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
       }
       lastClickedTargetRef.current = null;
       onSelect(targetItem);
-      smoothCenterOn(targetItem.data.ra, targetItem.data.dec);
+      const centerCoords = resolveSelectedCenterCoords(targetItem, observer.timestampMs);
+      smoothCenterOn(centerCoords.ra, centerCoords.dec);
     };
 
     const handleContextMenu = (e: React.MouseEvent<HTMLCanvasElement>) => {
@@ -3176,7 +3182,11 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
                           role="menuitem"
                           onClick={() => {
                             onUnlockCenter?.();
-                            smoothCenterOn(target.data.ra, target.data.dec);
+                            const centerCoords = resolveSelectedCenterCoords(
+                              target,
+                              observer.timestampMs
+                            );
+                            smoothCenterOn(centerCoords.ra, centerCoords.dec);
                             setContextMenu(null);
                           }}
                           className={baseItemCls}
@@ -3228,7 +3238,7 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
                                 className={baseItemCls}
                               >
                                 <MapIcon className="w-3.5 h-3.5 shrink-0 opacity-85" />
-                                <span>달 지형</span>
+                                <span>달 지형 탐색</span>
                               </button>
                             </>
                           )}
@@ -3578,12 +3588,18 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
                         nameLang
                       )
                     : selected.kind === 'planet'
-                    ? formatObjectDisplayName(
-                        selected.data.koName,
-                        selected.data.name,
-                        selected.data.id,
-                        nameLang
-                      )
+                    ? (() => {
+                        const centerBody = resolveCenterTargetBody(
+                          selected.data,
+                          observer.timestampMs
+                        );
+                        return formatObjectDisplayName(
+                          centerBody.koName,
+                          centerBody.name,
+                          centerBody.id,
+                          nameLang
+                        );
+                      })()
                     : selected.kind === 'double'
                     ? formatObjectDisplayName(
                         selected.data.koName,

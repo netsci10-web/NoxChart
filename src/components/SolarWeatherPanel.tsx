@@ -71,21 +71,250 @@ function getKpStormLevel(kp: number | null): { code: string; label: string; tone
 }
 
 /**
- * Orthographic projection of heliographic (lat, lon) onto the NASA SDO 512/1024 disk frame.
- * SDO disk center is (50%, 50%) and solar photosphere radius is ~42.5% of image width.
+ * Seasonal solar angular radius (arcsec) and heliographic latitude of disk center (B0, deg).
+ */
+function getSolarDiskGeometry(filter: SolarDiskFilter, nowMs: number): {
+  diskRadiusPct: number;
+  b0Deg: number;
+} {
+  const now = new Date(nowMs);
+  const yearStartMs = Date.UTC(now.getUTCFullYear(), 0, 0);
+  const dayOfYear = (nowMs - yearStartMs) / 86400000;
+  // Earth perihelion ~Jan 3 (day 3); mean solar angular radius 959.63"
+  const rSunArcsec =
+    959.63 / (1 - 0.01671 * Math.cos(((dayOfYear - 3) * 2 * Math.PI) / 365.25));
+  // Official NASA SDO 4096px full-frame angular widths:
+  // - HMI (HMIIC/HMII): CDELT1 = 0.50427"/px -> 2065.5" full frame (~47.1% radius in Dec, ~45.7% in Jul)
+  // - AIA (304Å):       CDELT1 = 0.60000"/px -> 2457.6" full frame (~39.6% radius in Dec, ~38.4% in Jul)
+  const fullFrameArcsec = filter === 'aia304' ? 2457.6 : 2065.5;
+  const diskRadiusPct = (rSunArcsec / fullFrameArcsec) * 100;
+  // Heliographic latitude of disk center B0: 0° around Jun 6 (day 157) & Dec 7, +7.25° Sep, -7.25° Mar
+  const b0Deg = 7.25 * Math.sin(((dayOfYear - 157) * 2 * Math.PI) / 365.25);
+  return { diskRadiusPct, b0Deg };
+}
+
+/**
+ * Exact orthographic projection of heliographic (lat, lon) onto the NASA SDO disk frame,
+ * accounting for instrument plate scale (HMI vs AIA 304Å), seasonal solar radius, and B0 tilt.
  */
 function projectHeliographicToDiskPercent(
   latDeg: number,
-  lonDeg: number
+  lonDeg: number,
+  filter: SolarDiskFilter,
+  nowMs: number
 ): { xPct: number; yPct: number } | null {
   if (!Number.isFinite(latDeg) || !Number.isFinite(lonDeg)) return null;
-  if (Math.abs(lonDeg) > 88 || Math.abs(latDeg) > 85) return null;
+  if (Math.abs(lonDeg) > 89 || Math.abs(latDeg) > 86) return null;
+  const { diskRadiusPct, b0Deg } = getSolarDiskGeometry(filter, nowMs);
   const lat = (latDeg * Math.PI) / 180;
   const lon = (lonDeg * Math.PI) / 180;
-  const diskRadiusPct = 42.5;
-  const xPct = 50 + diskRadiusPct * Math.cos(lat) * Math.sin(lon);
-  const yPct = 50 - diskRadiusPct * Math.sin(lat);
+  const b0 = (b0Deg * Math.PI) / 180;
+  const x = Math.cos(lat) * Math.sin(lon);
+  const y = Math.sin(lat) * Math.cos(b0) - Math.cos(lat) * Math.cos(lon) * Math.sin(b0);
+  const z = Math.sin(lat) * Math.sin(b0) + Math.cos(lat) * Math.cos(lon) * Math.cos(b0);
+  if (z < -0.04) return null;
+  const xPct = 50 + diskRadiusPct * x;
+  const yPct = 50 - diskRadiusPct * y;
   return { xPct, yPct };
+}
+
+interface PlacedArMarker {
+  reg: SolarRegionInfo;
+  xPct: number;
+  yPct: number;
+  labelX: number;
+  labelY: number;
+  labelW: number;
+  labelH: number;
+  ringR: number;
+}
+
+/**
+ * Places AR number badges so they never overlap each other and never occlude any sunspot circle.
+ */
+function layoutArMarkers(
+  raw: Array<{ reg: SolarRegionInfo; xPct: number; yPct: number }>,
+  compact: boolean,
+  selectedAr: number | null
+): PlacedArMarker[] {
+  if (raw.length === 0) return [];
+  const labelW = compact ? 10.6 : 9.4;
+  const labelH = compact ? 3.8 : 3.3;
+  const hw = labelW / 2;
+  const hh = labelH / 2;
+  const pad = 1.0;
+  const exclR = compact ? 4.4 : 4.0;
+  const minX = hw + 1.0;
+  const maxX = 100 - hw - 1.0;
+  const minY = hh + 1.0;
+  const maxY = 100 - hh - 1.0;
+
+  const clampX = (v: number) => Math.max(minX, Math.min(maxX, v));
+  const clampY = (v: number) => Math.max(minY, Math.min(maxY, v));
+
+  // Prioritize selected AR, then outer-limb & larger sunspot groups
+  const ordered = [...raw].sort((a, b) => {
+    if (a.reg.region === selectedAr) return -1;
+    if (b.reg.region === selectedAr) return 1;
+    const distA = Math.hypot(a.xPct - 50, a.yPct - 50);
+    const distB = Math.hypot(b.xPct - 50, b.yPct - 50);
+    return distB - distA;
+  });
+
+  const rectCirclePenetration = (
+    lx: number,
+    ly: number,
+    cx: number,
+    cy: number,
+    r: number
+  ): number => {
+    const closestX = Math.max(lx - hw, Math.min(cx, lx + hw));
+    const closestY = Math.max(ly - hh, Math.min(cy, ly + hh));
+    const dist = Math.hypot(cx - closestX, cy - closestY);
+    return dist < r ? r - dist : 0;
+  };
+
+  const placed: PlacedArMarker[] = [];
+
+  for (const item of ordered) {
+    const ringR = selectedAr === item.reg.region ? 3.8 : 3.0;
+    const radialAngle = Math.atan2(item.yPct - 50, item.xPct - 50);
+    const radialDist = Math.hypot(item.xPct - 50, item.yPct - 50);
+
+    // Local repulsion direction away from nearby ARs
+    let repelX = 0;
+    let repelY = 0;
+    for (const other of raw) {
+      if (other.reg.region === item.reg.region) continue;
+      const dx = item.xPct - other.xPct;
+      const dy = item.yPct - other.yPct;
+      const d = Math.hypot(dx, dy);
+      if (d > 0.1 && d < 22) {
+        const weight = (22 - d) / (d * 22);
+        repelX += dx * weight;
+        repelY += dy * weight;
+      }
+    }
+    const hasRepel = Math.hypot(repelX, repelY) > 0.01;
+    const repelAngle = hasRepel ? Math.atan2(repelY, repelX) : radialAngle;
+
+    // Candidate angles: 12 evenly spaced angles plus radial & repulsion angles
+    const baseAngles: number[] = [repelAngle, radialAngle];
+    for (let k = 0; k < 12; k++) {
+      baseAngles.push(-Math.PI / 2 + (k * Math.PI) / 6);
+    }
+    const radii = compact ? [7.6, 11.2, 15.0] : [6.8, 10.2, 13.8];
+
+    let bestX = clampX(item.xPct);
+    let bestY = clampY(item.yPct - radii[0]);
+    let bestScore = Infinity;
+
+    for (const dist of radii) {
+      for (const ang of baseAngles) {
+        const rawLx = item.xPct + Math.cos(ang) * dist;
+        const rawLy = item.yPct + Math.sin(ang) * dist;
+        const lx = clampX(rawLx);
+        const ly = clampY(rawLy);
+        const clampedPenalty = (Math.abs(lx - rawLx) + Math.abs(ly - rawLy)) * 60;
+
+        let score = dist * 1.4 + clampedPenalty;
+
+        // Avoid covering ANY sunspot circle (own or neighbor)
+        for (const spot of raw) {
+          const pen = rectCirclePenetration(lx, ly, spot.xPct, spot.yPct, exclR);
+          if (pen > 0) score += 2500 + pen * 800;
+        }
+
+        // Avoid overlapping ANY already-placed label
+        for (const prev of placed) {
+          const ox = labelW + pad - Math.abs(lx - prev.labelX);
+          const oy = labelH + pad - Math.abs(ly - prev.labelY);
+          if (ox > 0 && oy > 0) {
+            score += 4000 + ox * oy * 600;
+          }
+        }
+
+        // Gentle preference to fan outward near solar limb and away from dense neighbor clusters
+        if (radialDist > 26) {
+          const alignRadial = Math.cos(ang - radialAngle);
+          score -= alignRadial * 2.2;
+        }
+        if (hasRepel) {
+          const alignRepel = Math.cos(ang - repelAngle);
+          score -= alignRepel * 3.0;
+        }
+
+        if (score < bestScore) {
+          bestScore = score;
+          bestX = lx;
+          bestY = ly;
+        }
+      }
+    }
+
+    placed.push({
+      reg: item.reg,
+      xPct: item.xPct,
+      yPct: item.yPct,
+      labelX: bestX,
+      labelY: bestY,
+      labelW,
+      labelH,
+      ringR,
+    });
+  }
+
+  // Iterative relaxation pass to guarantee zero residual overlap even in dense AR clusters
+  for (let iter = 0; iter < 18; iter++) {
+    let moved = false;
+    for (let i = 0; i < placed.length; i++) {
+      const a = placed[i];
+      // Push apart overlapping label pairs
+      for (let j = i + 1; j < placed.length; j++) {
+        const b = placed[j];
+        const dx = a.labelX - b.labelX;
+        const dy = a.labelY - b.labelY;
+        const ox = labelW + pad - Math.abs(dx);
+        const oy = labelH + pad - Math.abs(dy);
+        if (ox > 0 && oy > 0) {
+          moved = true;
+          if (oy <= ox) {
+            const sign = dy === 0 ? (a.yPct <= b.yPct ? -1 : 1) : Math.sign(dy);
+            const shift = oy * 0.55;
+            a.labelY = clampY(a.labelY + sign * shift);
+            b.labelY = clampY(b.labelY - sign * shift);
+          } else {
+            const sign = dx === 0 ? (a.xPct <= b.xPct ? -1 : 1) : Math.sign(dx);
+            const shift = ox * 0.55;
+            a.labelX = clampX(a.labelX + sign * shift);
+            b.labelX = clampX(b.labelX - sign * shift);
+          }
+        }
+      }
+      // Keep every label outside every sunspot exclusion circle
+      for (const spot of raw) {
+        const pen = rectCirclePenetration(a.labelX, a.labelY, spot.xPct, spot.yPct, exclR);
+        if (pen > 0) {
+          moved = true;
+          let dx = a.labelX - spot.xPct;
+          let dy = a.labelY - spot.yPct;
+          const d = Math.hypot(dx, dy);
+          if (d < 0.01) {
+            dx = 0;
+            dy = -1;
+          } else {
+            dx /= d;
+            dy /= d;
+          }
+          a.labelX = clampX(a.labelX + dx * (pen + 0.5));
+          a.labelY = clampY(a.labelY + dy * (pen + 0.5));
+        }
+      }
+    }
+    if (!moved) break;
+  }
+
+  return placed;
 }
 
 interface SolarWeatherPanelProps {
@@ -93,6 +322,10 @@ interface SolarWeatherPanelProps {
   compact?: boolean;
   onExpandModal?: (initialTab: SolarWeatherTab) => void;
   initialTab?: SolarWeatherTab;
+  hideCompactActions?: boolean;
+  refreshSignal?: number;
+  onTabChange?: (tab: SolarWeatherTab) => void;
+  onLoadingChange?: (loading: boolean) => void;
 }
 
 export const SolarWeatherPanel: React.FC<SolarWeatherPanelProps> = ({
@@ -100,6 +333,10 @@ export const SolarWeatherPanel: React.FC<SolarWeatherPanelProps> = ({
   compact = false,
   onExpandModal,
   initialTab = 'sun',
+  hideCompactActions = false,
+  refreshSignal = 0,
+  onTabChange,
+  onLoadingChange,
 }) => {
   const ui = getUiTheme(theme);
   const [activeTab, setActiveTab] = useState<SolarWeatherTab>(initialTab);
@@ -151,11 +388,27 @@ export const SolarWeatherPanel: React.FC<SolarWeatherPanelProps> = ({
     setImgError(false);
   }, [currentImgSrc]);
 
-  const handleRefreshAll = () => {
+  const handleRefreshAll = useCallback(() => {
     setCacheBust(Date.now());
     setUseProxyImg({});
     void fetchSummary(true);
-  };
+  }, [fetchSummary]);
+
+  const prevRefreshSignalRef = React.useRef(refreshSignal);
+  useEffect(() => {
+    if (refreshSignal !== prevRefreshSignalRef.current) {
+      prevRefreshSignalRef.current = refreshSignal;
+      handleRefreshAll();
+    }
+  }, [refreshSignal, handleRefreshAll]);
+
+  useEffect(() => {
+    onLoadingChange?.(summaryLoading);
+  }, [summaryLoading, onLoadingChange]);
+
+  useEffect(() => {
+    onTabChange?.(activeTab);
+  }, [activeTab, onTabChange]);
 
   const handleImgError = () => {
     if (!useProxyImg[currentImgKey]) {
@@ -168,15 +421,22 @@ export const SolarWeatherPanel: React.FC<SolarWeatherPanelProps> = ({
 
   const arMarkers = useMemo(() => {
     if (!summary?.regions) return [];
-    return summary.regions
+    const refTimeMs = summary.fetchedAt ? Date.parse(summary.fetchedAt) || Date.now() : Date.now();
+    const projected = summary.regions
       .map((reg) => {
         if (reg.latitude === null || reg.longitude === null) return null;
-        const pos = projectHeliographicToDiskPercent(reg.latitude, reg.longitude);
+        const pos = projectHeliographicToDiskPercent(
+          reg.latitude,
+          reg.longitude,
+          diskFilter,
+          refTimeMs
+        );
         if (!pos) return null;
         return { reg, ...pos };
       })
       .filter((x): x is { reg: SolarRegionInfo; xPct: number; yPct: number } => x !== null);
-  }, [summary]);
+    return layoutArMarkers(projected, compact, selectedAr);
+  }, [summary, diskFilter, compact, selectedAr]);
 
   const kpInfo = getKpStormLevel(summary?.kpIndex ?? null);
   const kpToneCls =
@@ -230,30 +490,32 @@ export const SolarWeatherPanel: React.FC<SolarWeatherPanelProps> = ({
           </button>
         </div>
 
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={handleRefreshAll}
-            title="최신 태양·우주날씨 데이터 새로고침"
-            aria-label="새로고침"
-            className={`h-6 px-1.5 rounded border flex items-center gap-1 text-[10px] font-medium cursor-pointer transition-colors ${ui.buttonIdle}`}
-          >
-            <RefreshCw className={`w-3 h-3 ${summaryLoading ? 'animate-spin' : ''}`} />
-            {!compact && <span>새로고침</span>}
-          </button>
-          {compact && onExpandModal && (
+        {!(compact && hideCompactActions) && (
+          <div className="flex items-center gap-1">
             <button
               type="button"
-              onClick={() => onExpandModal(activeTab)}
-              title="성도 가운데에 고해상도 창으로 크게 보기"
-              aria-label="실시간 태양 크게 보기"
+              onClick={handleRefreshAll}
+              title="최신 태양·우주날씨 데이터 새로고침"
+              aria-label="새로고침"
               className={`h-6 px-1.5 rounded border flex items-center gap-1 text-[10px] font-medium cursor-pointer transition-colors ${ui.buttonIdle}`}
             >
-              <Expand className="w-3 h-3" />
-              <span>크게 보기</span>
+              <RefreshCw className={`w-3 h-3 ${summaryLoading ? 'animate-spin' : ''}`} />
+              {!compact && <span>새로고침</span>}
             </button>
-          )}
-        </div>
+            {compact && onExpandModal && (
+              <button
+                type="button"
+                onClick={() => onExpandModal(activeTab)}
+                title="성도 가운데에 고해상도 창으로 크게 보기"
+                aria-label="실시간 태양 크게 보기"
+                className={`h-6 px-1.5 rounded border flex items-center gap-1 text-[10px] font-medium cursor-pointer transition-colors ${ui.buttonIdle}`}
+              >
+                <Expand className="w-3 h-3" />
+                <span>크게 보기</span>
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       {/* TAB 1: Real-Time NASA SDO Solar Disk + Active Sunspot Regions */}
@@ -293,10 +555,10 @@ export const SolarWeatherPanel: React.FC<SolarWeatherPanelProps> = ({
               </label>
             </div>
 
-            {/* Live Solar Disk + SVG AR Marker Overlay */}
+            {/* Live Solar Disk + SVG AR Marker Overlay (strict 1:1 square so SVG aligns 1:1 with SDO image) */}
             <div
-              className={`relative w-full aspect-square rounded-lg overflow-hidden border bg-black ${ui.border} ${
-                compact ? 'max-h-[260px]' : 'max-h-[540px] mx-auto'
+              className={`relative w-full aspect-square rounded-lg overflow-hidden border bg-black mx-auto ${ui.border} ${
+                compact ? 'max-w-[260px]' : 'max-w-[500px]'
               }`}
             >
               {imgLoading && !imgError && (
@@ -326,14 +588,16 @@ export const SolarWeatherPanel: React.FC<SolarWeatherPanelProps> = ({
                 />
               )}
 
-              {/* Vector Active Region (AR) Overlay */}
+              {/* Vector Active Region (AR) Overlay: open rings + leader lines first, collision-free badges on top */}
               {showArOverlay && !imgError && arMarkers.length > 0 && (
                 <svg
                   viewBox="0 0 100 100"
+                  preserveAspectRatio="xMidYMid meet"
                   className="absolute inset-0 w-full h-full pointer-events-none"
                   aria-label="태양 활동영역 AR 위치 오버레이"
                 >
-                  {arMarkers.map(({ reg, xPct, yPct }) => {
+                  {/* Layer 1: Hollow sunspot rings & leader lines (never cover the sunspot interior) */}
+                  {arMarkers.map(({ reg, xPct, yPct, labelX, labelY, labelW, labelH, ringR }) => {
                     const isFocused = selectedAr === reg.region;
                     const hasHighFlare = (reg.mFlareProb ?? 0) >= 25 || (reg.xFlareProb ?? 0) >= 5;
                     const strokeColor = isFocused
@@ -341,49 +605,106 @@ export const SolarWeatherPanel: React.FC<SolarWeatherPanelProps> = ({
                       : hasHighFlare
                       ? '#FB7185'
                       : '#FACC15';
-                    const labelY = yPct > 14 ? yPct - 3.2 : yPct + 5.2;
+                    const vx = labelX - xPct;
+                    const vy = labelY - yPct;
+                    const len = Math.hypot(vx, vy);
+                    let leaderEl: React.ReactNode = null;
+                    if (len > ringR + 0.8) {
+                      const ux = vx / len;
+                      const uy = vy / len;
+                      const sx = xPct + ux * ringR;
+                      const sy = yPct + uy * ringR;
+                      const t = Math.min(
+                        (labelW / 2) / Math.max(1e-4, Math.abs(vx)),
+                        (labelH / 2) / Math.max(1e-4, Math.abs(vy))
+                      );
+                      const ex = labelX - vx * t;
+                      const ey = labelY - vy * t;
+                      if (Math.hypot(ex - sx, ey - sy) > 0.5) {
+                        leaderEl = (
+                          <line
+                            x1={sx}
+                            y1={sy}
+                            x2={ex}
+                            y2={ey}
+                            stroke={strokeColor}
+                            strokeOpacity={isFocused ? 0.95 : 0.78}
+                            strokeWidth={isFocused ? 0.45 : 0.32}
+                          />
+                        );
+                      }
+                    }
                     return (
                       <g
-                        key={reg.region}
+                        key={`ring-${reg.region}`}
                         className="pointer-events-auto cursor-pointer"
                         onClick={() =>
                           setSelectedAr((prev) => (prev === reg.region ? null : reg.region))
                         }
                       >
+                        <title>{`AR ${reg.region} (${reg.location}) · 흑점 ${reg.spotCount ?? '—'}개 · 면적 ${reg.area ?? '—'}`}</title>
+                        {leaderEl}
                         <circle
                           cx={xPct}
                           cy={yPct}
-                          r={isFocused ? 3.2 : 2.3}
-                          fill="none"
+                          r={ringR}
+                          fill="transparent"
                           stroke={strokeColor}
-                          strokeWidth={isFocused ? 0.7 : 0.5}
-                          strokeDasharray={isFocused ? undefined : '1.1 0.7'}
+                          strokeOpacity={isFocused ? 0.98 : 0.85}
+                          strokeWidth={isFocused ? 0.65 : 0.42}
+                          strokeDasharray={isFocused ? undefined : '1.15 0.75'}
                         />
-                        <circle cx={xPct} cy={yPct} r={0.55} fill={strokeColor} />
-                        <rect
-                          x={xPct - 5.4}
-                          y={labelY - 2.3}
-                          width={10.8}
-                          height={3.6}
-                          rx={0.8}
-                          fill="rgba(2, 6, 23, 0.78)"
-                          stroke={strokeColor}
-                          strokeWidth={0.28}
-                        />
-                        <text
-                          x={xPct}
-                          y={labelY + 0.3}
-                          textAnchor="middle"
-                          fontSize={compact ? '2.45' : '2.25'}
-                          fontWeight="700"
-                          fontFamily="ui-monospace, SFMono-Regular, monospace"
-                          fill={strokeColor}
-                        >
-                          {reg.region}
-                        </text>
                       </g>
                     );
                   })}
+
+                  {/* Layer 2: Non-overlapping AR label badges (focused AR rendered last on top) */}
+                  {[...arMarkers]
+                    .sort((a, b) =>
+                      a.reg.region === selectedAr ? 1 : b.reg.region === selectedAr ? -1 : 0
+                    )
+                    .map(({ reg, labelX, labelY, labelW, labelH }) => {
+                      const isFocused = selectedAr === reg.region;
+                      const hasHighFlare = (reg.mFlareProb ?? 0) >= 25 || (reg.xFlareProb ?? 0) >= 5;
+                      const strokeColor = isFocused
+                        ? '#38BDF8'
+                        : hasHighFlare
+                        ? '#FB7185'
+                        : '#FACC15';
+                      return (
+                        <g
+                          key={`label-${reg.region}`}
+                          className="pointer-events-auto cursor-pointer"
+                          onClick={() =>
+                            setSelectedAr((prev) => (prev === reg.region ? null : reg.region))
+                          }
+                        >
+                          <title>{`AR ${reg.region} (${reg.location}) · 흑점 ${reg.spotCount ?? '—'}개 · 면적 ${reg.area ?? '—'}`}</title>
+                          <rect
+                            x={labelX - labelW / 2}
+                            y={labelY - labelH / 2}
+                            width={labelW}
+                            height={labelH}
+                            rx={0.75}
+                            fill="rgba(2, 6, 23, 0.84)"
+                            stroke={strokeColor}
+                            strokeWidth={isFocused ? 0.42 : 0.28}
+                          />
+                          <text
+                            x={labelX}
+                            y={labelY + 0.15}
+                            textAnchor="middle"
+                            dominantBaseline="central"
+                            fontSize={compact ? '2.35' : '2.1'}
+                            fontWeight="700"
+                            fontFamily="ui-monospace, SFMono-Regular, monospace"
+                            fill={strokeColor}
+                          >
+                            {reg.region}
+                          </text>
+                        </g>
+                      );
+                    })}
                 </svg>
               )}
 
@@ -490,8 +811,8 @@ export const SolarWeatherPanel: React.FC<SolarWeatherPanelProps> = ({
 
             {/* Live Aurora Oval Map */}
             <div
-              className={`relative w-full aspect-square rounded-lg overflow-hidden border bg-black ${ui.border} ${
-                compact ? 'max-h-[260px]' : 'max-h-[540px] mx-auto'
+              className={`relative w-full aspect-square rounded-lg overflow-hidden border bg-black mx-auto ${ui.border} ${
+                compact ? 'max-w-[260px]' : 'max-w-[500px]'
               }`}
             >
               {imgLoading && !imgError && (

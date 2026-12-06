@@ -12,12 +12,13 @@
         body, html {
             margin: 0; padding: 0; height: 100%; width: 100%;
             font-family: 'Pretendard', -apple-system, BlinkMacSystemFont, system-ui, Roboto, sans-serif;
-            background: #f8fafc;
+            background: #0f172a;
+            color: #f8fafc;
             overflow: hidden; 
         }
         
-        #app-container { display: flex; flex-direction: column; height: 100vh; width: 100vw; }
-        .progress-bar-container { height: 4px; width: 100%; background: #e2e8f0; flex: none; z-index: 50; }
+        #app-container { display: flex; flex-direction: column; height: 100vh; width: 100vw; background: #0f172a; }
+        .progress-bar-container { height: 4px; width: 100%; background: #1e293b; flex: none; z-index: 50; }
         .progress-bar { height: 100%; background: #3b82f6; width: 0%; transition: width 0.3s ease-out; }
 
         #main-layout { display: flex; flex-direction: column; flex-grow: 1; overflow: hidden; }
@@ -25,13 +26,13 @@
 
         #map-container { flex: 45; min-height: 35vh; position: relative; background: #000; z-index: 10; }
         @media (min-width: 768px) { #map-container { flex: 65; height: 100%; } }
-        #map { height: 100%; width: 100%; }
+        #map { height: 100%; width: 100%; background: #000; }
 
         .custom-lunar-marker div {
-            background-color: rgba(30, 41, 59, 0.85); color: white;
-            border: 2px solid #ffffff; border-radius: 50%;
+            background-color: rgba(15, 23, 42, 0.9); color: #f8fafc;
+            border: 2px solid #cbd5e1; border-radius: 50%;
             width: 26px; height: 26px; display: flex; align-items: center; justify-content: center;
-            font-size: 10px; font-weight: 800; box-shadow: 0 2px 5px rgba(0,0,0,0.5);
+            font-size: 10px; font-weight: 800; box-shadow: 0 2px 5px rgba(0,0,0,0.65);
             transition: all 0.2s; margin-left: -13px; margin-top: -13px; 
         }
         .custom-lunar-marker div.observed { background-color: #22c55e !important; border-color: #ffffff !important; color: #ffffff !important; }
@@ -46,38 +47,41 @@
         .bottom-name-label::before { display: none !important; } 
 
         .coord-display {
-            position: absolute; bottom: 10px; right: 10px; background: rgba(0, 0, 0, 0.75); color: white;
+            position: absolute; bottom: 10px; right: 10px; background: rgba(15, 23, 42, 0.85); color: #e2e8f0;
             padding: 5px 12px; border-radius: 20px; font-size: 11px; font-family: monospace; z-index: 1500;
-            pointer-events: none; border: 1px solid rgba(255,255,255,0.2); box-shadow: 0 2px 6px rgba(0,0,0,0.5);
+            pointer-events: none; border: 1px solid rgba(148, 163, 184, 0.28); box-shadow: 0 2px 6px rgba(0,0,0,0.6);
             backdrop-filter: blur(4px);
         }
 
-        #content-container { flex: 55; display: flex; flex-direction: column; background: white; z-index: 15; position: relative; overflow: hidden; border-top: 1px solid #e2e8f0; }
-        @media (min-width: 768px) { #content-container { flex: 35; height: 100%; border-top: none; border-left: 1px solid #e2e8f0; } }
+        #content-container { flex: 55; display: flex; flex-direction: column; background: #131f35; z-index: 15; position: relative; overflow: hidden; border-top: 1px solid #1e293b; }
+        @media (min-width: 768px) { #content-container { flex: 35; height: 100%; border-top: none; border-left: 1px solid #1e293b; } }
         
-        .search-header { padding: 10px 12px; background: white; border-bottom: 1px solid #e2e8f0; display: flex; align-items: center; gap: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.02); flex-shrink: 0; flex-wrap: nowrap; }
-        #view-manager { flex-grow: 1; position: relative; overflow: hidden; background: #f1f5f9; }
+        .search-header { padding: 10px 12px; background: #0f172a; border-bottom: 1px solid #1e293b; display: flex; align-items: center; gap: 8px; flex-shrink: 0; flex-wrap: nowrap; }
+        #view-manager { flex-grow: 1; position: relative; overflow: hidden; background: #0f172a; }
         #list-view { position: absolute; top: 0; left: 0; width: 100%; height: 100%; overflow-y: auto; -webkit-overflow-scrolling: touch; }
         .lunar-grid { display: grid; grid-template-columns: 1fr; gap: 8px; padding: 12px; padding-bottom: 40px; }
         @media (min-width: 640px) and (max-width: 767px) { .lunar-grid { grid-template-columns: repeat(2, 1fr); } }
         
-        .lunar-card { cursor: pointer; border: 1px solid #e2e8f0; background: #ffffff; transition: all 0.2s; padding: 12px; border-radius: 12px; display: flex; flex-direction: column; justify-content: center; gap: 4px; box-shadow: 0 1px 2px rgba(0,0,0,0.05); }
+        .lunar-card { cursor: pointer; border: 1px solid #1e293b; background: #162238; transition: all 0.2s; padding: 12px; border-radius: 10px; display: flex; flex-direction: column; justify-content: center; gap: 4px; box-shadow: 0 1px 3px rgba(0,0,0,0.28); }
+        .lunar-card:hover { background: #1e293b; border-color: #3b82f6; }
         .lunar-card:active { transform: scale(0.98); }
-        .lunar-card.observed { background: #f0fdf4; border-color: #86efac; }
+        .lunar-card.observed { background: rgba(20, 83, 45, 0.28); border-color: rgba(34, 197, 94, 0.55); }
+        .lunar-card.observed:hover { background: rgba(20, 83, 45, 0.42); border-color: #4ade80; }
         
-        .badge { font-size: 11px; padding: 3px 6px; border-radius: 6px; background: #334155; color: white; font-weight: 800; flex-shrink: 0; min-width: 36px; text-align: center; }
-        .check-btn { width: 28px; height: 28px; border-radius: 50%; border: 2px solid #cbd5e1; display: flex; align-items: center; justify-content: center; cursor: pointer; transition: all 0.2s; background: white; flex-shrink: 0; }
+        .badge { font-size: 11px; padding: 3px 6px; border-radius: 6px; background: #2563eb; color: #f8fafc; font-weight: 800; flex-shrink: 0; min-width: 36px; text-align: center; }
+        .check-btn { width: 28px; height: 28px; border-radius: 50%; border: 2px solid #475569; display: flex; align-items: center; justify-content: center; cursor: pointer; transition: all 0.2s; background: #0f172a; color: #94a3b8; flex-shrink: 0; }
+        .check-btn:hover { border-color: #94a3b8; }
         .check-btn.checked { background: #22c55e; border-color: #22c55e; color: white; }
         
-        #detail-view { position: absolute; top: 0; left: 100%; width: 100%; height: 100%; background: white; z-index: 30; transition: left 0.3s cubic-bezier(0.4, 0, 0.2, 1); display: flex; flex-direction: column; overflow: hidden; }
+        #detail-view { position: absolute; top: 0; left: 100%; width: 100%; height: 100%; background: #0f172a; z-index: 30; transition: left 0.3s cubic-bezier(0.4, 0, 0.2, 1); display: flex; flex-direction: column; overflow: hidden; }
         #detail-view.active { left: 0; }
-        .detail-header { background: rgba(255, 255, 255, 0.95); backdrop-filter: blur(8px); padding: 10px 16px; border-bottom: 1px solid #e2e8f0; display: flex; justify-content: space-between; align-items: center; flex-shrink: 0; z-index: 31; }
-        .detail-body { flex-grow: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 20px; }
+        .detail-header { background: rgba(15, 23, 42, 0.96); backdrop-filter: blur(8px); padding: 10px 16px; border-bottom: 1px solid #1e293b; display: flex; justify-content: space-between; align-items: center; flex-shrink: 0; z-index: 31; }
+        .detail-body { flex-grow: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 18px; color: #e2e8f0; }
         .fade-in { animation: fadeIn 0.4s ease-in-out; }
         @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
 
-        .detail-media-container { width: 100%; height: 220px; background: #050505; position: relative; border-radius: 12px; overflow: hidden; box-shadow: inset 0 2px 10px rgba(0,0,0,0.5); margin-top: 20px; transition: all 0.35s cubic-bezier(0.4, 0, 0.2, 1); }
-        .detail-media-container.fullscreen-mode { position: fixed !important; top: 3.5vh !important; left: 3.5vw !important; width: 93vw !important; height: 93vh !important; z-index: 100000 !important; margin: 0 !important; border-radius: 16px !important; border: 4px solid #cbd5e1 !important; box-shadow: 0 0 0 9999px rgba(0,0,0,0.85), 0 25px 50px -12px rgba(0,0,0,0.5) !important; background: #000 !important; box-sizing: border-box; }
+        .detail-media-container { width: 100%; height: 220px; background: #050505; position: relative; border-radius: 12px; overflow: hidden; border: 1px solid #334155; box-shadow: inset 0 2px 10px rgba(0,0,0,0.6); margin-top: 18px; transition: all 0.35s cubic-bezier(0.4, 0, 0.2, 1); }
+        .detail-media-container.fullscreen-mode { position: fixed !important; top: 3.5vh !important; left: 3.5vw !important; width: 93vw !important; height: 93vh !important; z-index: 100000 !important; margin: 0 !important; border-radius: 16px !important; border: 3px solid #475569 !important; box-shadow: 0 0 0 9999px rgba(0,0,0,0.88), 0 25px 50px -12px rgba(0,0,0,0.7) !important; background: #000 !important; box-sizing: border-box; }
         .expand-icon { display: block; } .compress-icon { display: none; }
         .fullscreen-mode .expand-icon { display: none; } .fullscreen-mode .compress-icon { display: block; }
         
@@ -89,15 +93,15 @@
         #infoImg { width: 100%; height: 100%; object-fit: cover; }
         .leaflet-control-container { display: none; } 
 
-        .observation-tip { background: #f8fafc; border: 1px solid #e2e8f0; padding: 16px; margin-top: 14px; border-radius: 10px; font-size: 0.85rem; line-height: 1.6; }
-        .moon-age-badge { display: inline-flex; align-items: center; gap: 4px; background: #3b82f6; color: white; padding: 4px 10px; border-radius: 20px; font-size: 11px; font-weight: 700; }
-        .mag-badge { display: inline-flex; align-items: center; gap: 4px; background: #6366f1; color: white; padding: 4px 10px; border-radius: 20px; font-size: 11px; font-weight: 700; }
+        .observation-tip { background: #162238; border: 1px solid #334155; padding: 15px; margin-top: 14px; border-radius: 10px; font-size: 0.85rem; line-height: 1.6; color: #cbd5e1; }
+        .moon-age-badge { display: inline-flex; align-items: center; gap: 4px; background: rgba(59, 130, 246, 0.2); border: 1px solid rgba(96, 165, 250, 0.45); color: #93c5fd; padding: 4px 10px; border-radius: 20px; font-size: 11px; font-weight: 700; }
+        .mag-badge { display: inline-flex; align-items: center; gap: 4px; background: rgba(99, 102, 241, 0.25); border: 1px solid rgba(129, 140, 248, 0.45); color: #c7d2fe; padding: 4px 10px; border-radius: 20px; font-size: 11px; font-weight: 700; }
         
-        .leaflet-tooltip.hover-tooltip { background: #1e293b !important; color: #f8fafc !important; border: none !important; border-radius: 6px !important; box-shadow: 0 4px 15px rgba(0,0,0,0.4); font-weight: 600; }
+        .leaflet-tooltip.hover-tooltip { background: #1e293b !important; color: #f8fafc !important; border: 1px solid #475569 !important; border-radius: 6px !important; box-shadow: 0 4px 15px rgba(0,0,0,0.55); font-weight: 600; }
         ::-webkit-scrollbar { width: 6px; }
-        ::-webkit-scrollbar-track { background: transparent; }
-        ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 10px; }
-        ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+        ::-webkit-scrollbar-track { background: #0f172a; }
+        ::-webkit-scrollbar-thumb { background: #334155; border-radius: 10px; }
+        ::-webkit-scrollbar-thumb:hover { background: #475569; }
     </style>
 </head>
 <body>
@@ -148,10 +152,10 @@
             <div class="search-header">
                 <div class="flex flex-col justify-center text-center shrink-0">
                     <span class="text-xl leading-none">🌙</span>
-                    <span id="progressText" class="text-[10px] font-bold text-blue-600 mt-1 whitespace-nowrap">0/100 달성</span>
+                    <span id="progressText" class="text-[10px] font-bold text-sky-400 mt-1 whitespace-nowrap">0/100 달성</span>
                 </div>
                 
-                <select id="moonAgeFilter" class="shrink-0 bg-slate-100 border border-transparent text-slate-700 text-[12px] sm:text-[13px] font-medium rounded-xl py-2 px-1.5 sm:px-2 focus:outline-none focus:border-blue-400 focus:bg-white transition-colors cursor-pointer appearance-none max-w-[95px] sm:max-w-none text-ellipsis overflow-hidden">
+                <select id="moonAgeFilter" class="shrink-0 bg-[#1e293b] border border-slate-700 text-slate-200 text-[12px] sm:text-[13px] font-medium rounded-xl py-2 px-1.5 sm:px-2 focus:outline-none focus:border-blue-500 transition-colors cursor-pointer appearance-none max-w-[95px] sm:max-w-none text-ellipsis overflow-hidden">
                     <option value="">모든 월령</option>
                     <option value="초승달">초승달 (2~5일)</option>
                     <option value="상현달">상현달 (6~9일)</option>
@@ -165,7 +169,7 @@
                 </select>
 
                 <div class="relative flex-grow min-w-0">
-                    <input type="text" id="searchInput" placeholder="검색..." class="w-full pl-8 pr-2 py-2 bg-slate-100 border border-transparent rounded-xl text-[13px] sm:text-sm focus:bg-white focus:border-blue-400 focus:outline-none transition-colors">
+                    <input type="text" id="searchInput" placeholder="검색..." class="w-full pl-8 pr-2 py-2 bg-[#1e293b] border border-slate-700 text-slate-100 placeholder-slate-400 rounded-xl text-[13px] sm:text-sm focus:border-blue-500 focus:outline-none transition-colors">
                     <svg class="absolute left-2.5 top-2.5 text-slate-400" width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path></svg>
                 </div>
             </div>
@@ -175,12 +179,12 @@
 
                 <div id="detail-view">
                     <div class="detail-header">
-                        <button onclick="backToList()" class="flex items-center text-blue-600 font-bold text-sm bg-blue-50 px-3 py-1.5 rounded-lg active:bg-blue-100 transition-colors">
+                        <button onclick="backToList()" class="flex items-center text-sky-300 font-bold text-sm bg-slate-800 hover:bg-slate-700 border border-slate-700 px-3 py-1.5 rounded-lg transition-colors">
                             <svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" class="mr-1"><path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7"></path></svg>
                             <span id="backBtnText">목록으로</span>
                         </button>
                         <div class="flex items-center gap-1.5 cursor-pointer group" onclick="toggleObservationFromInfo()">
-                            <span class="text-[13px] font-extrabold text-slate-500 group-active:scale-95 transition-transform" id="obsBtnText">관찰</span>
+                            <span class="text-[13px] font-extrabold text-slate-300 group-active:scale-95 transition-transform" id="obsBtnText">관찰</span>
                             <div id="infoCheckBtn" class="check-btn group-active:scale-95">
                                 <svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="3" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"></path></svg>
                             </div>
@@ -195,27 +199,27 @@
                     
                         <div class="flex items-start gap-2 mb-1.5">
                             <span id="infoBadge" class="badge mt-1">L1</span>
-                            <h2 id="infoTitle" class="text-[20px] font-black text-slate-900 leading-tight tracking-tight break-keep"></h2>
+                            <h2 id="infoTitle" class="text-[20px] font-black text-slate-50 leading-tight tracking-tight break-keep"></h2>
                         </div>
                         
                         <div class="flex items-center justify-between mb-3">
-                            <p id="infoSig" class="text-xs font-bold text-blue-600 uppercase tracking-tight m-0"></p>
+                            <p id="infoSig" class="text-xs font-bold text-sky-400 uppercase tracking-tight m-0"></p>
                             <div class="flex items-center gap-1.5">
                                 <span class="text-[10px] font-bold text-slate-400 tracking-tighter diff-label">난이도</span>
                                 <div id="infoDifficulty"></div>
                             </div>
                         </div>
                         
-                        <p id="infoDesc" class="text-[14px] text-slate-700 leading-relaxed"></p>
+                        <p id="infoDesc" class="text-[14px] text-slate-300 leading-relaxed"></p>
                         
                         <!-- 체계적인 망원경 관측 가이드 영역 -->
                         <div class="observation-tip shadow-sm">
-                            <h4 class="text-[14px] font-black text-slate-900 flex items-center gap-1.5 mb-3">
+                            <h4 class="text-[14px] font-black text-slate-100 flex items-center gap-1.5 mb-3">
                                 🔭 <span id="guideTitleText">실전 관측 가이드</span>
                             </h4>
-                            <div id="infoObs" class="text-slate-800 text-[13.5px] font-medium space-y-2"></div>
+                            <div id="infoObs" class="text-slate-300 text-[13.5px] font-medium space-y-2"></div>
                             
-                            <div class="mt-4 pt-4 border-t border-slate-200">
+                            <div class="mt-4 pt-4 border-t border-slate-700">
                                 <div id="infoMagBadge" class="mag-badge">
                                     <svg width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path></svg>
                                     <span><span id="infoMagLabel">추천 배율:</span> <span id="infoMagText"></span></span>
@@ -233,33 +237,33 @@
                         </div>
 
                         <!-- USGS / IAU 공식 명칭 · 제원 카드 -->
-                        <div id="infoIauCard" class="hidden mt-4 p-3.5 rounded-xl bg-slate-50 border border-slate-200 shadow-sm">
-                            <h4 class="text-[13px] font-black text-slate-900 flex items-center gap-1.5 mb-2">
+                        <div id="infoIauCard" class="hidden mt-4 p-3.5 rounded-xl bg-[#162238] border border-slate-700 shadow-sm">
+                            <h4 class="text-[13px] font-black text-slate-100 flex items-center gap-1.5 mb-2">
                                 🏛️ <span>IAU 공식 명칭 · 제원</span>
                             </h4>
-                            <div id="infoIauMeta" class="grid grid-cols-2 gap-1.5 text-[11.5px] text-slate-600"></div>
-                            <p id="infoIauOrigin" class="hidden mt-2 pt-2 border-t border-slate-200 text-[12px] text-slate-700 leading-relaxed m-0"></p>
+                            <div id="infoIauMeta" class="grid grid-cols-2 gap-1.5 text-[11.5px] text-slate-300"></div>
+                            <p id="infoIauOrigin" class="hidden mt-2 pt-2 border-t border-slate-700 text-[12px] text-slate-300 leading-relaxed m-0"></p>
                         </div>
 
                         <!-- 주변 IAU 주요 지형 (호핑 참고용) -->
-                        <div id="infoNearbyCard" class="hidden mt-3.5 p-3.5 rounded-xl bg-slate-50 border border-slate-200 shadow-sm">
-                            <h4 class="text-[13px] font-black text-slate-900 flex items-center gap-1.5 mb-2">
+                        <div id="infoNearbyCard" class="hidden mt-3.5 p-3.5 rounded-xl bg-[#162238] border border-slate-700 shadow-sm">
+                            <h4 class="text-[13px] font-black text-slate-100 flex items-center gap-1.5 mb-2">
                                 🧭 <span>주변 IAU 주요 지형</span>
                             </h4>
                             <div id="infoNearbyList" class="flex flex-wrap gap-1.5"></div>
                         </div>
 
                         <!-- 추가된 참고사이트 챕터 영역 -->
-                        <div class="mt-4 pt-4 border-t border-slate-200">
-                            <h4 class="text-[13px] font-black text-slate-900 flex items-center gap-1.5 mb-2.5">
+                        <div class="mt-4 pt-4 border-t border-slate-800">
+                            <h4 class="text-[13px] font-black text-slate-100 flex items-center gap-1.5 mb-2.5">
                                 🔗 <span id="refTitleText">참고사이트</span>
                             </h4>
                             <div id="infoLinks" class="flex flex-wrap gap-2"></div>
                         </div>
 
-                        <div class="mt-4 pt-4 border-t border-slate-200 text-xs text-slate-500 flex justify-between font-mono">
-                            <span><span id="infoCoordsLabel">월면좌표:</span> <span id="infoCoords"></span></span>
-                            <span><span id="infoDiamLabel">크기:</span> <span id="infoDiam"></span>km</span>
+                        <div class="mt-4 pt-4 border-t border-slate-800 text-xs text-slate-400 flex justify-between font-mono">
+                            <span><span id="infoCoordsLabel">월면좌표:</span> <span id="infoCoords" class="text-slate-200"></span></span>
+                            <span><span id="infoDiamLabel">크기:</span> <span id="infoDiam" class="text-slate-200"></span>km</span>
                         </div>
                     </div>
                 </div>
@@ -269,14 +273,14 @@
 
     <!-- 도움말 모달 -->
     <div id="helpModal" class="fixed inset-0 z-[1000] hidden items-center justify-center p-4 sm:p-6 opacity-0 transition-opacity duration-300">
-        <div class="absolute inset-0 bg-slate-900/60 backdrop-blur-sm cursor-pointer" onclick="closeHelpModal()"></div>
-        <div class="relative bg-white w-full max-w-2xl rounded-2xl shadow-2xl flex flex-col max-h-full transform scale-95 transition-transform duration-300" id="helpModalInner">
-            <div class="px-5 py-4 border-b border-slate-200 flex justify-between items-center shrink-0 bg-slate-50 rounded-t-2xl">
-                <h2 id="helpModalTitle" class="text-[17px] font-black text-slate-800 flex items-center gap-2">
-                    <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" class="text-blue-600"><path stroke-linecap="round" stroke-linejoin="round" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+        <div class="absolute inset-0 bg-slate-950/75 backdrop-blur-sm cursor-pointer" onclick="closeHelpModal()"></div>
+        <div class="relative bg-[#0f172a] border border-slate-700 text-slate-200 w-full max-w-2xl rounded-2xl shadow-2xl flex flex-col max-h-full transform scale-95 transition-transform duration-300" id="helpModalInner">
+            <div class="px-5 py-4 border-b border-slate-800 flex justify-between items-center shrink-0 bg-[#162238] rounded-t-2xl">
+                <h2 id="helpModalTitle" class="text-[17px] font-black text-slate-100 flex items-center gap-2">
+                    <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" class="text-sky-400"><path stroke-linecap="round" stroke-linejoin="round" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
                     <span>망원경 달 관측 가이드</span>
                 </h2>
-                <button onclick="closeHelpModal()" class="text-slate-400 hover:text-slate-600 hover:bg-slate-200 p-1.5 rounded-full transition-colors">
+                <button onclick="closeHelpModal()" class="text-slate-400 hover:text-slate-100 hover:bg-slate-800 p-1.5 rounded-full transition-colors">
                     <svg width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"></path></svg>
                 </button>
             </div>
@@ -299,27 +303,27 @@
             mag5: "중배율 (80x ~ 120x)", mag6: "중고배율 (120x ~ 150x)", mag7: "고배율 (150x ~ 200x)", mag8: "초고배율 (200x ~ 250x)", mag9: "극한배율 (250x 이상)",
             helpModalTitle: "망원경 달 관측 가이드",
             helpModalHtml: `
-                    <div class="text-[13.5px] sm:text-sm text-slate-700 leading-relaxed">
+                    <div class="text-[13.5px] sm:text-sm text-slate-300 leading-relaxed">
                         <div class="mb-5">
-                            <h3 class="font-extrabold text-slate-900 text-[15px] mb-2 text-blue-700">1. 최적의 관측 타이밍 (언제 봐야 할까?)</h3>
+                            <h3 class="font-extrabold text-sky-400 text-[15px] mb-2">1. 최적의 관측 타이밍 (언제 봐야 할까?)</h3>
                             <ul class="list-disc pl-5 space-y-1.5">
-                                <li><strong>명암 경계선(Terminator):</strong> 달 관측의 핵심입니다. 빛이 비스듬하게 들어와 그림자가 길어지면서 지형의 고저차와 입체감이 극대화됩니다. 목표 대상이 명암 경계선 근처에 위치하는 월령을 노리는 것이 가장 중요합니다.</li>
-                                <li><strong>보름달(Full Moon):</strong> 입체감은 사라지지만, 토양 성분 차이에 따른 반사율(Albedo) 대비가 잘 보입니다. 티코 크레이터의 방사형 광조나 어두운 화산재 지형을 관측하기 최적입니다.</li>
-                                <li><strong>칭동(Libration):</strong> 달이 상하좌우로 미세하게 흔들리는 현상입니다. 동방의 바다나 달의 극지방 등 가장자리에 위치한 대상은 칭동이 우호적으로 기울어질 때만 관측 가능합니다.</li>
+                                <li><strong class="text-slate-100">명암 경계선(Terminator):</strong> 달 관측의 핵심입니다. 빛이 비스듬하게 들어와 그림자가 길어지면서 지형의 고저차와 입체감이 극대화됩니다. 목표 대상이 명암 경계선 근처에 위치하는 월령을 노리는 것이 가장 중요합니다.</li>
+                                <li><strong class="text-slate-100">보름달(Full Moon):</strong> 입체감은 사라지지만, 토양 성분 차이에 따른 반사율(Albedo) 대비가 잘 보입니다. 티코 크레이터의 방사형 광조나 어두운 화산재 지형을 관측하기 최적입니다.</li>
+                                <li><strong class="text-slate-100">칭동(Libration):</strong> 달이 상하좌우로 미세하게 흔들리는 현상입니다. 동방의 바다나 달의 극지방 등 가장자리에 위치한 대상은 칭동이 우호적으로 기울어질 때만 관측 가능합니다.</li>
                             </ul>
-                        </div><hr class="border-slate-200 mb-5"><div class="mb-5">
-                            <h3 class="font-extrabold text-slate-900 text-[15px] mb-2 text-blue-700">2. 망원경 안시 관측 가이드 (무엇을 볼까?)</h3>
-                            <p class="mb-2">달 관측은 망원경의 아이피스를 통해 눈으로 직접 보는 <strong>안시 관측(Visual Observation)</strong>이 중심이 됩니다.</p>
+                        </div><hr class="border-slate-700 mb-5"><div class="mb-5">
+                            <h3 class="font-extrabold text-sky-400 text-[15px] mb-2">2. 망원경 안시 관측 가이드 (무엇을 볼까?)</h3>
+                            <p class="mb-2">달 관측은 망원경의 아이피스를 통해 눈으로 직접 보는 <strong class="text-slate-100">안시 관측(Visual Observation)</strong>이 중심이 됩니다.</p>
                             <ul class="list-disc pl-5 space-y-1.5">
-                                <li><strong>주요 관측 포인트:</strong> 크레이터의 계단식 성벽과 중앙 봉우리, 바다를 가로지르는 구불구불한 릴(Rille)과 거대한 주름 능선(Wrinkle ridges) 등은 직접 볼 때 가장 경이롭습니다.</li>
-                                <li><strong>관측 배율:</strong> 대기 흔들림(Seeing)을 고려할 때 <strong>140배~200배 사이의 중고배율</strong>이 미세 지형을 가장 또렷하게 보여줍니다. 달 전체 윤곽은 <strong>60배~80배 수준의 저배율</strong>이 적합합니다.</li>
-                                <li><strong>대기 요동 극복:</strong> 반사 망원경 사용 시 기류가 불안정하다면, 부경 그림자를 피한 <strong>편심 마스크(Off-axis stop)</strong>를 씌워 구경을 줄이면 빛 번짐이 줄어 훨씬 날카로운 상을 얻습니다.</li>
+                                <li><strong class="text-slate-100">주요 관측 포인트:</strong> 크레이터의 계단식 성벽과 중앙 봉우리, 바다를 가로지르는 구불구불한 릴(Rille)과 거대한 주름 능선(Wrinkle ridges) 등은 직접 볼 때 가장 경이롭습니다.</li>
+                                <li><strong class="text-slate-100">관측 배율:</strong> 대기 흔들림(Seeing)을 고려할 때 <strong class="text-slate-100">140배~200배 사이의 중고배율</strong>이 미세 지형을 가장 또렷하게 보여줍니다. 달 전체 윤곽은 <strong class="text-slate-100">60배~80배 수준의 저배율</strong>이 적합합니다.</li>
+                                <li><strong class="text-slate-100">대기 요동 극복:</strong> 반사 망원경 사용 시 기류가 불안정하다면, 부경 그림자를 피한 <strong class="text-slate-100">편심 마스크(Off-axis stop)</strong>를 씌워 구경을 줄이면 빛 번짐이 줄어 훨씬 날카로운 상을 얻습니다.</li>
                             </ul>
-                        </div><hr class="border-slate-200 mb-5"><div>
-                            <h3 class="font-extrabold text-slate-900 text-[15px] mb-2 text-blue-700">3. 천체 사진 촬영 팁 (기록으로 남기기)</h3>
+                        </div><hr class="border-slate-700 mb-5"><div>
+                            <h3 class="font-extrabold text-sky-400 text-[15px] mb-2">3. 천체 사진 촬영 팁 (기록으로 남기기)</h3>
                             <ul class="list-disc pl-5 space-y-1.5">
-                                <li><strong>럭키 이미징(Lucky Imaging):</strong> 행성용 고속 카메라와 고품질 <strong>트리플렛(Triplet)</strong> 바로우 렌즈를 조합해 짧은 노출로 수천 장의 프레임을 찍어 선명한 사진만 합성하는 기법입니다.</li>
-                                <li><strong>필터 활용:</strong> <strong>적외선 패스(IR-Pass) 필터</strong>를 사용하면 대기 흔들림을 극적으로 억제하여 디테일을 살릴 수 있습니다. 컬러 촬영 시에는 <strong>대기 분산 보정기(ADC)</strong>를 추천합니다.</li>
+                                <li><strong class="text-slate-100">럭키 이미징(Lucky Imaging):</strong> 행성용 고속 카메라와 고품질 <strong class="text-slate-100">트리플렛(Triplet)</strong> 바로우 렌즈를 조합해 짧은 노출로 수천 장의 프레임을 찍어 선명한 사진만 합성하는 기법입니다.</li>
+                                <li><strong class="text-slate-100">필터 활용:</strong> <strong class="text-slate-100">적외선 패스(IR-Pass) 필터</strong>를 사용하면 대기 흔들림을 극적으로 억제하여 디테일을 살릴 수 있습니다. 컬러 촬영 시에는 <strong class="text-slate-100">대기 분산 보정기(ADC)</strong>를 추천합니다.</li>
                             </ul>
                         </div>
                     </div>`
@@ -335,27 +339,27 @@
             mag5: "Medium Power (80x-120x)", mag6: "Med-High Power (120x-150x)", mag7: "High Power (150x-200x)", mag8: "Ultra-High (200x-250x)", mag9: "Extreme (250x+)",
             helpModalTitle: "Lunar Telescope Guide",
             helpModalHtml: `
-                    <div class="text-[13.5px] sm:text-sm text-slate-700 leading-relaxed">
+                    <div class="text-[13.5px] sm:text-sm text-slate-300 leading-relaxed">
                         <div class="mb-5">
-                            <h3 class="font-extrabold text-slate-900 text-[15px] mb-2 text-blue-700">1. Optimal Observation Timing</h3>
+                            <h3 class="font-extrabold text-sky-400 text-[15px] mb-2">1. Optimal Observation Timing</h3>
                             <ul class="list-disc pl-5 space-y-1.5">
-                                <li><strong>The Terminator:</strong> The holy grail of lunar observing. Slanted sunlight casts long shadows, maximizing 3D topography. Targeting features near the terminator is crucial.</li>
-                                <li><strong>Full Moon:</strong> While 3D relief vanishes, albedo (reflectivity) differences stand out. Best for observing bright radial rays or dark volcanic ash deposits.</li>
-                                <li><strong>Libration:</strong> The moon's slight wobbling. Features on the extreme limb are only visible during favorable libration.</li>
+                                <li><strong class="text-slate-100">The Terminator:</strong> The holy grail of lunar observing. Slanted sunlight casts long shadows, maximizing 3D topography. Targeting features near the terminator is crucial.</li>
+                                <li><strong class="text-slate-100">Full Moon:</strong> While 3D relief vanishes, albedo (reflectivity) differences stand out. Best for observing bright radial rays or dark volcanic ash deposits.</li>
+                                <li><strong class="text-slate-100">Libration:</strong> The moon's slight wobbling. Features on the extreme limb are only visible during favorable libration.</li>
                             </ul>
-                        </div><hr class="border-slate-200 mb-5"><div class="mb-5">
-                            <h3 class="font-extrabold text-slate-900 text-[15px] mb-2 text-blue-700">2. Telescope Visual Observation Guide</h3>
-                            <p class="mb-2">Lunar observation centers around <strong>Visual Observation</strong> through an eyepiece.</p>
+                        </div><hr class="border-slate-700 mb-5"><div class="mb-5">
+                            <h3 class="font-extrabold text-sky-400 text-[15px] mb-2">2. Telescope Visual Observation Guide</h3>
+                            <p class="mb-2">Lunar observation centers around <strong class="text-slate-100">Visual Observation</strong> through an eyepiece.</p>
                             <ul class="list-disc pl-5 space-y-1.5">
-                                <li><strong>Key Points:</strong> Terraced walls, sharp central peaks, and meandering rilles are most breathtaking when viewed directly.</li>
-                                <li><strong>Magnification:</strong> Real-world seeing dictates that <strong>medium-high magnifications (140x to 200x)</strong> provide the sharpest views of fine details. Use <strong>low magnifications (60x to 80x)</strong> for the entire lunar disk.</li>
-                                <li><strong>Overcoming Turbulence:</strong> On nights with poor seeing using large reflectors, use an <strong>off-axis mask</strong> to reduce aperture to ~6 inches. This yields cleaner, sharper views.</li>
+                                <li><strong class="text-slate-100">Key Points:</strong> Terraced walls, sharp central peaks, and meandering rilles are most breathtaking when viewed directly.</li>
+                                <li><strong class="text-slate-100">Magnification:</strong> Real-world seeing dictates that <strong class="text-slate-100">medium-high magnifications (140x to 200x)</strong> provide the sharpest views of fine details. Use <strong class="text-slate-100">low magnifications (60x to 80x)</strong> for the entire lunar disk.</li>
+                                <li><strong class="text-slate-100">Overcoming Turbulence:</strong> On nights with poor seeing using large reflectors, use an <strong class="text-slate-100">off-axis mask</strong> to reduce aperture to ~6 inches. This yields cleaner, sharper views.</li>
                             </ul>
-                        </div><hr class="border-slate-200 mb-5"><div>
-                            <h3 class="font-extrabold text-slate-900 text-[15px] mb-2 text-blue-700">3. Astrophotography Tips</h3>
+                        </div><hr class="border-slate-700 mb-5"><div>
+                            <h3 class="font-extrabold text-sky-400 text-[15px] mb-2">3. Astrophotography Tips</h3>
                             <ul class="list-disc pl-5 space-y-1.5">
-                                <li><strong>Lucky Imaging:</strong> Use a high-speed planetary CMOS camera with a high-quality <strong>Triplet</strong> Barlow lens. Stack thousands of short-exposure frames to beat atmospheric turbulence.</li>
-                                <li><strong>Filters:</strong> An <strong>IR-Pass filter</strong> heavily mitigates seeing effects, yielding crisp details. Use an Atmospheric Dispersion Corrector (ADC) for color imaging.</li>
+                                <li><strong class="text-slate-100">Lucky Imaging:</strong> Use a high-speed planetary CMOS camera with a high-quality <strong class="text-slate-100">Triplet</strong> Barlow lens. Stack thousands of short-exposure frames to beat atmospheric turbulence.</li>
+                                <li><strong class="text-slate-100">Filters:</strong> An <strong class="text-slate-100">IR-Pass filter</strong> heavily mitigates seeing effects, yielding crisp details. Use an Atmospheric Dispersion Corrector (ADC) for color imaging.</li>
                             </ul>
                         </div>
                     </div>`
@@ -596,7 +600,7 @@
             let level = Math.ceil(id / 20); if(level > 5) level = 5; if(level < 1) level = 1;
             const baseClass = `${isLarge ? 'w-2 h-3.5' : 'w-1.5 h-2.5'} rounded-[2px]`;
             let html = `<div class="flex items-center gap-[3px]" title="${uiText[currentLang].difficulty}: ${level}/5">`;
-            for(let i=1; i<=5; i++) html += `<div class="${baseClass} ${i <= level ? 'bg-amber-400 shadow-sm' : 'bg-slate-200'}"></div>`;
+            for(let i=1; i<=5; i++) html += `<div class="${baseClass} ${i <= level ? 'bg-amber-400 shadow-sm' : 'bg-slate-700'}"></div>`;
             return html + '</div>';
         }
 
@@ -651,14 +655,14 @@
             const rec = iauByLunaId[`L${item.id}`];
             if (rec && (rec.iauOrigin || rec.lacQuad || rec.ruklId || rec.iauApprovalYear)) {
                 const cells = [];
-                if (rec.enName) cells.push(`<div><span class="text-slate-400 text-[10px] block">IAU 공식 명칭</span><strong class="text-slate-800">${rec.enName}</strong></div>`);
-                if (rec.iauTypeKo) cells.push(`<div><span class="text-slate-400 text-[10px] block">지형 유형</span><strong class="text-slate-800">${rec.iauTypeKo}${rec.iauType ? ` (${rec.iauType})` : ''}</strong></div>`);
-                if (rec.ruklId) cells.push(`<div><span class="text-slate-400 text-[10px] block">뤼클(Rükl) 차트</span><strong class="text-blue-600">제${rec.ruklId}구역 (R${rec.ruklId})</strong></div>`);
-                if (rec.lacQuad) cells.push(`<div><span class="text-slate-400 text-[10px] block">USGS LAC 구역</span><strong class="text-slate-800">${rec.lacQuad}</strong></div>`);
-                if (rec.iauApprovalYear) cells.push(`<div><span class="text-slate-400 text-[10px] block">IAU 공식 승인</span><strong class="text-slate-800">${rec.iauApprovalYear}년</strong></div>`);
+                if (rec.enName) cells.push(`<div><span class="text-slate-400 text-[10px] block">IAU 공식 명칭</span><strong class="text-slate-100">${rec.enName}</strong></div>`);
+                if (rec.iauTypeKo) cells.push(`<div><span class="text-slate-400 text-[10px] block">지형 유형</span><strong class="text-slate-100">${rec.iauTypeKo}${rec.iauType ? ` (${rec.iauType})` : ''}</strong></div>`);
+                if (rec.ruklId) cells.push(`<div><span class="text-slate-400 text-[10px] block">뤼클(Rükl) 차트</span><strong class="text-cyan-300">제${rec.ruklId}구역 (R${rec.ruklId})</strong></div>`);
+                if (rec.lacQuad) cells.push(`<div><span class="text-slate-400 text-[10px] block">USGS LAC 구역</span><strong class="text-slate-100">${rec.lacQuad}</strong></div>`);
+                if (rec.iauApprovalYear) cells.push(`<div><span class="text-slate-400 text-[10px] block">IAU 공식 승인</span><strong class="text-slate-100">${rec.iauApprovalYear}년</strong></div>`);
                 iauMeta.innerHTML = cells.join('');
                 if (rec.iauOrigin) {
-                    iauOrigin.innerHTML = `<span class="font-bold text-blue-700 mr-1">명칭 유래:</span>${rec.iauOrigin}`;
+                    iauOrigin.innerHTML = `<span class="font-bold text-sky-400 mr-1">명칭 유래:</span>${rec.iauOrigin}`;
                     iauOrigin.classList.remove('hidden');
                 } else {
                     iauOrigin.classList.add('hidden');
@@ -671,7 +675,7 @@
                     a.target = '_blank';
                     a.rel = 'noopener noreferrer';
                     a.setAttribute('data-iau-link', '1');
-                    a.className = 'inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 text-[11.5px] sm:text-xs font-bold rounded-lg transition-colors border border-blue-200 shadow-sm';
+                    a.className = 'inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-950/70 hover:bg-blue-900/80 text-sky-300 text-[11.5px] sm:text-xs font-bold rounded-lg transition-colors border border-blue-700/70 shadow-sm';
                     a.textContent = '🏛️ USGS IAU 공식 문서';
                     linksEl.prepend(a);
                 }
@@ -697,7 +701,7 @@
                     near.forEach(({ f }) => {
                         const btn = document.createElement('button');
                         btn.type = 'button';
-                        btn.className = 'px-2.5 py-1 rounded-lg bg-white hover:bg-blue-50 border border-slate-200 hover:border-blue-300 text-[11px] font-bold text-slate-700 transition-colors cursor-pointer';
+                        btn.className = 'px-2.5 py-1 rounded-lg bg-[#0f172a] hover:bg-slate-800 border border-slate-700 hover:border-blue-500 text-[11px] font-bold text-slate-200 transition-colors cursor-pointer';
                         const shortTitle = (f.koName || f.name).split('(')[0].trim();
                         btn.textContent = `${shortTitle}${f.diam ? ` (${Math.round(f.diam)}km)` : ''}`;
                         btn.title = `${f.name} · ${f.iauTypeKo || ''} · 클릭하여 위치 확인`;
@@ -827,11 +831,11 @@
                         <div id="check-${item.id}" class="check-btn shrink-0 ${isObserved ? 'checked' : ''}" onclick="toggleObservation(${item.id}, event)">
                             ${isObserved ? '<svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="3" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"></path></svg>' : ''}
                         </div>
-                        <span class="badge shrink-0">L${item.id}</span><h3 class="text-[13.5px] font-bold text-slate-800 truncate">${displayName}</h3>
+                        <span class="badge shrink-0">L${item.id}</span><h3 class="text-[13.5px] font-bold text-slate-100 truncate">${displayName}</h3>
                     </div>
                     <div class="pl-[38px] pr-1 w-full min-w-0 flex justify-between items-center mt-1">
-                        <p class="text-[11px] text-slate-500 truncate pr-2">${displaySig}</p>
-                        <div class="shrink-0 flex items-center gap-1.5 bg-slate-50 px-1.5 py-1 rounded border border-slate-100">
+                        <p class="text-[11px] text-slate-400 truncate pr-2">${displaySig}</p>
+                        <div class="shrink-0 flex items-center gap-1.5 bg-[#0f172a] px-1.5 py-1 rounded border border-slate-700/80">
                             <span class="text-[9px] font-bold text-slate-400 tracking-tighter diff-label">${uiText[currentLang].difficulty}</span>
                             ${getDifficultyHtml(item.id, false)}
                         </div>
@@ -887,9 +891,9 @@
                 document.getElementById('infoMoonAgeText').innerText = moonAgeMatch[1]; document.getElementById('infoMoonAge').classList.remove('hidden');
                 
                 let guideHtml = '';
-                const hStyle = "font-black text-[13px] text-blue-700 flex items-center gap-1 mt-3 mb-1.5";
-                const pStyle = "text-slate-700 leading-relaxed mb-1";
-                const bgStyle = "bg-white p-3 rounded-lg border border-slate-100 shadow-sm";
+                const hStyle = "font-black text-[13px] text-sky-400 flex items-center gap-1 mt-1 mb-1.5";
+                const pStyle = "text-slate-300 leading-relaxed mb-1";
+                const bgStyle = "bg-[#0f172a] p-3 rounded-lg border border-slate-700/80 shadow-sm";
                 
                 if (timingMatch) guideHtml += `<div class="${bgStyle}"><h5 class="${hStyle}">⏱️ ${currentLang === 'ko' ? '최적의 관측 타이밍' : 'Optimal Timing'}</h5><p class="${pStyle}">${timingMatch[1].trim().replace(/\n/g, '<br>')}</p></div>`;
                 if (visualMatch) guideHtml += `<div class="${bgStyle} mt-2"><h5 class="${hStyle}">👀 ${currentLang === 'ko' ? '무엇을 봐야 할까?' : 'What to look for?'}</h5><p class="${pStyle}">${visualMatch[1].trim().replace(/\n/g, '<br>')}</p></div>`;
@@ -967,11 +971,11 @@
                 : `https://www.google.com/search?q=Moon+${encodeURIComponent(nameEn)}`;
             
             document.getElementById('infoLinks').innerHTML = `
-                <a href="${wikiUrl}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-slate-50 text-slate-700 text-[11.5px] sm:text-xs font-bold rounded-lg transition-colors border border-slate-200 shadow-sm">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" class="text-slate-600"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zM11 19.93c-3.95-.49-7-3.85-7-7.93 0-.62.08-1.22.23-1.8L9 15v1c0 1.1.9 2 2 2v1.93zm5.9-2.56c-.52-.61-1.3-1.02-2.16-1.12l-.54-.06V14h-1.4l-.56-1.12c-.22-.44-.68-.72-1.17-.72H9v-1h2.5c.83 0 1.5-.67 1.5-1.5v-1h2c1.1 0 2-.9 2-2v-1.1c1.9 1.48 3.1 3.73 3.1 6.32 0 2.5-.95 4.8-2.5 6.44z"/></svg>
+                <a href="${wikiUrl}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#162238] hover:bg-slate-800 text-slate-200 text-[11.5px] sm:text-xs font-bold rounded-lg transition-colors border border-slate-700 shadow-sm">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" class="text-slate-300"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zM11 19.93c-3.95-.49-7-3.85-7-7.93 0-.62.08-1.22.23-1.8L9 15v1c0 1.1.9 2 2 2v1.93zm5.9-2.56c-.52-.61-1.3-1.02-2.16-1.12l-.54-.06V14h-1.4l-.56-1.12c-.22-.44-.68-.72-1.17-.72H9v-1h2.5c.83 0 1.5-.67 1.5-1.5v-1h2c1.1 0 2-.9 2-2v-1.1c1.9 1.48 3.1 3.73 3.1 6.32 0 2.5-.95 4.8-2.5 6.44z"/></svg>
                     ${uiText[currentLang].wikiLink}
                 </a>
-                <a href="${googleUrl}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-slate-50 text-slate-400 text-[11.5px] sm:text-xs font-bold rounded-lg transition-colors border border-slate-100 shadow-sm">
+                <a href="${googleUrl}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#162238] hover:bg-slate-800 text-slate-300 text-[11.5px] sm:text-xs font-bold rounded-lg transition-colors border border-slate-700 shadow-sm">
                     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
                     ${uiText[currentLang].searchLink}
                 </a>

@@ -219,7 +219,13 @@ import {
   isValidUiFontFamily,
   UiFontFamily,
 } from './utils/uiTypography';
-import { getSolarSystemBodies, getSolarSystemDailyTrail } from './utils/solarSystem';
+import {
+  getSelectedCenterTargetKey,
+  getSolarSystemBodies,
+  getSolarSystemDailyTrail,
+  resolveCenterTargetBody,
+  resolveSelectedCenterCoords,
+} from './utils/solarSystem';
 import {
   applyUiThemePresetToDom,
   getDefaultPresetForThemeMode,
@@ -2030,11 +2036,13 @@ export default function App() {
 
       // Keep selected Solar System body's live ephemeris synchronized as time advances
       let activeSelected = selectedRef.current;
+      let freshBodies: ReturnType<typeof getSolarSystemBodies> | undefined;
       if (
         activeSelected?.kind === 'planet' &&
         nextObs.timestampMs !== prevObs.timestampMs
       ) {
-        const freshBody = getSolarSystemBodies(nextObs.timestampMs).find(
+        freshBodies = getSolarSystemBodies(nextObs.timestampMs);
+        const freshBody = freshBodies.find(
           (b) => b.id === activeSelected!.data.id
         );
         if (freshBody) {
@@ -2045,11 +2053,17 @@ export default function App() {
       }
 
       // If Center-Lock Tracking is active, keep the tracked object locked to viewport center
-      // across time acceleration in BOTH Horizontal (Alt/Az) and Equatorial (RA/Dec) modes
+      // across time acceleration in BOTH Horizontal (Alt/Az) and Equatorial (RA/Dec) modes.
+      // For planetary moons, keep the host planet locked at viewport center.
       if (centerLockedRef.current && activeSelected && !slewingToCenterRef.current) {
         lockedHzRef.current = null;
-        const targetRa = ((activeSelected.data.ra / 15) % 24 + 24) % 24;
-        const targetDec = Math.max(-89.999, Math.min(89.999, activeSelected.data.dec));
+        const centerCoords = resolveSelectedCenterCoords(
+          activeSelected,
+          nextObs.timestampMs,
+          freshBodies
+        );
+        const targetRa = ((centerCoords.ra / 15) % 24 + 24) % 24;
+        const targetDec = Math.max(-89.999, Math.min(89.999, centerCoords.dec));
         const curView = viewRef.current;
         if (
           Math.abs(curView.ra - targetRa) > 1e-7 ||
@@ -3686,17 +3700,25 @@ export default function App() {
     }
 
     // Activate center-lock tracking, deactivate selection mark, and smoothly slew to the target
+    // (for planetary moons, center and lock on the host planet)
     let targetItem = curSel;
+    let centerRaDeg = curSel.data.ra;
+    let centerDecDeg = curSel.data.dec;
     if (curSel.kind === 'planet') {
       const obsMs = observerRef.current.useLiveTime
         ? Date.now()
         : observerRef.current.timestampMs;
-      const freshBody = getSolarSystemBodies(obsMs).find((b) => b.id === curSel.data.id);
+      const bodies = getSolarSystemBodies(obsMs);
+      const freshBody = bodies.find((b) => b.id === curSel.data.id);
+      const planetData = freshBody ?? curSel.data;
       if (freshBody) {
         targetItem = { kind: 'planet', data: freshBody };
         selectedRef.current = targetItem;
         setSelected(targetItem);
       }
+      const centerBody = resolveCenterTargetBody(planetData, obsMs, bodies);
+      centerRaDeg = centerBody.ra;
+      centerDecDeg = centerBody.dec;
     }
 
     setOptics((prev) =>
@@ -3715,6 +3737,14 @@ export default function App() {
           ? 1.8
           : targetItem.data.group === 'planet'
           ? 0.06
+          : targetItem.data.group === 'moon' &&
+            targetItem.data.parentId &&
+            targetItem.data.parentId !== 'Earth'
+          ? targetItem.data.parentId === 'Jupiter'
+            ? 0.35
+            : targetItem.data.parentId === 'Saturn'
+            ? 0.25
+            : 0.08
           : 1.5
         : targetItem.kind === 'double'
         ? Math.max(0.05, Math.min(2.5, (targetItem.data.sep / 3600) * 80))
@@ -3723,7 +3753,7 @@ export default function App() {
     const desiredFsz = Math.min(viewRef.current.fsz, targetFsz);
     if (canvasHandleRef.current) {
       slewingToCenterRef.current = true;
-      canvasHandleRef.current.smoothCenterOn(targetItem.data.ra, targetItem.data.dec, {
+      canvasHandleRef.current.smoothCenterOn(centerRaDeg, centerDecDeg, {
         targetFsz: desiredFsz,
         durationMs: 650,
         onComplete: () => {
@@ -3733,8 +3763,8 @@ export default function App() {
     } else {
       handleChangeView((p) => ({
         ...p,
-        ra: ((targetItem.data.ra / 15) % 24 + 24) % 24,
-        dec: Math.max(-89.999, Math.min(89.999, targetItem.data.dec)),
+        ra: ((centerRaDeg / 15) % 24 + 24) % 24,
+        dec: Math.max(-89.999, Math.min(89.999, centerDecDeg)),
         fsz: desiredFsz,
       }));
     }
@@ -3814,9 +3844,9 @@ export default function App() {
       return;
     }
 
-    const prevId = prev?.data.id;
-    const nextId = item?.data.id;
-    if (!item || nextId !== prevId) {
+    const prevCenterKey = getSelectedCenterTargetKey(prev);
+    const nextCenterKey = getSelectedCenterTargetKey(item);
+    if (!item || nextCenterKey !== prevCenterKey) {
       slewingToCenterRef.current = false;
       centerLockedRef.current = false;
       setCenterLocked(false);
@@ -4297,8 +4327,12 @@ export default function App() {
         setSelected(found);
       }
 
-      const raDeg = found ? found.data.ra : target.raDeg;
-      const decDeg = found ? found.data.dec : target.decDeg;
+      const obsMs = observer.useLiveTime ? Date.now() : observer.timestampMs;
+      const centerCoords = found
+        ? resolveSelectedCenterCoords(found, obsMs)
+        : { ra: target.raDeg, dec: target.decDeg };
+      const raDeg = centerCoords.ra;
+      const decDeg = centerCoords.dec;
       const targetFsz =
         target.objectKind === 'planet'
           ? 0.08
@@ -9408,10 +9442,20 @@ export default function App() {
               layers={layers}
               observer={observer}
               catalogs={catalogs}
+              selected={selected}
               onChangeView={handleChangeView}
               onChangeLayers={setLayers}
               onSelect={(item, opts) => handleSelect(item, opts)}
               onUnlockCenter={handleUnlockCenter}
+              onSearchActiveChange={setSearchActive}
+              onOpenCometFilterSettings={() => {
+                setQuickSearchOpen(false);
+                setRequestedSidebarTab((prev) => ({
+                  tab: 'layers',
+                  seq: (prev?.seq ?? 0) + 1,
+                }));
+                setLeftOpen(true);
+              }}
             />
             <LunarToolModal
               mode={lunarToolMode}
@@ -9480,6 +9524,11 @@ export default function App() {
                   setSolarWeatherModal({ open: true, tab: tab ?? 'sun' })
                 }
                 onScrubTime={(nextTimestampMs) => {
+                  slewingToCenterRef.current = false;
+                  if (!centerLockedRef.current) {
+                    centerLockedRef.current = true;
+                    setCenterLocked(true);
+                  }
                   handleChangeObserver((prev) => ({
                     ...prev,
                     timestampMs: nextTimestampMs,
@@ -9489,6 +9538,11 @@ export default function App() {
                 }}
                 onJumpToNow={() => {
                   const now = Date.now();
+                  slewingToCenterRef.current = false;
+                  if (!centerLockedRef.current) {
+                    centerLockedRef.current = true;
+                    setCenterLocked(true);
+                  }
                   handleChangeObserver((prev) => ({
                     ...prev,
                     useLiveTime: true,
