@@ -42,7 +42,7 @@ import {
 import { auth, signInWithGoogle, signOutUser } from './firebase';
 import { CelestialInfoWindow } from './components/CelestialInfoWindow';
 import { ControlSidebar } from './components/ControlSidebar';
-import { LunarToolModal, LunarToolMode } from './components/LunarToolModal';
+import { LunarToolModal, LunarToolModalHandle, LunarToolMode } from './components/LunarToolModal';
 import { NewAsterismModal } from './components/NewAsterismModal';
 import { ObjectInspector } from './components/ObjectInspector';
 import { ObservingSiteMapModal } from './components/ObservingSiteMapModal';
@@ -324,6 +324,7 @@ const DEFAULT_EQUIPMENT_LOCKER: EquipmentLockerState = {
     },
   ],
   activeIds: {},
+  sensorActiveIds: {},
 };
 
 const DEFAULT_VIEW: ChartViewState = {
@@ -1659,11 +1660,16 @@ export default function App() {
 
   const cardinalMenuRef = useRef<HTMLDivElement>(null);
   const cardinalDropdownRef = useRef<HTMLDivElement>(null);
+  const lunarToolModalRef = useRef<LunarToolModalHandle>(null);
   const [printPreview, setPrintPreview] = useState<{
     dataUrl: string;
     title: string;
     customTitle?: string;
     mode: 'as-is' | 'inverted';
+    source?: 'chart' | 'lunar';
+    filenameBase?: string;
+    sensorFovAvailable?: boolean;
+    sensorFovOnly?: boolean;
   } | null>(null);
 
   const updateCardinalMenuPos = useCallback(() => {
@@ -2550,9 +2556,25 @@ export default function App() {
       if (raw) {
         const parsed = JSON.parse(raw) as EquipmentLockerState;
         if (parsed && Array.isArray(parsed.items)) {
+          const activeIds = parsed.activeIds ?? {};
+          const sensorActiveIds =
+            parsed.sensorActiveIds !== undefined
+              ? {
+                  ...(parsed.sensorActiveIds.telescope
+                    ? { telescope: parsed.sensorActiveIds.telescope }
+                    : {}),
+                  ...(parsed.sensorActiveIds.barlow
+                    ? { barlow: parsed.sensorActiveIds.barlow }
+                    : {}),
+                }
+              : {
+                  ...(activeIds.telescope ? { telescope: activeIds.telescope } : {}),
+                  ...(activeIds.barlow ? { barlow: activeIds.barlow } : {}),
+                };
           return {
             items: parsed.items,
-            activeIds: parsed.activeIds ?? {},
+            activeIds,
+            sensorActiveIds,
           };
         }
       }
@@ -2991,9 +3013,25 @@ export default function App() {
           }
 
           if (cloudRoot.equipmentLocker && Array.isArray(cloudRoot.equipmentLocker.items)) {
-            const candidate = {
+            const cloudActiveIds = cloudRoot.equipmentLocker.activeIds ?? {};
+            const cloudSensorActiveIds =
+              cloudRoot.equipmentLocker.sensorActiveIds !== undefined
+                ? {
+                    ...(cloudRoot.equipmentLocker.sensorActiveIds.telescope
+                      ? { telescope: cloudRoot.equipmentLocker.sensorActiveIds.telescope }
+                      : {}),
+                    ...(cloudRoot.equipmentLocker.sensorActiveIds.barlow
+                      ? { barlow: cloudRoot.equipmentLocker.sensorActiveIds.barlow }
+                      : {}),
+                  }
+                : {
+                    ...(cloudActiveIds.telescope ? { telescope: cloudActiveIds.telescope } : {}),
+                    ...(cloudActiveIds.barlow ? { barlow: cloudActiveIds.barlow } : {}),
+                  };
+            const candidate: EquipmentLockerState = {
               items: cloudRoot.equipmentLocker.items,
-              activeIds: cloudRoot.equipmentLocker.activeIds ?? {},
+              activeIds: cloudActiveIds,
+              sensorActiveIds: cloudSensorActiveIds,
             };
             if (serialize(candidate) !== serialize(nextEquipment)) {
               nextEquipment = candidate;
@@ -4452,136 +4490,175 @@ export default function App() {
     });
   }, []);
 
+  const resolveSensorActiveIds = (locker: EquipmentLockerState) => {
+    if (locker.sensorActiveIds !== undefined) {
+      return locker.sensorActiveIds;
+    }
+    return {
+      ...(locker.activeIds.telescope ? { telescope: locker.activeIds.telescope } : {}),
+      ...(locker.activeIds.barlow ? { barlow: locker.activeIds.barlow } : {}),
+    };
+  };
+
   const applyEquipmentToOptics = useCallback(
-    (nextLocker: EquipmentLockerState, triggeredCat?: EquipmentCategory) => {
+    (
+      nextLocker: EquipmentLockerState,
+      triggeredCat?: EquipmentCategory,
+      scopeTarget: 'eyepiece' | 'sensor' | 'all' = 'all'
+    ) => {
       const byId = new Map(nextLocker.items.map((it) => [it.id, it]));
-      const scope = nextLocker.activeIds.telescope
+      const sensorIds = resolveSensorActiveIds(nextLocker);
+
+      // Eyepiece optical train (completely independent from sensor train)
+      const epScope = nextLocker.activeIds.telescope
         ? byId.get(nextLocker.activeIds.telescope)
         : undefined;
       const eyepiece = nextLocker.activeIds.eyepiece
         ? byId.get(nextLocker.activeIds.eyepiece)
         : undefined;
+      const epBarlow = nextLocker.activeIds.barlow
+        ? byId.get(nextLocker.activeIds.barlow)
+        : undefined;
+
+      // Finder optical train
       const finders = nextLocker.items.filter((it) => it.category === 'finder');
       const activeFinder =
         (nextLocker.activeIds.finder ? byId.get(nextLocker.activeIds.finder) : undefined) ??
         finders[0];
-      const barlow = nextLocker.activeIds.barlow
-        ? byId.get(nextLocker.activeIds.barlow)
-        : undefined;
+
+      // Camera sensor optical train (completely independent telescope & reducer/barlow)
+      const sensorScope = sensorIds.telescope ? byId.get(sensorIds.telescope) : undefined;
+      const sensorBarlow = sensorIds.barlow ? byId.get(sensorIds.barlow) : undefined;
       const camera = nextLocker.activeIds.camera
         ? byId.get(nextLocker.activeIds.camera)
         : undefined;
 
-      const factor = barlow?.factor && barlow.factor > 0 ? barlow.factor : 1;
+      const epFactor = epBarlow?.factor && epBarlow.factor > 0 ? epBarlow.factor : 1;
+      const sensorFactor =
+        sensorBarlow?.factor && sensorBarlow.factor > 0 ? sensorBarlow.factor : 1;
+
+      const updateEyepiece = scopeTarget === 'eyepiece' || scopeTarget === 'all';
+      const updateSensor = scopeTarget === 'sensor' || scopeTarget === 'all';
+      const updateFinder = scopeTarget === 'all' || triggeredCat === 'finder';
 
       setOptics((prev) => {
-        const baseFl =
-          scope?.focalLengthMm && scope.focalLengthMm > 0
-            ? scope.focalLengthMm
-            : prev.telescopeFocalLengthMm;
-        const effFl = Math.max(30, baseFl * factor);
-        const epFl =
-          eyepiece?.focalLengthMm && eyepiece.focalLengthMm > 0
-            ? eyepiece.focalLengthMm
-            : prev.eyepieceFocalLengthMm;
-        const epAfov =
-          eyepiece?.afovDeg && eyepiece.afovDeg > 0 ? eyepiece.afovDeg : prev.eyepieceAfovDeg;
-        const mag = effFl / Math.max(1, epFl);
-        const tfov = Math.max(0.05, Math.min(20, epAfov / mag));
+        const next: OpticsSettings = { ...prev };
 
-        let sensorW = prev.sensorWidthDeg;
-        let sensorH = prev.sensorHeightDeg;
-        const sensorEffFl =
-          camera?.isSmartTelescope && camera.focalLengthMm && camera.focalLengthMm > 0
-            ? camera.focalLengthMm
-            : effFl;
-        if (camera?.sensorWidthMm && camera?.sensorHeightMm) {
-          sensorW = Number(
-            Math.max(
-              0.05,
-              Math.min(45, 2 * Math.atan(camera.sensorWidthMm / (2 * sensorEffFl)) * RAD2DEG)
-            ).toFixed(2)
-          );
-          sensorH = Number(
-            Math.max(
-              0.05,
-              Math.min(45, 2 * Math.atan(camera.sensorHeightMm / (2 * sensorEffFl)) * RAD2DEG)
-            ).toFixed(2)
-          );
+        // 1. Update Eyepiece FOV only when eyepiece scope is targeted
+        if (updateEyepiece) {
+          const epBaseFl =
+            epScope?.focalLengthMm && epScope.focalLengthMm > 0
+              ? epScope.focalLengthMm
+              : prev.telescopeFocalLengthMm;
+          const epEffFl = Math.max(30, epBaseFl * epFactor);
+          const epFl =
+            eyepiece?.focalLengthMm && eyepiece.focalLengthMm > 0
+              ? eyepiece.focalLengthMm
+              : prev.eyepieceFocalLengthMm;
+          const epAfov =
+            eyepiece?.afovDeg && eyepiece.afovDeg > 0 ? eyepiece.afovDeg : prev.eyepieceAfovDeg;
+          const mag = epEffFl / Math.max(1, epFl);
+          const tfov = Math.max(0.05, Math.min(20, epAfov / mag));
+
+          const shouldShowEyepiece =
+            triggeredCat === 'eyepiece'
+              ? Boolean(eyepiece)
+              : (triggeredCat === 'telescope' || triggeredCat === 'barlow') && Boolean(eyepiece)
+              ? true
+              : prev.showEyepiece;
+
+          const labelParts = [
+            eyepiece?.name || prev.eyepieceLabel,
+            epBarlow?.factor && epBarlow.factor !== 1 ? `${epBarlow.factor}×` : '',
+          ].filter(Boolean);
+
+          next.eyepieceInputMode = prev.eyepieceInputMode === 'equipment' ? 'equipment' : 'calc';
+          next.telescopeFocalLengthMm = Math.round(epEffFl);
+          next.eyepieceFocalLengthMm = epFl;
+          next.eyepieceAfovDeg = epAfov;
+          next.eyepieceFovDeg = Number(tfov.toFixed(2));
+          next.eyepieceLabel = eyepiece ? labelParts.join(' · ') : prev.eyepieceLabel;
+          next.showEyepiece = shouldShowEyepiece;
         }
 
-        const shouldShowEyepiece =
-          triggeredCat === 'eyepiece'
-            ? Boolean(eyepiece)
-            : (triggeredCat === 'telescope' || triggeredCat === 'barlow') && Boolean(eyepiece)
-            ? true
-            : prev.showEyepiece;
+        // 2. Update Finder FOV only when finder/all is targeted
+        if (updateFinder) {
+          const shouldShowFinder =
+            triggeredCat === 'finder'
+              ? Boolean(nextLocker.activeIds.finder)
+              : prev.showFinder7x50;
+          next.finderFovDeg =
+            activeFinder?.fovDeg && activeFinder.fovDeg > 0 ? activeFinder.fovDeg : 7.0;
+          next.finderLabel = activeFinder?.name?.trim() || '7×50 파인더';
+          next.finderColor = activeFinder?.finderColor;
+          next.finderCrosshair = Boolean(activeFinder?.finderCrosshair);
+          next.showFinder7x50 = shouldShowFinder;
+        }
 
-        const shouldShowFinder =
-          triggeredCat === 'finder'
-            ? Boolean(nextLocker.activeIds.finder)
-            : prev.showFinder7x50;
+        // 3. Update Camera Sensor FOV only when sensor scope is targeted
+        if (updateSensor) {
+          let sensorW = prev.sensorWidthDeg;
+          let sensorH = prev.sensorHeightDeg;
+          const isSmartCam = Boolean(
+            camera?.isSmartTelescope && camera.focalLengthMm && camera.focalLengthMm > 0
+          );
+          const sensorEffFl = isSmartCam
+            ? camera!.focalLengthMm!
+            : sensorScope?.focalLengthMm && sensorScope.focalLengthMm > 0
+            ? Math.max(30, sensorScope.focalLengthMm * sensorFactor)
+            : null;
+          if (camera?.sensorWidthMm && camera?.sensorHeightMm && sensorEffFl) {
+            sensorW = Number(
+              Math.max(
+                0.05,
+                Math.min(45, 2 * Math.atan(camera.sensorWidthMm / (2 * sensorEffFl)) * RAD2DEG)
+              ).toFixed(2)
+            );
+            sensorH = Number(
+              Math.max(
+                0.05,
+                Math.min(45, 2 * Math.atan(camera.sensorHeightMm / (2 * sensorEffFl)) * RAD2DEG)
+              ).toFixed(2)
+            );
+          }
 
-        const shouldShowSensor =
-          triggeredCat === 'camera'
-            ? Boolean(camera)
-            : (triggeredCat === 'telescope' || triggeredCat === 'barlow') && Boolean(camera)
-            ? true
-            : prev.showSensorBox;
+          const shouldShowSensor =
+            triggeredCat === 'camera'
+              ? Boolean(camera)
+              : (triggeredCat === 'telescope' || triggeredCat === 'barlow') && Boolean(camera)
+              ? true
+              : prev.showSensorBox;
 
-        const labelParts = [
-          eyepiece?.name || prev.eyepieceLabel,
-          barlow?.factor && barlow.factor !== 1 ? `${barlow.factor}×` : '',
-        ].filter(Boolean);
+          const canRotateSensor = camera ? isSmartTelescopeRotatable(camera) : true;
+          const canMosaicSensor = camera ? isSmartTelescopeMosaicSupported(camera) : false;
+          const mosaicMaxScale = camera ? getSmartTelescopeMosaicMaxScale(camera) : 2.0;
+          const nextMosaicScaleW = canMosaicSensor
+            ? Math.max(1.0, Math.min(mosaicMaxScale, prev.sensorMosaicScaleW ?? 1.0))
+            : 1.0;
+          const nextMosaicScaleH = canMosaicSensor
+            ? Math.max(1.0, Math.min(mosaicMaxScale, prev.sensorMosaicScaleH ?? 1.0))
+            : 1.0;
+          const sensorEquipLabel = camera
+            ? camera.isSmartTelescope
+              ? camera.name
+              : [sensorScope?.name, sensorBarlow?.name, camera.name].filter(Boolean).join(' + ')
+            : sensorScope
+            ? [sensorScope.name, sensorBarlow?.name].filter(Boolean).join(' + ')
+            : prev.sensorEquipmentLabel;
 
-        const nextFinderFovDeg =
-          activeFinder?.fovDeg && activeFinder.fovDeg > 0 ? activeFinder.fovDeg : 7.0;
-        const nextFinderLabel = activeFinder?.name?.trim() || '7×50 파인더';
-        const nextFinderColor = activeFinder?.finderColor;
-        const nextFinderCrosshair = Boolean(activeFinder?.finderCrosshair);
+          next.sensorWidthDeg = sensorW;
+          next.sensorHeightDeg = sensorH;
+          next.sensorEquipmentLabel = sensorEquipLabel;
+          next.sensorRotationLocked = !canRotateSensor;
+          next.sensorRotationDeg = canRotateSensor ? prev.sensorRotationDeg : 0;
+          next.sensorMosaicSupported = canMosaicSensor;
+          next.sensorMosaicMaxScale = mosaicMaxScale;
+          next.sensorMosaicScaleW = nextMosaicScaleW;
+          next.sensorMosaicScaleH = nextMosaicScaleH;
+          next.showSensorBox = shouldShowSensor;
+        }
 
-        const canRotateSensor = camera ? isSmartTelescopeRotatable(camera) : true;
-        const canMosaicSensor = camera ? isSmartTelescopeMosaicSupported(camera) : false;
-        const mosaicMaxScale = camera ? getSmartTelescopeMosaicMaxScale(camera) : 2.0;
-        const nextMosaicScaleW = canMosaicSensor
-          ? Math.max(1.0, Math.min(mosaicMaxScale, prev.sensorMosaicScaleW ?? 1.0))
-          : 1.0;
-        const nextMosaicScaleH = canMosaicSensor
-          ? Math.max(1.0, Math.min(mosaicMaxScale, prev.sensorMosaicScaleH ?? 1.0))
-          : 1.0;
-        const sensorEquipLabel = camera
-          ? camera.isSmartTelescope
-            ? camera.name
-            : [scope?.name, barlow?.name, camera.name].filter(Boolean).join(' + ')
-          : scope
-          ? [scope.name, barlow?.name].filter(Boolean).join(' + ')
-          : prev.sensorEquipmentLabel;
-
-        return {
-          ...prev,
-          eyepieceInputMode: prev.eyepieceInputMode === 'equipment' ? 'equipment' : 'calc',
-          telescopeFocalLengthMm: Math.round(effFl),
-          eyepieceFocalLengthMm: epFl,
-          eyepieceAfovDeg: epAfov,
-          eyepieceFovDeg: Number(tfov.toFixed(2)),
-          eyepieceLabel: eyepiece ? labelParts.join(' · ') : prev.eyepieceLabel,
-          showEyepiece: shouldShowEyepiece,
-          finderFovDeg: nextFinderFovDeg,
-          finderLabel: nextFinderLabel,
-          finderColor: nextFinderColor,
-          finderCrosshair: nextFinderCrosshair,
-          showFinder7x50: shouldShowFinder,
-          sensorWidthDeg: sensorW,
-          sensorHeightDeg: sensorH,
-          sensorEquipmentLabel: sensorEquipLabel,
-          sensorRotationLocked: !canRotateSensor,
-          sensorRotationDeg: canRotateSensor ? prev.sensorRotationDeg : 0,
-          sensorMosaicSupported: canMosaicSensor,
-          sensorMosaicMaxScale: mosaicMaxScale,
-          sensorMosaicScaleW: nextMosaicScaleW,
-          sensorMosaicScaleH: nextMosaicScaleH,
-          showSensorBox: shouldShowSensor,
-        };
+        return next;
       });
     },
     []
@@ -4599,14 +4676,15 @@ export default function App() {
       : undefined;
     if (cam) {
       if (cam.isSmartTelescope) return cam.name;
-      const scope = equipmentLocker.activeIds.telescope
+      const sensorIds = resolveSensorActiveIds(equipmentLocker);
+      const scope = sensorIds.telescope
         ? equipmentLocker.items.find(
-            (it) => it.id === equipmentLocker.activeIds.telescope && it.category === 'telescope'
+            (it) => it.id === sensorIds.telescope && it.category === 'telescope'
           )
         : undefined;
-      const barlow = equipmentLocker.activeIds.barlow
+      const barlow = sensorIds.barlow
         ? equipmentLocker.items.find(
-            (it) => it.id === equipmentLocker.activeIds.barlow && it.category === 'barlow'
+            (it) => it.id === sensorIds.barlow && it.category === 'barlow'
           )
         : undefined;
       return [scope?.name, barlow?.name, cam.name].filter(Boolean).join(' + ');
@@ -4714,12 +4792,24 @@ export default function App() {
           !exists && item.category === 'finder' && !prev.activeIds.finder
             ? { ...prev.activeIds, finder: item.id }
             : prev.activeIds;
+        const sensorActiveIds = resolveSensorActiveIds(prev);
         const next: EquipmentLockerState = {
           items,
           activeIds,
+          sensorActiveIds,
         };
-        if (prev.activeIds[item.category] === item.id) {
-          applyEquipmentToOptics(next, item.category);
+        const activeInEyepiece =
+          prev.activeIds[item.category] === item.id && item.category !== 'camera';
+        const activeInSensor =
+          (item.category === 'camera' && prev.activeIds.camera === item.id) ||
+          (item.category === 'telescope' && sensorActiveIds.telescope === item.id) ||
+          (item.category === 'barlow' && sensorActiveIds.barlow === item.id);
+        if (activeInEyepiece && activeInSensor) {
+          applyEquipmentToOptics(next, undefined, 'all');
+        } else if (activeInEyepiece) {
+          applyEquipmentToOptics(next, item.category === 'finder' ? 'finder' : undefined, item.category === 'finder' ? 'all' : 'eyepiece');
+        } else if (activeInSensor) {
+          applyEquipmentToOptics(next, undefined, 'sensor');
         }
         return next;
       });
@@ -4734,13 +4824,17 @@ export default function App() {
     async (id: string): Promise<boolean> => {
       const target = equipmentLockerRef.current.items.find((it) => it.id === id);
       if (!target) return false;
+      const curSensorIds = resolveSensorActiveIds(equipmentLockerRef.current);
+      const isActiveAnywhere =
+        equipmentLockerRef.current.activeIds[target.category] === id ||
+        (target.category === 'telescope' && curSensorIds.telescope === id) ||
+        (target.category === 'barlow' && curSensorIds.barlow === id);
       const ok = await requestConfirm({
         title: '장비 삭제 확인',
         message: `‘${target.name}’ 장비를 보유 장비 목록에서 삭제하시겠습니까?`,
-        detail:
-          equipmentLockerRef.current.activeIds[target.category] === id
-            ? '현재 활성화된 장비입니다. 삭제 시 광학계 선택이 해제됩니다.'
-            : undefined,
+        detail: isActiveAnywhere
+          ? '현재 활성화된 장비입니다. 삭제 시 광학계 선택이 해제됩니다.'
+          : undefined,
         confirmLabel: '삭제',
       });
       if (!ok) return false;
@@ -4748,12 +4842,34 @@ export default function App() {
         const curTarget = prev.items.find((it) => it.id === id);
         const items = prev.items.filter((it) => it.id !== id);
         const activeIds = { ...prev.activeIds };
+        const sensorActiveIds = { ...resolveSensorActiveIds(prev) };
+        const wasInMain = Boolean(curTarget && activeIds[curTarget.category] === id);
+        const wasInSensor = Boolean(
+          curTarget &&
+            ((curTarget.category === 'camera' && activeIds.camera === id) ||
+              (curTarget.category === 'telescope' && sensorActiveIds.telescope === id) ||
+              (curTarget.category === 'barlow' && sensorActiveIds.barlow === id))
+        );
         if (curTarget && activeIds[curTarget.category] === id) {
           delete activeIds[curTarget.category];
         }
-        const next: EquipmentLockerState = { items, activeIds };
-        if (curTarget && prev.activeIds[curTarget.category] === id) {
-          applyEquipmentToOptics(next, curTarget.category);
+        if (curTarget?.category === 'telescope' && sensorActiveIds.telescope === id) {
+          delete sensorActiveIds.telescope;
+        }
+        if (curTarget?.category === 'barlow' && sensorActiveIds.barlow === id) {
+          delete sensorActiveIds.barlow;
+        }
+        const next: EquipmentLockerState = { items, activeIds, sensorActiveIds };
+        if (curTarget && (wasInMain || wasInSensor)) {
+          const scopeTarget: 'eyepiece' | 'sensor' | 'all' =
+            wasInMain && wasInSensor
+              ? 'all'
+              : wasInSensor && curTarget.category !== 'finder'
+              ? 'sensor'
+              : curTarget.category === 'finder'
+              ? 'all'
+              : 'eyepiece';
+          applyEquipmentToOptics(next, curTarget.category, scopeTarget);
         }
         return next;
       });
@@ -4766,13 +4882,20 @@ export default function App() {
     (category: EquipmentCategory, id: string) => {
       setEquipmentLocker((prev) => {
         const activeIds = { ...prev.activeIds };
+        const sensorActiveIds = { ...resolveSensorActiveIds(prev) };
         if (activeIds[category] === id) {
           delete activeIds[category];
         } else {
           activeIds[category] = id;
         }
-        const next: EquipmentLockerState = { ...prev, activeIds };
-        applyEquipmentToOptics(next, category);
+        const next: EquipmentLockerState = { ...prev, activeIds, sensorActiveIds };
+        const scopeTarget: 'eyepiece' | 'sensor' | 'all' =
+          category === 'camera'
+            ? 'sensor'
+            : category === 'finder'
+            ? 'all'
+            : 'eyepiece';
+        applyEquipmentToOptics(next, category, scopeTarget);
         return next;
       });
     },
@@ -4780,16 +4903,48 @@ export default function App() {
   );
 
   const handleSelectActiveEquipment = useCallback(
-    (category: EquipmentCategory, id: string | null) => {
+    (
+      category: EquipmentCategory,
+      id: string | null,
+      scopeTarget?: 'eyepiece' | 'sensor'
+    ) => {
       setEquipmentLocker((prev) => {
+        const currentSensorIds = { ...resolveSensorActiveIds(prev) };
+        if (scopeTarget === 'sensor' && (category === 'telescope' || category === 'barlow')) {
+          if (!id) {
+            delete currentSensorIds[category];
+          } else {
+            currentSensorIds[category] = id;
+          }
+          const next: EquipmentLockerState = {
+            ...prev,
+            sensorActiveIds: currentSensorIds,
+          };
+          applyEquipmentToOptics(next, category, 'sensor');
+          return next;
+        }
+
         const activeIds = { ...prev.activeIds };
         if (!id) {
           delete activeIds[category];
         } else {
           activeIds[category] = id;
         }
-        const next: EquipmentLockerState = { ...prev, activeIds };
-        applyEquipmentToOptics(next, category);
+        const next: EquipmentLockerState = {
+          ...prev,
+          activeIds,
+          sensorActiveIds: currentSensorIds,
+        };
+        const resolvedScope: 'eyepiece' | 'sensor' | 'all' =
+          scopeTarget ??
+          (category === 'camera'
+            ? 'sensor'
+            : category === 'eyepiece'
+            ? 'eyepiece'
+            : category === 'finder'
+            ? 'all'
+            : 'eyepiece');
+        applyEquipmentToOptics(next, category, resolvedScope);
         return next;
       });
     },
@@ -4798,8 +4953,12 @@ export default function App() {
 
   const handleImportEquipmentLocker = useCallback(
     (imported: EquipmentLockerState) => {
-      setEquipmentLocker(imported);
-      applyEquipmentToOptics(imported);
+      const normalized: EquipmentLockerState = {
+        ...imported,
+        sensorActiveIds: resolveSensorActiveIds(imported),
+      };
+      setEquipmentLocker(normalized);
+      applyEquipmentToOptics(normalized, undefined, 'all');
     },
     [applyEquipmentToOptics]
   );
@@ -6014,13 +6173,45 @@ export default function App() {
     }
   };
 
+  const handlePrintLunarView = useCallback(
+    async (initialMode: 'as-is' | 'inverted' = 'as-is', sensorFovOnly = false) => {
+      const result = await lunarToolModalRef.current?.capturePrint(initialMode, { sensorFovOnly });
+      if (result?.dataUrl) {
+        setPrintPreview({
+          dataUrl: result.dataUrl,
+          title: result.title,
+          mode: result.mode,
+          source: 'lunar',
+          filenameBase: result.filenameBase,
+          sensorFovAvailable: Boolean(result.sensorFovAvailable),
+          sensorFovOnly: Boolean(result.sensorFovOnly),
+        });
+      }
+    },
+    []
+  );
+
   const handlePrintWhiteChart = (initialMode: 'as-is' | 'inverted' = 'as-is') => {
-    const dataUrl = canvasHandleRef.current?.renderPrintableChart({ mode: initialMode });
+    if (lunarToolMode) {
+      void handlePrintLunarView(initialMode, false);
+      return;
+    }
+    const sensorFovAvailable = Boolean(
+      optics.showSensorBox && optics.sensorWidthDeg > 0 && optics.sensorHeightDeg > 0
+    );
+    const dataUrl = canvasHandleRef.current?.renderPrintableChart({
+      mode: initialMode,
+      sensorFovOnly: false,
+      sensorEquipmentLabel: activeSensorEquipmentName,
+    });
     if (dataUrl) {
       setPrintPreview({
         dataUrl,
         title: 'NoxChart 인쇄용 성도',
         mode: initialMode,
+        source: 'chart',
+        sensorFovAvailable,
+        sensorFovOnly: false,
       });
     } else {
       window.print();
@@ -6028,11 +6219,36 @@ export default function App() {
   };
 
   const handleChangePrintMode = (nextMode: 'as-is' | 'inverted') => {
+    if (printPreview?.source === 'lunar') {
+      if (printPreview.mode === nextMode) return;
+      const keepSensorOnly = Boolean(printPreview.sensorFovOnly);
+      void lunarToolModalRef.current
+        ?.capturePrint(nextMode, { sensorFovOnly: keepSensorOnly })
+        .then((result) => {
+          if (!result?.dataUrl) return;
+          setPrintPreview((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  dataUrl: result.dataUrl,
+                  title: result.title,
+                  mode: result.mode,
+                  filenameBase: result.filenameBase,
+                  sensorFovAvailable: Boolean(result.sensorFovAvailable),
+                  sensorFovOnly: Boolean(result.sensorFovOnly),
+                }
+              : null
+          );
+        });
+      return;
+    }
     setPrintPreview((prev) => {
       if (!prev || prev.mode === nextMode) return prev;
       const dataUrl = canvasHandleRef.current?.renderPrintableChart({
         title: prev.customTitle,
         mode: nextMode,
+        sensorFovOnly: Boolean(prev.sensorFovOnly),
+        sensorEquipmentLabel: activeSensorEquipmentName,
       });
       if (!dataUrl) return prev;
       return {
@@ -6043,11 +6259,57 @@ export default function App() {
     });
   };
 
+  const handleTogglePrintSensorFov = (checked: boolean) => {
+    if (!printPreview || !printPreview.sensorFovAvailable) return;
+    if (printPreview.source === 'lunar') {
+      void lunarToolModalRef.current
+        ?.capturePrint(printPreview.mode, { sensorFovOnly: checked })
+        .then((result) => {
+          if (!result?.dataUrl) return;
+          setPrintPreview((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  dataUrl: result.dataUrl,
+                  title: result.title,
+                  mode: result.mode,
+                  filenameBase: result.filenameBase,
+                  sensorFovAvailable: Boolean(result.sensorFovAvailable),
+                  sensorFovOnly: Boolean(result.sensorFovOnly),
+                }
+              : null
+          );
+        });
+      return;
+    }
+    setPrintPreview((prev) => {
+      if (!prev) return prev;
+      const dataUrl = canvasHandleRef.current?.renderPrintableChart({
+        title: prev.customTitle,
+        mode: prev.mode,
+        sensorFovOnly: checked,
+        sensorEquipmentLabel: activeSensorEquipmentName,
+      });
+      if (!dataUrl) return prev;
+      return {
+        ...prev,
+        dataUrl,
+        title: checked
+          ? `촬영센서 화각 인쇄 · ${activeSensorEquipmentName}`
+          : prev.customTitle || 'NoxChart 인쇄용 성도',
+        sensorFovOnly: checked,
+      };
+    });
+  };
+
   const handleDownloadPrintablePng = () => {
     if (!printPreview) return;
     const link = document.createElement('a');
     const modeTag = printPreview.mode === 'as-is' ? 'asis' : 'inverted';
-    link.download = `noxchart-print-${modeTag}-${view.coordSystem}-ra${view.ra.toFixed(2)}-dec${view.dec.toFixed(1)}.png`;
+    const fovTag = printPreview.sensorFovOnly ? '-sensor-fov' : '';
+    link.download = printPreview.filenameBase
+      ? `${printPreview.filenameBase}-${modeTag}.png`
+      : `noxchart-print-${modeTag}${fovTag}-${view.coordSystem}-ra${view.ra.toFixed(2)}-dec${view.dec.toFixed(1)}.png`;
     link.href = printPreview.dataUrl;
     link.click();
   };
@@ -9498,9 +9760,11 @@ export default function App() {
               }}
             />
             <LunarToolModal
+              ref={lunarToolModalRef}
               mode={lunarToolMode}
               onChangeMode={setLunarToolMode}
               onClose={() => setLunarToolMode(null)}
+              onRequestPrint={(m) => void handlePrintLunarView(m)}
               theme={theme}
               observer={observer}
               optics={optics}
@@ -10175,6 +10439,24 @@ export default function App() {
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                {printPreview.sensorFovAvailable && (
+                  <label
+                    className={`h-7 px-2.5 border text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer select-none transition-colors ${
+                      printPreview.sensorFovOnly ? ui.buttonActive : ui.buttonIdle
+                    }`}
+                    style={{ borderRadius: '5px' }}
+                    title="활성화된 촬영센서 화각 프레임 영역에 맞춰서 인쇄합니다"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={Boolean(printPreview.sensorFovOnly)}
+                      onChange={(e) => handleTogglePrintSensorFov(e.target.checked)}
+                      className="w-3.5 h-3.5 accent-sky-500 cursor-pointer"
+                    />
+                    <span className="whitespace-nowrap">촬영센서 화각 프레임</span>
+                  </label>
+                )}
+
                 {/* Print color mode switcher */}
                 <div
                   className={`inline-flex items-center border p-0.5 ${ui.divider}`}

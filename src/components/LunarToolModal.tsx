@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Loader2, Map as MapIcon, Maximize2, Minimize2, Moon, Trophy, X } from 'lucide-react';
+import React, { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import { Loader2, Map as MapIcon, Maximize2, Minimize2, Moon, Printer, Trophy, X } from 'lucide-react';
 import { ObserverConfig, OpticsSettings, ThemeMode } from '../types/astronomy';
 import { equatorialToHorizontal, getLSTDeg } from '../utils/astronomy';
 import { attachExternalTranslationRoot } from '../utils/liveTranslator';
@@ -8,10 +8,27 @@ import { getUiTheme } from '../utils/themeClasses';
 
 export type LunarToolMode = 'luna100' | 'lunarexplorer';
 
+export interface LunarPrintResult {
+  dataUrl: string;
+  title: string;
+  mode: 'as-is' | 'inverted';
+  filenameBase: string;
+  sensorFovAvailable?: boolean;
+  sensorFovOnly?: boolean;
+}
+
+export interface LunarToolModalHandle {
+  capturePrint: (
+    printMode?: 'as-is' | 'inverted',
+    options?: { sensorFovOnly?: boolean }
+  ) => Promise<LunarPrintResult | null>;
+}
+
 interface LunarToolModalProps {
   mode: LunarToolMode | null;
   onChangeMode: (mode: LunarToolMode) => void;
   onClose: () => void;
+  onRequestPrint?: (initialMode?: 'as-is' | 'inverted') => void;
   theme: ThemeMode;
   observer: ObserverConfig;
   optics: OpticsSettings;
@@ -140,21 +157,24 @@ function computeLocalMoonBanner(lat: number, lon: number, timestampMs: number): 
   };
 }
 
-export const LunarToolModal: React.FC<LunarToolModalProps> = ({
+export const LunarToolModal = forwardRef<LunarToolModalHandle, LunarToolModalProps>(({
   mode,
   onChangeMode,
   onClose,
+  onRequestPrint,
   theme,
   observer,
   optics,
   sensorEquipmentLabel,
-}) => {
+}, ref) => {
   const ui = getUiTheme(theme);
   const [expanded, setExpanded] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [printing, setPrinting] = useState(false);
   const [todayFilterChecked, setTodayFilterChecked] = useState(false);
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const detachTranslatorRef = useRef<(() => void) | null>(null);
+  const pendingPrintResolversRef = useRef<Map<string, (res: LunarPrintResult | null) => void>>(new Map());
 
   // Compute day key so moon banner only recomputes when date or site changes
   const dayKey = useMemo(() => {
@@ -266,8 +286,41 @@ export const LunarToolModal: React.FC<LunarToolModalProps> = ({
       if (!data || typeof data !== 'object') return;
       if (data.type === 'NOX_LUNAR_MOON_INFO' && typeof data.todayFilterChecked === 'boolean') {
         setTodayFilterChecked(data.todayFilterChecked);
+      } else if (data.type === 'NOX_LUNAR_REQUEST_PRINT') {
+        onRequestPrint?.('as-is');
+      } else if (data.type === 'NOX_LUNAR_PRINT_RESULT' && typeof data.requestId === 'string') {
+        const resolver = pendingPrintResolversRef.current.get(data.requestId);
+        if (resolver) {
+          pendingPrintResolversRef.current.delete(data.requestId);
+          setPrinting(false);
+          if (typeof data.dataUrl === 'string' && data.dataUrl.startsWith('data:image/')) {
+            resolver({
+              dataUrl: data.dataUrl,
+              title: typeof data.title === 'string' ? data.title : '달 화각 인쇄',
+              mode: data.mode === 'inverted' ? 'inverted' : 'as-is',
+              filenameBase: typeof data.filenameBase === 'string' ? data.filenameBase : 'noxchart-lunar',
+              sensorFovAvailable: Boolean(data.sensorFovAvailable),
+              sensorFovOnly: Boolean(data.sensorFovOnly),
+            });
+          } else {
+            resolver(null);
+          }
+        }
       } else if (data.type === 'NOX_LUNAR_EXPLORER_READY' && mode === 'lunarexplorer') {
         try {
+          iframeRef.current?.contentWindow?.postMessage(
+            {
+              type: 'NOX_LUNAR_SET_OBSERVER',
+              lat: observer.lat,
+              lon: observer.lon,
+              timestampMs: observer.timestampMs,
+            },
+            '*'
+          );
+          iframeRef.current?.contentWindow?.postMessage(
+            { type: 'NOX_LUNAR_SET_TODAY_FILTER', checked: todayFilterChecked },
+            '*'
+          );
           iframeRef.current?.contentWindow?.postMessage(sensorFovPayload, '*');
         } catch {
           // Ignore postMessage failure
@@ -277,11 +330,66 @@ export const LunarToolModal: React.FC<LunarToolModalProps> = ({
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [mode, sensorFovPayload]);
+  }, [mode, sensorFovPayload, observer.lat, observer.lon, observer.timestampMs, todayFilterChecked]);
 
-  // Push NoxChart observer date/location into luna100 iframe when it changes
+  useImperativeHandle(
+    ref,
+    () => ({
+      capturePrint: (
+        printMode: 'as-is' | 'inverted' = 'as-is',
+        options?: { sensorFovOnly?: boolean }
+      ) =>
+        new Promise<LunarPrintResult | null>((resolve) => {
+          const win = iframeRef.current?.contentWindow;
+          if (!mode || !win) {
+            resolve(null);
+            return;
+          }
+          const requestId = `lprint_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+          setPrinting(true);
+          const timeoutId = window.setTimeout(() => {
+            if (pendingPrintResolversRef.current.has(requestId)) {
+              pendingPrintResolversRef.current.delete(requestId);
+              setPrinting(false);
+              resolve(null);
+            }
+          }, 5000);
+          pendingPrintResolversRef.current.set(requestId, (result) => {
+            window.clearTimeout(timeoutId);
+            resolve(result);
+          });
+          try {
+            win.postMessage(
+              {
+                type: 'NOX_LUNAR_CAPTURE_PRINT',
+                requestId,
+                mode: printMode,
+                sensorFovOnly: Boolean(options?.sensorFovOnly),
+                meta: {
+                  observerName: observer.name || '',
+                  dateStr: moonBanner.dateStr,
+                  riseStr: moonBanner.riseStr,
+                  setStr: moonBanner.setStr,
+                  ageStr: moonBanner.ageStr,
+                  moonIcon: moonBanner.icon,
+                },
+              },
+              '*'
+            );
+          } catch {
+            window.clearTimeout(timeoutId);
+            pendingPrintResolversRef.current.delete(requestId);
+            setPrinting(false);
+            resolve(null);
+          }
+        }),
+    }),
+    [mode, observer.name, moonBanner]
+  );
+
+  // Push NoxChart observer date/location into active lunar iframe when it changes
   useEffect(() => {
-    if (mode !== 'luna100' || loading) return;
+    if (!mode || loading) return;
     try {
       iframeRef.current?.contentWindow?.postMessage(
         {
@@ -314,24 +422,24 @@ export const LunarToolModal: React.FC<LunarToolModalProps> = ({
         e.preventDefault();
         e.stopPropagation();
         onClose();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'p' && onRequestPrint) {
+        e.preventDefault();
+        e.stopPropagation();
+        onRequestPrint('as-is');
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [mode, onClose]);
+  }, [mode, onClose, onRequestPrint]);
 
   if (!mode) return null;
 
   const isLuna100 = mode === 'luna100';
-  const iframeSrc = isLuna100 ? '/lunar/luna100.html' : '/lunar/lunarexplorer.html?v=20261206v3';
+  const iframeSrc = isLuna100 ? '/lunar/luna100.html?v=20261206v5' : '/lunar/lunarexplorer.html?v=20261206v6';
   const title = isLuna100 ? '루나 100 챌린지 (Lunar 100 Challenge)' : '달 지형 탐색 (Lunar Explorer)';
 
   const handleToggleTodayFilter = (checked: boolean) => {
     setTodayFilterChecked(checked);
-    if (!isLuna100) {
-      onChangeMode('luna100');
-      return;
-    }
     try {
       iframeRef.current?.contentWindow?.postMessage(
         { type: 'NOX_LUNAR_SET_TODAY_FILTER', checked },
@@ -374,17 +482,17 @@ export const LunarToolModal: React.FC<LunarToolModalProps> = ({
           {/* Center: Moon Date · Rise/Set · Phase & Age (+ Today Filter Checkbox) */}
           <div className="hidden md:flex items-center justify-center">
             <label
-              className={`inline-flex items-center gap-2 px-3 py-1 rounded-full border text-[11.5px] font-bold transition-colors select-none ${
+              className={`inline-flex items-center gap-2 px-3 py-1 rounded-full border text-[11.5px] font-bold transition-colors select-none cursor-pointer ${
                 theme === 'white'
                   ? 'bg-slate-100 border-slate-300 text-slate-800 hover:bg-slate-200/80'
                   : theme === 'red'
                   ? 'bg-[#1a0505] border-[#4a1212] text-[#ff9b9b] hover:bg-[#280808]'
                   : 'bg-[#1c2638] border-[#334155] text-slate-200 hover:bg-[#243148]'
-              } ${isLuna100 ? 'cursor-pointer' : 'cursor-default'}`}
+              }`}
               title={
                 isLuna100
-                  ? '오늘 월령으로 관측 가능한 루나 100 대상만 보기'
-                  : `${observer.name || '현재 관측지'} 기준 달 출몰시각 및 월령`
+                  ? '오늘 월령으로 관측 가능한 루나 100 대상만 보기 (명암경계선 표시)'
+                  : '오늘 월령으로 관측 가능한 달 지형만 보기 (명암경계선 표시)'
               }
             >
               <span className="font-mono tracking-tight whitespace-nowrap">
@@ -404,15 +512,13 @@ export const LunarToolModal: React.FC<LunarToolModalProps> = ({
                   {moonBanner.ageStr}
                 </span>
               </span>
-              {isLuna100 && (
-                <input
-                  type="checkbox"
-                  checked={todayFilterChecked}
-                  onChange={(e) => handleToggleTodayFilter(e.target.checked)}
-                  aria-label="오늘 관측 가능한 대상만 필터링"
-                  className="w-3.5 h-3.5 ml-0.5 accent-amber-500 cursor-pointer rounded-sm"
-                />
-              )}
+              <input
+                type="checkbox"
+                checked={todayFilterChecked}
+                onChange={(e) => handleToggleTodayFilter(e.target.checked)}
+                aria-label="오늘 관측 가능한 대상만 필터링"
+                className="w-3.5 h-3.5 ml-0.5 accent-amber-500 cursor-pointer rounded-sm"
+              />
             </label>
           </div>
 
@@ -452,6 +558,23 @@ export const LunarToolModal: React.FC<LunarToolModalProps> = ({
                 <span>달 지형 탐색</span>
               </button>
             </div>
+
+            {onRequestPrint && (
+              <button
+                type="button"
+                disabled={loading || printing}
+                onClick={() => onRequestPrint('as-is')}
+                title="현재 달 화각 인쇄 (A4 가로)"
+                aria-label="달 화각 인쇄"
+                className={`w-7 h-7 rounded-md border flex items-center justify-center transition-colors cursor-pointer disabled:opacity-50 ${ui.buttonIdle}`}
+              >
+                {printing ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Printer className="w-3.5 h-3.5" />
+                )}
+              </button>
+            )}
 
             <button
               type="button"
@@ -501,23 +624,22 @@ export const LunarToolModal: React.FC<LunarToolModalProps> = ({
                 if (docBody) {
                   detachTranslatorRef.current = attachExternalTranslationRoot(docBody);
                 }
-                if (isLuna100) {
+                iframeRef.current?.contentWindow?.postMessage(
+                  {
+                    type: 'NOX_LUNAR_SET_OBSERVER',
+                    lat: observer.lat,
+                    lon: observer.lon,
+                    timestampMs: observer.timestampMs,
+                  },
+                  '*'
+                );
+                if (todayFilterChecked) {
                   iframeRef.current?.contentWindow?.postMessage(
-                    {
-                      type: 'NOX_LUNAR_SET_OBSERVER',
-                      lat: observer.lat,
-                      lon: observer.lon,
-                      timestampMs: observer.timestampMs,
-                    },
+                    { type: 'NOX_LUNAR_SET_TODAY_FILTER', checked: true },
                     '*'
                   );
-                  if (todayFilterChecked) {
-                    iframeRef.current?.contentWindow?.postMessage(
-                      { type: 'NOX_LUNAR_SET_TODAY_FILTER', checked: true },
-                      '*'
-                    );
-                  }
-                } else {
+                }
+                if (!isLuna100) {
                   iframeRef.current?.contentWindow?.postMessage(sensorFovPayload, '*');
                   postLunarBundleToIframe();
                 }
@@ -532,4 +654,6 @@ export const LunarToolModal: React.FC<LunarToolModalProps> = ({
       </div>
     </div>
   );
-};
+});
+
+LunarToolModal.displayName = 'LunarToolModal';

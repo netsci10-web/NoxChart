@@ -116,6 +116,8 @@ export interface StarChartCanvasHandle {
   renderPrintableChart: (options?: {
     title?: string;
     mode?: 'as-is' | 'inverted';
+    sensorFovOnly?: boolean;
+    sensorEquipmentLabel?: string;
   }) => string | null;
   cancelSmoothCenter: () => void;
   smoothCenterOn: (
@@ -925,7 +927,12 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
         link.href = canvas.toDataURL('image/png');
         link.click();
       },
-      renderPrintableChart: (options?: { title?: string; mode?: 'as-is' | 'inverted' }) => {
+      renderPrintableChart: (options?: {
+        title?: string;
+        mode?: 'as-is' | 'inverted';
+        sensorFovOnly?: boolean;
+        sensorEquipmentLabel?: string;
+      }) => {
         const mode: 'as-is' | 'inverted' = options?.mode ?? 'inverted';
         const outW = 2200;
         const chartH = 1440;
@@ -948,12 +955,113 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
         outCtx.fillStyle = bgFill;
         outCtx.fillRect(0, 0, outW, totalH);
 
+        const useSensorFov =
+          Boolean(options?.sensorFovOnly) &&
+          optics.showSensorBox &&
+          optics.sensorWidthDeg > 0 &&
+          optics.sensorHeightDeg > 0;
+
+        let chartDrawX = 0;
+        let chartDrawY = 0;
+        let chartDrawW = outW;
+        let chartDrawH = chartH;
+        let effectiveView: ChartViewState = view;
+        let effectiveOptics: OpticsSettings = optics;
+        let effectiveRotDeg: number | undefined = undefined;
+        let sensorMetaText = '';
+
+        if (useSensorFov) {
+          const mosaicSupported = Boolean(optics.sensorMosaicSupported);
+          const mosaicMax = Math.max(1.2, Math.min(4.0, optics.sensorMosaicMaxScale ?? 2.0));
+          const mosaicScaleW = mosaicSupported
+            ? Math.max(1.0, Math.min(mosaicMax, optics.sensorMosaicScaleW ?? 1.0))
+            : 1.0;
+          const mosaicScaleH = mosaicSupported
+            ? Math.max(1.0, Math.min(mosaicMax, optics.sensorMosaicScaleH ?? 1.0))
+            : 1.0;
+          const isMosaicExpanded =
+            mosaicSupported && (mosaicScaleW > 1.001 || mosaicScaleH > 1.001);
+          const sensorW = Math.max(0.05, optics.sensorWidthDeg * mosaicScaleW);
+          const sensorH = Math.max(0.05, optics.sensorHeightDeg * mosaicScaleH);
+          const exportProjD = getProjectionPerspectiveD(Math.min(sensorW, sensorH));
+          const tanW = projectRadialFactor((sensorW * DEG2RAD) / 2, exportProjD);
+          const tanH = projectRadialFactor((sensorH * DEG2RAD) / 2, exportProjD);
+          const pad = 28;
+          const availW = outW - pad * 2;
+          const availH = chartH - pad * 2;
+          const aspect = tanW / Math.max(1e-6, tanH);
+          if (availW / availH >= aspect) {
+            chartDrawH = availH;
+            chartDrawW = Math.max(120, Math.round(availH * aspect));
+          } else {
+            chartDrawW = availW;
+            chartDrawH = Math.max(120, Math.round(availW / aspect));
+          }
+          chartDrawX = Math.round((outW - chartDrawW) / 2);
+          chartDrawY = Math.round((chartH - chartDrawH) / 2);
+
+          effectiveView = {
+            ...view,
+            fsz: Math.min(sensorW, sensorH),
+          };
+          effectiveOptics = {
+            ...optics,
+            showSensorBox: false,
+          };
+
+          const rawSensorRot = optics.sensorRotationLocked
+            ? 0
+            : optics.sensorRotationDeg ?? 0;
+          const normSensorRot = ((rawSensorRot % 360) + 360) % 360;
+          const exportLstDeg = getLSTDeg(observer.timestampMs, observer.lon);
+          const baseExportProj = createProjectionParams(
+            effectiveView,
+            chartDrawW,
+            chartDrawH,
+            exportLstDeg,
+            observer.lat,
+            0
+          );
+          const { screenDeg: screenBoxDeg } = getHorizonSensorScreenAngleDeg(
+            baseExportProj,
+            normSensorRot
+          );
+          effectiveRotDeg =
+            screenBoxDeg > 0.05 && screenBoxDeg < 359.95 ? (360 - screenBoxDeg) % 360 : 0;
+
+          const equipName =
+            options?.sensorEquipmentLabel?.trim() ||
+            optics.sensorEquipmentLabel?.trim() ||
+            '촬영 센서';
+          const mosaicSuffix = isMosaicExpanded
+            ? ` · 모자이크 ${mosaicScaleW.toFixed(1)}×${mosaicScaleH.toFixed(1)}`
+            : '';
+          const rotSuffix =
+            normSensorRot > 0.05 && normSensorRot < 359.95
+              ? ` · 회전 ${Math.round(normSensorRot)}°`
+              : '';
+          sensorMetaText = `${equipName} (${sensorW.toFixed(2)}°×${sensorH.toFixed(2)}°${mosaicSuffix}${rotSuffix})`;
+
+          // Subtle matte backdrop outside cropped sensor frame
+          outCtx.fillStyle = isRedPrint ? '#100303' : isDarkPrint ? '#0D1322' : '#F1F5F9';
+          outCtx.fillRect(0, 0, outW, chartH);
+          outCtx.fillStyle = bgFill;
+          outCtx.fillRect(chartDrawX, chartDrawY, chartDrawW, chartDrawH);
+        }
+
         if (useHips) {
           outCtx.save();
           outCtx.beginPath();
-          outCtx.rect(0, 0, outW, chartH);
+          outCtx.rect(chartDrawX, chartDrawY, chartDrawW, chartDrawH);
           outCtx.clip();
-          hipsRef.current?.renderSnapshotToCanvas(outCtx, outW, chartH, view, 0);
+          outCtx.translate(chartDrawX, chartDrawY);
+          hipsRef.current?.renderSnapshotToCanvas(
+            outCtx,
+            chartDrawW,
+            chartDrawH,
+            effectiveView,
+            effectiveRotDeg ?? 0
+          );
           outCtx.restore();
         }
 
@@ -961,19 +1069,19 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
           ? hips
           : { ...hips, enabled: false, opacity: 0 };
         const vecCanvas = document.createElement('canvas');
-        vecCanvas.width = outW;
-        vecCanvas.height = chartH;
+        vecCanvas.width = chartDrawW;
+        vecCanvas.height = chartDrawH;
         const vecCtx = vecCanvas.getContext('2d');
         if (!vecCtx) return null;
 
         const stats = renderStarChart(
           vecCtx,
-          outW,
-          chartH,
-          view,
+          chartDrawW,
+          chartDrawH,
+          effectiveView,
           renderTheme,
           layers,
-          optics,
+          effectiveOptics,
           observer,
           printHips,
           catalogs,
@@ -983,7 +1091,7 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
           solarTrails,
           sessionPlan,
           challenges,
-          undefined,
+          effectiveRotDeg,
           false,
           {
             store: asterismStore,
@@ -1014,7 +1122,7 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
             : undefined
         );
 
-        outCtx.drawImage(vecCanvas, 0, 0);
+        outCtx.drawImage(vecCanvas, chartDrawX, chartDrawY);
 
         const footerBg = isRedPrint ? '#0D0202' : isDarkPrint ? '#0B1120' : '#FFFFFF';
         const frameBorder = isRedPrint ? '#7F1D1D' : isDarkPrint ? '#334155' : '#0F172A';
@@ -1024,8 +1132,33 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
         const metaTopColor = isRedPrint ? '#F87171' : isDarkPrint ? '#E2E8F0' : '#0F172A';
         const metaSubColor = isRedPrint ? '#B91C1C' : isDarkPrint ? '#94A3B8' : '#475569';
 
-        // Crisp chart frame border
+        // Crisp chart frame border (and sensor framing border when cropped to sensor FOV)
         outCtx.save();
+        if (useSensorFov) {
+          const sensorFrameCol =
+            mode === 'inverted' && renderTheme === 'white'
+              ? '#1D4ED8'
+              : optics.sensorBoxColor || '#38BDF8';
+          outCtx.strokeStyle = sensorFrameCol;
+          outCtx.lineWidth = 3;
+          outCtx.strokeRect(chartDrawX, chartDrawY, chartDrawW, chartDrawH);
+          const cl = 26;
+          outCtx.lineWidth = 5;
+          outCtx.beginPath();
+          outCtx.moveTo(chartDrawX, chartDrawY + cl);
+          outCtx.lineTo(chartDrawX, chartDrawY);
+          outCtx.lineTo(chartDrawX + cl, chartDrawY);
+          outCtx.moveTo(chartDrawX + chartDrawW - cl, chartDrawY);
+          outCtx.lineTo(chartDrawX + chartDrawW, chartDrawY);
+          outCtx.lineTo(chartDrawX + chartDrawW, chartDrawY + cl);
+          outCtx.moveTo(chartDrawX, chartDrawY + chartDrawH - cl);
+          outCtx.lineTo(chartDrawX, chartDrawY + chartDrawH);
+          outCtx.lineTo(chartDrawX + cl, chartDrawY + chartDrawH);
+          outCtx.moveTo(chartDrawX + chartDrawW - cl, chartDrawY + chartDrawH);
+          outCtx.lineTo(chartDrawX + chartDrawW, chartDrawY + chartDrawH);
+          outCtx.lineTo(chartDrawX + chartDrawW, chartDrawY + chartDrawH - cl);
+          outCtx.stroke();
+        }
         outCtx.strokeStyle = frameBorder;
         outCtx.lineWidth = 2;
         outCtx.strokeRect(1, 1, outW - 2, chartH - 2);
@@ -1045,7 +1178,7 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
         const centerObj = findCenterNamedObject(
           centerRaDeg,
           centerDecDeg,
-          view.fsz,
+          effectiveView.fsz,
           observer,
           catalogs,
           selected
@@ -1059,6 +1192,10 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
         const padX = 28;
         const heading = options?.title?.trim()
           ? `${options.title.trim()} — NoxChart`
+          : useSensorFov
+          ? centerObj
+            ? `${centerObj.label} — 촬영센서 화각 인쇄`
+            : 'NoxChart 촬영센서 화각 인쇄'
           : centerObj
           ? `${centerObj.label} — NoxChart 인쇄용 성도`
           : 'NoxChart 인쇄용 성도';
@@ -1078,9 +1215,13 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
             : view.fsz >= 1
             ? `${view.fsz.toFixed(2)}°`
             : `${(view.fsz * 60).toFixed(1)}′`;
-        const rightTop = `시야각(FOV) ${fovTxt}  ·  항성 ≤${stats.magLimit.toFixed(1)}m  ·  DSO ${
-          layers.showDso ? `≤${stats.dsoMagLimit.toFixed(1)}m` : 'OFF'
-        }`;
+        const rightTop = useSensorFov
+          ? `${sensorMetaText}  ·  항성 ≤${stats.magLimit.toFixed(1)}m  ·  DSO ${
+              layers.showDso ? `≤${stats.dsoMagLimit.toFixed(1)}m` : 'OFF'
+            }`
+          : `시야각(FOV) ${fovTxt}  ·  항성 ≤${stats.magLimit.toFixed(1)}m  ·  DSO ${
+              layers.showDso ? `≤${stats.dsoMagLimit.toFixed(1)}m` : 'OFF'
+            }`;
         const dateTimeTxt = formatExportDateTime(observer.timestampMs);
         const latStr = `${Math.abs(observer.lat).toFixed(2)}°${observer.lat >= 0 ? 'N' : 'S'}`;
         const lonStr = `${Math.abs(observer.lon).toFixed(2)}°${observer.lon >= 0 ? 'E' : 'W'}`;

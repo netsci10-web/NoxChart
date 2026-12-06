@@ -355,6 +355,17 @@ export function EquipmentLockerPanel({
     const filter = locker.activeIds.filter ? byId.get(locker.activeIds.filter) : undefined;
     const camera = locker.activeIds.camera ? byId.get(locker.activeIds.camera) : undefined;
 
+    const sensorScopeId =
+      locker.sensorActiveIds !== undefined
+        ? locker.sensorActiveIds.telescope
+        : locker.activeIds.telescope;
+    const sensorBarlowId =
+      locker.sensorActiveIds !== undefined
+        ? locker.sensorActiveIds.barlow
+        : locker.activeIds.barlow;
+    const sensorTelescope = sensorScopeId ? byId.get(sensorScopeId) : undefined;
+    const sensorBarlow = sensorBarlowId ? byId.get(sensorBarlowId) : undefined;
+
     const factor = barlow?.factor && barlow.factor > 0 ? barlow.factor : 1;
     const effFl = telescope?.focalLengthMm ? telescope.focalLengthMm * factor : null;
     const mag =
@@ -362,8 +373,15 @@ export function EquipmentLockerPanel({
         ? effFl / eyepiece.focalLengthMm
         : null;
     const tfov = mag && eyepiece?.afovDeg ? eyepiece.afovDeg / mag : null;
+    const sensorFactor =
+      sensorBarlow?.factor && sensorBarlow.factor > 0 ? sensorBarlow.factor : 1;
+    const sensorScopeEffFl = sensorTelescope?.focalLengthMm
+      ? sensorTelescope.focalLengthMm * sensorFactor
+      : null;
     const camEffFl =
-      camera?.isSmartTelescope && camera.focalLengthMm ? camera.focalLengthMm : effFl;
+      camera?.isSmartTelescope && camera.focalLengthMm
+        ? camera.focalLengthMm
+        : sensorScopeEffFl;
     const camW =
       camEffFl && camera?.sensorWidthMm
         ? 2 * Math.atan(camera.sensorWidthMm / (2 * camEffFl)) * RAD2DEG

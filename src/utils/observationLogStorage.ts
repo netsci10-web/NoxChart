@@ -128,11 +128,31 @@ export function buildActiveEquipmentSummary(
       )
     : undefined;
 
+  const sensorScopeId =
+    equipmentLocker.sensorActiveIds !== undefined
+      ? equipmentLocker.sensorActiveIds.telescope
+      : equipmentLocker.activeIds.telescope;
+  const sensorBarlowId =
+    equipmentLocker.sensorActiveIds !== undefined
+      ? equipmentLocker.sensorActiveIds.barlow
+      : equipmentLocker.activeIds.barlow;
+  const activeSensorScope = sensorScopeId
+    ? equipmentLocker.items.find((i) => i.id === sensorScopeId && i.category === 'telescope')
+    : undefined;
+  const activeSensorBarlow = sensorBarlowId
+    ? equipmentLocker.items.find((i) => i.id === sensorBarlowId && i.category === 'barlow')
+    : undefined;
+
   if (optics.showSensorBox && activeCamera) {
     if (activeCamera.isSmartTelescope) {
       return [activeCamera.name, activeFilter?.name].filter(Boolean).join(' + ');
     }
-    return [activeScope?.name, activeBarlow?.name, activeCamera.name, activeFilter?.name]
+    return [
+      activeSensorScope?.name,
+      activeSensorBarlow?.name,
+      activeCamera.name,
+      activeFilter?.name,
+    ]
       .filter(Boolean)
       .join(' + ');
   }

@@ -216,7 +216,11 @@ interface ControlSidebarProps {
   onAddOrUpdateEquipment: (item: EquipmentItem) => void;
   onDeleteEquipment: (id: string) => void | Promise<boolean>;
   onToggleActiveEquipment: (category: EquipmentCategory, id: string) => void;
-  onSelectActiveEquipment: (category: EquipmentCategory, id: string | null) => void;
+  onSelectActiveEquipment: (
+    category: EquipmentCategory,
+    id: string | null,
+    scopeTarget?: 'eyepiece' | 'sensor'
+  ) => void;
   onImportEquipmentLocker: (imported: EquipmentLockerState) => void;
   onOpenSiteMap: (focus?: SavedObservingSite | null) => void;
   onSaveSite: (site: SavedObservingSite) => void;
@@ -5369,7 +5373,7 @@ export function ControlSidebar({
                         <select
                           value={equipmentLocker.activeIds.telescope ?? ''}
                           onChange={(e) =>
-                            onSelectActiveEquipment('telescope', e.target.value || null)
+                            onSelectActiveEquipment('telescope', e.target.value || null, 'eyepiece')
                           }
                           className={`w-full px-2 py-1.5 border text-[10.5px] ${ui.input}`}
                           style={{ borderRadius: '5px' }}
@@ -5393,7 +5397,7 @@ export function ControlSidebar({
                         <select
                           value={equipmentLocker.activeIds.eyepiece ?? ''}
                           onChange={(e) =>
-                            onSelectActiveEquipment('eyepiece', e.target.value || null)
+                            onSelectActiveEquipment('eyepiece', e.target.value || null, 'eyepiece')
                           }
                           className={`w-full px-2 py-1.5 border text-[10.5px] ${ui.input}`}
                           style={{ borderRadius: '5px' }}
@@ -5419,7 +5423,7 @@ export function ControlSidebar({
                         <select
                           value={equipmentLocker.activeIds.barlow ?? ''}
                           onChange={(e) =>
-                            onSelectActiveEquipment('barlow', e.target.value || null)
+                            onSelectActiveEquipment('barlow', e.target.value || null, 'eyepiece')
                           }
                           className={`w-full px-2 py-1.5 border text-[10.5px] ${ui.input}`}
                           style={{ borderRadius: '5px' }}
@@ -5786,12 +5790,16 @@ export function ControlSidebar({
                   const cameras = equipmentLocker.items.filter(
                     (it) => it.category === 'camera'
                   );
-                  const activeScope = scopes.find(
-                    (s) => s.id === equipmentLocker.activeIds.telescope
-                  );
-                  const activeBarlow = barlows.find(
-                    (b) => b.id === equipmentLocker.activeIds.barlow
-                  );
+                  const sensorScopeId =
+                    equipmentLocker.sensorActiveIds !== undefined
+                      ? equipmentLocker.sensorActiveIds.telescope
+                      : equipmentLocker.activeIds.telescope;
+                  const sensorBarlowId =
+                    equipmentLocker.sensorActiveIds !== undefined
+                      ? equipmentLocker.sensorActiveIds.barlow
+                      : equipmentLocker.activeIds.barlow;
+                  const activeScope = scopes.find((s) => s.id === sensorScopeId);
+                  const activeBarlow = barlows.find((b) => b.id === sensorBarlowId);
                   const activeCam = cameras.find(
                     (c) => c.id === equipmentLocker.activeIds.camera
                   );
@@ -5831,7 +5839,7 @@ export function ControlSidebar({
                         <select
                           value={equipmentLocker.activeIds.camera ?? ''}
                           onChange={(e) =>
-                            onSelectActiveEquipment('camera', e.target.value || null)
+                            onSelectActiveEquipment('camera', e.target.value || null, 'sensor')
                           }
                           className={`w-full px-2 py-1.5 border text-[10.5px] ${ui.input}`}
                           style={{ borderRadius: '5px' }}
@@ -5854,9 +5862,13 @@ export function ControlSidebar({
                               경통 선택
                             </label>
                             <select
-                              value={equipmentLocker.activeIds.telescope ?? ''}
+                              value={sensorScopeId ?? ''}
                               onChange={(e) =>
-                                onSelectActiveEquipment('telescope', e.target.value || null)
+                                onSelectActiveEquipment(
+                                  'telescope',
+                                  e.target.value || null,
+                                  'sensor'
+                                )
                               }
                               className={`w-full px-2 py-1.5 border text-[10.5px] ${ui.input}`}
                               style={{ borderRadius: '5px' }}
@@ -5878,9 +5890,13 @@ export function ControlSidebar({
                               리듀서 / 바로우
                             </label>
                             <select
-                              value={equipmentLocker.activeIds.barlow ?? ''}
+                              value={sensorBarlowId ?? ''}
                               onChange={(e) =>
-                                onSelectActiveEquipment('barlow', e.target.value || null)
+                                onSelectActiveEquipment(
+                                  'barlow',
+                                  e.target.value || null,
+                                  'sensor'
+                                )
                               }
                               className={`w-full px-2 py-1.5 border text-[10.5px] ${ui.input}`}
                               style={{ borderRadius: '5px' }}
@@ -5993,7 +6009,7 @@ export function ControlSidebar({
                               >
                                 <button
                                   type="button"
-                                  onClick={() => onSelectActiveEquipment('camera', sc.id)}
+                                  onClick={() => onSelectActiveEquipment('camera', sc.id, 'sensor')}
                                   className="flex-1 min-w-0 text-left flex items-center justify-between gap-1 cursor-pointer"
                                 >
                                   <span className="truncate font-medium">

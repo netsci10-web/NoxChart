@@ -558,7 +558,7 @@
 
         const L_SCALE = 40075017 / 10917000;
         const map = L.map('map', { center: [0, 0], zoom: 3, minZoom: 2, maxZoom: 8, attributionControl: false });
-        L.tileLayer('https://cartocdn-gusc.global.ssl.fastly.net/opmbuilder/api/v1/map/named/opm-moon-basemap-v0-1/all/{z}/{x}/{y}.png', { maxNativeZoom: 7, maxZoom: 8 }).addTo(map);
+        L.tileLayer('https://cartocdn-gusc.global.ssl.fastly.net/opmbuilder/api/v1/map/named/opm-moon-basemap-v0-1/all/{z}/{x}/{y}.png', { maxNativeZoom: 7, maxZoom: 8, crossOrigin: 'anonymous' }).addTo(map);
         const markerGroup = L.layerGroup().addTo(map);
         let miniMap = null; // 상세 지도를 동적으로 생성하기 위해 초기화
         let currentTargetBounds = null; // 전체화면 모드 복귀 시 활용할 전역 Bounds 변수
@@ -790,6 +790,281 @@
             postMoonInfoToParent({ todayFilterChecked: isChecked });
         }
 
+        async function loadImageCorsSafe(src) {
+            return new Promise((resolve) => {
+                const img = new Image();
+                img.crossOrigin = 'anonymous';
+                const timer = setTimeout(() => resolve(null), 2500);
+                img.onload = () => { clearTimeout(timer); resolve(img); };
+                img.onerror = () => { clearTimeout(timer); resolve(null); };
+                img.src = src;
+            });
+        }
+
+        async function capturePrintableMoonSheet(printMode = 'as-is', meta = {}) {
+            const isInverted = printMode === 'inverted';
+            const W = 1920;
+            const H = 1358; // Exact A4 landscape aspect ratio
+            const canvas = document.createElement('canvas');
+            canvas.width = W;
+            canvas.height = H;
+            const ctx = canvas.getContext('2d');
+            if (!ctx) return null;
+
+            const bgSheet = isInverted ? '#ffffff' : '#090e1a';
+            const textPrimary = isInverted ? '#0f172a' : '#f1f5f9';
+            const textMuted = isInverted ? '#475569' : '#94a3b8';
+            const accentColor = isInverted ? '#b45309' : '#fbbf24';
+            const borderColor = isInverted ? '#cbd5e1' : '#334155';
+
+            ctx.fillStyle = bgSheet;
+            ctx.fillRect(0, 0, W, H);
+
+            const padX = 44;
+            const headerH = 82;
+            const footerH = 62;
+            const frameX = padX;
+            const frameY = headerH;
+            const frameW = W - padX * 2;
+            const frameH = H - headerH - footerH;
+
+            // Header
+            const itemTitle = currentItem ? `L${currentItem.id} ${currentItem.name}` : '루나 100 챌린지 — 월면 관측도';
+            ctx.fillStyle = textPrimary;
+            ctx.font = '700 28px Pretendard, "Noto Sans KR", sans-serif';
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(itemTitle, padX, 34);
+
+            const subParts = [];
+            if (currentItem) subParts.push(`루나 100 챌린지 · ${formatLunarCoords(currentItem.lat, currentItem.lng)} · Ø${currentItem.diam}km`);
+            else subParts.push('NoxChart Lunar 100 Challenge');
+            if (meta.observerName) subParts.push(meta.observerName);
+            ctx.fillStyle = textMuted;
+            ctx.font = '500 16px Pretendard, "Noto Sans KR", sans-serif';
+            ctx.fillText(subParts.join('  |  '), padX, 62);
+
+            const rightHeaderParts = [];
+            if (meta.dateStr) rightHeaderParts.push(meta.dateStr);
+            if (meta.ageStr) rightHeaderParts.push(`월령 ${meta.ageStr}`);
+            if (meta.riseStr || meta.setStr) rightHeaderParts.push(`▲${meta.riseStr || '--:--'} ▼${meta.setStr || '--:--'}`);
+            ctx.textAlign = 'right';
+            ctx.fillStyle = accentColor;
+            ctx.font = '700 18px ui-monospace, SFMono-Regular, Menlo, monospace';
+            ctx.fillText(rightHeaderParts.join('  ·  '), W - padX, 38);
+
+            const observedCount = Object.values(observedData).filter(v => v === true).length;
+            const ageFilterVal = document.getElementById('moonAgeFilter')?.value || '';
+            const todayChecked = !!document.getElementById('todayFilterToggle')?.checked;
+            const filterTag = todayChecked
+                ? `오늘 월령 필터(${todayAgeFilter})`
+                : (ageFilterVal ? `월령 필터(${ageFilterVal})` : '전체 대상');
+            ctx.fillStyle = textMuted;
+            ctx.font = '500 15px Pretendard, "Noto Sans KR", sans-serif';
+            ctx.fillText(`${filterTag}  ·  관측 완료 ${observedCount}/100`, W - padX, 62);
+
+            // Map viewport inside frame (preserve live map aspect ratio)
+            const mapEl = document.getElementById('map');
+            const mapRect = mapEl ? mapEl.getBoundingClientRect() : { left: 0, top: 0, width: 1000, height: 700 };
+            const srcW = Math.max(1, mapRect.width);
+            const srcH = Math.max(1, mapRect.height);
+            const scale = Math.min(frameW / srcW, frameH / srcH);
+            const drawW = srcW * scale;
+            const drawH = srcH * scale;
+            const drawX = frameX + (frameW - drawW) / 2;
+            const drawY = frameY + (frameH - drawH) / 2;
+
+            ctx.fillStyle = isInverted ? '#f8fafc' : '#020617';
+            ctx.fillRect(frameX, frameY, frameW, frameH);
+
+            // Clip to live map viewport area
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect(drawX, drawY, drawW, drawH);
+            ctx.clip();
+
+            ctx.fillStyle = isInverted ? '#ffffff' : '#000000';
+            ctx.fillRect(drawX, drawY, drawW, drawH);
+
+            // 1. Draw loaded Leaflet tiles
+            const tileImgs = Array.from(document.querySelectorAll('#map .leaflet-tile-pane img.leaflet-tile-loaded'));
+            if (isInverted) {
+                ctx.filter = 'invert(1) contrast(1.06)';
+            }
+            for (const tile of tileImgs) {
+                if (!tile.complete || tile.naturalWidth === 0) continue;
+                const r = tile.getBoundingClientRect();
+                const tx = drawX + (r.left - mapRect.left) * scale;
+                const ty = drawY + (r.top - mapRect.top) * scale;
+                const tw = r.width * scale;
+                const th = r.height * scale;
+                if (tx + tw < drawX || tx > drawX + drawW || ty + th < drawY || ty > drawY + drawH) continue;
+                try {
+                    ctx.drawImage(tile, tx, ty, tw + 0.5, th + 0.5);
+                } catch (_) {
+                    const reloaded = await loadImageCorsSafe(tile.src);
+                    if (reloaded) {
+                        try { ctx.drawImage(reloaded, tx, ty, tw + 0.5, th + 0.5); } catch (__) {}
+                    }
+                }
+            }
+            ctx.filter = 'none';
+
+            // 2. Draw active lunar terminator shadow bands
+            if (shadowLayer) {
+                shadowLayer.eachLayer((layer) => {
+                    if (typeof layer.getBounds !== 'function') return;
+                    const b = layer.getBounds();
+                    const nw = map.latLngToContainerPoint(b.getNorthWest());
+                    const se = map.latLngToContainerPoint(b.getSouthEast());
+                    const sx = drawX + Math.min(nw.x, se.x) * scale;
+                    const sy = drawY + Math.min(nw.y, se.y) * scale;
+                    const sw = Math.abs(se.x - nw.x) * scale;
+                    const sh = Math.abs(se.y - nw.y) * scale;
+                    const baseOp = (layer.options && typeof layer.options.fillOpacity === 'number') ? layer.options.fillOpacity : 0.6;
+                    ctx.fillStyle = isInverted
+                        ? `rgba(15, 23, 42, ${(baseOp * 0.32).toFixed(3)})`
+                        : `rgba(0, 0, 0, ${baseOp.toFixed(3)})`;
+                    ctx.fillRect(sx, sy, sw, sh);
+                });
+            }
+
+            // 3. Draw target highlight circles
+            const drawLeafletCircle = (circleLayer, strokeCol, fillCol) => {
+                if (!circleLayer || !map.hasLayer(circleLayer)) return;
+                const ll = circleLayer.getLatLng();
+                const pt = map.latLngToContainerPoint(ll);
+                const cx = drawX + pt.x * scale;
+                const cy = drawY + pt.y * scale;
+                const b = circleLayer.getBounds ? circleLayer.getBounds() : null;
+                let radPx = 22 * scale;
+                if (b) {
+                    const edge = map.latLngToContainerPoint(b.getEast ? L.latLng(ll.lat, b.getEast()) : ll);
+                    radPx = Math.max(14 * scale, Math.abs(edge.x - pt.x) * scale);
+                }
+                ctx.beginPath();
+                ctx.arc(cx, cy, radPx, 0, Math.PI * 2);
+                ctx.fillStyle = fillCol;
+                ctx.fill();
+                ctx.lineWidth = Math.max(2, 2.5 * scale);
+                ctx.strokeStyle = strokeCol;
+                ctx.stroke();
+            };
+            drawLeafletCircle(activeHighlight, isInverted ? '#dc2626' : '#38bdf8', isInverted ? 'rgba(220,38,38,0.12)' : 'rgba(56,189,248,0.16)');
+            drawLeafletCircle(nearbyHighlight, isInverted ? '#d97706' : '#f59e0b', isInverted ? 'rgba(217,119,6,0.12)' : 'rgba(245,158,11,0.16)');
+
+            // 4. Draw visible L1..L100 markers
+            const markerToggleEl = document.getElementById('markerToggle');
+            const showMarkers = !markerToggleEl || markerToggleEl.checked;
+            if (showMarkers) {
+                const fontPx = Math.max(11, Math.min(15, 11.5 * scale));
+                ctx.font = `700 ${fontPx.toFixed(1)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                lunar100Data.forEach((item) => {
+                    const m = markers[item.id];
+                    if (!m || !markerGroup.hasLayer(m)) return;
+                    if (m.options && m.options.opacity === 0) return;
+                    const pt = map.latLngToContainerPoint([item.lat, item.lng]);
+                    const mx = drawX + pt.x * scale;
+                    const my = drawY + pt.y * scale;
+                    if (mx < drawX - 20 || mx > drawX + drawW + 20 || my < drawY - 20 || my > drawY + drawH + 20) return;
+                    const isObs = !!observedData[item.id];
+                    const label = `L${item.id}`;
+                    const tw = ctx.measureText(label).width;
+                    const bw = Math.max(24, tw + 12);
+                    const bh = Math.max(18, fontPx + 7);
+                    ctx.beginPath();
+                    ctx.roundRect(mx - bw / 2, my - bh / 2, bw, bh, bh / 2);
+                    ctx.fillStyle = isObs
+                        ? (isInverted ? '#047857' : '#10b981')
+                        : (isInverted ? '#ffffff' : 'rgba(15, 23, 42, 0.88)');
+                    ctx.fill();
+                    ctx.lineWidth = 1.5;
+                    ctx.strokeStyle = isObs
+                        ? (isInverted ? '#065f46' : '#6ee7b7')
+                        : (isInverted ? '#0f172a' : '#60a5fa');
+                    ctx.stroke();
+                    ctx.fillStyle = isObs ? '#ffffff' : (isInverted ? '#0f172a' : '#f8fafc');
+                    ctx.fillText(label, mx, my + 0.5);
+                });
+            }
+
+            // Selected target callout badge
+            if (currentItem && currentItem.id > 3) {
+                const pt = map.latLngToContainerPoint([currentItem.lat, currentItem.lng]);
+                const tx = drawX + pt.x * scale;
+                const ty = drawY + pt.y * scale;
+                const callout = `L${currentItem.id} ${currentItem.name.split('(')[0].trim()}`;
+                ctx.font = '700 16px Pretendard, "Noto Sans KR", sans-serif';
+                const cw = ctx.measureText(callout).width + 20;
+                const ch = 28;
+                const bx = Math.max(drawX + 10, Math.min(drawX + drawW - cw - 10, tx - cw / 2));
+                const by = Math.max(drawY + 10, ty - 42);
+                ctx.beginPath();
+                ctx.roundRect(bx, by, cw, ch, 6);
+                ctx.fillStyle = isInverted ? 'rgba(255,255,255,0.94)' : 'rgba(15,23,42,0.92)';
+                ctx.fill();
+                ctx.lineWidth = 2;
+                ctx.strokeStyle = isInverted ? '#dc2626' : '#38bdf8';
+                ctx.stroke();
+                ctx.fillStyle = isInverted ? '#991b1b' : '#f8fafc';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(callout, bx + cw / 2, by + ch / 2 + 0.5);
+            }
+
+            // Selenographic compass indicator (top-right inside map)
+            const compX = drawX + drawW - 44;
+            const compY = drawY + 44;
+            ctx.strokeStyle = isInverted ? 'rgba(15,23,42,0.75)' : 'rgba(226,232,240,0.8)';
+            ctx.fillStyle = isInverted ? '#0f172a' : '#e2e8f0';
+            ctx.lineWidth = 1.6;
+            ctx.beginPath();
+            ctx.moveTo(compX, compY - 18); ctx.lineTo(compX, compY + 18);
+            ctx.moveTo(compX - 18, compY); ctx.lineTo(compX + 18, compY);
+            ctx.stroke();
+            ctx.font = '700 11px ui-monospace, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText('N', compX, compY - 26);
+            ctx.fillText('S', compX, compY + 26);
+            ctx.fillText('W', compX - 27, compY);
+            ctx.fillText('E', compX + 27, compY);
+
+            ctx.restore();
+
+            // Outer frame border
+            ctx.strokeStyle = borderColor;
+            ctx.lineWidth = 2;
+            ctx.strokeRect(frameX, frameY, frameW, frameH);
+
+            // Footer
+            const center = map.getCenter();
+            const footerY = H - footerH / 2;
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'middle';
+            ctx.fillStyle = textPrimary;
+            ctx.font = '600 15px ui-monospace, SFMono-Regular, Menlo, monospace';
+            ctx.fillText(
+                `중심 월면좌표: ${formatLunarCoords(center.lat, center.lng)}  |  줌 ${map.getZoom().toFixed(1)}×`,
+                padX,
+                footerY
+            );
+
+            ctx.textAlign = 'right';
+            ctx.fillStyle = textMuted;
+            ctx.font = '500 14px Pretendard, "Noto Sans KR", sans-serif';
+            ctx.fillText('NoxChart Lunar 100 Atlas  ·  OpenPlanetary / NASA LRO', W - padX, footerY);
+
+            return {
+                dataUrl: canvas.toDataURL('image/png'),
+                title: currentItem ? `루나 100 · L${currentItem.id} ${currentItem.name.split('(')[0].trim()}` : '루나 100 챌린지 달 화각 인쇄',
+                mode: isInverted ? 'inverted' : 'as-is',
+                filenameBase: currentItem ? `noxchart-luna100-L${currentItem.id}` : 'noxchart-luna100-map',
+            };
+        }
+
         window.addEventListener('message', (event) => {
             const data = event && event.data;
             if (!data || typeof data !== 'object') return;
@@ -804,6 +1079,36 @@
                 initMoonAge();
                 if (document.getElementById('todayFilterToggle')?.checked) {
                     toggleTodayFilter({ target: document.getElementById('todayFilterToggle') });
+                }
+            } else if (data.type === 'NOX_LUNAR_CAPTURE_PRINT') {
+                const requestId = data.requestId;
+                capturePrintableMoonSheet(data.mode || 'as-is', data.meta || {})
+                    .then((res) => {
+                        if (window.parent && window.parent !== window) {
+                            window.parent.postMessage({
+                                type: 'NOX_LUNAR_PRINT_RESULT',
+                                requestId,
+                                ...(res || { error: 'capture_failed' }),
+                            }, '*');
+                        }
+                    })
+                    .catch(() => {
+                        if (window.parent && window.parent !== window) {
+                            window.parent.postMessage({
+                                type: 'NOX_LUNAR_PRINT_RESULT',
+                                requestId,
+                                error: 'capture_failed',
+                            }, '*');
+                        }
+                    });
+            }
+        });
+
+        window.addEventListener('keydown', (e) => {
+            if ((e.ctrlKey || e.metaKey) && e.key && e.key.toLowerCase() === 'p') {
+                if (window.parent && window.parent !== window) {
+                    e.preventDefault();
+                    window.parent.postMessage({ type: 'NOX_LUNAR_REQUEST_PRINT' }, '*');
                 }
             }
         });

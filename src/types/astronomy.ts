@@ -543,6 +543,11 @@ export interface EquipmentItem {
 export interface EquipmentLockerState {
   items: EquipmentItem[];
   activeIds: Partial<Record<EquipmentCategory, string>>;
+  /** 촬영 센서 화각 프레임 전용 경통·리듀서/바로우 선택 (아이피스 시야각과 독립 적용) */
+  sensorActiveIds?: {
+    telescope?: string;
+    barlow?: string;
+  };
 }
 
 export interface SavedObservingSite {
