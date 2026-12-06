@@ -26,6 +26,13 @@ import {
   LocalStarSpatialIndex,
   subscribeLocalStarCatalogs,
 } from '../utils/localStarCatalogs';
+import {
+  buildSupernovaStars,
+  getStoredSupernovae,
+  isSupernovaAutoRefreshDue,
+  subscribeSupernovae,
+  syncSupernovae,
+} from '../utils/supernovae';
 
 type BrightStarTuple = [
   number, // hip
@@ -166,6 +173,7 @@ export interface CatalogSnapshot {
   constellations: Constellation[];
   constellationBoundaries: [number, number][][];
   milkyWay: MilkyWayLayer[];
+  supernovae: Star[];
   coreLoaded: boolean;
   deepStarsLoaded: boolean;
   deepDsosLoaded: boolean;
@@ -195,6 +203,7 @@ const cache: CatalogSnapshot = {
   constellations: [],
   constellationBoundaries: [],
   milkyWay: [],
+  supernovae: [],
   coreLoaded: false,
   deepStarsLoaded: false,
   deepDsosLoaded: false,
@@ -975,17 +984,24 @@ export function useCatalogData(
     catalogListeners.add(onUpdate);
     gaiaRetryListeners.add(onGaiaRetry);
     const unsubLocal = subscribeLocalStarCatalogs(onUpdate);
+    const unsubSupernovae = subscribeSupernovae(onUpdate);
     ensureCoreCatalogs().then(() => {
       if (mounted) setTick((t) => t + 1);
     });
     initLocalStarCatalogs().then(() => {
       if (mounted) setTick((t) => t + 1);
     });
+    if (isSupernovaAutoRefreshDue()) {
+      syncSupernovae(false).catch(() => {
+        // Keep any cached supernovae if offline
+      });
+    }
     return () => {
       mounted = false;
       catalogListeners.delete(onUpdate);
       gaiaRetryListeners.delete(onGaiaRetry);
       unsubLocal();
+      unsubSupernovae();
     };
   }, []);
 
@@ -1544,6 +1560,18 @@ export function useCatalogData(
     };
   }, [gaiaQueryPlan.key, gaiaRetryNonce]);
 
+  const supernovae = useMemo(() => {
+    const raw = getStoredSupernovae();
+    if (raw.length === 0) return [];
+    const allDsos =
+      cache.dsosDeep.length > 0
+        ? [...cache.dsosBright, ...cache.dsosDeep]
+        : cache.dsosBright;
+    return buildSupernovaStars(raw, cache.brightStars, allDsos, cache.constellations);
+  }, [tick]);
+
+  cache.supernovae = supernovae;
+
   return {
     brightStars: cache.brightStars,
     deepStars: cache.deepStars,
@@ -1567,6 +1595,7 @@ export function useCatalogData(
     constellations: cache.constellations,
     constellationBoundaries: cache.constellationBoundaries,
     milkyWay: cache.milkyWay,
+    supernovae,
     coreLoaded: cache.coreLoaded,
     deepStarsLoaded: cache.deepStarsLoaded,
     deepDsosLoaded: cache.deepDsosLoaded,

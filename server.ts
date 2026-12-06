@@ -8,8 +8,27 @@ import zlib from 'zlib';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const PORT = Number(process.env.PORT) || 3000;
-const HOST = process.env.NOXCHART_HOST || '0.0.0.0';
+function parseCliArg(flag: string): string | undefined {
+  const idx = process.argv.indexOf(flag);
+  if (idx >= 0 && process.argv[idx + 1] && !process.argv[idx + 1].startsWith('-')) {
+    return process.argv[idx + 1];
+  }
+  const prefix = `${flag}=`;
+  const eqArg = process.argv.find((a) => a.startsWith(prefix));
+  return eqArg ? eqArg.slice(prefix.length) : undefined;
+}
+
+const cliPort = Number(parseCliArg('--port'));
+const envPort = Number(process.env.PORT);
+const nginxPort = Number(process.env.NGINX_PORT);
+const defaultAppPort = Number(process.env.DEFAULT_APP_PORT) || 3000;
+const PORT =
+  Number.isFinite(cliPort) && cliPort > 0
+    ? cliPort
+    : Number.isFinite(envPort) && envPort > 0 && envPort !== nginxPort
+    ? envPort
+    : defaultAppPort;
+const HOST = parseCliArg('--host') || process.env.NOXCHART_HOST || process.env.HOST || '0.0.0.0';
 const IS_PROD = process.env.NODE_ENV === 'production';
 const PUBLIC_DATA_DIR = process.env.NOXCHART_PUBLIC_DATA_DIR
   ? path.resolve(process.env.NOXCHART_PUBLIC_DATA_DIR)
@@ -2397,10 +2416,1358 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
     }
   });
 
+  // Allowlisted HTTPS-only GitHub star pack streaming proxy (avoids GitHub Releases CORS restrictions)
+  const ALLOWED_GITHUB_HOSTS = new Set([
+    'github.com',
+    'raw.githubusercontent.com',
+    'objects.githubusercontent.com',
+    'release-assets.githubusercontent.com',
+    'cdn.jsdelivr.net',
+  ]);
+  const isAllowedGitHubHost = (hostname: string): boolean => {
+    const h = hostname.toLowerCase();
+    return ALLOWED_GITHUB_HOSTS.has(h) || /^[a-z0-9-]+\.github\.io$/.test(h);
+  };
+
+  app.get('/api/star-packs/github-proxy', async (req, res) => {
+    const rawUrl = String(req.query.url || '').trim();
+    if (!rawUrl || rawUrl.length > 1024) {
+      res.status(400).json({ error: 'Missing or invalid GitHub URL' });
+      return;
+    }
+    let currentUrl: URL;
+    try {
+      currentUrl = new URL(rawUrl);
+    } catch {
+      res.status(400).json({ error: 'Malformed URL' });
+      return;
+    }
+    if (
+      currentUrl.protocol !== 'https:' ||
+      !isAllowedGitHubHost(currentUrl.hostname) ||
+      !/\/noxchart_stars_tier[1-6]\.noxstars$/i.test(currentUrl.pathname)
+    ) {
+      res.status(403).json({ error: 'Only HTTPS GitHub URLs targeting noxchart_stars_tier1~6.noxstars are allowed' });
+      return;
+    }
+
+    const MAX_PACK_BYTES = 80 * 1024 * 1024;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 120000);
+    req.on('close', () => controller.abort());
+
+    try {
+      let upstream: globalThis.Response | null = null;
+      for (let hop = 0; hop < 4; hop++) {
+        const resp = await fetch(currentUrl.toString(), {
+          method: 'GET',
+          redirect: 'manual',
+          signal: controller.signal,
+          headers: { 'User-Agent': 'NoxChart-StarPackMirror/1.0' },
+        });
+        if (resp.status >= 300 && resp.status < 400) {
+          const loc = resp.headers.get('location');
+          if (!loc) break;
+          const nextUrl = new URL(loc, currentUrl);
+          if (nextUrl.protocol !== 'https:' || !isAllowedGitHubHost(nextUrl.hostname)) {
+            clearTimeout(timeout);
+            res.status(403).json({ error: 'Blocked redirect to non-GitHub host' });
+            return;
+          }
+          currentUrl = nextUrl;
+          continue;
+        }
+        upstream = resp;
+        break;
+      }
+
+      if (!upstream || !upstream.ok || !upstream.body) {
+        clearTimeout(timeout);
+        res.status(upstream?.status === 404 ? 404 : 502).json({
+          error: upstream?.status === 404 ? 'Star pack not found on GitHub' : 'Failed to fetch star pack from GitHub',
+        });
+        return;
+      }
+
+      const contentLen = Number(upstream.headers.get('content-length') || 0);
+      if (contentLen > MAX_PACK_BYTES) {
+        clearTimeout(timeout);
+        res.status(413).json({ error: 'Star pack exceeds 80 MB limit' });
+        return;
+      }
+
+      const reader = upstream.body.getReader();
+      let headerChecked = false;
+      let totalSent = 0;
+      const magicBuf: number[] = [];
+      const pendingChunks: Uint8Array[] = [];
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value || value.byteLength === 0) continue;
+
+        totalSent += value.byteLength;
+        if (totalSent > MAX_PACK_BYTES) {
+          await reader.cancel().catch(() => undefined);
+          if (!res.headersSent) {
+            res.status(413).json({ error: 'Star pack exceeds 80 MB limit' });
+          } else {
+            res.end();
+          }
+          clearTimeout(timeout);
+          return;
+        }
+
+        if (!headerChecked) {
+          pendingChunks.push(value);
+          for (let i = 0; i < value.byteLength && magicBuf.length < 4; i++) {
+            magicBuf.push(value[i]);
+          }
+          if (magicBuf.length < 4) continue;
+
+          const isNxst =
+            magicBuf[0] === 0x4e &&
+            magicBuf[1] === 0x58 &&
+            magicBuf[2] === 0x53 &&
+            magicBuf[3] === 0x54;
+          if (!isNxst) {
+            await reader.cancel().catch(() => undefined);
+            clearTimeout(timeout);
+            res.status(422).json({ error: 'Remote file is not a valid .noxstars binary pack' });
+            return;
+          }
+          headerChecked = true;
+          res.setHeader('Content-Type', 'application/octet-stream');
+          if (contentLen > 0) {
+            res.setHeader('Content-Length', String(contentLen));
+          }
+          res.setHeader('Cache-Control', 'public, max-age=3600');
+          for (const chunk of pendingChunks) {
+            res.write(Buffer.from(chunk));
+          }
+          pendingChunks.length = 0;
+        } else {
+          res.write(Buffer.from(value));
+        }
+      }
+
+      clearTimeout(timeout);
+      if (!headerChecked && !res.headersSent) {
+        res.status(422).json({ error: 'Empty or invalid .noxstars file' });
+        return;
+      }
+      res.end();
+    } catch {
+      clearTimeout(timeout);
+      if (!res.headersSent) {
+        res.status(502).json({ error: 'GitHub mirror download failed or timed out' });
+      } else {
+        res.end();
+      }
+    }
+  });
+
+  // COBS (Comet Observation Database - https://cobs.si) comet metadata & recent observations proxy
+  interface CobsCacheEntry {
+    at: number;
+    payload: unknown;
+  }
+  const COBS_COMET_CACHE = new Map<string, CobsCacheEntry>();
+  const COBS_CACHE_TTL_MS = 1000 * 60 * 30; // 30 minutes
+  const COBS_MAX_CACHE = 120;
+
+  function normalizeCometDesForCobs(raw: string): string {
+    const cleaned = raw
+      .trim()
+      .replace(/\s*\([^)]*\)\s*/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    // Periodic numbered comet e.g. "12P/Pons-Brooks" -> "12P"
+    const periodic = cleaned.match(/^(\d+[PD])(?:\/|\s|$)/i);
+    if (periodic) return periodic[1].toUpperCase();
+    // Non-periodic / hyperbolic / interstellar e.g. "C/2023 A3 Tsuchinshan-ATLAS" -> "C/2023 A3"
+    const provisional = cleaned.match(/^([CPDAXI]\/\d{4}\s+[A-Z]{1,2}\d*(?:-[A-Z0-9]+)?)/i);
+    if (provisional) return provisional[1].toUpperCase();
+    // Compact MPC style e.g. "C/2023A3" -> "C/2023 A3"
+    const compact = cleaned.match(/^([CPDAXI]\/\d{4})([A-Z]{1,2}\d*)/i);
+    if (compact) return `${compact[1].toUpperCase()} ${compact[2].toUpperCase()}`;
+    return cleaned.slice(0, 36);
+  }
+
+  function parseNumericOrNull(v: unknown): number | null {
+    if (v === null || v === undefined || v === '') return null;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : null;
+  }
+
+  app.get('/api/cobs/comet', async (req, res) => {
+    const rawDes = String(req.query.des || '').trim();
+    if (!rawDes || rawDes.length > 80) {
+      res.status(400).json({ error: 'Missing comet designation' });
+      return;
+    }
+    const des = normalizeCometDesForCobs(rawDes);
+    if (!des || !/^[A-Za-z0-9][A-Za-z0-9/\-\s]{0,38}$/.test(des)) {
+      res.status(400).json({ error: 'Invalid comet designation format' });
+      return;
+    }
+
+    const cacheKey = des.toUpperCase();
+    const cached = COBS_COMET_CACHE.get(cacheKey);
+    if (cached && Date.now() - cached.at < COBS_CACHE_TTL_MS) {
+      res.setHeader('Cache-Control', 'public, max-age=1800');
+      res.json(cached.payload);
+      return;
+    }
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 12000);
+    try {
+      const cometParams = new URLSearchParams({
+        des,
+        'alt-des': 'true',
+        orbit: 'true',
+        'phys-par': 'true',
+      });
+      const cometResp = await fetch(`https://cobs.si/api/comet.api?${cometParams.toString()}`, {
+        signal: controller.signal,
+        headers: { Accept: 'application/json', 'User-Agent': 'NoxChart/1.0' },
+      });
+
+      if (!cometResp.ok) {
+        clearTimeout(timeout);
+        res.status(cometResp.status === 404 ? 404 : 502).json({
+          found: false,
+          des,
+          error: 'Comet not found in COBS',
+        });
+        return;
+      }
+
+      const cometJson = (await cometResp.json()) as {
+        object?: {
+          id?: number;
+          type?: string;
+          name?: string;
+          fullname?: string;
+          mpc_name?: string;
+          icq_name?: string;
+          current_mag?: string | number | null;
+          perihelion_date?: string | null;
+          perihelion_mag?: string | number | null;
+          peak_mag?: string | number | null;
+          peak_mag_date?: string | null;
+          is_observed?: boolean;
+          is_active?: boolean;
+          alias?: string[];
+        };
+        orbit?: {
+          e?: number;
+          a?: number;
+          q?: number;
+          ad?: number;
+          i?: number;
+          om?: number;
+          w?: number;
+          ma?: number;
+          tp_cd?: string;
+          per?: number;
+          epoch?: string;
+          reference?: string;
+        };
+        'phys-par'?: {
+          H0?: string | number | null;
+          n?: string | number | null;
+          source?: string | null;
+        };
+      };
+
+      if (!cometJson.object) {
+        clearTimeout(timeout);
+        res.status(404).json({ found: false, des, error: 'Comet record unavailable in COBS' });
+        return;
+      }
+
+      const queryDes = cometJson.object.mpc_name || cometJson.object.name || des;
+      const fromDate = new Date(Date.now() - 1000 * 60 * 60 * 24 * 540).toISOString().slice(0, 10);
+      let obsObjects: Record<string, unknown>[] = [];
+      let totalObsCount = 0;
+
+      const fetchObsList = async (withFromDate: boolean) => {
+        const obsParams = new URLSearchParams({
+          format: 'json',
+          des: queryDes,
+          page: '1',
+        });
+        if (withFromDate) obsParams.set('from-date', fromDate);
+        const r = await fetch(`https://cobs.si/api/obs_list.api?${obsParams.toString()}`, {
+          signal: controller.signal,
+          headers: { Accept: 'application/json', 'User-Agent': 'NoxChart/1.0' },
+        });
+        if (!r.ok) return null;
+        return (await r.json()) as {
+          info?: { recordsTotal?: number };
+          objects?: Record<string, unknown>[];
+        };
+      };
+
+      try {
+        let obsJson = await fetchObsList(true);
+        if (!obsJson || !Array.isArray(obsJson.objects) || obsJson.objects.length === 0) {
+          obsJson = await fetchObsList(false);
+        }
+        if (obsJson && Array.isArray(obsJson.objects)) {
+          obsObjects = obsJson.objects;
+          totalObsCount = Number(obsJson.info?.recordsTotal ?? obsObjects.length) || obsObjects.length;
+        }
+      } catch {
+        // Observations fetch is non-fatal; still return comet metadata
+      }
+
+      clearTimeout(timeout);
+
+      const recentObservations = obsObjects.slice(0, 12).map((o) => {
+        const observerObj = (o.observer as Record<string, unknown> | null) || null;
+        const obsMethodObj = (o.obs_method as Record<string, unknown> | null) || null;
+        const instTypeObj = (o.instrument_type as Record<string, unknown> | null) || null;
+        const firstName = String(observerObj?.first_name ?? '').trim();
+        const lastName = String(observerObj?.last_name ?? '').trim();
+        const observerName =
+          [firstName, lastName].filter(Boolean).join(' ') ||
+          String(observerObj?.icq_name ?? '').trim() ||
+          'Observer';
+        const tailLen = parseNumericOrNull(o.tail_length);
+        const tailUnit = o.tail_length_unit ? String(o.tail_length_unit) : null;
+        return {
+          obsDate: String(o.obs_date ?? ''),
+          type: String(o.type ?? ''), // 'V' visual, 'C' CCD/CMOS
+          magnitude: parseNumericOrNull(o.magnitude),
+          comaArcmin: parseNumericOrNull(o.coma_diameter),
+          dc: o.coma_dc !== null && o.coma_dc !== undefined && String(o.coma_dc).trim() !== '' ? String(o.coma_dc).trim() : null,
+          tailLength: tailLen,
+          tailUnit,
+          tailPa: parseNumericOrNull(o.tail_pa),
+          methodKey: obsMethodObj?.key ? String(obsMethodObj.key) : null,
+          methodName: obsMethodObj?.name ? String(obsMethodObj.name) : null,
+          instrumentApertureCm: parseNumericOrNull(o.instrument_aperture),
+          instrumentType: instTypeObj?.name ? String(instTypeObj.name) : null,
+          observer: observerName,
+          country: observerObj?.country ? String(observerObj.country) : null,
+          location: o.location ? String(o.location) : null,
+        };
+      });
+
+      const validMags = recentObservations
+        .map((r) => r.magnitude)
+        .filter((m): m is number => m !== null);
+      const visualObs = recentObservations.find((r) => r.type === 'V' && r.magnitude !== null) ?? null;
+      const ccdObs = recentObservations.find((r) => r.type !== 'V' && r.magnitude !== null) ?? null;
+      const latestComaObs = recentObservations.find((r) => r.comaArcmin !== null) ?? null;
+      const latestDcObs = recentObservations.find((r) => r.dc !== null) ?? null;
+      const latestTailObs = recentObservations.find((r) => r.tailLength !== null) ?? null;
+
+      let medianRecentMag: number | null = null;
+      if (validMags.length > 0) {
+        const sorted = [...validMags].sort((a, b) => a - b);
+        const mid = Math.floor(sorted.length / 2);
+        medianRecentMag =
+          sorted.length % 2 === 1 ? sorted[mid] : Number(((sorted[mid - 1] + sorted[mid]) / 2).toFixed(2));
+      }
+
+      // Build chronological lightcurve points from COBS observations (newest -> oldest in obsObjects)
+      const rawLightcurve: { t: number; m: number; type: 'V' | 'C' }[] = [];
+      for (let i = 0; i < obsObjects.length; i++) {
+        const o = obsObjects[i];
+        const mag = parseNumericOrNull(o.magnitude);
+        if (mag === null || mag < -5 || mag > 26) continue;
+        const dateStr = String(o.obs_date ?? '').trim();
+        if (!dateStr) continue;
+        const iso = dateStr.includes('T') ? dateStr : `${dateStr.replace(' ', 'T')}Z`;
+        const t = Date.parse(iso);
+        if (!Number.isFinite(t)) continue;
+        const obsType: 'V' | 'C' = String(o.type ?? '').toUpperCase() === 'V' ? 'V' : 'C';
+        rawLightcurve.push({ t, m: Number(mag.toFixed(2)), type: obsType });
+      }
+      rawLightcurve.sort((a, b) => a.t - b.t);
+      const MAX_LIGHTCURVE_POINTS = 140;
+      let lightcurve = rawLightcurve;
+      if (rawLightcurve.length > MAX_LIGHTCURVE_POINTS) {
+        const sampled: { t: number; m: number; type: 'V' | 'C' }[] = [];
+        const step = (rawLightcurve.length - 1) / (MAX_LIGHTCURVE_POINTS - 1);
+        for (let k = 0; k < MAX_LIGHTCURVE_POINTS; k++) {
+          sampled.push(rawLightcurve[Math.round(k * step)]);
+        }
+        lightcurve = sampled;
+      }
+
+      const obj = cometJson.object;
+      const orb = cometJson.orbit;
+      const phys = cometJson['phys-par'];
+      const payload = {
+        found: true,
+        des: queryDes,
+        object: {
+          id: obj.id ?? null,
+          type: obj.type ?? null,
+          name: obj.name ?? queryDes,
+          fullname: obj.fullname ?? queryDes,
+          mpcName: obj.mpc_name ?? queryDes,
+          currentMag: parseNumericOrNull(obj.current_mag),
+          perihelionDate: obj.perihelion_date ?? null,
+          perihelionMag: parseNumericOrNull(obj.perihelion_mag),
+          peakMag: parseNumericOrNull(obj.peak_mag),
+          peakMagDate: obj.peak_mag_date ?? null,
+          isObserved: Boolean(obj.is_observed),
+          isActive: Boolean(obj.is_active),
+          aliases: Array.isArray(obj.alias) ? obj.alias.slice(0, 6) : [],
+        },
+        orbit: orb
+          ? {
+              e: parseNumericOrNull(orb.e),
+              a: parseNumericOrNull(orb.a),
+              q: parseNumericOrNull(orb.q),
+              ad: parseNumericOrNull(orb.ad),
+              i: parseNumericOrNull(orb.i),
+              om: parseNumericOrNull(orb.om),
+              w: parseNumericOrNull(orb.w),
+              tpCd: orb.tp_cd ?? null,
+              periodYears: parseNumericOrNull(orb.per),
+              epoch: orb.epoch ?? null,
+              reference: orb.reference ?? null,
+            }
+          : null,
+        physPar: phys
+          ? {
+              H0: parseNumericOrNull(phys.H0),
+              n: parseNumericOrNull(phys.n),
+              source: phys.source ?? null,
+            }
+          : null,
+        summary: {
+          totalObservations: totalObsCount,
+          latestObsDate: recentObservations[0]?.obsDate ?? null,
+          medianRecentMag,
+          latestVisualMag: visualObs?.magnitude ?? null,
+          latestVisualDate: visualObs?.obsDate ?? null,
+          latestCcdMag: ccdObs?.magnitude ?? null,
+          latestCcdDate: ccdObs?.obsDate ?? null,
+          latestComaArcmin: latestComaObs?.comaArcmin ?? null,
+          latestDc: latestDcObs?.dc ?? null,
+          latestTailLength: latestTailObs?.tailLength ?? null,
+          latestTailUnit: latestTailObs?.tailUnit ?? null,
+          latestTailPa: latestTailObs?.tailPa ?? null,
+        },
+        lightcurve,
+        recentObservations,
+        cobsUrl: obj.id ? `https://cobs.si/comet/${obj.id}/` : `https://cobs.si/`,
+        fetchedAt: Date.now(),
+      };
+
+      if (COBS_COMET_CACHE.size >= COBS_MAX_CACHE) {
+        const oldest = COBS_COMET_CACHE.keys().next().value;
+        if (oldest) COBS_COMET_CACHE.delete(oldest);
+      }
+      COBS_COMET_CACHE.set(cacheKey, { at: Date.now(), payload });
+
+      res.setHeader('Cache-Control', 'public, max-age=1800');
+      res.json(payload);
+    } catch {
+      clearTimeout(timeout);
+      res.status(502).json({ found: false, des, error: 'Failed to contact COBS database' });
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // Latest Supernovae (Rochester Astronomy: rochesterastronomy.org/supernova.html)
+  // ---------------------------------------------------------------------------
+  interface ParsedSupernovaRecord {
+    snId: string;
+    displayName: string;
+    mag: number;
+    snType: string;
+    raDeg: number;
+    decDeg: number;
+    hostGalaxy: string;
+    discoveryDate?: string;
+    lastObsDate?: string;
+    discoverer?: string;
+    offsetText?: string;
+    redshift?: string;
+    aliases?: string[];
+    isActiveBright: boolean;
+    isStaleOverMonth: boolean;
+    tnsUrl: string;
+    rochesterUrl: string;
+    subPageUrl?: string;
+  }
+
+  interface SupernovaeCacheEntry {
+    at: number;
+    lastUpstreamFetchAt: number;
+    payload: {
+      source: string;
+      sourceUrl: string;
+      fetchedAt: number;
+      activeBrightCount: number;
+      totalCount: number;
+      supernovae: ParsedSupernovaRecord[];
+    };
+  }
+
+  const SUPERNOVAE_CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes
+  const SUPERNOVAE_FORCE_COOLDOWN_MS = 30 * 1000; // 30 seconds rate-limit on ?refresh=1
+  const SUPERNOVAE_UPSTREAM_URLS = [
+    'https://www.rochesterastronomy.org/supernova.html',
+    'https://www.physics.purdue.edu/brightsupernovae/supernova.html',
+  ] as const;
+  let supernovaeCache: SupernovaeCacheEntry | null = null;
+
+  function decodeHtmlEntitiesPlain(input: string): string {
+    return input
+      .replace(/<[^>]*>/g, ' ')
+      .replace(/<[^>\n]*$/g, ' ')
+      .replace(/&deg;/gi, '°')
+      .replace(/&amp;/gi, '&')
+      .replace(/&quot;/gi, '"')
+      .replace(/&#39;|&apos;/gi, "'")
+      .replace(/&nbsp;/gi, ' ')
+      .replace(/&lt;/gi, '<')
+      .replace(/&gt;/gi, '>')
+      .replace(/&#(\d+);/g, (_m, num) => {
+        const code = Number(num);
+        return Number.isFinite(code) && code >= 32 && code <= 0x10ffff
+          ? String.fromCodePoint(code)
+          : '';
+      })
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function formatSupernovaDisplayName(rawLabel: string, snId: string): string {
+    const cleaned = decodeHtmlEntitiesPlain(rawLabel).slice(0, 40);
+    if (!cleaned) return `SN ${snId}`;
+    if (/^(SN|AT|PSN|PNV|TCP)\b/i.test(cleaned) || /^AT\d/i.test(cleaned)) {
+      return cleaned;
+    }
+    if (/^\d{4}[a-z]{1,6}$/i.test(cleaned)) {
+      return `SN ${cleaned}`;
+    }
+    return cleaned;
+  }
+
+  function parseRochesterSupernovaeHtml(html: string): {
+    activeBrightCount: number;
+    supernovae: ParsedSupernovaRecord[];
+  } {
+    const byId = new Map<string, ParsedSupernovaRecord>();
+
+    // 1. Parse top summary table: "All active supernova over mag 17.0"
+    const summaryTableStart = html.search(/All active supernova over mag/i);
+    if (summaryTableStart >= 0) {
+      const tableEnd = html.indexOf('</table>', summaryTableStart);
+      if (tableEnd > summaryTableStart) {
+        const tableHtml = html.slice(summaryTableStart, tableEnd);
+        const rowRe =
+          /<tr>\s*<td><a href="#([0-9]{4}[A-Za-z0-9_-]{1,16})"[^>]*>([^<]+)<\/a><\/td>\s*<td>([^<]+)<\/td>\s*<td>([^<]+)<\/td>\s*<td>(?:<a[^>]*ra=([0-9.\-]+)&(?:amp;)?de=([0-9.\-+]+)[^>]*>)?([^<]*)(?:<\/a>)?<\/td>\s*<\/tr>/gi;
+        let m: RegExpExecArray | null;
+        while ((m = rowRe.exec(tableHtml)) !== null) {
+          const snId = m[1].trim();
+          const rawLabel = m[2].trim();
+          const rawMagStr = m[3].trim();
+          const isStaleOverMonth = rawMagStr.includes('*');
+          const mag = Number.parseFloat(rawMagStr.replace(/[^0-9.\-+]/g, ''));
+          const snType = decodeHtmlEntitiesPlain(m[4]).slice(0, 24) || 'unk';
+          const raHours = Number.parseFloat(m[5]);
+          const decDeg = Number.parseFloat(m[6]);
+          const hostGalaxy = decodeHtmlEntitiesPlain(m[7]).slice(0, 64) || 'none';
+          if (
+            !snId ||
+            !Number.isFinite(mag) ||
+            !Number.isFinite(raHours) ||
+            !Number.isFinite(decDeg) ||
+            decDeg < -90 ||
+            decDeg > 90
+          ) {
+            continue;
+          }
+          const raDeg = (((raHours * 15) % 360) + 360) % 360;
+          byId.set(snId.toLowerCase(), {
+            snId,
+            displayName: formatSupernovaDisplayName(rawLabel, snId),
+            mag,
+            snType,
+            raDeg,
+            decDeg,
+            hostGalaxy,
+            isActiveBright: true,
+            isStaleOverMonth,
+            tnsUrl: `https://www.wis-tns.org/object/${encodeURIComponent(snId)}`,
+            rochesterUrl: `https://www.rochesterastronomy.org/supernova.html#${encodeURIComponent(snId)}`,
+          });
+        }
+      }
+    }
+
+    const activeBrightCount = byId.size;
+
+    const enrichFromBlock = (
+      snId: string,
+      rawLabel: string,
+      blockHtml: string,
+      inheritedDiscoverer?: string
+    ) => {
+      const key = snId.toLowerCase();
+      const existing = byId.get(key);
+
+      const coordMatch = blockHtml.match(
+        /wikisky\.org\/\?ra=([0-9.\-]+)&(?:amp;)?de=([0-9.\-+]+)/i
+      );
+      let raDeg = existing?.raDeg;
+      let decDeg = existing?.decDeg;
+      if (coordMatch) {
+        const rh = Number.parseFloat(coordMatch[1]);
+        const dd = Number.parseFloat(coordMatch[2]);
+        if (Number.isFinite(rh) && Number.isFinite(dd) && dd >= -90 && dd <= 90) {
+          raDeg = (((rh * 15) % 360) + 360) % 360;
+          decDeg = dd;
+        }
+      }
+      if (raDeg === undefined || decDeg === undefined) return;
+
+      const magMatch = blockHtml.match(/Mag\s+([0-9]+(?:\.[0-9]+)?)(?::([0-9]{1,2}\/[0-9]{1,2}(?:\/[0-9]{2,4})?))?/i);
+      const parsedMag = magMatch ? Number.parseFloat(magMatch[1]) : NaN;
+      const mag = existing ? existing.mag : parsedMag;
+      if (!Number.isFinite(mag)) return;
+
+      // Only keep active bright summary entries OR observable recent entries <= 18.0 mag
+      if (!existing && mag > 18.0) return;
+
+      const lastObsDate = magMatch?.[2]?.trim().slice(0, 16);
+
+      // Type
+      const typeMatch = blockHtml.match(/Type\s+([A-Za-z0-9+\-?./ ]{1,24}?)(?:\s*\(|\s*<|\s*,|\s*$)/i);
+      const parsedType = typeMatch ? decodeHtmlEntitiesPlain(typeMatch[1]).slice(0, 24) : '';
+      const snType =
+        existing && existing.snType && existing.snType !== 'unk'
+          ? existing.snType
+          : parsedType && parsedType.toLowerCase() !== 'unknown'
+          ? parsedType
+          : existing?.snType || 'unk';
+
+      // Discovery date
+      const discDateMatch = blockHtml.match(/discovered\s+(\d{4}\/\d{1,2}\/\d{1,2}(?:\.\d+)?)/i);
+      const discoveryDate = discDateMatch ? discDateMatch[1].slice(0, 10) : existing?.discoveryDate;
+
+      // Discoverer (strip HTML tags first so links with parentheses like Wikipedia URLs parse cleanly)
+      let discoverer = existing?.discoverer;
+      const plainBlock = decodeHtmlEntitiesPlain(blockHtml);
+      const byMatch = plainBlock.match(
+        /discovered\s+\d{4}\/\d{1,2}\/\d{1,2}(?:\.\d+)?\s+by\s+(.{2,100}?)(?:\s+at\s+R\.?A\.?|\s+Found\s+in|\s+Mag\s+|\s+Located\s+|\s*\(|$)/i
+      );
+      if (byMatch) {
+        const cleanDisc = byMatch[1].replace(/[.,;:]+$/, '').trim();
+        if (cleanDisc) discoverer = cleanDisc.slice(0, 64);
+      } else if (!discoverer && inheritedDiscoverer) {
+        discoverer = inheritedDiscoverer.slice(0, 64);
+      }
+
+      // Host galaxy
+      let hostGalaxy = existing?.hostGalaxy || 'none';
+      const foundInMatch = blockHtml.match(/Found in\s+(?:<a[^>]*>)?([^<]+)(?:<\/a>)?/i);
+      const hostParenMatch = blockHtml.match(/\(host\s+(?:<a[^>]*>)?([^<)]+)(?:<\/a>)?\s*\)/i);
+      const candidateHost = decodeHtmlEntitiesPlain(
+        foundInMatch?.[1] || hostParenMatch?.[1] || ''
+      ).slice(0, 64);
+      if (
+        candidateHost &&
+        (hostGalaxy === 'none' || hostGalaxy === 'anonymous' || !existing)
+      ) {
+        hostGalaxy = candidateHost;
+      }
+
+      // Offset from host center
+      let offsetText = existing?.offsetText;
+      const offsetMatch = blockHtml.match(
+        /Located\s+([^<(\n]{4,90}?)\s+of the center/i
+      );
+      if (offsetMatch) {
+        offsetText = decodeHtmlEntitiesPlain(offsetMatch[1]).slice(0, 80);
+      }
+
+      // Redshift
+      let redshift = existing?.redshift;
+      const zMatch = blockHtml.match(/z(?:host)?\s*=\s*([0-9.]+)/i);
+      if (zMatch) {
+        redshift = zMatch[1].slice(0, 16);
+      }
+
+      // Aliases: (= ATLAS26ncp) (= GOTO26ltt)
+      const aliases: string[] = [];
+      const aliasRe = /\(=\s*([^()<>]{2,40})\)/g;
+      let am: RegExpExecArray | null;
+      while ((am = aliasRe.exec(blockHtml.slice(0, 420))) !== null) {
+        const a = decodeHtmlEntitiesPlain(am[1]).slice(0, 40);
+        if (a && !aliases.includes(a)) aliases.push(a);
+        if (aliases.length >= 6) break;
+      }
+
+      // Optional Rochester sub-page link (strictly relative snYYYY/sn...html)
+      let subPageUrl = existing?.subPageUrl;
+      const subMatch = blockHtml.match(/href="(sn\d{4}\/[A-Za-z0-9_.\-]+\.html)"/i);
+      if (subMatch) {
+        subPageUrl = `https://www.rochesterastronomy.org/${subMatch[1]}`;
+      }
+
+      byId.set(key, {
+        snId,
+        displayName: existing?.displayName || formatSupernovaDisplayName(rawLabel, snId),
+        mag,
+        snType,
+        raDeg,
+        decDeg,
+        hostGalaxy,
+        discoveryDate,
+        lastObsDate: lastObsDate || existing?.lastObsDate,
+        discoverer,
+        offsetText,
+        redshift,
+        aliases: aliases.length > 0 ? aliases : existing?.aliases,
+        isActiveBright: existing?.isActiveBright ?? false,
+        isStaleOverMonth: existing?.isStaleOverMonth ?? false,
+        tnsUrl: `https://www.wis-tns.org/object/${encodeURIComponent(snId)}`,
+        rochesterUrl: `https://www.rochesterastronomy.org/supernova.html#${encodeURIComponent(snId)}`,
+        subPageUrl,
+      });
+    };
+
+    // 2. Scan featured individual supernova blocks (<a id="2026xxxx">...</a>)
+    const featuredRe = /<a id="([0-9]{4}[A-Za-z0-9]{1,12})">([^<]+)<\/a>/g;
+    let fm: RegExpExecArray | null;
+    while ((fm = featuredRe.exec(html)) !== null) {
+      const snId = fm[1].trim();
+      const rawLabel = fm[2].trim();
+      const startIdx = fm.index;
+      const endTable = html.indexOf('</table>', startIdx);
+      const endBr = html.indexOf('<br clear="all"', startIdx);
+      let endIdx = startIdx + 2200;
+      if (endTable > startIdx && endTable < endIdx) endIdx = endTable;
+      if (endBr > startIdx && endBr < endIdx) endIdx = endBr;
+      enrichFromBlock(snId, rawLabel, html.slice(startIdx, endIdx));
+    }
+
+    // 3. Scan survey list items (<li id="2026xxxx">...</li>) with preceding <label>...discovered by ...</label>
+    const ulRe = /<label>([\s\S]{0,600}?)<\/label>([\s\S]*?)<\/ul>/gi;
+    let um: RegExpExecArray | null;
+    while ((um = ulRe.exec(html)) !== null) {
+      const labelClean = decodeHtmlEntitiesPlain(um[1]);
+      const discByMatch = labelClean.match(/discovered by\s+(.+)$/i);
+      const groupDiscoverer = discByMatch ? discByMatch[1].trim().slice(0, 64) : undefined;
+      const listHtml = um[2];
+      const liRe = /<li id="([0-9]{4}[A-Za-z0-9]{1,12})">([\s\S]*?)<\/li>/gi;
+      let lm: RegExpExecArray | null;
+      while ((lm = liRe.exec(listHtml)) !== null) {
+        const snId = lm[1].trim();
+        const body = lm[2];
+        const rawLabelMatch = body.match(/^([A-Za-z0-9+\-_]+)/);
+        const rawLabel = rawLabelMatch ? rawLabelMatch[1] : snId;
+        enrichFromBlock(snId, rawLabel, body, groupDiscoverer);
+      }
+    }
+
+    // Sort: active bright (<=17m summary) first by mag, then remaining observable (<=18m) by mag
+    const sorted = Array.from(byId.values())
+      .sort((a, b) => {
+        if (a.isActiveBright !== b.isActiveBright) return a.isActiveBright ? -1 : 1;
+        if (a.isStaleOverMonth !== b.isStaleOverMonth) return a.isStaleOverMonth ? 1 : -1;
+        return a.mag - b.mag || a.snId.localeCompare(b.snId);
+      })
+      .slice(0, 120);
+
+    return {
+      activeBrightCount,
+      supernovae: sorted,
+    };
+  }
+
+  app.get('/api/supernovae/latest', async (req, res) => {
+    const forceRefresh = req.query.refresh === '1';
+    const now = Date.now();
+
+    if (supernovaeCache) {
+      const cacheFresh = now - supernovaeCache.at < SUPERNOVAE_CACHE_TTL_MS;
+      const withinForceCooldown =
+        forceRefresh && now - supernovaeCache.lastUpstreamFetchAt < SUPERNOVAE_FORCE_COOLDOWN_MS;
+      if ((!forceRefresh && cacheFresh) || withinForceCooldown) {
+        res.setHeader('Cache-Control', 'public, max-age=600');
+        res.json(supernovaeCache.payload);
+        return;
+      }
+    }
+
+    let html: string | null = null;
+    let usedUrl: string = SUPERNOVAE_UPSTREAM_URLS[0];
+
+    for (const url of SUPERNOVAE_UPSTREAM_URLS) {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 16000);
+      try {
+        const resp = await fetch(url, {
+          signal: controller.signal,
+          headers: {
+            'User-Agent': 'NoxChart/1.0 (Astronomy Sky Atlas)',
+            Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
+          },
+        });
+        clearTimeout(timeout);
+        if (!resp.ok) continue;
+        const buf = await resp.arrayBuffer();
+        // Rochester Astronomy serves ISO-8859-1 / Latin-1 HTML
+        html = new TextDecoder('latin1').decode(buf);
+        usedUrl = url;
+        if (html.length > 5000) break;
+      } catch {
+        clearTimeout(timeout);
+      }
+    }
+
+    if (!html) {
+      if (supernovaeCache) {
+        res.setHeader('Cache-Control', 'public, max-age=300');
+        res.json(supernovaeCache.payload);
+        return;
+      }
+      res.status(502).json({
+        error: 'Rochester Astronomy 초신성 목록 서버에 연결하지 못했습니다.',
+      });
+      return;
+    }
+
+    const parsed = parseRochesterSupernovaeHtml(html);
+    const payload = {
+      source: 'Latest Supernovae (Rochester Astronomy)',
+      sourceUrl: usedUrl,
+      fetchedAt: now,
+      activeBrightCount: parsed.activeBrightCount,
+      totalCount: parsed.supernovae.length,
+      supernovae: parsed.supernovae,
+    };
+
+    supernovaeCache = {
+      at: now,
+      lastUpstreamFetchAt: now,
+      payload,
+    };
+
+    res.setHeader('Cache-Control', 'public, max-age=600');
+    res.json(payload);
+  });
+
+  // Per-supernova observation log, lightcurve photometry, thumbnail & reference links (Rochester Astronomy)
+  interface SupernovaDetailObservationServer {
+    observer: string;
+    date: string;
+    timestampMs: number;
+    mag: number | null;
+    filter: string;
+    comments: string;
+    imageUrl?: string;
+  }
+
+  interface SupernovaDetailLinkServer {
+    source?: string;
+    label: string;
+    url: string;
+  }
+
+  interface SupernovaDetailPayloadServer {
+    snId: string;
+    hasSubPage: boolean;
+    subPageUrl?: string;
+    fetchedAt: number;
+    title?: string;
+    summaryText?: string;
+    thumbnailUrl?: string;
+    summary: {
+      totalObservations: number;
+      photometryCount: number;
+      peakMag: number | null;
+      peakDate: string | null;
+      latestMag: number | null;
+      latestDate: string | null;
+      latestFilter: string | null;
+      firstObsDate: string | null;
+      lastObsDate: string | null;
+    };
+    lightcurve: {
+      t: number;
+      m: number;
+      type: 'V' | 'C';
+      filter: string;
+    }[];
+    recentObservations: SupernovaDetailObservationServer[];
+    references: SupernovaDetailLinkServer[];
+    spectraLinks: SupernovaDetailLinkServer[];
+  }
+
+  const SUPERNOVA_DETAIL_CACHE = new Map<
+    string,
+    { at: number; lastFetchAt: number; payload: SupernovaDetailPayloadServer }
+  >();
+  const SUPERNOVA_DETAIL_TTL_MS = 30 * 60 * 1000;
+  const SUPERNOVA_DETAIL_COOLDOWN_MS = 20 * 1000;
+  const SN_ID_RE = /^[0-9]{4}[A-Za-z0-9_-]{1,16}$/;
+  const SN_SUBPAGE_RE = /^sn(\d{4})\/[A-Za-z0-9_.\-]{1,64}\.html$/;
+
+  function sanitizeExternalHttpUrl(raw: string, baseDirUrl?: string): string | undefined {
+    const trimmed = raw.trim();
+    if (!trimmed || /^javascript:/i.test(trimmed) || /^data:/i.test(trimmed) || trimmed.startsWith('/cdn-cgi/')) {
+      return undefined;
+    }
+    try {
+      const resolved = baseDirUrl ? new URL(trimmed, baseDirUrl) : new URL(trimmed);
+      if (resolved.protocol !== 'https:' && resolved.protocol !== 'http:') return undefined;
+      const host = resolved.hostname.toLowerCase();
+      if (
+        host === 'localhost' ||
+        host === '127.0.0.1' ||
+        host === '::1' ||
+        host.startsWith('10.') ||
+        host.startsWith('192.168.') ||
+        host.startsWith('169.254.')
+      ) {
+        return undefined;
+      }
+      return resolved.toString();
+    } catch {
+      return undefined;
+    }
+  }
+
+  function parseRochesterObsTimestamp(dateStr: string): number {
+    // Handles YYYY/MM/DD.ddd or YYYY/MM/DD
+    const m = dateStr.trim().match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})(?:\.(\d+))?/);
+    if (!m) return NaN;
+    const year = Number(m[1]);
+    const month = Number(m[2]) - 1;
+    const day = Number(m[3]);
+    const frac = m[4] ? Number(`0.${m[4]}`) : 0;
+    const ms = Date.UTC(year, month, day) + Math.round(frac * 86400 * 1000);
+    return Number.isFinite(ms) ? ms : NaN;
+  }
+
+  function parseRochesterSupernovaDetailHtml(
+    snId: string,
+    subPageRel: string,
+    html: string
+  ): SupernovaDetailPayloadServer {
+    const dirMatch = subPageRel.match(/^(sn\d{4})\/.+$/);
+    const subDir = dirMatch ? dirMatch[1] : `sn${snId.slice(0, 4)}`;
+    const baseDirUrl = `https://www.rochesterastronomy.org/${subDir}/`;
+    const subPageUrl = `https://www.rochesterastronomy.org/${subPageRel}`;
+
+    const titleMatch = html.match(/<title>([\s\S]*?)<\/title>/i);
+    const title = titleMatch ? decodeHtmlEntitiesPlain(titleMatch[1]).slice(0, 120) : undefined;
+
+    // Thumbnail image (typically <img alt="image" align="left" src="sn26xxxx_i.jpg" />)
+    let thumbnailUrl: string | undefined;
+    const imgMatch = html.match(/<img[^>]+src="([A-Za-z0-9_.\-]+\.(?:jpg|jpeg|png|gif|webp))"/i);
+    if (imgMatch) {
+      thumbnailUrl = `https://www.rochesterastronomy.org/${subDir}/${imgMatch[1]}`;
+    }
+
+    // Summary notes paragraph (contains "Discovered by ...")
+    let summaryText: string | undefined;
+    const pRe = /<p\b[^>]*>([\s\S]*?)<\/p>/gi;
+    let pm: RegExpExecArray | null;
+    while ((pm = pRe.exec(html)) !== null) {
+      const text = decodeHtmlEntitiesPlain(pm[1]);
+      if (/Discovered by|Type\s+[A-Za-z0-9]|Constellation/i.test(text) && text.length > 20) {
+        summaryText = text.slice(0, 480);
+        break;
+      }
+    }
+
+    // Dedicated web pages & Light curves / Spectra link lists
+    const references: SupernovaDetailLinkServer[] = [];
+    const spectraLinks: SupernovaDetailLinkServer[] = [];
+    const ulRe = /<ul\b[^>]*>([\s\S]*?)<\/ul>/gi;
+    let um: RegExpExecArray | null;
+    while ((um = ulRe.exec(html)) !== null) {
+      const ulStart = um.index;
+      const beforeContext = html.slice(Math.max(0, ulStart - 120), ulStart);
+      const ulBody = um[1];
+      const isSpectraList = /Light curves and Spectra/i.test(beforeContext) || /Light curves and Spectra/i.test(ulBody);
+      const isRefList = /Web pages dedicated/i.test(ulBody) || /Web pages dedicated/i.test(beforeContext);
+      if (!isSpectraList && !isRefList) continue;
+
+      const liParts = ulBody.split(/<li\b[^>]*>/i).slice(1);
+      for (const liRaw of liParts) {
+        const cleanChunk = liRaw.split(/<\/li>/i)[0] || liRaw;
+        const aMatch = cleanChunk.match(/<a\b[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/i);
+        if (!aMatch) continue;
+        const safeUrl = sanitizeExternalHttpUrl(aMatch[1], baseDirUrl);
+        if (!safeUrl) continue;
+        const linkText = decodeHtmlEntitiesPlain(aMatch[2]).slice(0, 80);
+        const prefixText = decodeHtmlEntitiesPlain(cleanChunk.slice(0, aMatch.index)).slice(0, 48);
+        const suffixText = decodeHtmlEntitiesPlain(
+          cleanChunk.slice((aMatch.index ?? 0) + aMatch[0].length)
+        ).slice(0, 48);
+        const fullLabel = [prefixText, linkText, suffixText].filter(Boolean).join(' ').slice(0, 110);
+        if (!fullLabel) continue;
+        if (isSpectraList) {
+          if (spectraLinks.length < 12) {
+            spectraLinks.push({ label: fullLabel, url: safeUrl });
+          }
+        } else if (references.length < 12) {
+          references.push({
+            source: prefixText || undefined,
+            label: linkText || fullLabel,
+            url: safeUrl,
+          });
+        }
+      }
+    }
+
+    // Chronological observation / photometry table (Image Credit | Date | Mag | Filter | Comments)
+    const observations: SupernovaDetailObservationServer[] = [];
+    const tableRe = /<table\b[^>]*>([\s\S]*?)<\/table>/gi;
+    let tm: RegExpExecArray | null;
+    while ((tm = tableRe.exec(html)) !== null) {
+      const tableBody = tm[1];
+      if (!/Image Credit|<th>Date<\/th>/i.test(tableBody)) continue;
+
+      const rowRe = /<tr\b[^>]*>([\s\S]*?)<\/tr>/gi;
+      let rm: RegExpExecArray | null;
+      while ((rm = rowRe.exec(tableBody)) !== null) {
+        const rowHtml = rm[1];
+        if (/<th\b/i.test(rowHtml)) continue;
+        const tdRe = /<td\b[^>]*>([\s\S]*?)<\/td>/gi;
+        const cells: string[] = [];
+        let cm: RegExpExecArray | null;
+        while ((cm = tdRe.exec(rowHtml)) !== null) {
+          cells.push(cm[1]);
+        }
+        if (cells.length < 2) continue;
+
+        const creditCell = cells[0] || '';
+        const dateText = decodeHtmlEntitiesPlain(cells[1] || '').slice(0, 24);
+        const magText = decodeHtmlEntitiesPlain(cells[2] || '').slice(0, 24);
+        const filterText = decodeHtmlEntitiesPlain(cells[3] || '').slice(0, 20);
+        const commentsText = decodeHtmlEntitiesPlain(cells[4] || '').slice(0, 160);
+
+        const timestampMs = parseRochesterObsTimestamp(dateText);
+        if (!Number.isFinite(timestampMs)) continue;
+
+        const observer = decodeHtmlEntitiesPlain(creditCell).slice(0, 64) || 'Observer';
+        const imgLinkMatch = creditCell.match(/<a\b[^>]*href="([^"]+)"/i);
+        const imageUrl = imgLinkMatch ? sanitizeExternalHttpUrl(imgLinkMatch[1], baseDirUrl) : undefined;
+
+        const magNumMatch = magText.match(/([0-9]+(?:\.[0-9]+)?)/);
+        const parsedMag = magNumMatch ? Number.parseFloat(magNumMatch[1]) : NaN;
+        const mag =
+          Number.isFinite(parsedMag) && parsedMag >= 0 && parsedMag <= 25 ? parsedMag : null;
+
+        observations.push({
+          observer,
+          date: dateText,
+          timestampMs,
+          mag,
+          filter: filterText,
+          comments: commentsText,
+          imageUrl,
+        });
+      }
+      if (observations.length > 0) break;
+    }
+
+    observations.sort((a, b) => a.timestampMs - b.timestampMs);
+
+    const photoObs = observations.filter((o) => o.mag !== null);
+    let peakMag: number | null = null;
+    let peakDate: string | null = null;
+    for (const o of photoObs) {
+      if (o.mag !== null && (peakMag === null || o.mag < peakMag)) {
+        peakMag = o.mag;
+        peakDate = o.date;
+      }
+    }
+    const latestPhoto = photoObs.length > 0 ? photoObs[photoObs.length - 1] : null;
+    const firstObsDate = observations.length > 0 ? observations[0].date : null;
+    const lastObsDate = observations.length > 0 ? observations[observations.length - 1].date : null;
+
+    const lightcurve = photoObs.map((o) => {
+      const fUp = (o.filter || '').trim().toUpperCase();
+      // Classify standard photometric bands (V, B, R, I, g, r, i, Visual) as 'V' and unfiltered/Clear/Color CCD as 'C'
+      const isBand =
+        fUp === 'V' ||
+        fUp === 'VIS' ||
+        fUp === 'VISUAL' ||
+        fUp === 'B' ||
+        fUp === 'R' ||
+        fUp === 'I' ||
+        fUp === 'G' ||
+        fUp === 'TG' ||
+        fUp === 'CV' ||
+        fUp === 'VR';
+      return {
+        t: o.timestampMs,
+        m: o.mag as number,
+        type: (isBand ? 'V' : 'C') as 'V' | 'C',
+        filter: o.filter || (isBand ? 'V' : 'C'),
+      };
+    });
+
+    const recentObservations = [...observations].reverse().slice(0, 120);
+
+    return {
+      snId,
+      hasSubPage: true,
+      subPageUrl,
+      fetchedAt: Date.now(),
+      title,
+      summaryText,
+      thumbnailUrl,
+      summary: {
+        totalObservations: observations.length,
+        photometryCount: photoObs.length,
+        peakMag,
+        peakDate,
+        latestMag: latestPhoto?.mag ?? null,
+        latestDate: latestPhoto?.date ?? null,
+        latestFilter: latestPhoto?.filter || null,
+        firstObsDate,
+        lastObsDate,
+      },
+      lightcurve,
+      recentObservations,
+      references,
+      spectraLinks,
+    };
+  }
+
+  app.get('/api/supernovae/detail', async (req, res) => {
+    const rawSnId = typeof req.query.snId === 'string' ? req.query.snId.trim() : '';
+    const rawSubPage = typeof req.query.subPage === 'string' ? req.query.subPage.trim() : '';
+    const forceRefresh = req.query.refresh === '1';
+
+    if (!SN_ID_RE.test(rawSnId)) {
+      res.status(400).json({ error: '유효하지 않은 초신성 식별자입니다.' });
+      return;
+    }
+
+    const year = rawSnId.slice(0, 4);
+    const subPageRel = SN_SUBPAGE_RE.test(rawSubPage)
+      ? rawSubPage
+      : `sn${year}/sn${rawSnId.toLowerCase()}.html`;
+
+    const cacheKey = `${rawSnId.toLowerCase()}|${subPageRel}`;
+    const now = Date.now();
+    const cached = SUPERNOVA_DETAIL_CACHE.get(cacheKey);
+    if (cached) {
+      const fresh = now - cached.at < SUPERNOVA_DETAIL_TTL_MS;
+      const inCooldown = forceRefresh && now - cached.lastFetchAt < SUPERNOVA_DETAIL_COOLDOWN_MS;
+      if ((!forceRefresh && fresh) || inCooldown) {
+        res.setHeader('Cache-Control', 'public, max-age=600');
+        res.json(cached.payload);
+        return;
+      }
+    }
+
+    const candidateUrls = [
+      `https://www.rochesterastronomy.org/${subPageRel}`,
+      `https://www.physics.purdue.edu/brightsupernovae/${subPageRel}`,
+    ];
+
+    let html: string | null = null;
+    let got404 = false;
+
+    for (const url of candidateUrls) {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 12000);
+      try {
+        const resp = await fetch(url, {
+          signal: controller.signal,
+          headers: {
+            'User-Agent': 'NoxChart/1.0 (Astronomy Sky Atlas)',
+            Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
+          },
+        });
+        clearTimeout(timeout);
+        if (resp.status === 404) {
+          got404 = true;
+          continue;
+        }
+        if (!resp.ok) continue;
+        const buf = await resp.arrayBuffer();
+        html = new TextDecoder('latin1').decode(buf);
+        if (html.length > 300) break;
+      } catch {
+        clearTimeout(timeout);
+      }
+    }
+
+    let payload: SupernovaDetailPayloadServer;
+    if (html) {
+      payload = parseRochesterSupernovaDetailHtml(rawSnId, subPageRel, html);
+    } else if (got404) {
+      payload = {
+        snId: rawSnId,
+        hasSubPage: false,
+        fetchedAt: now,
+        summary: {
+          totalObservations: 0,
+          photometryCount: 0,
+          peakMag: null,
+          peakDate: null,
+          latestMag: null,
+          latestDate: null,
+          latestFilter: null,
+          firstObsDate: null,
+          lastObsDate: null,
+        },
+        lightcurve: [],
+        recentObservations: [],
+        references: [],
+        spectraLinks: [],
+      };
+    } else {
+      if (cached) {
+        res.setHeader('Cache-Control', 'public, max-age=300');
+        res.json(cached.payload);
+        return;
+      }
+      res.status(502).json({ error: 'Rochester Astronomy 초신성 상세 페이지를 불러오지 못했습니다.' });
+      return;
+    }
+
+    if (SUPERNOVA_DETAIL_CACHE.size >= 120) {
+      const oldestKey = SUPERNOVA_DETAIL_CACHE.keys().next().value;
+      if (oldestKey) SUPERNOVA_DETAIL_CACHE.delete(oldestKey);
+    }
+    SUPERNOVA_DETAIL_CACHE.set(cacheKey, {
+      at: now,
+      lastFetchAt: now,
+      payload,
+    });
+
+    res.setHeader('Cache-Control', 'public, max-age=600');
+    res.json(payload);
+  });
+
+  // Real-time UI Translation Proxy (Korean -> Selected Language via MyMemory with strict allowlist & LRU cache)
+  const ALLOWED_TRANSLATE_LANGS = new Set(['en', 'ja', 'zh-CN', 'zh-TW', 'es', 'fr', 'de']);
+  const TRANSLATION_CACHE = new Map<string, string>();
+  const TRANSLATION_CACHE_MAX = 5000;
+  const SERVER_HANGUL_RE = /[가-힣]/;
+
+  async function translateSingleKoText(text: string, targetLang: string): Promise<string> {
+    const cacheKey = `${targetLang}|${text}`;
+    const hit = TRANSLATION_CACHE.get(cacheKey);
+    if (hit !== undefined) return hit;
+
+    const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(
+      text
+    )}&langpair=${encodeURIComponent(`ko|${targetLang}`)}`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    try {
+      const resp = await fetch(url, {
+        signal: controller.signal,
+        headers: {
+          'User-Agent': 'NoxChart/1.0 (Astronomy Sky Atlas)',
+          Accept: 'application/json',
+        },
+      });
+      clearTimeout(timer);
+      if (!resp.ok) return text;
+      const json = (await resp.json()) as {
+        responseStatus?: number;
+        responseData?: { translatedText?: string };
+      };
+      const rawTranslated =
+        json?.responseStatus === 200 && typeof json.responseData?.translatedText === 'string'
+          ? decodeHtmlEntitiesPlain(json.responseData.translatedText).slice(0, 320)
+          : '';
+      if (!rawTranslated || /MYMEMORY WARNING/i.test(rawTranslated)) {
+        return text;
+      }
+      // Only cache clean translations that actually translated out of Hangul
+      if (rawTranslated !== text && !SERVER_HANGUL_RE.test(rawTranslated)) {
+        if (TRANSLATION_CACHE.size >= TRANSLATION_CACHE_MAX) {
+          const oldestKey = TRANSLATION_CACHE.keys().next().value;
+          if (oldestKey) TRANSLATION_CACHE.delete(oldestKey);
+        }
+        TRANSLATION_CACHE.set(cacheKey, rawTranslated);
+      }
+      return rawTranslated;
+    } catch {
+      clearTimeout(timer);
+      return text;
+    }
+  }
+
+  app.post('/api/translate', express.json({ limit: '64kb' }), async (req, res) => {
+    const body = req.body as { targetLang?: unknown; texts?: unknown } | null;
+    const targetLang = typeof body?.targetLang === 'string' ? body.targetLang.trim() : '';
+    if (!ALLOWED_TRANSLATE_LANGS.has(targetLang)) {
+      res.status(400).json({ error: '지원하지 않는 번역 언어입니다.' });
+      return;
+    }
+    if (!Array.isArray(body?.texts)) {
+      res.status(400).json({ error: '번역할 텍스트 배열이 필요합니다.' });
+      return;
+    }
+
+    const uniqueTexts: string[] = [];
+    const seen = new Set<string>();
+    for (const item of body.texts) {
+      if (typeof item !== 'string') continue;
+      const clean = item.trim().slice(0, 240);
+      if (!clean || seen.has(clean)) continue;
+      seen.add(clean);
+      uniqueTexts.push(clean);
+      if (uniqueTexts.length >= 45) break;
+    }
+
+    const translations: Record<string, string> = {};
+    const toFetch: string[] = [];
+    for (const t of uniqueTexts) {
+      const hit = TRANSLATION_CACHE.get(`${targetLang}|${t}`);
+      if (hit !== undefined) {
+        translations[t] = hit;
+      } else {
+        toFetch.push(t);
+      }
+    }
+
+    // Bounded concurrency of 6 parallel upstream requests
+    let cursor = 0;
+    const workerCount = Math.min(6, toFetch.length);
+    await Promise.all(
+      Array.from({ length: workerCount }, async () => {
+        while (cursor < toFetch.length) {
+          const idx = cursor++;
+          const src = toFetch[idx];
+          translations[src] = await translateSingleKoText(src, targetLang);
+        }
+      })
+    );
+
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ targetLang, translations });
+  });
+
   if (!effectiveIsProd) {
     const { createServer: createViteServer } = await import('vite');
+    const disableHmr = process.env.DISABLE_HMR === 'true';
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: !disableHmr,
+        ws: disableHmr ? false : undefined,
+        watch: disableHmr ? null : undefined,
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);

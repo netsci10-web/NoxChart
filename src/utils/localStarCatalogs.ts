@@ -104,6 +104,7 @@ export type LocalFolderStatus =
 
 export type StarPackMirrorMode =
   | 'auto'
+  | 'github'
   | 'gavo-direct'
   | 'esasky-direct'
   | 'aip'
@@ -118,7 +119,8 @@ export interface StarPackMirrorOption {
 }
 
 export const STAR_PACK_MIRROR_OPTIONS: StarPackMirrorOption[] = [
-  { id: 'auto', label: '자동 (서버 + GitHub Pages 직접)' },
+  { id: 'auto', label: '자동 (GitHub 우선 → 서버 + 직접)' },
+  { id: 'github', label: 'GitHub 저장소 · 릴리즈 (고속 다운로드)' },
   { id: 'gavo-direct', label: '직접 연결 · GAVO 독일 (GitHub 호환)' },
   { id: 'esasky-direct', label: '직접 연결 · ESASky 유럽 (GitHub 호환)' },
   { id: 'aip', label: '서버 경유 · Gaia@AIP (독일)' },
@@ -138,6 +140,7 @@ export interface LocalStarCatalogState {
   folderDisplayName: string | null;
   persistentStorageGranted: boolean;
   mirrorMode: StarPackMirrorMode;
+  githubMirrorUrl: string;
   downloading: StarPackDownloadProgress | null;
   lastError: string | null;
   revision: number;
@@ -721,12 +724,36 @@ let initPromise: Promise<void> | null = null;
 const stateListeners = new Set<() => void>();
 
 const MIRROR_STORAGE_KEY = 'noxchart_star_pack_mirror_v1';
+const GITHUB_MIRROR_URL_STORAGE_KEY = 'noxchart_star_pack_github_url_v1';
+
+function getEnvDefaultGitHubMirrorUrl(): string {
+  try {
+    const v = (import.meta as unknown as { env?: Record<string, string | undefined> }).env
+      ?.VITE_STAR_PACK_GITHUB_URL;
+    return typeof v === 'string' ? v.trim() : '';
+  } catch {
+    return '';
+  }
+}
+
+function readSavedGitHubMirrorUrl(): string {
+  try {
+    const raw = localStorage.getItem(GITHUB_MIRROR_URL_STORAGE_KEY);
+    if (typeof raw === 'string' && raw.trim().length > 0) {
+      return raw.trim();
+    }
+  } catch {
+    // Ignore storage read failure
+  }
+  return getEnvDefaultGitHubMirrorUrl();
+}
 
 function readSavedMirrorMode(): StarPackMirrorMode {
   try {
     const raw = localStorage.getItem(MIRROR_STORAGE_KEY);
     if (
       raw === 'auto' ||
+      raw === 'github' ||
       raw === 'gavo-direct' ||
       raw === 'esasky-direct' ||
       raw === 'aip' ||
@@ -757,6 +784,7 @@ let currentState: LocalStarCatalogState = {
   folderDisplayName: null,
   persistentStorageGranted: false,
   mirrorMode: typeof window !== 'undefined' ? readSavedMirrorMode() : 'auto',
+  githubMirrorUrl: typeof window !== 'undefined' ? readSavedGitHubMirrorUrl() : '',
   downloading: null,
   lastError: null,
   revision: 0,
@@ -769,6 +797,20 @@ export function setStarPackMirrorMode(mode: StarPackMirrorMode): void {
     // Ignore storage write failure
   }
   updateStateSummary({ mirrorMode: mode });
+}
+
+export function setStarPackGitHubMirrorUrl(rawUrl: string): void {
+  const cleaned = rawUrl.trim();
+  try {
+    if (cleaned) {
+      localStorage.setItem(GITHUB_MIRROR_URL_STORAGE_KEY, cleaned);
+    } else {
+      localStorage.removeItem(GITHUB_MIRROR_URL_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage write failure
+  }
+  updateStateSummary({ githubMirrorUrl: cleaned });
 }
 
 function clearSpatialState(): void {
@@ -3033,6 +3075,264 @@ async function fetchServerChunk(
   }
 }
 
+interface GitHubCandidateUrl {
+  url: string;
+  corsDirect: boolean;
+  label: string;
+}
+
+/**
+ * Resolves a user-entered GitHub repo shorthand ("owner/repo") or full URL
+ * (GitHub Releases, GitHub tree/blob folder, raw.githubusercontent.com, jsDelivr, GitHub Pages)
+ * into ordered candidate download URLs for `noxchart_stars_tierN.noxstars`.
+ */
+export function resolveGitHubStarPackUrls(
+  rawInput: string,
+  fileName: string
+): GitHubCandidateUrl[] {
+  const input = rawInput.trim().replace(/\/+$/, '');
+  if (!input) return [];
+
+  const candidates: GitHubCandidateUrl[] = [];
+  const pushUnique = (c: GitHubCandidateUrl) => {
+    if (!candidates.some((x) => x.url === c.url)) candidates.push(c);
+  };
+
+  // Shorthand "owner/repo" or "owner/repo/subpath"
+  const shortMatch = input.match(/^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)(?:\/(.+))?$/);
+  if (shortMatch && !input.includes('://')) {
+    const [, owner, repo, sub] = shortMatch;
+    if (sub) {
+      const cleanSub = sub.replace(/^\/+|\/+$/g, '');
+      pushUnique({
+        url: `https://raw.githubusercontent.com/${owner}/${repo}/main/${cleanSub}/${fileName}`,
+        corsDirect: true,
+        label: 'GitHub Raw',
+      });
+      pushUnique({
+        url: `https://raw.githubusercontent.com/${owner}/${repo}/master/${cleanSub}/${fileName}`,
+        corsDirect: true,
+        label: 'GitHub Raw',
+      });
+    } else {
+      pushUnique({
+        url: `https://raw.githubusercontent.com/${owner}/${repo}/main/stars/${fileName}`,
+        corsDirect: true,
+        label: 'GitHub Raw',
+      });
+      pushUnique({
+        url: `https://raw.githubusercontent.com/${owner}/${repo}/main/${fileName}`,
+        corsDirect: true,
+        label: 'GitHub Raw',
+      });
+      pushUnique({
+        url: `https://github.com/${owner}/${repo}/releases/latest/download/${fileName}`,
+        corsDirect: false,
+        label: 'GitHub Releases',
+      });
+    }
+    return candidates;
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(input.startsWith('http://') || input.startsWith('https://') ? input : `https://${input}`);
+  } catch {
+    return [];
+  }
+  if (parsed.protocol !== 'https:') return [];
+
+  const host = parsed.hostname.toLowerCase();
+  const pathParts = parsed.pathname.split('/').filter(Boolean);
+
+  if (host === 'raw.githubusercontent.com' || host === 'cdn.jsdelivr.net' || /^[a-z0-9-]+\.github\.io$/.test(host)) {
+    const base = parsed.href.replace(/\/noxchart_stars_tier[1-6]\.noxstars$/i, '').replace(/\/+$/, '');
+    pushUnique({
+      url: `${base}/${fileName}`,
+      corsDirect: true,
+      label: host === 'cdn.jsdelivr.net' ? 'jsDelivr CDN' : host.endsWith('.github.io') ? 'GitHub Pages' : 'GitHub Raw',
+    });
+    return candidates;
+  }
+
+  if (host === 'github.com' && pathParts.length >= 2) {
+    const owner = pathParts[0];
+    const repo = pathParts[1].replace(/\.git$/i, '');
+
+    // https://github.com/owner/repo/releases/download/tag/...
+    if (pathParts[2] === 'releases' && pathParts[3] === 'download' && pathParts[4]) {
+      const tag = pathParts[4];
+      pushUnique({
+        url: `https://github.com/${owner}/${repo}/releases/download/${tag}/${fileName}`,
+        corsDirect: false,
+        label: 'GitHub Releases',
+      });
+      return candidates;
+    }
+
+    // https://github.com/owner/repo/releases/tag/v1.0
+    if (pathParts[2] === 'releases' && pathParts[3] === 'tag' && pathParts[4]) {
+      const tag = pathParts[4];
+      pushUnique({
+        url: `https://github.com/${owner}/${repo}/releases/download/${tag}/${fileName}`,
+        corsDirect: false,
+        label: 'GitHub Releases',
+      });
+      return candidates;
+    }
+
+    // https://github.com/owner/repo/releases or .../releases/latest
+    if (pathParts[2] === 'releases') {
+      pushUnique({
+        url: `https://github.com/${owner}/${repo}/releases/latest/download/${fileName}`,
+        corsDirect: false,
+        label: 'GitHub Releases',
+      });
+      return candidates;
+    }
+
+    // https://github.com/owner/repo/tree/branch/optional/path
+    if ((pathParts[2] === 'tree' || pathParts[2] === 'blob') && pathParts[3]) {
+      const branch = pathParts[3];
+      const rest = pathParts.slice(4).filter((p) => !/^noxchart_stars_tier[1-6]\.noxstars$/i.test(p));
+      const subPath = rest.length > 0 ? `${rest.join('/')}/` : '';
+      pushUnique({
+        url: `https://raw.githubusercontent.com/${owner}/${repo}/${branch}/${subPath}${fileName}`,
+        corsDirect: true,
+        label: 'GitHub Raw',
+      });
+      return candidates;
+    }
+
+    // Bare repo URL: https://github.com/owner/repo
+    pushUnique({
+      url: `https://raw.githubusercontent.com/${owner}/${repo}/main/stars/${fileName}`,
+      corsDirect: true,
+      label: 'GitHub Raw',
+    });
+    pushUnique({
+      url: `https://raw.githubusercontent.com/${owner}/${repo}/main/${fileName}`,
+      corsDirect: true,
+      label: 'GitHub Raw',
+    });
+    pushUnique({
+      url: `https://github.com/${owner}/${repo}/releases/latest/download/${fileName}`,
+      corsDirect: false,
+      label: 'GitHub Releases',
+    });
+  }
+
+  return candidates;
+}
+
+async function readResponseBufferWithProgress(
+  res: Response,
+  onProgress: (receivedBytes: number, totalBytes: number) => void,
+  signal: AbortSignal
+): Promise<ArrayBuffer | null> {
+  const totalBytes = Number(res.headers.get('content-length') || 0);
+  if (!res.body || typeof res.body.getReader !== 'function') {
+    const buf = await res.arrayBuffer();
+    onProgress(buf.byteLength, totalBytes || buf.byteLength);
+    return buf;
+  }
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let received = 0;
+  let lastEmit = 0;
+  try {
+    while (true) {
+      if (signal.aborted) {
+        await reader.cancel().catch(() => undefined);
+        return null;
+      }
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value && value.byteLength > 0) {
+        chunks.push(value);
+        received += value.byteLength;
+        const now = performance.now();
+        if (now - lastEmit >= 120) {
+          lastEmit = now;
+          onProgress(received, totalBytes);
+        }
+      }
+    }
+  } catch {
+    return null;
+  }
+  onProgress(received, totalBytes || received);
+  const combined = new Uint8Array(received);
+  let offset = 0;
+  for (const ch of chunks) {
+    combined.set(ch, offset);
+    offset += ch.byteLength;
+  }
+  return combined.buffer;
+}
+
+async function fetchStarPackFromGitHub(
+  tierNum: number,
+  githubMirrorUrl: string,
+  signal: AbortSignal,
+  onByteProgress: (receivedBytes: number, totalBytes: number, routeLabel: string) => void
+): Promise<{ buffer: ArrayBuffer; routeLabel: string } | null> {
+  const fileName = getTierFileName(tierNum);
+  const candidates = resolveGitHubStarPackUrls(githubMirrorUrl, fileName);
+  if (candidates.length === 0) return null;
+
+  for (const cand of candidates) {
+    if (signal.aborted) return null;
+
+    // 1. Direct browser CORS fetch for CORS-enabled GitHub hosts (raw.githubusercontent.com / jsDelivr / github.io)
+    if (cand.corsDirect) {
+      try {
+        const res = await fetch(cand.url, { signal, mode: 'cors', cache: 'no-cache' });
+        if (res.ok) {
+          const buf = await readResponseBufferWithProgress(
+            res,
+            (rx, tot) => onByteProgress(rx, tot, cand.label),
+            signal
+          );
+          if (buf && decodeStarPackBinary(buf)?.tier === tierNum) {
+            return { buffer: buf, routeLabel: cand.label };
+          }
+        }
+      } catch {
+        // Fall through to server proxy if available
+      }
+    }
+
+    // 2. Server-side safe proxy (required for GitHub Releases redirect CORS & fallback)
+    if (!signal.aborted && serverStarPackApiAvailable !== false) {
+      try {
+        const proxyUrl = `/api/star-packs/github-proxy?url=${encodeURIComponent(cand.url)}`;
+        const res = await fetch(proxyUrl, { signal, cache: 'no-cache' });
+        if (res.status === 404) {
+          const ct = res.headers.get('content-type') || '';
+          if (ct.includes('text/html')) {
+            serverStarPackApiAvailable = false;
+          }
+          continue;
+        }
+        if (res.ok) {
+          const buf = await readResponseBufferWithProgress(
+            res,
+            (rx, tot) => onByteProgress(rx, tot, cand.label),
+            signal
+          );
+          if (buf && decodeStarPackBinary(buf)?.tier === tierNum) {
+            return { buffer: buf, routeLabel: cand.label };
+          }
+        }
+      } catch {
+        // Try next candidate
+      }
+    }
+  }
+  return null;
+}
+
 export async function downloadStarCatalogTier(tierNum: number): Promise<{
   ok: boolean;
   cancelled?: boolean;
@@ -3050,6 +3350,119 @@ export async function downloadStarCatalogTier(tierNum: number): Promise<{
   const abortCtrl = new AbortController();
   activeDownloadAbort = abortCtrl;
   const mirrorMode = currentState.mirrorMode;
+  const githubMirrorUrl = currentState.githubMirrorUrl.trim();
+  const fileName = getTierFileName(def.tier);
+
+  // Fast Path: GitHub single-file binary (.noxstars) download
+  if (mirrorMode === 'github' || (mirrorMode === 'auto' && githubMirrorUrl.length > 0)) {
+    if (mirrorMode === 'github' && !githubMirrorUrl) {
+      activeDownloadAbort = null;
+      const errMsg =
+        'GitHub 저장소 또는 릴리즈 URL을 먼저 입력해 주세요 (예: owner/repo 또는 Releases URL).';
+      updateStateSummary({ lastError: errMsg });
+      return { ok: false, message: errMsg };
+    }
+
+    updateStateSummary({
+      lastError: null,
+      downloading: {
+        tier: def.tier,
+        completedChunks: 0,
+        totalChunks: 100,
+        starsCollected: 0,
+        statusText: `GitHub에서 ${fileName} 연결 중...`,
+      },
+    });
+
+    const ghResult = await fetchStarPackFromGitHub(
+      def.tier,
+      githubMirrorUrl,
+      abortCtrl.signal,
+      (rx, tot, routeLabel) => {
+        const pct = tot > 0 ? Math.min(99, Math.max(2, Math.round((rx / tot) * 100))) : 35;
+        const sizeLabel =
+          tot > 0
+            ? `${formatByteSize(rx)} / ${formatByteSize(tot)} (${pct}%)`
+            : `${formatByteSize(rx)} 수신 중`;
+        updateStateSummary({
+          downloading: {
+            tier: def.tier,
+            completedChunks: pct,
+            totalChunks: 100,
+            starsCollected: 0,
+            statusText: `${routeLabel} · ${sizeLabel}`,
+          },
+        });
+      }
+    );
+
+    if (abortCtrl.signal.aborted) {
+      if (activeDownloadAbort === abortCtrl) activeDownloadAbort = null;
+      updateStateSummary({ downloading: null });
+      return { ok: false, cancelled: true, message: '별 목록 내려받기를 취소했습니다.' };
+    }
+
+    if (ghResult) {
+      const decoded = decodeStarPackBinary(ghResult.buffer);
+      if (decoded && decoded.tier === def.tier) {
+        updateStateSummary({
+          downloading: {
+            tier: def.tier,
+            completedChunks: 98,
+            totalChunks: 100,
+            starsCollected: decoded.starCount,
+            statusText: `${ghResult.routeLabel} · 색인 생성 및 저장 중 (${decoded.starCount.toLocaleString()}개)`,
+          },
+        });
+
+        let savedToFolder = false;
+        if (activeDirHandle && currentState.folderStatus === 'connected') {
+          savedToFolder = await writePackToDirectory(activeDirHandle, fileName, ghResult.buffer);
+        }
+        const savedToServerFolder = await saveStarPackToServerFolder(fileName, ghResult.buffer);
+
+        const meta: InstalledStarPackMeta = {
+          tier: def.tier,
+          starCount: decoded.starCount,
+          byteLength: ghResult.buffer.byteLength,
+          magMin: decoded.magMin,
+          magMax: decoded.magMax,
+          savedAt: decoded.savedAt || Date.now(),
+          savedToFolder: savedToFolder || savedToServerFolder,
+          fileName,
+        };
+
+        installedMetaByTier.set(def.tier, meta);
+        loadedPackDataByTier.set(def.tier, {
+          meta,
+          starsFlat: decoded.starsFlat,
+          starIds: decoded.starIds,
+        });
+        await Promise.all([
+          idbPutPack({ ...meta, buffer: ghResult.buffer }),
+          rebuildSpatialIndexAsync(true),
+        ]);
+        if (activeDirHandle && currentState.folderStatus === 'connected') {
+          void writeManifestToDirectory(activeDirHandle);
+        }
+        if (activeDownloadAbort === abortCtrl) activeDownloadAbort = null;
+        updateStateSummary({ downloading: null, lastError: null });
+        return {
+          ok: true,
+          starCount: decoded.starCount,
+          message: `${def.tier}단계 별 목록 ${decoded.starCount.toLocaleString()}개 GitHub 고속 설치 완료 (${ghResult.routeLabel})`,
+        };
+      }
+    }
+
+    if (mirrorMode === 'github') {
+      if (activeDownloadAbort === abortCtrl) activeDownloadAbort = null;
+      const errMsg = `GitHub에서 ${fileName} 파일을 찾을 수 없거나 내려받지 못했습니다. 저장소/릴리즈 URL과 파일명을 확인해 주세요.`;
+      updateStateSummary({ downloading: null, lastError: errMsg });
+      return { ok: false, message: errMsg };
+    }
+    // Otherwise ('auto' mode): smoothly fall back to Gaia DR3 TAP chunks below
+  }
 
   const chunks = buildChunksForTier(def);
   const collectedCoords: number[] = [];
@@ -3537,6 +3950,113 @@ export async function importStarPackFiles(files: FileList | File[]): Promise<{
   }
 
   return { importedTiers, totalStars, failedCount };
+}
+
+export async function downloadAllRemainingStarTiersFromGitHub(): Promise<{
+  ok: boolean;
+  installedTiers: number[];
+  message: string;
+}> {
+  if (!currentState.githubMirrorUrl.trim()) {
+    return {
+      ok: false,
+      installedTiers: [],
+      message: 'GitHub 저장소 또는 릴리즈 URL을 먼저 설정해 주세요.',
+    };
+  }
+  const missing = STAR_CATALOG_TIERS.filter((t) => !installedMetaByTier.has(t.tier));
+  if (missing.length === 0) {
+    return {
+      ok: true,
+      installedTiers: [],
+      message: '전체 6단계 별 목록이 이미 모두 설치되어 있습니다.',
+    };
+  }
+  const installedTiers: number[] = [];
+  const prevMirror = currentState.mirrorMode;
+  if (prevMirror !== 'github') {
+    currentState = { ...currentState, mirrorMode: 'github' };
+  }
+  try {
+    for (const tierDef of missing) {
+      const res = await downloadStarCatalogTier(tierDef.tier);
+      if (res.cancelled) {
+        return {
+          ok: installedTiers.length > 0,
+          installedTiers,
+          message:
+            installedTiers.length > 0
+              ? `${installedTiers.join(', ')}단계 설치 후 일괄 내려받기를 취소했습니다.`
+              : '일괄 내려받기를 취소했습니다.',
+        };
+      }
+      if (!res.ok) {
+        return {
+          ok: installedTiers.length > 0,
+          installedTiers,
+          message:
+            installedTiers.length > 0
+              ? `${installedTiers.join(', ')}단계 설치 완료 · ${tierDef.tier}단계 실패: ${res.message}`
+              : res.message,
+        };
+      }
+      installedTiers.push(tierDef.tier);
+    }
+    return {
+      ok: true,
+      installedTiers,
+      message: `GitHub에서 ${installedTiers.length}개 단계(${installedTiers.join(', ')}단계) 고속 일괄 설치 완료!`,
+    };
+  } finally {
+    if (prevMirror !== 'github') {
+      updateStateSummary({ mirrorMode: prevMirror });
+    }
+  }
+}
+
+export async function exportAllInstalledStarPacksForGitHub(): Promise<{
+  ok: boolean;
+  count: number;
+  message: string;
+}> {
+  const installed = Array.from(installedMetaByTier.values()).sort((a, b) => a.tier - b.tier);
+  if (installed.length === 0) {
+    return { ok: false, count: 0, message: '내보낼 설치된 별 목록이 없습니다.' };
+  }
+  let exported = 0;
+  for (const meta of installed) {
+    const rec = await idbGetPack(meta.tier);
+    const loaded = loadedPackDataByTier.get(meta.tier);
+    const buffer =
+      rec?.buffer ??
+      (loaded
+        ? encodeStarPackBinary(
+            meta.tier,
+            meta.magMin,
+            meta.magMax,
+            loaded.starsFlat,
+            loaded.starIds,
+            meta.savedAt
+          )
+        : null);
+    if (!buffer) continue;
+    const blob = new Blob([buffer], { type: 'application/octet-stream' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = meta.fileName;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+    exported++;
+    await new Promise((r) => window.setTimeout(r, 220));
+  }
+  return {
+    ok: exported > 0,
+    count: exported,
+    message: `GitHub 업로드용 별 목록 파일 ${exported}개(.noxstars)를 내려받았습니다. GitHub 저장소(stars 폴더) 또는 Releases에 올린 뒤 위 URL을 입력하세요.`,
+  };
 }
 
 export function formatByteSize(bytes: number): string {

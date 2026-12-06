@@ -529,29 +529,7 @@ export function AsterismPanel({
             </button>
             <button
               type="button"
-              onClick={() => {
-                setShowOnlyChartVisible((prev) => {
-                  const next = !prev;
-                  if (next) {
-                    const firstVisibleLayer =
-                      store.layers.find(
-                        (l) =>
-                          l.id === store.activeLayerId &&
-                          l.visible &&
-                          store.asterisms.some((g) => g.layerId === l.id && g.visible)
-                      ) ||
-                      store.layers.find(
-                        (l) =>
-                          l.visible &&
-                          store.asterisms.some((g) => g.layerId === l.id && g.visible)
-                      );
-                    if (firstVisibleLayer) {
-                      setOpenLayers({ [firstVisibleLayer.id]: true });
-                    }
-                  }
-                  return next;
-                });
-              }}
+              onClick={() => setShowOnlyChartVisible((prev) => !prev)}
               aria-pressed={showOnlyChartVisible}
               title={
                 showOnlyChartVisible
@@ -704,45 +682,51 @@ export function AsterismPanel({
             const compareNames = (a: string, b: string) =>
               a.localeCompare(b, 'ko', { numeric: true, sensitivity: 'base' });
 
-            // Preserve group (layer) order; apply sort ONLY to items inside each group.
-            const layerEntries = store.layers
-              .map((layer) => {
-                const allLayerAsterisms = store.asterisms.filter((g) => g.layerId === layer.id);
-                const filteredAsterisms = showOnlyChartVisible
-                  ? allLayerAsterisms.filter((g) => layer.visible && g.visible)
-                  : allLayerAsterisms;
-                const sortedAsterisms =
-                  effectiveSort === 'custom'
-                    ? filteredAsterisms
-                    : [...filteredAsterisms].sort((a, b) => {
-                        if (effectiveSort === 'visible') {
-                          const av = layer.visible && a.visible ? 2 : a.visible ? 1 : 0;
-                          const bv = layer.visible && b.visible ? 2 : b.visible ? 1 : 0;
-                          if (av !== bv) return bv - av;
-                          return compareNames(a.name, b.name);
-                        }
-                        if (effectiveSort === 'category') {
-                          const ac = CATEGORY_SORT_ORDER[normalizeAsterismCategory(a.category)];
-                          const bc = CATEGORY_SORT_ORDER[normalizeAsterismCategory(b.category)];
-                          if (ac !== bc) return ac - bc;
-                          return compareNames(a.name, b.name);
-                        }
-                        if (effectiveSort === 'name_asc') return compareNames(a.name, b.name);
-                        if (effectiveSort === 'name_desc') return compareNames(b.name, a.name);
-                        if (effectiveSort === 'newest') return (b.createdAt ?? 0) - (a.createdAt ?? 0);
-                        if (effectiveSort === 'shapes') {
-                          const ac = shapeCountByGrp.get(a.id) ?? 0;
-                          const bc = shapeCountByGrp.get(b.id) ?? 0;
-                          if (ac !== bc) return bc - ac;
-                          return compareNames(a.name, b.name);
-                        }
-                        return 0;
-                      });
-                return { layer, allLayerAsterisms, layerAsterisms: sortedAsterisms };
-              })
-              .filter((entry) => !showOnlyChartVisible || entry.layerAsterisms.length > 0);
+            const sortAsterismList = (
+              list: { grp: AsterismGroup; layer: AsterismLayer }[]
+            ): { grp: AsterismGroup; layer: AsterismLayer }[] => {
+              if (effectiveSort === 'custom') return list;
+              return [...list].sort((ea, eb) => {
+                const a = ea.grp;
+                const b = eb.grp;
+                if (effectiveSort === 'visible') {
+                  const av = ea.layer.visible && a.visible ? 2 : a.visible ? 1 : 0;
+                  const bv = eb.layer.visible && b.visible ? 2 : b.visible ? 1 : 0;
+                  if (av !== bv) return bv - av;
+                  return compareNames(a.name, b.name);
+                }
+                if (effectiveSort === 'category') {
+                  const ac = CATEGORY_SORT_ORDER[normalizeAsterismCategory(a.category)];
+                  const bc = CATEGORY_SORT_ORDER[normalizeAsterismCategory(b.category)];
+                  if (ac !== bc) return ac - bc;
+                  return compareNames(a.name, b.name);
+                }
+                if (effectiveSort === 'name_asc') return compareNames(a.name, b.name);
+                if (effectiveSort === 'name_desc') return compareNames(b.name, a.name);
+                if (effectiveSort === 'newest') return (b.createdAt ?? 0) - (a.createdAt ?? 0);
+                if (effectiveSort === 'shapes') {
+                  const ac = shapeCountByGrp.get(a.id) ?? 0;
+                  const bc = shapeCountByGrp.get(b.id) ?? 0;
+                  if (ac !== bc) return bc - ac;
+                  return compareNames(a.name, b.name);
+                }
+                return 0;
+              });
+            };
 
-            if (showOnlyChartVisible && layerEntries.length === 0) {
+            const flatVisibleItems = showOnlyChartVisible
+              ? sortAsterismList(
+                  store.layers.flatMap((layer) =>
+                    layer.visible
+                      ? store.asterisms
+                          .filter((g) => g.layerId === layer.id && g.visible)
+                          .map((grp) => ({ grp, layer }))
+                      : []
+                  )
+                )
+              : [];
+
+            if (showOnlyChartVisible && flatVisibleItems.length === 0) {
               return (
                 <div
                   className={`p-3 border text-center space-y-1.5 ${ui.panelMuted} ${ui.border}`}
@@ -763,18 +747,73 @@ export function AsterismPanel({
               );
             }
 
-            return layerEntries.map(({ layer, allLayerAsterisms, layerAsterisms }) => {
-            const isActiveLayer = store.activeLayerId === layer.id;
-            const isRenamingLayer = renamingLayerId === layer.id;
+            // Preserve group (layer) order; apply sort ONLY to items inside each group.
+            const layerEntries = showOnlyChartVisible
+              ? []
+              : store.layers.map((layer) => {
+                  const allLayerAsterisms = store.asterisms.filter((g) => g.layerId === layer.id);
+                  const sortedItems = sortAsterismList(
+                    allLayerAsterisms.map((grp) => ({ grp, layer }))
+                  );
+                  return {
+                    layer,
+                    allLayerAsterisms,
+                    layerAsterisms: sortedItems.map((x) => x.grp),
+                  };
+                });
+
+            const sections: Array<
+              | {
+                  isFlat: true;
+                  key: string;
+                  layer: null;
+                  allLayerAsterisms: AsterismGroup[];
+                  items: { grp: AsterismGroup; layer: AsterismLayer }[];
+                }
+              | {
+                  isFlat: false;
+                  key: string;
+                  layer: AsterismLayer;
+                  allLayerAsterisms: AsterismGroup[];
+                  items: { grp: AsterismGroup; layer: AsterismLayer }[];
+                }
+            > = showOnlyChartVisible
+              ? [
+                  {
+                    isFlat: true,
+                    key: 'flat-visible-only',
+                    layer: null,
+                    allLayerAsterisms: [],
+                    items: flatVisibleItems,
+                  },
+                ]
+              : layerEntries.map(({ layer, allLayerAsterisms, layerAsterisms }) => ({
+                  isFlat: false,
+                  key: layer.id,
+                  layer,
+                  allLayerAsterisms,
+                  items: layerAsterisms.map((grp) => ({ grp, layer })),
+                }));
+
+            return sections.map((section) => {
+            const isFlat = section.isFlat;
+            const layer = section.layer;
+            const allLayerAsterisms = section.allLayerAsterisms;
+            const layerAsterisms = section.items;
+            const isActiveLayer = layer ? store.activeLayerId === layer.id : false;
+            const isRenamingLayer = layer ? renamingLayerId === layer.id : false;
             const isLockedOpenLayer =
-              asterismMode && activeAsterismGroup?.layerId === layer.id;
+              layer ? asterismMode && activeAsterismGroup?.layerId === layer.id : false;
             const isLockedOtherLayer =
-              asterismMode &&
-              (!activeAsterismGroup || activeAsterismGroup.layerId !== layer.id);
-            const isLayerCollapsed = !isLockedOpenLayer && !openLayers[layer.id];
+              layer
+                ? asterismMode && (!activeAsterismGroup || activeAsterismGroup.layerId !== layer.id)
+                : false;
+            const isLayerCollapsed = layer ? !isLockedOpenLayer && !openLayers[layer.id] : false;
             const visibleAsterismCount = allLayerAsterisms.filter((g) => g.visible).length;
             const groupVisState: 'all' | 'partial' | 'none' =
-              allLayerAsterisms.length === 0
+              !layer
+                ? 'none'
+                : allLayerAsterisms.length === 0
                 ? layer.visible
                   ? 'all'
                   : 'none'
@@ -798,89 +837,9 @@ export function AsterismPanel({
                   : 'text-cyan-400/40'
                 : ui.textMuted;
 
-            return (
-              <div
-                key={layer.id}
-                draggable={reorderEditMode && store.layers.length > 1}
-                onDragStart={(e) => {
-                  if (!reorderEditMode) return;
-                  e.stopPropagation();
-                  setDragState({ kind: 'layer', id: layer.id });
-                  e.dataTransfer.effectAllowed = 'move';
-                  e.dataTransfer.setData('text/plain', layer.id);
-                }}
-                onDragOver={(e) => {
-                  if (!dragState) return;
-                  if (dragState.kind === 'layer' && dragState.id !== layer.id) {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    e.dataTransfer.dropEffect = 'move';
-                    setDragOverKey(`layer:${layer.id}`);
-                    return;
-                  }
-                  if (dragState.kind === 'asterism' && dragState.parentId !== layer.id) {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    e.dataTransfer.dropEffect = 'move';
-                    setDragOverKey(`layer-drop:${layer.id}`);
-                  }
-                }}
-                onDragLeave={(e) => {
-                  if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
-                  if (
-                    dragOverKey === `layer:${layer.id}` ||
-                    dragOverKey === `layer-drop:${layer.id}`
-                  ) {
-                    setDragOverKey(null);
-                  }
-                }}
-                onDrop={(e) => {
-                  if (!dragState) return;
-                  if (dragState.kind === 'layer' && dragState.id !== layer.id) {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    onReorderLayers(dragState.id, layer.id);
-                    setDragState(null);
-                    setDragOverKey(null);
-                    return;
-                  }
-                  if (dragState.kind === 'asterism' && dragState.parentId !== layer.id) {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    const movedGrp = store.asterisms.find((g) => g.id === dragState.id);
-                    onUpdateAsterismGroup(dragState.id, { layerId: layer.id });
-                    setOpenLayers({ [layer.id]: true });
-                    setNotice(
-                      `‘${movedGrp?.name ?? '그리기'}’을(를) ‘${layer.name}’ 그룹으로 이동했습니다.`
-                    );
-                    setDragState(null);
-                    setDragOverKey(null);
-                  }
-                }}
-                onDragEnd={() => {
-                  setDragState(null);
-                  setDragOverKey(null);
-                }}
-                className={`border transition-colors overflow-hidden ${groupContainerTone(
-                  isActiveLayer
-                )} ${isLockedOtherLayer ? 'opacity-50' : ''} ${
-                  reorderEditMode && store.layers.length > 1
-                    ? 'cursor-grab active:cursor-grabbing'
-                    : ''
-                } ${
-                  dragOverKey === `layer:${layer.id}`
-                    ? 'ring-1 ring-cyan-400'
-                    : dragOverKey === `layer-drop:${layer.id}`
-                    ? theme === 'white'
-                      ? 'ring-2 ring-emerald-500 bg-emerald-50/70'
-                      : theme === 'red'
-                      ? 'ring-2 ring-[#FF5C5C] bg-[#3B080A]'
-                      : 'ring-2 ring-emerald-400 bg-emerald-500/15'
-                    : ''
-                }`}
-                style={{ borderRadius: '6px' }}
-              >
-                {/* Level 1: Group (Layer) Row */}
+            const renderGroupHeader = () => {
+              if (!layer) return null;
+              return (
                 <div
                   className={`px-2 py-1.5 flex items-center gap-1 transition-colors ${groupHeaderTone(
                     isActiveLayer
@@ -1089,80 +1048,93 @@ export function AsterismPanel({
                     </button>
                   )}
                 </div>
+              );
+            };
 
-                {/* Level 2: Asterisms inside this Group */}
-                {!isLayerCollapsed && layerAsterisms.length > 0 && (
-                  <div className={`border-t p-1.5 space-y-1.5 ${ui.divider}`}>
-                    {layerAsterisms.map((grp) => {
-                      const shapes = store.objects.filter((o) => o.asterismId === grp.id);
-                      const isActiveGrp = store.activeAsterismId === grp.id;
-                      const isLockedOpenGrp = asterismMode && isActiveGrp;
-                      const isLockedOtherGrp = asterismMode && !isActiveGrp;
-                      const isGrpCollapsed = !isLockedOpenGrp && !openAsterisms[grp.id];
-                      const isRenamingGrp = !isLockedOtherGrp && renamingAsterismId === grp.id;
+            const asterismListBody =
+              (!isLayerCollapsed || isFlat) && layerAsterisms.length > 0 ? (
+                <div className={isFlat ? 'space-y-1.5' : `border-t p-1.5 space-y-1.5 ${ui.divider}`}>
+                  {layerAsterisms.map(({ grp, layer: itemLayer }) => {
+                    const shapes = store.objects.filter((o) => o.asterismId === grp.id);
+                    const isActiveGrp = store.activeAsterismId === grp.id;
+                    const isLockedOpenGrp = asterismMode && isActiveGrp;
+                    const isLockedOtherGrp = asterismMode && !isActiveGrp;
+                    const isGrpCollapsed = !isLockedOpenGrp && !openAsterisms[grp.id];
+                    const isRenamingGrp = !isLockedOtherGrp && renamingAsterismId === grp.id;
+                    const canDragGrp =
+                      !isFlat &&
+                      reorderEditMode &&
+                      !asterismMode &&
+                      (layerAsterisms.length > 1 || store.layers.length > 1);
 
-                      return (
-                        <div
-                          key={grp.id}
-                          draggable={
-                            reorderEditMode &&
-                            !asterismMode &&
-                            (layerAsterisms.length > 1 || store.layers.length > 1)
+                    return (
+                      <div
+                        key={grp.id}
+                        draggable={canDragGrp}
+                        onDragStart={(e) => {
+                          if (!canDragGrp) return;
+                          e.stopPropagation();
+                          setDragState({ kind: 'asterism', parentId: itemLayer.id, id: grp.id });
+                          e.dataTransfer.effectAllowed = 'move';
+                          e.dataTransfer.setData('text/plain', grp.id);
+                        }}
+                        onDragOver={(e) => {
+                          if (
+                            isFlat ||
+                            !dragState ||
+                            dragState.kind !== 'asterism' ||
+                            dragState.id === grp.id
+                          ) {
+                            return;
                           }
-                          onDragStart={(e) => {
-                            if (!reorderEditMode || asterismMode) return;
-                            e.stopPropagation();
-                            setDragState({ kind: 'asterism', parentId: layer.id, id: grp.id });
-                            e.dataTransfer.effectAllowed = 'move';
-                            e.dataTransfer.setData('text/plain', grp.id);
-                          }}
-                          onDragOver={(e) => {
-                            if (!dragState || dragState.kind !== 'asterism' || dragState.id === grp.id) {
-                              return;
-                            }
-                            e.preventDefault();
-                            e.stopPropagation();
-                            e.dataTransfer.dropEffect = 'move';
-                            if (dragState.parentId === layer.id) {
-                              setDragOverKey(`asterism:${grp.id}`);
-                            } else {
-                              setDragOverKey(`layer-drop:${layer.id}`);
-                            }
-                          }}
-                          onDragLeave={(e) => {
-                            if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
-                            if (dragOverKey === `asterism:${grp.id}`) setDragOverKey(null);
-                          }}
-                          onDrop={(e) => {
-                            if (!dragState || dragState.kind !== 'asterism' || dragState.id === grp.id) {
-                              return;
-                            }
-                            e.preventDefault();
-                            e.stopPropagation();
-                            if (dragState.parentId === layer.id) {
-                              onReorderAsterismGroups(layer.id, dragState.id, grp.id);
-                            } else {
-                              const movedGrp = store.asterisms.find((g) => g.id === dragState.id);
-                              onUpdateAsterismGroup(dragState.id, { layerId: layer.id });
-                              setOpenLayers({ [layer.id]: true });
-                              setNotice(
-                                `‘${movedGrp?.name ?? '그리기'}’을(를) ‘${layer.name}’ 그룹으로 이동했습니다.`
-                              );
-                            }
-                            setDragState(null);
-                            setDragOverKey(null);
-                          }}
-                          onDragEnd={() => {
-                            setDragState(null);
-                            setDragOverKey(null);
-                          }}
-                          className={`border transition-colors overflow-hidden ${asterismRowTone(
-                            isActiveGrp
-                          )} ${
-                            isLockedOtherGrp
-                              ? 'opacity-40 grayscale-[35%] cursor-not-allowed select-none'
-                              : reorderEditMode && (layerAsterisms.length > 1 || store.layers.length > 1)
-                              ? 'cursor-grab active:cursor-grabbing'
+                          e.preventDefault();
+                          e.stopPropagation();
+                          e.dataTransfer.dropEffect = 'move';
+                          if (dragState.parentId === itemLayer.id) {
+                            setDragOverKey(`asterism:${grp.id}`);
+                          } else {
+                            setDragOverKey(`layer-drop:${itemLayer.id}`);
+                          }
+                        }}
+                        onDragLeave={(e) => {
+                          if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+                          if (dragOverKey === `asterism:${grp.id}`) setDragOverKey(null);
+                        }}
+                        onDrop={(e) => {
+                          if (
+                            isFlat ||
+                            !dragState ||
+                            dragState.kind !== 'asterism' ||
+                            dragState.id === grp.id
+                          ) {
+                            return;
+                          }
+                          e.preventDefault();
+                          e.stopPropagation();
+                          if (dragState.parentId === itemLayer.id) {
+                            onReorderAsterismGroups(itemLayer.id, dragState.id, grp.id);
+                          } else {
+                            const movedGrp = store.asterisms.find((g) => g.id === dragState.id);
+                            onUpdateAsterismGroup(dragState.id, { layerId: itemLayer.id });
+                            setOpenLayers({ [itemLayer.id]: true });
+                            setNotice(
+                              `‘${movedGrp?.name ?? '그리기'}’을(를) ‘${itemLayer.name}’ 그룹으로 이동했습니다.`
+                            );
+                          }
+                          setDragState(null);
+                          setDragOverKey(null);
+                        }}
+                        onDragEnd={() => {
+                          setDragState(null);
+                          setDragOverKey(null);
+                        }}
+                        className={`border transition-colors overflow-hidden ${asterismRowTone(
+                          isActiveGrp
+                        )} ${
+                          isLockedOtherGrp
+                            ? 'opacity-40 grayscale-[35%] cursor-not-allowed select-none'
+                            : canDragGrp
+                            ? 'cursor-grab active:cursor-grabbing'
                               : ''
                           } ${
                             dragOverKey === `asterism:${grp.id}` ? 'ring-1 ring-cyan-400' : ''
@@ -1358,6 +1330,14 @@ export function AsterismPanel({
                                 <div
                                   className={`text-[8.5px] font-mono tabular-nums truncate flex items-center gap-1 ${ui.textMuted}`}
                                 >
+                                  {isFlat && (
+                                    <>
+                                      <span className="truncate max-w-[80px] opacity-90">
+                                        {itemLayer.name}
+                                      </span>
+                                      <span>·</span>
+                                    </>
+                                  )}
                                   <span>도형 {shapes.length}</span>
                                   <span>·</span>
                                   <span>
@@ -1708,7 +1688,96 @@ export function AsterismPanel({
                       );
                     })}
                   </div>
-                )}
+                ) : null;
+
+            if (isFlat || !layer) {
+              return <React.Fragment key={section.key}>{asterismListBody}</React.Fragment>;
+            }
+
+            return (
+              <div
+                key={layer.id}
+                draggable={reorderEditMode && store.layers.length > 1}
+                onDragStart={(e) => {
+                  if (!reorderEditMode) return;
+                  e.stopPropagation();
+                  setDragState({ kind: 'layer', id: layer.id });
+                  e.dataTransfer.effectAllowed = 'move';
+                  e.dataTransfer.setData('text/plain', layer.id);
+                }}
+                onDragOver={(e) => {
+                  if (!dragState) return;
+                  if (dragState.kind === 'layer' && dragState.id !== layer.id) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    e.dataTransfer.dropEffect = 'move';
+                    setDragOverKey(`layer:${layer.id}`);
+                    return;
+                  }
+                  if (dragState.kind === 'asterism' && dragState.parentId !== layer.id) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    e.dataTransfer.dropEffect = 'move';
+                    setDragOverKey(`layer-drop:${layer.id}`);
+                  }
+                }}
+                onDragLeave={(e) => {
+                  if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+                  if (
+                    dragOverKey === `layer:${layer.id}` ||
+                    dragOverKey === `layer-drop:${layer.id}`
+                  ) {
+                    setDragOverKey(null);
+                  }
+                }}
+                onDrop={(e) => {
+                  if (!dragState) return;
+                  if (dragState.kind === 'layer' && dragState.id !== layer.id) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    onReorderLayers(dragState.id, layer.id);
+                    setDragState(null);
+                    setDragOverKey(null);
+                    return;
+                  }
+                  if (dragState.kind === 'asterism' && dragState.parentId !== layer.id) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    const movedGrp = store.asterisms.find((g) => g.id === dragState.id);
+                    onUpdateAsterismGroup(dragState.id, { layerId: layer.id });
+                    setOpenLayers({ [layer.id]: true });
+                    setNotice(
+                      `‘${movedGrp?.name ?? '그리기'}’을(를) ‘${layer.name}’ 그룹으로 이동했습니다.`
+                    );
+                    setDragState(null);
+                    setDragOverKey(null);
+                  }
+                }}
+                onDragEnd={() => {
+                  setDragState(null);
+                  setDragOverKey(null);
+                }}
+                className={`border transition-colors overflow-hidden ${groupContainerTone(
+                  isActiveLayer
+                )} ${isLockedOtherLayer ? 'opacity-50' : ''} ${
+                  reorderEditMode && store.layers.length > 1
+                    ? 'cursor-grab active:cursor-grabbing'
+                    : ''
+                } ${
+                  dragOverKey === `layer:${layer.id}`
+                    ? 'ring-1 ring-cyan-400'
+                    : dragOverKey === `layer-drop:${layer.id}`
+                    ? theme === 'white'
+                      ? 'ring-2 ring-emerald-500 bg-emerald-50/70'
+                      : theme === 'red'
+                      ? 'ring-2 ring-[#FF5C5C] bg-[#3B080A]'
+                      : 'ring-2 ring-emerald-400 bg-emerald-500/15'
+                    : ''
+                }`}
+                style={{ borderRadius: '6px' }}
+              >
+                {renderGroupHeader()}
+                {asterismListBody}
               </div>
             );
           });

@@ -15,12 +15,15 @@ import {
   Download,
   Globe2,
   Grid3x3,
+  Languages,
   Loader2,
   LogIn,
   Mountain,
   Palette,
   Printer,
+  Route,
   Ruler,
+  Search,
   Share2,
   Star,
   Sun,
@@ -42,9 +45,15 @@ import { ControlSidebar } from './components/ControlSidebar';
 import { NewAsterismModal } from './components/NewAsterismModal';
 import { ObjectInspector } from './components/ObjectInspector';
 import { ObservingSiteMapModal } from './components/ObservingSiteMapModal';
+import { QuickExploreModal } from './components/QuickExploreModal';
 import { StarChartCanvas, StarChartCanvasHandle } from './components/StarChartCanvas';
 import { TimeControlBar } from './components/TimeControlBar';
 import { TourGuideOverlay } from './components/TourGuideOverlay';
+import {
+  HeaderToolbarVisibility,
+  loadHeaderToolbarVisibility,
+  saveHeaderToolbarVisibility,
+} from './utils/headerToolbarConfig';
 import {
   createDefaultChallengeTracks,
   hydrateChallengeTracksWithCatalog,
@@ -101,9 +110,22 @@ import {
   SelectedItem,
   SensorExportCaptionConfig,
   Star as StarType,
+  StarHopAnchor,
+  StarHopGuide,
   ThemeMode,
   UiThemePresetId,
 } from './types/astronomy';
+import { computeStarHopRoute } from './utils/starHopping';
+import {
+  getLiveTranslationState,
+  initLiveTranslator,
+  LiveTranslationState,
+  registerAstronomyNameGlossary,
+  setUiLanguage,
+  subscribeLiveTranslation,
+  UI_LANGUAGE_OPTIONS,
+  UiLanguageCode,
+} from './utils/liveTranslator';
 import {
   angularDistanceDeg,
   DEG2RAD,
@@ -346,6 +368,9 @@ const DEFAULT_LAYERS: LayerSettings = {
   cometMaxMag: 15.0,
   cometHideBelowHorizon: false,
   cometHideNearSun: true,
+  showSupernovae: true,
+  supernovaMaxMag: 17.5,
+  supernovaHideStale: false,
   showPlanetSurface: true,
   showSolarSystemOrbits: false,
   showSolarSystemLabels: true,
@@ -457,6 +482,7 @@ const DEFAULT_OPTICS: OpticsSettings = {
   sensorMosaicScaleH: 1.0,
   sensorExportCaption: { ...DEFAULT_SENSOR_EXPORT_CAPTION },
   showStarHop: false,
+  starHopAnchorStarId: null,
   showSelectionMark: true,
   showFinderInset: true,
 };
@@ -672,6 +698,7 @@ function sanitizeOpticsSettings(raw: unknown): OpticsSettings {
             };
           })(),
     showStarHop: boolOr('showStarHop', DEFAULT_OPTICS.showStarHop),
+    starHopAnchorStarId: null,
     showSelectionMark: boolOr('showSelectionMark', DEFAULT_OPTICS.showSelectionMark),
     showFinderInset: boolOr('showFinderInset', DEFAULT_OPTICS.showFinderInset ?? true),
   };
@@ -1550,11 +1577,62 @@ export default function App() {
     null
   );
   const headerRef = useRef<HTMLElement>(null);
+  const headerContentRef = useRef<HTMLDivElement>(null);
+  const [quickSearchOpen, setQuickSearchOpen] = useState(false);
+  const [headerToolbarVisibility, setHeaderToolbarVisibility] = useState<HeaderToolbarVisibility>(
+    () => loadHeaderToolbarVisibility()
+  );
+  const [headerScrollState, setHeaderScrollState] = useState<{
+    canLeft: boolean;
+    canRight: boolean;
+  }>({ canLeft: false, canRight: false });
+
+  useEffect(() => {
+    saveHeaderToolbarVisibility(headerToolbarVisibility);
+  }, [headerToolbarVisibility]);
+
+  const updateHeaderScrollState = useCallback(() => {
+    const el = headerRef.current;
+    if (!el) return;
+    const canLeft = el.scrollLeft > 2;
+    const canRight = el.scrollLeft + el.clientWidth < el.scrollWidth - 2;
+    setHeaderScrollState((prev) =>
+      prev.canLeft === canLeft && prev.canRight === canRight ? prev : { canLeft, canRight }
+    );
+  }, []);
+
+  const scrollHeaderBy = useCallback((deltaPx: number) => {
+    const el = headerRef.current;
+    if (!el) return;
+    el.scrollBy({ left: deltaPx, behavior: 'smooth' });
+  }, []);
+
+  useEffect(() => {
+    updateHeaderScrollState();
+    const raf = window.requestAnimationFrame(updateHeaderScrollState);
+    const el = headerRef.current;
+    const contentEl = headerContentRef.current;
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(() => updateHeaderScrollState());
+      if (el) ro.observe(el);
+      if (contentEl) ro.observe(contentEl);
+    }
+    window.addEventListener('resize', updateHeaderScrollState);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      ro?.disconnect();
+      window.removeEventListener('resize', updateHeaderScrollState);
+    };
+  }, [updateHeaderScrollState, headerToolbarVisibility]);
+
   const cardinalMenuRef = useRef<HTMLDivElement>(null);
   const cardinalDropdownRef = useRef<HTMLDivElement>(null);
   const [printPreview, setPrintPreview] = useState<{
     dataUrl: string;
     title: string;
+    customTitle?: string;
+    mode: 'as-is' | 'inverted';
   } | null>(null);
 
   const updateCardinalMenuPos = useCallback(() => {
@@ -1600,6 +1678,65 @@ export default function App() {
   const [themeMenuPos, setThemeMenuPos] = useState<{ left: number; top: number } | null>(null);
   const themeMenuRef = useRef<HTMLDivElement>(null);
   const themeDropdownRef = useRef<HTMLDivElement>(null);
+
+  const [liveTranslation, setLiveTranslation] = useState<LiveTranslationState>(() =>
+    getLiveTranslationState()
+  );
+  const [langMenuOpen, setLangMenuOpen] = useState(false);
+  const [langMenuPos, setLangMenuPos] = useState<{ left: number; top: number } | null>(null);
+  const langMenuRef = useRef<HTMLDivElement>(null);
+  const langDropdownRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    initLiveTranslator();
+    return subscribeLiveTranslation((st) => setLiveTranslation(st));
+  }, []);
+
+  const handleSelectUiLanguage = useCallback((code: UiLanguageCode) => {
+    setUiLanguage(code);
+    setLayers((prev) => {
+      const targetStarLang = code === 'ko' ? 'ko' : 'en';
+      if (prev.starLabelLanguage === targetStarLang) return prev;
+      return { ...prev, starLabelLanguage: targetStarLang };
+    });
+    setLangMenuOpen(false);
+  }, []);
+
+  const updateLangMenuPos = useCallback(() => {
+    const btn = langMenuRef.current;
+    if (!btn) return;
+    const rect = btn.getBoundingClientRect();
+    const menuWidth = 176;
+    const clampedLeft = Math.max(8, Math.min(window.innerWidth - menuWidth - 8, rect.right - menuWidth));
+    setLangMenuPos({ left: clampedLeft, top: rect.bottom + 6 });
+  }, []);
+
+  useEffect(() => {
+    if (!langMenuOpen) return;
+    updateLangMenuPos();
+    const handleOutside = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (
+        langMenuRef.current &&
+        !langMenuRef.current.contains(target) &&
+        (!langDropdownRef.current || !langDropdownRef.current.contains(target))
+      ) {
+        setLangMenuOpen(false);
+      }
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setLangMenuOpen(false);
+    };
+    const handleResize = () => updateLangMenuPos();
+    document.addEventListener('mousedown', handleOutside);
+    window.addEventListener('keydown', handleEsc);
+    window.addEventListener('resize', handleResize);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      window.removeEventListener('keydown', handleEsc);
+      window.removeEventListener('resize', handleResize);
+    };
+  }, [langMenuOpen, updateLangMenuPos]);
 
   const updateThemeMenuPos = useCallback(() => {
     const btn = themeMenuRef.current;
@@ -1687,18 +1824,88 @@ export default function App() {
   const [rulerMode, setRulerMode] = useState(false);
   const [rulerMeasurement, setRulerMeasurement] = useState<RulerMeasurement | null>(null);
 
+  const [starHopMode, setStarHopMode] = useState(false);
+  const [starHopFromGuide, setStarHopFromGuide] = useState(false);
+  const [starHopStart, setStarHopStart] = useState<StarHopAnchor | null>(null);
+  const [starHopTarget, setStarHopTarget] = useState<StarHopAnchor | null>(null);
+  const [starHopActiveLegIndex, setStarHopActiveLegIndex] = useState<number | null>(null);
+  const [starHopShowFinderCircles, setStarHopShowFinderCircles] = useState(false);
+
   const handleToggleRulerMode = useCallback(() => {
     setRulerMode((prev) => {
       if (prev) {
         setRulerMeasurement(null);
         return false;
       }
+      setStarHopMode(false);
+      setStarHopFromGuide(false);
       setAsterismMode(false);
       setAsterismDraft(null);
       setAsterismSelectedId(null);
       setAsterismPopover('none');
       return true;
     });
+  }, []);
+
+  const handleToggleStarHopMode = useCallback(() => {
+    if (starHopMode || starHopStart || starHopTarget) {
+      setStarHopMode(false);
+      setStarHopFromGuide(false);
+      setStarHopStart(null);
+      setStarHopTarget(null);
+      setStarHopActiveLegIndex(null);
+      return;
+    }
+    setRulerMode(false);
+    setRulerMeasurement(null);
+    setAsterismMode(false);
+    setAsterismDraft(null);
+    setAsterismSelectedId(null);
+    setAsterismPopover('none');
+    setStarHopFromGuide(false);
+    void ensureDeepStars();
+    setStarHopMode(true);
+  }, [starHopMode, starHopStart, starHopTarget]);
+
+  const handleStarHopPickAnchor = useCallback((anchor: StarHopAnchor) => {
+    setStarHopActiveLegIndex(null);
+    if (anchor.kind === 'dso') {
+      setStarHopTarget(anchor);
+      return;
+    }
+    setStarHopStart((prevStart) => {
+      if (!prevStart) {
+        return anchor;
+      }
+      if (!starHopTarget) {
+        if (prevStart.id === anchor.id && prevStart.kind === anchor.kind) {
+          return prevStart;
+        }
+        setStarHopTarget(anchor);
+        return prevStart;
+      }
+      setStarHopTarget(null);
+      return anchor;
+    });
+  }, [starHopTarget]);
+
+  const handleStarHopToggleFinderCircles = useCallback(() => {
+    setStarHopShowFinderCircles((prev) => !prev);
+  }, []);
+
+  const handleClearStarHop = useCallback(() => {
+    setStarHopFromGuide(false);
+    setStarHopStart(null);
+    setStarHopTarget(null);
+    setStarHopActiveLegIndex(null);
+  }, []);
+
+  const handleCloseStarHopMode = useCallback(() => {
+    setStarHopMode(false);
+    setStarHopFromGuide(false);
+    setStarHopStart(null);
+    setStarHopTarget(null);
+    setStarHopActiveLegIndex(null);
   }, []);
 
   const handleRulerPickPoint = useCallback((point: RulerPoint) => {
@@ -1734,6 +1941,26 @@ export default function App() {
     window.addEventListener('keydown', handleEsc);
     return () => window.removeEventListener('keydown', handleEsc);
   }, [rulerMode]);
+
+  useEffect(() => {
+    if (!starHopMode && !starHopStart && !starHopTarget) return;
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+      if (starHopStart || starHopTarget) {
+        setStarHopFromGuide(false);
+        setStarHopStart(null);
+        setStarHopTarget(null);
+        setStarHopActiveLegIndex(null);
+      } else {
+        setStarHopMode(false);
+        setStarHopFromGuide(false);
+      }
+    };
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, [starHopMode, starHopStart, starHopTarget]);
 
   useEffect(() => {
     if (!printPreview) return;
@@ -1903,6 +2130,243 @@ export default function App() {
     layers.enableGaiaLive,
     layers.showDoubleStars,
     layers.dsoMagOffset
+  );
+
+  // Feed loaded Korean -> English/IAU astronomy proper names into the live translator glossary
+  useEffect(() => {
+    const pairs: [string | undefined, string | undefined][] = [];
+    for (const c of catalogs.constellations) {
+      if (c.koName && c.name) pairs.push([c.koName, c.name]);
+    }
+    for (const s of catalogs.brightStars) {
+      if (s.koName && (s.name || s.bayer)) pairs.push([s.koName, s.name || s.bayer]);
+    }
+    for (const d of catalogs.dsosBright) {
+      if (d.koName && d.name) pairs.push([d.koName, d.name]);
+    }
+    for (const d of catalogs.darkNebulae) {
+      if (d.koName && d.name) pairs.push([d.koName, d.name]);
+    }
+    for (const ds of catalogs.doubleStars) {
+      if (ds.koName && (ds.name || ds.bayer)) pairs.push([ds.koName, ds.name || ds.bayer]);
+    }
+    if (pairs.length > 0) {
+      registerAstronomyNameGlossary(pairs);
+    }
+  }, [
+    catalogs.constellations,
+    catalogs.brightStars,
+    catalogs.dsosBright,
+    catalogs.darkNebulae,
+    catalogs.doubleStars,
+  ]);
+
+  const starHopRoute = useMemo(() => {
+    if (!starHopStart || !starHopTarget) return null;
+    return computeStarHopRoute(
+      starHopStart,
+      starHopTarget,
+      catalogs.brightStars,
+      catalogs.deepStars,
+      optics.finderFovDeg ?? 7.0,
+      optics.eyepieceFovDeg,
+      layers.starLabelLanguage ?? 'ko'
+    );
+  }, [
+    starHopStart,
+    starHopTarget,
+    catalogs.brightStars,
+    catalogs.deepStars,
+    optics.finderFovDeg,
+    optics.eyepieceFovDeg,
+    layers.starLabelLanguage,
+  ]);
+
+  const handleStarHopSelectLeg = useCallback(
+    (legIndex: number | null) => {
+      setStarHopActiveLegIndex(legIndex);
+      if (legIndex === null || !starHopRoute) return;
+      const leg = starHopRoute.legs[legIndex];
+      if (!leg) return;
+      const aRa = leg.from.raDeg * DEG2RAD;
+      const aDec = leg.from.decDeg * DEG2RAD;
+      const bRa = leg.to.raDeg * DEG2RAD;
+      const bDec = leg.to.decDeg * DEG2RAD;
+      const mx = Math.cos(aDec) * Math.cos(aRa) + Math.cos(bDec) * Math.cos(bRa);
+      const my = Math.cos(aDec) * Math.sin(aRa) + Math.cos(bDec) * Math.sin(bRa);
+      const mz = Math.sin(aDec) + Math.sin(bDec);
+      const norm = Math.hypot(mx, my, mz) || 1;
+      const midRaDeg = (((Math.atan2(my / norm, mx / norm) * RAD2DEG) % 360) + 360) % 360;
+      const midDecDeg = Math.asin(Math.max(-1, Math.min(1, mz / norm))) * RAD2DEG;
+      const targetFsz = Math.max(
+        2.5,
+        Math.min(28, Math.max(leg.sepDeg * 2.2, (optics.finderFovDeg ?? 7.0) * 1.45))
+      );
+      setCenterLocked(false);
+      setView((prev) => ({
+        ...prev,
+        ra: midRaDeg / 15,
+        dec: Math.max(-89.5, Math.min(89.5, midDecDeg)),
+        fsz: targetFsz,
+      }));
+    },
+    [starHopRoute, optics.finderFovDeg]
+  );
+
+  const handleStarHopFitRoute = useCallback(() => {
+    if (!starHopRoute) return;
+    setStarHopActiveLegIndex(null);
+    const aRa = starHopRoute.start.raDeg * DEG2RAD;
+    const aDec = starHopRoute.start.decDeg * DEG2RAD;
+    const bRa = starHopRoute.target.raDeg * DEG2RAD;
+    const bDec = starHopRoute.target.decDeg * DEG2RAD;
+    const mx = Math.cos(aDec) * Math.cos(aRa) + Math.cos(bDec) * Math.cos(bRa);
+    const my = Math.cos(aDec) * Math.sin(aRa) + Math.cos(bDec) * Math.sin(bRa);
+    const mz = Math.sin(aDec) + Math.sin(bDec);
+    const norm = Math.hypot(mx, my, mz) || 1;
+    const midRaDeg = (((Math.atan2(my / norm, mx / norm) * RAD2DEG) % 360) + 360) % 360;
+    const midDecDeg = Math.asin(Math.max(-1, Math.min(1, mz / norm))) * RAD2DEG;
+    const targetFsz = Math.max(4, Math.min(75, starHopRoute.directSepDeg * 1.65 + 2.5));
+    setCenterLocked(false);
+    setView((prev) => ({
+      ...prev,
+      ra: midRaDeg / 15,
+      dec: Math.max(-89.5, Math.min(89.5, midDecDeg)),
+      fsz: targetFsz,
+    }));
+  }, [starHopRoute]);
+
+  const selectedObjectKey = selected ? `${selected.kind}:${selected.data.id}` : null;
+  const prevSelectedObjectKeyRef = useRef<string | null>(selectedObjectKey);
+  useEffect(() => {
+    const prevKey = prevSelectedObjectKeyRef.current;
+    prevSelectedObjectKeyRef.current = selectedObjectKey;
+    if (prevKey === selectedObjectKey) return;
+
+    setOptics((prev) =>
+      prev.starHopAnchorStarId ? { ...prev, starHopAnchorStarId: null } : prev
+    );
+    if (starHopFromGuide) {
+      setStarHopMode(false);
+      setStarHopFromGuide(false);
+      setStarHopStart(null);
+      setStarHopTarget(null);
+      setStarHopActiveLegIndex(null);
+    }
+  }, [selectedObjectKey, starHopFromGuide]);
+
+  const handleStartStarHopFromGuide = useCallback(
+    (guide: StarHopGuide) => {
+      if (!selected) return;
+      const lang = layers.starLabelLanguage ?? 'ko';
+      const star = guide.fromStar;
+      const startLabel =
+        lang === 'en'
+          ? star.name || star.bayer || star.flamsteed || star.id
+          : star.koName || star.name || star.bayer || star.flamsteed || star.id;
+      const startAnchor: StarHopAnchor = {
+        kind: 'star',
+        id: star.id,
+        label: startLabel,
+        raDeg: star.ra,
+        decDeg: star.dec,
+        mag: star.mag,
+        con: star.con,
+        bayer: star.bayer,
+      };
+      const targetAnchor: StarHopAnchor =
+        selected.kind === 'dso'
+          ? {
+              kind: 'dso',
+              id: selected.data.id,
+              label:
+                lang === 'en'
+                  ? selected.data.name || selected.data.id
+                  : selected.data.koName
+                  ? `${selected.data.id} (${selected.data.koName})`
+                  : selected.data.id,
+              raDeg: selected.data.ra,
+              decDeg: selected.data.dec,
+              mag: selected.data.mag,
+              con: selected.data.con,
+              dsoType: selected.data.type,
+            }
+          : selected.kind === 'planet'
+          ? {
+              kind: 'planet',
+              id: selected.data.id,
+              label: lang === 'en' ? selected.data.name : selected.data.koName,
+              raDeg: selected.data.ra,
+              decDeg: selected.data.dec,
+              mag: selected.data.mag,
+            }
+          : selected.kind === 'double'
+          ? {
+              kind: 'double',
+              id: selected.data.id,
+              label:
+                lang === 'en'
+                  ? selected.data.name || selected.data.bayer || selected.data.disc
+                  : selected.data.koName || selected.data.name || selected.data.bayer || selected.data.disc,
+              raDeg: selected.data.ra,
+              decDeg: selected.data.dec,
+              mag: selected.data.mag1,
+              con: selected.data.con,
+              bayer: selected.data.bayer,
+            }
+          : {
+              kind: 'star',
+              id: selected.data.id,
+              label:
+                lang === 'en'
+                  ? selected.data.name || selected.data.bayer || selected.data.id
+                  : selected.data.koName || selected.data.name || selected.data.bayer || selected.data.id,
+              raDeg: selected.data.ra,
+              decDeg: selected.data.dec,
+              mag: selected.data.mag,
+              con: selected.data.con,
+              bayer: selected.data.bayer,
+            };
+
+      void ensureDeepStars();
+      setRulerMode(false);
+      setRulerMeasurement(null);
+      setAsterismMode(false);
+      setAsterismDraft(null);
+      setAsterismSelectedId(null);
+      setAsterismPopover('none');
+      setStarHopStart(startAnchor);
+      setStarHopTarget(targetAnchor);
+      setStarHopActiveLegIndex(null);
+      // Launch guide step-by-step route without interactive click-capture so clicking another star deactivates Star Hopping
+      setStarHopMode(false);
+      setStarHopFromGuide(true);
+      setOptics((prev) => ({
+        ...prev,
+        showStarHop: false,
+        starHopAnchorStarId: star.id,
+      }));
+
+      const aRa = star.ra * DEG2RAD;
+      const aDec = star.dec * DEG2RAD;
+      const bRa = selected.data.ra * DEG2RAD;
+      const bDec = selected.data.dec * DEG2RAD;
+      const mx = Math.cos(aDec) * Math.cos(aRa) + Math.cos(bDec) * Math.cos(bRa);
+      const my = Math.cos(aDec) * Math.sin(aRa) + Math.cos(bDec) * Math.sin(bRa);
+      const mz = Math.sin(aDec) + Math.sin(bDec);
+      const norm = Math.hypot(mx, my, mz) || 1;
+      const midRaDeg = (((Math.atan2(my / norm, mx / norm) * RAD2DEG) % 360) + 360) % 360;
+      const midDecDeg = Math.asin(Math.max(-1, Math.min(1, mz / norm))) * RAD2DEG;
+      const targetFsz = Math.max(4, Math.min(75, guide.distanceDeg * 1.65 + 2.5));
+      setCenterLocked(false);
+      setView((prev) => ({
+        ...prev,
+        ra: midRaDeg / 15,
+        dec: Math.max(-89.5, Math.min(89.5, midDecDeg)),
+        fsz: targetFsz,
+      }));
+    },
+    [selected, layers.starLabelLanguage, ensureDeepStars]
   );
 
   const [observingListsState, setObservingListsState] = useState<ObservingListsState>(() => {
@@ -2425,6 +2889,7 @@ export default function App() {
               nextOptics = {
                 ...candidate,
                 showSelectionMark: nextOptics.showSelectionMark,
+                starHopAnchorStarId: nextOptics.starHopAnchorStarId ?? null,
               };
               setOptics(nextOptics);
               changed = true;
@@ -5034,11 +5499,18 @@ export default function App() {
     (track: ChallengeTrack) => {
       handleFrameChallengeTrack(track, true);
       window.setTimeout(() => {
+        const customTitle = `${track.title} 관측 투어 성도`;
         const dataUrl = canvasHandleRef.current?.renderPrintableChart({
-          title: `${track.title} 관측 투어 성도`,
+          title: customTitle,
+          mode: 'inverted',
         });
         if (dataUrl) {
-          setPrintPreview({ dataUrl, title: `${track.title} 관측 투어 성도` });
+          setPrintPreview({
+            dataUrl,
+            title: customTitle,
+            customTitle,
+            mode: 'inverted',
+          });
         }
       }, 120);
     },
@@ -5482,19 +5954,40 @@ export default function App() {
     }
   };
 
-  const handlePrintWhiteChart = () => {
-    const dataUrl = canvasHandleRef.current?.renderPrintableChart();
+  const handlePrintWhiteChart = (initialMode: 'as-is' | 'inverted' = 'as-is') => {
+    const dataUrl = canvasHandleRef.current?.renderPrintableChart({ mode: initialMode });
     if (dataUrl) {
-      setPrintPreview({ dataUrl, title: 'NoxChart 인쇄용 성도' });
+      setPrintPreview({
+        dataUrl,
+        title: 'NoxChart 인쇄용 성도',
+        mode: initialMode,
+      });
     } else {
       window.print();
     }
   };
 
+  const handleChangePrintMode = (nextMode: 'as-is' | 'inverted') => {
+    setPrintPreview((prev) => {
+      if (!prev || prev.mode === nextMode) return prev;
+      const dataUrl = canvasHandleRef.current?.renderPrintableChart({
+        title: prev.customTitle,
+        mode: nextMode,
+      });
+      if (!dataUrl) return prev;
+      return {
+        ...prev,
+        dataUrl,
+        mode: nextMode,
+      };
+    });
+  };
+
   const handleDownloadPrintablePng = () => {
     if (!printPreview) return;
     const link = document.createElement('a');
-    link.download = `noxchart-print-${view.coordSystem}-ra${view.ra.toFixed(2)}-dec${view.dec.toFixed(1)}.png`;
+    const modeTag = printPreview.mode === 'as-is' ? 'asis' : 'inverted';
+    link.download = `noxchart-print-${modeTag}-${view.coordSystem}-ra${view.ra.toFixed(2)}-dec${view.dec.toFixed(1)}.png`;
     link.href = printPreview.dataUrl;
     link.click();
   };
@@ -7089,12 +7582,33 @@ export default function App() {
         className={`no-print relative z-40 shrink-0 border-b ${ui.header}`}
         style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}
       >
+        <div className="relative flex items-center">
+          {headerScrollState.canLeft && (
+            <button
+              type="button"
+              onClick={() => scrollHeaderBy(-240)}
+              title="상단 메뉴바 왼쪽으로 이동"
+              aria-label="상단 메뉴바 왼쪽으로 슬라이드"
+              className="absolute left-0 top-0 bottom-0 z-20 w-8 flex items-center justify-start pl-1 cursor-pointer transition-opacity text-[var(--ui-text-primary)] hover:text-[var(--ui-accent-text)]"
+              style={{
+                background:
+                  'linear-gradient(to right, var(--ui-bg-main) 62%, transparent 100%)',
+              }}
+            >
+              <span className="w-6 h-7 rounded-md border flex items-center justify-center shadow-sm bg-[var(--ui-bg-surface)] border-[var(--ui-border)]">
+                <ChevronLeft className="w-3.5 h-3.5 shrink-0" />
+              </span>
+            </button>
+          )}
+
         <header
           ref={headerRef}
           onScroll={() => {
+            updateHeaderScrollState();
             if (cardinalMenuOpen) setCardinalMenuOpen(false);
             if (themeMenuOpen) setThemeMenuOpen(false);
             if (fovMenuOpen) setFovMenuOpen(false);
+            if (langMenuOpen) setLangMenuOpen(false);
           }}
           onWheel={(e) => {
             const el = headerRef.current;
@@ -7105,11 +7619,14 @@ export default function App() {
               el.scrollLeft += e.deltaY;
             }
           }}
-          className="h-12 overflow-x-auto overflow-y-hidden header-scroll touch-pan-x"
+          className="h-12 w-full overflow-x-auto overflow-y-hidden header-scroll touch-pan-x"
         >
-          <div className="h-full min-w-max w-full px-2 sm:px-3 flex items-center justify-between gap-1.5 sm:gap-2.5">
-        {/* Left: Brand */}
-        <div className="flex items-center gap-2.5 shrink-0">
+          <div
+            ref={headerContentRef}
+            className="h-full min-w-max w-full px-2 sm:px-3 flex items-center justify-between gap-1.5 sm:gap-2.5"
+          >
+        {/* Left: Brand & Quick Search Icon */}
+        <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={handleResetViewOnly}
@@ -7118,11 +7635,28 @@ export default function App() {
           >
             NoxChart
           </button>
+          {headerToolbarVisibility.quickSearch && (
+            <button
+              type="button"
+              onClick={() => setQuickSearchOpen((v) => !v)}
+              title="천체 빠른 탐색 (별 · 초신성 · 메시에 · NGC/IC · 태양계 · 별자리 · 좌표)"
+              aria-label="천체 빠른 탐색"
+              aria-pressed={quickSearchOpen}
+              className={`h-8 w-8 rounded-lg border flex items-center justify-center transition-colors shrink-0 cursor-pointer ${
+                quickSearchOpen
+                  ? 'bg-[var(--ui-accent)] border-[var(--ui-accent)] text-[var(--ui-accent-contrast)] shadow-xs'
+                  : 'bg-[var(--ui-bg-surface)] border-[var(--ui-border)] text-[var(--ui-text-secondary)] hover:text-[var(--ui-accent-text)] hover:bg-[var(--ui-bg-hover)]'
+              }`}
+            >
+              <Search className="w-4 h-4 shrink-0" />
+            </button>
+          )}
         </div>
 
         {/* Center: Coordinate System Switcher, Terrain Toggle, Cardinal Quick-Jump, Limiting Magnitude */}
         <div className="flex items-center gap-2 shrink-0">
           {/* Equatorial vs Horizontal Coordinate System Icon-Only Switcher */}
+          {headerToolbarVisibility.coordSystem && (
           <div
             className="flex items-center gap-1 p-0.5 rounded-lg border bg-[var(--ui-bg-surface)] border-[var(--ui-border)]"
             role="group"
@@ -7155,8 +7689,10 @@ export default function App() {
               <Mountain className="w-4 h-4" />
             </button>
           </div>
+          )}
 
           {/* Terrain Visibility Checkbox next to Horizontal Coordinate System */}
+          {headerToolbarVisibility.terrain && (
           <label
             title="지평선 아래 지형 실루엣 표시"
             className={`h-8 px-2 rounded-lg border flex items-center gap-1.5 text-[11px] font-medium cursor-pointer select-none whitespace-nowrap shrink-0 transition-colors ${
@@ -7180,8 +7716,10 @@ export default function App() {
             />
             <span>지형</span>
           </label>
+          )}
 
           {/* Day/Night Twilight & Atmospheric Extinction Quick Toggle (Sun icon next to Terrain) */}
+          {headerToolbarVisibility.twilight && (
           <button
             type="button"
             onClick={() =>
@@ -7211,8 +7749,10 @@ export default function App() {
           >
             <Sun className="w-4 h-4 shrink-0" />
           </button>
+          )}
 
           {/* Cardinal Direction Quick-Jump Dropdown (Compass icon -> 동/서/남/북 downward) */}
+          {headerToolbarVisibility.cardinal && (
           <div ref={cardinalMenuRef} className="relative shrink-0">
             <button
               type="button"
@@ -7277,8 +7817,10 @@ export default function App() {
                 document.body
               )}
           </div>
+          )}
 
           {/* Limiting Magnitude Display + Slider (2-row compact layout: badges on top, slider below) */}
+          {headerToolbarVisibility.magLimit && (
           <div
             className="flex flex-col justify-center gap-0.5 rounded-lg border px-2 py-0.5 shrink-0 bg-[var(--ui-bg-surface)] border-[var(--ui-border)] text-[var(--ui-text-secondary)]"
             title="현재 시야각 기준 항성 및 DSO 한계등급 조절"
@@ -7342,8 +7884,10 @@ export default function App() {
               </button>
             </div>
           </div>
+          )}
 
           {/* Temporary Hide Sky Layers — 7 Individual Category Icons */}
+          {headerToolbarVisibility.layerQuickHide && (
           <div
             className="flex items-center gap-0.5 p-0.5 rounded-lg border shrink-0 bg-[var(--ui-bg-surface)] border-[var(--ui-border)]"
             role="group"
@@ -7601,9 +8145,10 @@ export default function App() {
               );
             })}
           </div>
+          )}
 
           {/* Optical FOV Rings Quick-Check Dropdown */}
-          {(() => {
+          {headerToolbarVisibility.fovRings && (() => {
             const activeFovRingCount =
               Number(optics.showCrosshair) +
               Number(optics.showTelrad) +
@@ -7988,6 +8533,7 @@ export default function App() {
           })()}
 
           {/* Celestial Info Window Enable/Disable Toggle */}
+          {headerToolbarVisibility.infoWindowToggle && (
           <button
             type="button"
             onClick={() => {
@@ -8064,11 +8610,13 @@ export default function App() {
               </svg>
             )}
           </button>
+          )}
         </div>
 
         {/* Right: Theme Dropdown, Standalone Ruler (척도), Grouped Tool Box (관측목록/챌린지/작도), URL Share, PNG Export, Sensor FOV PNG, Print */}
         <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
           {/* Single-Icon Screen Theme Preset Dropdown (9 Curated Themes) */}
+          {headerToolbarVisibility.themeMenu && (
           <div ref={themeMenuRef} className="relative shrink-0">
             <button
               type="button"
@@ -8206,7 +8754,9 @@ export default function App() {
                 document.body
               )}
           </div>
+          )}
 
+          {headerToolbarVisibility.ruler && (
           <button
             type="button"
             onClick={handleToggleRulerMode}
@@ -8224,8 +8774,30 @@ export default function App() {
           >
             <Ruler className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
           </button>
+          )}
+
+          {headerToolbarVisibility.starHop && (
+          <button
+            type="button"
+            onClick={handleToggleStarHopMode}
+            title={
+              starHopMode
+                ? '스타 호핑 종료 (출발 밝은 별 → 목표 딥스카이 천체 경로 안내 중)'
+                : '스타 호핑 (밝은 별에서 딥스카이 천체까지 수동 도입 경로 안내)'
+            }
+            aria-label="스타 호핑"
+            aria-pressed={starHopMode}
+            className={`w-7 h-7 sm:w-8 sm:h-7 border flex items-center justify-center transition-colors shrink-0 cursor-pointer ${
+              starHopMode || starHopRoute ? ui.buttonActive : ui.buttonIdle
+            }`}
+            style={{ borderRadius: '4px' }}
+          >
+            <Route className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+          </button>
+          )}
 
           {/* Grouped Rectangular Box: 관측목록 · 챌린지 · 그리기 */}
+          {headerToolbarVisibility.rightTools && (
           <div
             className="flex items-center gap-0.5 p-0.5 rounded-lg border shrink-0 bg-[var(--ui-bg-surface)] border-[var(--ui-border)]"
             role="group"
@@ -8380,7 +8952,9 @@ export default function App() {
               );
             })()}
           </div>
+          )}
 
+          {headerToolbarVisibility.shareUrl && (
           <button
             type="button"
             onClick={handleCopyShareUrl}
@@ -8397,7 +8971,9 @@ export default function App() {
               <Share2 className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
             )}
           </button>
+          )}
 
+          {headerToolbarVisibility.exportPng && (
           <button
             type="button"
             onClick={() => canvasHandleRef.current?.exportPng()}
@@ -8408,7 +8984,9 @@ export default function App() {
           >
             <Download className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
           </button>
+          )}
 
+          {headerToolbarVisibility.exportSensorPng && (
           <button
             type="button"
             disabled={sensorPngExporting}
@@ -8459,23 +9037,117 @@ export default function App() {
               <Camera className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
             )}
           </button>
+          )}
 
+          {headerToolbarVisibility.printChart && (
           <button
             type="button"
-            onClick={handlePrintWhiteChart}
-            title="종이 성도 인쇄 (인쇄용 화이트 모드)"
-            aria-label="종이 성도 인쇄"
+            onClick={() => handlePrintWhiteChart('as-is')}
+            title="성도 인쇄 (있는 그대로 · 반전 선택)"
+            aria-label="성도 인쇄"
             className={`w-7 h-7 sm:w-8 sm:h-7 border flex items-center justify-center transition-colors shrink-0 ${ui.buttonIdle}`}
             style={{ borderRadius: '4px' }}
           >
             <Printer className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
           </button>
+          )}
 
-          {/* Far-Right Account Login & Settings Group */}
+          {/* Far-Right Live Translation, Account Login & Settings Group */}
+          {(headerToolbarVisibility.liveTranslate || headerToolbarVisibility.account) && (
           <div
             className={`flex items-center gap-1 pl-1.5 ml-0.5 border-l shrink-0 ${ui.divider}`}
           >
-            {authUser ? (
+            {/* Real-Time UI Translation Button (default Korean, placed left of Login) */}
+            {headerToolbarVisibility.liveTranslate && (
+            <>
+            <div ref={langMenuRef} className="relative shrink-0" data-no-translate="true">
+              {(() => {
+                const activeLangOpt =
+                  UI_LANGUAGE_OPTIONS.find((o) => o.code === liveTranslation.lang) ??
+                  UI_LANGUAGE_OPTIONS[0];
+                const isNonKo = liveTranslation.lang !== 'ko';
+                return (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      updateLangMenuPos();
+                      setLangMenuOpen((v) => !v);
+                    }}
+                    title={`실시간 번역 · 현재: ${activeLangOpt.nativeName} (${activeLangOpt.koName})`}
+                    aria-label="실시간 번역 언어 선택"
+                    aria-expanded={langMenuOpen}
+                    aria-haspopup="menu"
+                    className={`h-7 px-1.5 border flex items-center gap-1 transition-colors shrink-0 cursor-pointer ${
+                      langMenuOpen || isNonKo ? ui.buttonActive : ui.buttonIdle
+                    }`}
+                    style={{ borderRadius: '4px' }}
+                  >
+                    {liveTranslation.translating ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                    ) : (
+                      <Languages className="w-3.5 h-3.5 shrink-0" />
+                    )}
+                    <span className="text-[10.5px] font-semibold leading-none tracking-tight">
+                      {activeLangOpt.shortBadge}
+                    </span>
+                  </button>
+                );
+              })()}
+            </div>
+
+            {langMenuOpen &&
+              langMenuPos &&
+              createPortal(
+                <div
+                  ref={langDropdownRef}
+                  data-no-translate="true"
+                  role="menu"
+                  aria-label="실시간 번역 언어 선택"
+                  style={{ left: langMenuPos.left, top: langMenuPos.top }}
+                  className="fixed z-[120] w-[176px] p-1 rounded-lg border shadow-xl flex flex-col gap-0.5 bg-[var(--ui-bg-main)] border-[var(--ui-border)] text-[var(--ui-text-primary)]"
+                >
+                  <div className="px-2 py-1 text-[10px] font-semibold text-[var(--ui-text-muted)] flex items-center justify-between border-b border-[var(--ui-border)] mb-0.5">
+                    <span>실시간 번역</span>
+                    {liveTranslation.translating && (
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                    )}
+                  </div>
+                  {UI_LANGUAGE_OPTIONS.map((opt) => {
+                    const active = liveTranslation.lang === opt.code;
+                    return (
+                      <button
+                        key={opt.code}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={active}
+                        onClick={() => handleSelectUiLanguage(opt.code)}
+                        className={`w-full py-1.5 px-2 rounded-md flex items-center justify-between gap-2 text-[11px] font-medium transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-[var(--ui-accent)] text-[var(--ui-accent-contrast)] font-semibold'
+                            : 'text-[var(--ui-text-primary)] hover:text-[var(--ui-accent-text)] hover:bg-[var(--ui-bg-hover)]'
+                        }`}
+                      >
+                        <span className="flex items-center gap-1.5 min-w-0">
+                          <span className="w-5 text-center font-mono text-[10px] opacity-85 shrink-0">
+                            {opt.shortBadge}
+                          </span>
+                          <span className="truncate">{opt.nativeName}</span>
+                          {opt.isDefault && (
+                            <span className="text-[9px] opacity-75 shrink-0">(기본)</span>
+                          )}
+                        </span>
+                        {active && <Check className="w-3.5 h-3.5 shrink-0" />}
+                      </button>
+                    );
+                  })}
+                </div>,
+                document.body
+              )}
+            </>
+            )}
+
+            {headerToolbarVisibility.account && (
+            authUser ? (
               <button
                 type="button"
                 onClick={() => {
@@ -8534,11 +9206,31 @@ export default function App() {
                 <LogIn className="w-3.5 h-3.5 shrink-0" />
                 <span className="hidden sm:inline tracking-[-0.04em]">로그인</span>
               </button>
-            )}
+            ))}
           </div>
+          )}
         </div>
           </div>
         </header>
+
+          {headerScrollState.canRight && (
+            <button
+              type="button"
+              onClick={() => scrollHeaderBy(240)}
+              title="상단 메뉴바 오른쪽으로 이동"
+              aria-label="상단 메뉴바 오른쪽으로 슬라이드"
+              className="absolute right-0 top-0 bottom-0 z-20 w-8 flex items-center justify-end pr-1 cursor-pointer transition-opacity text-[var(--ui-text-primary)] hover:text-[var(--ui-accent-text)]"
+              style={{
+                background:
+                  'linear-gradient(to left, var(--ui-bg-main) 62%, transparent 100%)',
+              }}
+            >
+              <span className="w-6 h-7 rounded-md border flex items-center justify-center shadow-sm bg-[var(--ui-bg-surface)] border-[var(--ui-border)]">
+                <ChevronRight className="w-3.5 h-3.5 shrink-0" />
+              </span>
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Global floating error toast for Firebase Auth / Firestore Sync */}
@@ -8602,6 +9294,21 @@ export default function App() {
               onRulerPickPoint={handleRulerPickPoint}
               onClearRuler={handleClearRuler}
               onCloseRulerMode={handleCloseRulerMode}
+              starHopMode={starHopMode}
+              starHopStart={starHopStart}
+              starHopTarget={starHopTarget}
+              starHopRoute={starHopRoute}
+              starHopActiveLegIndex={starHopActiveLegIndex}
+              starHopShowFinderCircles={starHopShowFinderCircles}
+              onStarHopPickAnchor={handleStarHopPickAnchor}
+              onStarHopSelectLeg={handleStarHopSelectLeg}
+              onStarHopFitRoute={handleStarHopFitRoute}
+              onStarHopToggleFinderCircles={handleStarHopToggleFinderCircles}
+              onClearStarHop={handleClearStarHop}
+              onCloseStarHopMode={handleCloseStarHopMode}
+              onToggleStarHopMode={handleToggleStarHopMode}
+              onToggleAsterismMode={handleToggleAsterismMode}
+              onOpenQuickSearch={() => setQuickSearchOpen(true)}
               onToggleSessionItem={handleToggleSessionItem}
               onJumpCardinal={handleJumpCardinal}
               asterismMode={asterismMode}
@@ -8675,6 +9382,26 @@ export default function App() {
                   : undefined
               }
             />
+            <QuickExploreModal
+              open={quickSearchOpen}
+              onClose={() => setQuickSearchOpen(false)}
+              onOpenSidebarExplore={() => {
+                setRequestedSidebarTab((prev) => ({
+                  tab: 'explore',
+                  seq: (prev?.seq ?? 0) + 1,
+                }));
+                setLeftOpen(true);
+              }}
+              theme={theme}
+              view={view}
+              layers={layers}
+              observer={observer}
+              catalogs={catalogs}
+              onChangeView={handleChangeView}
+              onChangeLayers={setLayers}
+              onSelect={(item, opts) => handleSelect(item, opts)}
+              onUnlockCenter={handleUnlockCenter}
+            />
             {selected && detailWindowOpen && !tourState.active && (
               <CelestialInfoWindow
                 selected={selected}
@@ -8710,6 +9437,19 @@ export default function App() {
                 onOpenObservationLogsTab={() => {
                   setInspectorTab('log');
                   setRightOpen(true);
+                }}
+                activeStarHopStartId={
+                  starHopRoute &&
+                  starHopRoute.target.kind === selected.kind &&
+                  starHopRoute.target.id === selected.data.id
+                    ? starHopRoute.start.id
+                    : null
+                }
+                onStartStarHopFromGuide={handleStartStarHopFromGuide}
+                onClearInteractiveStarHop={handleCloseStarHopMode}
+                onSelectObject={(item) => {
+                  setSelected(item);
+                  setDetailWindowOpen(true);
                 }}
               />
             )}
@@ -8871,6 +9611,8 @@ export default function App() {
             onChangeUiFontSizeStep={setUiFontSizeStep}
             sidebarsPinned={sidebarsPinned}
             onChangeSidebarsPinned={setSidebarsPinned}
+            headerToolbarVisibility={headerToolbarVisibility}
+            onChangeHeaderToolbarVisibility={setHeaderToolbarVisibility}
             authUser={authUser}
             authReady={authReady}
             authBusy={authBusy}
@@ -9263,13 +10005,13 @@ export default function App() {
         </div>
       )}
 
-      {/* Printable White Star Chart Preview Modal */}
+      {/* Printable Star Chart Preview Modal (As-Is & Inverted modes) */}
       {printPreview && (
         <div
           className="no-print fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6"
           role="dialog"
           aria-modal="true"
-          aria-label="종이 성도 인쇄 미리보기"
+          aria-label="성도 인쇄 미리보기"
           onClick={() => setPrintPreview(null)}
         >
           <div
@@ -9278,18 +10020,54 @@ export default function App() {
             onClick={(e) => e.stopPropagation()}
           >
             <div
-              className={`px-3.5 py-2.5 border-b flex items-center justify-between gap-2 shrink-0 ${ui.divider}`}
+              className={`px-3.5 py-2.5 border-b flex flex-wrap items-center justify-between gap-2 shrink-0 ${ui.divider}`}
             >
               <div className="flex items-center gap-2 min-w-0">
                 <Printer className={`w-4 h-4 shrink-0 ${ui.accentText}`} />
                 <span className={`text-xs sm:text-sm font-semibold truncate ${ui.textPrimary}`}>
                   {printPreview.title}
                 </span>
-                <span className={`hidden sm:inline text-[11px] ${ui.textMuted}`}>
-                  · A4 가로 인쇄 최적화 (화이트 모드)
+                <span className={`hidden md:inline text-[11px] ${ui.textMuted}`}>
+                  · A4 가로 ({printPreview.mode === 'as-is' ? '현재 화면 그대로' : '색상 반전'})
                 </span>
               </div>
-              <div className="flex items-center gap-1.5 shrink-0">
+
+              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                {/* Print color mode switcher */}
+                <div
+                  className={`inline-flex items-center border p-0.5 ${ui.divider}`}
+                  style={{ borderRadius: '5px' }}
+                  role="group"
+                  aria-label="인쇄 색상 방식"
+                >
+                  <button
+                    type="button"
+                    onClick={() => handleChangePrintMode('as-is')}
+                    className={`h-6 px-2.5 text-[11px] font-semibold transition-colors ${
+                      printPreview.mode === 'as-is'
+                        ? ui.buttonActive
+                        : `${ui.textSecondary} hover:opacity-100 opacity-80`
+                    }`}
+                    style={{ borderRadius: '3px' }}
+                    title="현재 화면의 테마와 배경(HiPS 포함)을 있는 그대로 인쇄합니다"
+                  >
+                    있는 그대로 인쇄
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleChangePrintMode('inverted')}
+                    className={`h-6 px-2.5 text-[11px] font-semibold transition-colors ${
+                      printPreview.mode === 'inverted'
+                        ? ui.buttonActive
+                        : `${ui.textSecondary} hover:opacity-100 opacity-80`
+                    }`}
+                    style={{ borderRadius: '3px' }}
+                    title="종이 인쇄용으로 흑백 색상을 반전해 선명하게 인쇄합니다"
+                  >
+                    반전해서 인쇄
+                  </button>
+                </div>
+
                 <button
                   type="button"
                   onClick={handleDownloadPrintablePng}
@@ -9297,7 +10075,7 @@ export default function App() {
                   style={{ borderRadius: '4px' }}
                 >
                   <Download className="w-3.5 h-3.5 shrink-0" />
-                  <span>인쇄용 PNG 저장</span>
+                  <span>PNG 저장</span>
                 </button>
                 <button
                   type="button"
@@ -9324,7 +10102,11 @@ export default function App() {
               <img
                 src={printPreview.dataUrl}
                 alt={printPreview.title}
-                className="max-w-full max-h-[76vh] w-auto h-auto object-contain bg-white shadow-xl border border-slate-300"
+                className={`max-w-full max-h-[76vh] w-auto h-auto object-contain shadow-xl border ${
+                  printPreview.mode === 'as-is' && theme !== 'white'
+                    ? 'bg-slate-950 border-slate-700'
+                    : 'bg-white border-slate-300'
+                }`}
               />
             </div>
           </div>

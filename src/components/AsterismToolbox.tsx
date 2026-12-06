@@ -2173,44 +2173,46 @@ export function AsterismToolbox({
                         ))}
                       </div>
 
-                      <div>
-                        <div className="flex items-center justify-between text-[10px]">
-                          <span className={ui.textSecondary}>선 두께</span>
-                          <span className={`font-mono tabular-nums ${ui.textPrimary}`}>
-                            {selectedObj.lineWidth.toFixed(1)}px
-                          </span>
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <div className="flex items-center justify-between text-[10px]">
+                            <span className={ui.textSecondary}>선 두께</span>
+                            <span className={`font-mono tabular-nums ${ui.textPrimary}`}>
+                              {selectedObj.lineWidth.toFixed(1)}px
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            min={0.5}
+                            max={10.0}
+                            step={0.1}
+                            value={selectedObj.lineWidth}
+                            onChange={(e) =>
+                              onUpdateObject(selectedObj.id, { lineWidth: Number(e.target.value) })
+                            }
+                            className={`w-full h-1.5 cursor-pointer ${accentRangeCls}`}
+                          />
                         </div>
-                        <input
-                          type="range"
-                          min={0.5}
-                          max={10.0}
-                          step={0.1}
-                          value={selectedObj.lineWidth}
-                          onChange={(e) =>
-                            onUpdateObject(selectedObj.id, { lineWidth: Number(e.target.value) })
-                          }
-                          className={`w-full h-1.5 cursor-pointer ${accentRangeCls}`}
-                        />
-                      </div>
 
-                      <div>
-                        <div className="flex items-center justify-between text-[10px]">
-                          <span className={ui.textSecondary}>선 투명도</span>
-                          <span className={`font-mono tabular-nums ${ui.textPrimary}`}>
-                            {Math.round(selectedObj.opacity * 100)}%
-                          </span>
+                        <div>
+                          <div className="flex items-center justify-between text-[10px]">
+                            <span className={ui.textSecondary}>선 투명도</span>
+                            <span className={`font-mono tabular-nums ${ui.textPrimary}`}>
+                              {Math.round(selectedObj.opacity * 100)}%
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            min={0.1}
+                            max={1.0}
+                            step={0.05}
+                            value={selectedObj.opacity}
+                            onChange={(e) =>
+                              onUpdateObject(selectedObj.id, { opacity: Number(e.target.value) })
+                            }
+                            className={`w-full h-1.5 cursor-pointer ${accentRangeCls}`}
+                          />
                         </div>
-                        <input
-                          type="range"
-                          min={0.1}
-                          max={1.0}
-                          step={0.05}
-                          value={selectedObj.opacity}
-                          onChange={(e) =>
-                            onUpdateObject(selectedObj.id, { opacity: Number(e.target.value) })
-                          }
-                          className={`w-full h-1.5 cursor-pointer ${accentRangeCls}`}
-                        />
                       </div>
                     </div>
                   )}

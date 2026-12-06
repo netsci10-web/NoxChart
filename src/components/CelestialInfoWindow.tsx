@@ -1,5 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
+  ArrowLeftToLine,
+  ArrowRightToLine,
   BookmarkCheck,
   BookmarkPlus,
   BookOpen,
@@ -9,10 +12,14 @@ import {
   ChevronRight,
   Circle,
   Crosshair,
+  ExternalLink,
+  Loader2,
   MapPin,
+  Maximize2,
   Navigation,
   Pencil,
   Plus,
+  RefreshCw,
   Route,
   Share2,
   Star,
@@ -21,6 +28,12 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
+import {
+  CobsCometDetails,
+  fetchCobsCometDetails,
+  formatCobsShortDate,
+  formatCobsTailUnit,
+} from '../utils/cobsApi';
 import { CatalogSnapshot } from '../data/catalogLoader';
 import { isMagCoveredByLocalCatalog } from '../utils/localStarCatalogs';
 import {
@@ -37,6 +50,7 @@ import {
   OpticsSettings,
   SavedObservingSite,
   SelectedItem,
+  StarHopGuide,
   ThemeMode,
 } from '../types/astronomy';
 import {
@@ -75,7 +89,14 @@ import {
 } from '../utils/observationLogStorage';
 import { computePlanetOrientation } from '../utils/planetRenderer';
 import { getSolarSystemBodies } from '../utils/solarSystem';
+import {
+  fetchSupernovaDetails,
+  formatSupernovaDistanceFromZ,
+  getSupernovaTypeDescriptionKo,
+  SupernovaDetails,
+} from '../utils/supernovae';
 import { getUiTheme } from '../utils/themeClasses';
+import { CobsLightcurveChart } from './CobsLightcurveChart';
 import { TargetShareModal } from './TargetShareModal';
 
 const IAU_CONSTELLATION_NAMES: Record<string, string> = {
@@ -211,6 +232,10 @@ export interface CelestialInfoWindowProps {
     observed: boolean
   ) => void;
   onOpenObservationLogsTab: () => void;
+  activeStarHopStartId?: string | null;
+  onStartStarHopFromGuide?: (guide: StarHopGuide) => void;
+  onClearInteractiveStarHop?: () => void;
+  onSelectObject?: (item: SelectedItem) => void;
 }
 
 export function CelestialInfoWindow({
@@ -245,6 +270,10 @@ export function CelestialInfoWindow({
   onDeleteObservationLog,
   onToggleObjectObserved,
   onOpenObservationLogsTab,
+  activeStarHopStartId = null,
+  onStartStarHopFromGuide,
+  onClearInteractiveStarHop,
+  onSelectObject,
 }: CelestialInfoWindowProps) {
   const ui = getUiTheme(theme);
   const [detailTargetListId, setDetailTargetListId] = useState<string>('__tonight__');
@@ -259,10 +288,184 @@ export function CelestialInfoWindow({
     notes: string;
   } | null>(null);
 
+  const [cobsState, setCobsState] = useState<{
+    loading: boolean;
+    data: CobsCometDetails | null;
+    error: string | null;
+    des: string | null;
+  }>({ loading: false, data: null, error: null, des: null });
+  const [cobsShowAllObs, setCobsShowAllObs] = useState(false);
+  const [cobsReloadTick, setCobsReloadTick] = useState(0);
+  const [cobsPoppedOut, setCobsPoppedOut] = useState(false);
+
+  const [snDetailState, setSnDetailState] = useState<{
+    loading: boolean;
+    data: SupernovaDetails | null;
+    error: string | null;
+    snId: string | null;
+  }>({ loading: false, data: null, error: null, snId: null });
+  const [snShowAllObs, setSnShowAllObs] = useState(false);
+  const [snReloadTick, setSnReloadTick] = useState(0);
+  const [snPoppedOut, setSnPoppedOut] = useState(false);
+
+  const [dsoPhotoStatus, setDsoPhotoStatus] = useState<'loading' | 'loaded' | 'error'>('loading');
+  const [dsoPhotoModalOpen, setDsoPhotoModalOpen] = useState(false);
+
+  const selectedCometDes =
+    selected.kind === 'planet' && selected.data.group === 'comet'
+      ? selected.data.name || selected.data.id
+      : null;
+
+  const selectedSnMeta =
+    selected.kind === 'star' && selected.data.supernova ? selected.data.supernova : null;
+  const selectedSnId = selectedSnMeta?.snId ?? null;
+  const selectedSnSubPageUrl = selectedSnMeta?.subPageUrl;
+
+  const dsoPhotoPreview = useMemo(() => {
+    if (selected.kind === 'star' && selected.data.supernova) {
+      const sn = selected.data;
+      const fovDeg = 8 / 60; // 8 arcmin DSS2 field centered on host galaxy / supernova
+      const raStr = sn.ra.toFixed(5);
+      const decStr = sn.dec.toFixed(5);
+      const fovStr = fovDeg.toFixed(4);
+      const buildUrl = (px: number) =>
+        `https://alasky.cds.unistra.fr/hips-image-services/hips2fits?hips=CDS%2FP%2FDSS2%2Fcolor&ra=${raStr}&dec=${decStr}&fov=${fovStr}&width=${px}&height=${px}&projection=TAN&format=jpg`;
+      return {
+        thumbUrl: buildUrl(192),
+        largeUrl: buildUrl(560),
+        fovArcmin: fovDeg * 60,
+      };
+    }
+    if (selected.kind !== 'dso') return null;
+    const dso = selected.data;
+    const fallbackArcmin =
+      dso.type === 'PN'
+        ? 2.5
+        : dso.type === 'GC'
+        ? 9
+        : dso.type === 'OC' || dso.type === 'AST'
+        ? 18
+        : dso.type === 'GX'
+        ? 6
+        : dso.type === 'DN' || dso.type === 'SNR'
+        ? 24
+        : dso.type === 'DARK'
+        ? 30
+        : 12;
+    const baseArcmin = Number.isFinite(dso.majAx) && dso.majAx > 0 ? dso.majAx : fallbackArcmin;
+    const fovDeg = Math.max(0.1, Math.min(3.5, (baseArcmin / 60) * 2.25));
+    const raStr = dso.ra.toFixed(5);
+    const decStr = dso.dec.toFixed(5);
+    const fovStr = fovDeg.toFixed(4);
+    const buildUrl = (px: number) =>
+      `https://alasky.cds.unistra.fr/hips-image-services/hips2fits?hips=CDS%2FP%2FDSS2%2Fcolor&ra=${raStr}&dec=${decStr}&fov=${fovStr}&width=${px}&height=${px}&projection=TAN&format=jpg`;
+    return {
+      thumbUrl: buildUrl(192),
+      largeUrl: buildUrl(560),
+      fovArcmin: fovDeg * 60,
+    };
+  }, [selected]);
+
   useEffect(() => {
     setDetailLogDraft(null);
     setShareOpen(false);
+    setCobsShowAllObs(false);
+    setCobsPoppedOut(false);
+    setSnShowAllObs(false);
+    setSnPoppedOut(false);
+    setDsoPhotoStatus('loading');
+    setDsoPhotoModalOpen(false);
   }, [selected.data.id]);
+
+  useEffect(() => {
+    if (!cobsPoppedOut) return;
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setCobsPoppedOut(false);
+    };
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, [cobsPoppedOut]);
+
+  useEffect(() => {
+    if (!snPoppedOut) return;
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSnPoppedOut(false);
+    };
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, [snPoppedOut]);
+
+  useEffect(() => {
+    if (!dsoPhotoModalOpen) return;
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setDsoPhotoModalOpen(false);
+    };
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, [dsoPhotoModalOpen]);
+
+  useEffect(() => {
+    if (!selectedCometDes) {
+      setCobsState({ loading: false, data: null, error: null, des: null });
+      return;
+    }
+    const ctrl = new AbortController();
+    setCobsState((prev) => ({
+      loading: true,
+      data: prev.des === selectedCometDes ? prev.data : null,
+      error: null,
+      des: selectedCometDes,
+    }));
+    void fetchCobsCometDetails(selectedCometDes, {
+      force: cobsReloadTick > 0,
+      signal: ctrl.signal,
+    }).then((res) => {
+      if (ctrl.signal.aborted) return;
+      setCobsState({
+        loading: false,
+        data: res.data,
+        error: res.error ?? null,
+        des: selectedCometDes,
+      });
+    });
+    return () => ctrl.abort();
+  }, [selectedCometDes, cobsReloadTick]);
+
+  useEffect(() => {
+    if (!selectedSnId) {
+      setSnDetailState({ loading: false, data: null, error: null, snId: null });
+      return;
+    }
+    let cancelled = false;
+    setSnDetailState((prev) => ({
+      loading: true,
+      data: prev.snId === selectedSnId ? prev.data : null,
+      error: null,
+      snId: selectedSnId,
+    }));
+    void fetchSupernovaDetails(selectedSnId, selectedSnSubPageUrl, snReloadTick > 0)
+      .then((data) => {
+        if (cancelled) return;
+        setSnDetailState({
+          loading: false,
+          data,
+          error: null,
+          snId: selectedSnId,
+        });
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setSnDetailState((prev) => ({
+          loading: false,
+          data: prev.snId === selectedSnId ? prev.data : null,
+          error: err instanceof Error ? err.message : '초신성 상세 정보를 불러오지 못했습니다.',
+          snId: selectedSnId,
+        }));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedSnId, selectedSnSubPageUrl, snReloadTick]);
 
   useEffect(() => {
     if (
@@ -312,13 +515,20 @@ export function CelestialInfoWindow({
   );
 
   const hopGuides = useMemo(() => {
+    const isEn = nameLanguage === 'en';
     const label =
       selected.kind === 'dso'
         ? selected.data.id
         : selected.kind === 'planet'
-        ? selected.data.koName
+        ? isEn
+          ? selected.data.name || selected.data.koName
+          : selected.data.koName
         : selected.kind === 'double'
-        ? selected.data.koName || selected.data.name || selected.data.bayer || selected.data.disc
+        ? isEn
+          ? selected.data.name || selected.data.bayer || selected.data.disc
+          : selected.data.koName || selected.data.name || selected.data.bayer || selected.data.disc
+        : isEn
+        ? selected.data.name || selected.data.bayer || selected.data.id
         : selected.data.koName || selected.data.name || selected.data.bayer || selected.data.id;
     return findStarHopGuides(
       selected.data.ra,
@@ -328,43 +538,131 @@ export function CelestialInfoWindow({
       selected.kind === 'star' ? selected.data.id : undefined,
       selected.kind === 'star' ? selected.data.hip : undefined,
       catalogs.constellations,
-      constellationLineStyle
+      constellationLineStyle,
+      nameLanguage
     );
-  }, [selected, catalogs.brightStars, catalogs.constellations, constellationLineStyle]);
+  }, [selected, catalogs.brightStars, catalogs.constellations, constellationLineStyle, nameLanguage]);
 
-  const focusHopRoute = (
-    fromRa: number,
-    fromDec: number,
-    toRa: number,
-    toDec: number,
-    distDeg: number
-  ) => {
-    const a1 = fromRa * DEG2RAD;
-    const d1 = fromDec * DEG2RAD;
-    const a2 = toRa * DEG2RAD;
-    const d2 = toDec * DEG2RAD;
+  const activeHopAnchorId = useMemo(() => {
+    if (activeStarHopStartId && hopGuides.some((g) => g.fromStar.id === activeStarHopStartId)) {
+      return activeStarHopStartId;
+    }
+    if (
+      optics.showStarHop &&
+      optics.starHopAnchorStarId &&
+      hopGuides.some((g) => g.fromStar.id === optics.starHopAnchorStarId)
+    ) {
+      return optics.starHopAnchorStarId;
+    }
+    return null;
+  }, [activeStarHopStartId, optics.showStarHop, optics.starHopAnchorStarId, hopGuides]);
+
+  const orderedHopGuidesForShare = useMemo(() => {
+    if (!activeHopAnchorId) return hopGuides;
+    const chosen = hopGuides.find((g) => g.fromStar.id === activeHopAnchorId);
+    if (!chosen) return hopGuides;
+    return [chosen, ...hopGuides.filter((g) => g.fromStar.id !== activeHopAnchorId)];
+  }, [hopGuides, activeHopAnchorId]);
+
+  const focusHopRoute = (guide: StarHopGuide) => {
+    const isCurrentlyFocused =
+      activeStarHopStartId === guide.fromStar.id ||
+      (optics.showStarHop && optics.starHopAnchorStarId === guide.fromStar.id);
+
+    // Clicking '보기' again on the already-active anchor star releases/deactivates it
+    if (isCurrentlyFocused) {
+      if (activeStarHopStartId) {
+        onClearInteractiveStarHop?.();
+      }
+      onChangeOptics((p) => ({
+        ...p,
+        showStarHop: false,
+        starHopAnchorStarId: null,
+      }));
+      return;
+    }
+
+    if (activeStarHopStartId && onStartStarHopFromGuide) {
+      onStartStarHopFromGuide(guide);
+      return;
+    }
+
+    const a1 = guide.fromStar.ra * DEG2RAD;
+    const d1 = guide.fromStar.dec * DEG2RAD;
+    const a2 = guide.toRa * DEG2RAD;
+    const d2 = guide.toDec * DEG2RAD;
     const mx = Math.cos(d1) * Math.cos(a1) + Math.cos(d2) * Math.cos(a2);
     const my = Math.cos(d1) * Math.sin(a1) + Math.cos(d2) * Math.sin(a2);
     const mz = Math.sin(d1) + Math.sin(d2);
     const len = Math.hypot(mx, my, mz) || 1;
     const midRaDeg = (((Math.atan2(my / len, mx / len) * RAD2DEG) + 360) % 360);
     const midDecDeg = Math.asin(Math.max(-1, Math.min(1, mz / len))) * RAD2DEG;
-    onChangeOptics((p) => ({ ...p, showStarHop: true }));
+    onChangeOptics((p) => ({
+      ...p,
+      showStarHop: true,
+      starHopAnchorStarId: guide.fromStar.id,
+    }));
     onChangeView((p) => ({
       ...p,
       ra: ((midRaDeg / 15) % 24 + 24) % 24,
       dec: midDecDeg,
-      fsz: Math.max(10, Math.min(95, distDeg * 1.95)),
+      fsz: Math.max(10, Math.min(95, guide.distanceDeg * 1.95)),
     }));
   };
 
-  const focusAnchorStar = (fromRa: number, fromDec: number, distDeg: number) => {
-    onChangeOptics((p) => ({ ...p, showStarHop: true }));
+  const focusAnchorStar = (guide: StarHopGuide) => {
+    if (activeStarHopStartId) {
+      onClearInteractiveStarHop?.();
+    }
+    onChangeOptics((p) => ({
+      ...p,
+      showStarHop: true,
+      starHopAnchorStarId: guide.fromStar.id,
+    }));
     onChangeView((p) => ({
       ...p,
-      ra: ((fromRa / 15) % 24 + 24) % 24,
-      dec: fromDec,
-      fsz: Math.max(12, Math.min(60, Math.max(18, distDeg * 2.4))),
+      ra: ((guide.fromStar.ra / 15) % 24 + 24) % 24,
+      dec: guide.fromStar.dec,
+      fsz: Math.max(12, Math.min(60, Math.max(18, guide.distanceDeg * 2.4))),
+    }));
+  };
+
+  const focusAllHopRoutes = () => {
+    if (activeStarHopStartId) {
+      onClearInteractiveStarHop?.();
+    }
+    onChangeOptics((p) => ({
+      ...p,
+      showStarHop: true,
+      starHopAnchorStarId: null,
+    }));
+    const pts: Array<{ ra: number; dec: number }> = [
+      { ra: selected.data.ra, dec: selected.data.dec },
+      ...hopGuides.map((g) => ({ ra: g.fromStar.ra, dec: g.fromStar.dec })),
+    ];
+    let sx = 0;
+    let sy = 0;
+    let sz = 0;
+    for (const pt of pts) {
+      const a = pt.ra * DEG2RAD;
+      const d = pt.dec * DEG2RAD;
+      sx += Math.cos(d) * Math.cos(a);
+      sy += Math.cos(d) * Math.sin(a);
+      sz += Math.sin(d);
+    }
+    const len = Math.hypot(sx, sy, sz) || 1;
+    const midRaDeg = (((Math.atan2(sy / len, sx / len) * RAD2DEG) + 360) % 360);
+    const midDecDeg = Math.asin(Math.max(-1, Math.min(1, sz / len))) * RAD2DEG;
+    let maxRadiusDeg = 6;
+    for (const pt of pts) {
+      const d = angularDistanceDeg(midRaDeg, midDecDeg, pt.ra, pt.dec);
+      if (d > maxRadiusDeg) maxRadiusDeg = d;
+    }
+    onChangeView((p) => ({
+      ...p,
+      ra: ((midRaDeg / 15) % 24 + 24) % 24,
+      dec: midDecDeg,
+      fsz: Math.max(16, Math.min(110, maxRadiusDeg * 2.45 + 6)),
     }));
   };
 
@@ -921,30 +1219,84 @@ export function CelestialInfoWindow({
 
       {/* Scrollable Detail Body */}
       <div className="flex-1 min-h-0 overflow-y-auto astro-scroll p-2.5 text-[11px] space-y-3">
-        {/* Title, Classification & All Alternate Names / Catalog Designations */}
+        {/* Title, Classification, DSO Thumbnail & All Alternate Names / Catalog Designations */}
         <div className="space-y-1">
-          {objectNamesSummary.conLabel && (
-            <div className={`text-[10px] tracking-[-0.03em] leading-snug break-words ${ui.textMuted}`}>
-              {objectNamesSummary.conLabel}
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0 flex-1 space-y-1">
+              {objectNamesSummary.conLabel && (
+                <div className={`text-[10px] tracking-[-0.03em] leading-snug break-words ${ui.textMuted}`}>
+                  {objectNamesSummary.conLabel}
+                </div>
+              )}
+              <h2
+                className={`text-[15px] font-semibold leading-tight tracking-[-0.04em] break-keep ${ui.textPrimary}`}
+              >
+                {objectNamesSummary.primaryTitle}
+              </h2>
+              <div className={`text-[10.5px] tracking-[-0.04em] truncate ${ui.textSecondary}`}>
+                {selected.kind === 'dso'
+                  ? getDsoTypeLabel(selected.data.type)
+                  : selected.kind === 'planet'
+                  ? selected.data.category
+                  : selected.kind === 'double'
+                  ? selected.data.isMultiple
+                    ? `다중성 (Multiple Star · ${selected.data.compCount}구성성)`
+                    : '이중성 (Double Star · 2구성성)'
+                  : selected.data.supernova
+                  ? `초신성 (Supernova${
+                      selected.data.supernova.snType &&
+                      selected.data.supernova.snType.toLowerCase() !== 'unk'
+                        ? ` · Type ${selected.data.supernova.snType}`
+                        : ''
+                    })`
+                  : selected.data.gaiaId
+                  ? 'Gaia DR3 항성 (ESA Gaia DR3)'
+                  : '항성 (Fixed Star)'}
+              </div>
             </div>
-          )}
-          <h2
-            className={`text-[15px] font-semibold leading-tight tracking-[-0.04em] break-keep ${ui.textPrimary}`}
-          >
-            {objectNamesSummary.primaryTitle}
-          </h2>
-          <div className={`text-[10.5px] tracking-[-0.04em] truncate ${ui.textSecondary}`}>
-            {selected.kind === 'dso'
-              ? getDsoTypeLabel(selected.data.type)
-              : selected.kind === 'planet'
-              ? selected.data.category
-              : selected.kind === 'double'
-              ? selected.data.isMultiple
-                ? `다중성 (Multiple Star · ${selected.data.compCount}구성성)`
-                : '이중성 (Double Star · 2구성성)'
-              : selected.data.gaiaId
-              ? 'Gaia DR3 항성 (ESA Gaia DR3)'
-              : '항성 (Fixed Star)'}
+
+            {dsoPhotoPreview && dsoPhotoStatus !== 'error' && (
+              <button
+                type="button"
+                onClick={() => setDsoPhotoModalOpen(true)}
+                title={`${objectNamesSummary.primaryTitle} DSS2 실사 사진 확대 보기 (시야 ${
+                  dsoPhotoPreview.fovArcmin >= 60
+                    ? `${(dsoPhotoPreview.fovArcmin / 60).toFixed(1)}°`
+                    : `${dsoPhotoPreview.fovArcmin.toFixed(0)}′`
+                })`}
+                aria-label={`${objectNamesSummary.primaryTitle} 사진 확대 보기`}
+                className={`relative w-[76px] h-[76px] shrink-0 overflow-hidden border transition-transform hover:scale-[1.03] cursor-pointer group ${ui.border} ${
+                  theme === 'white' ? 'bg-slate-900' : 'bg-black'
+                }`}
+                style={{ borderRadius: '6px' }}
+              >
+                {dsoPhotoStatus === 'loading' && (
+                  <div className="absolute inset-0 flex items-center justify-center">
+                    <Loader2 className={`w-3.5 h-3.5 animate-spin ${ui.textMuted}`} />
+                  </div>
+                )}
+                <img
+                  key={dsoPhotoPreview.thumbUrl}
+                  src={dsoPhotoPreview.thumbUrl}
+                  alt={objectNamesSummary.primaryTitle}
+                  loading="eager"
+                  onLoad={() => setDsoPhotoStatus('loaded')}
+                  onError={() => setDsoPhotoStatus('error')}
+                  className={`w-full h-full object-cover transition-opacity duration-200 ${
+                    dsoPhotoStatus === 'loaded' ? 'opacity-100' : 'opacity-0'
+                  } ${
+                    theme === 'red'
+                      ? 'grayscale sepia hue-rotate-[-50deg] saturate-[3.5] brightness-75'
+                      : ''
+                  }`}
+                />
+                {dsoPhotoStatus === 'loaded' && (
+                  <span className="absolute bottom-0.5 right-0.5 px-1 py-0.2 rounded bg-black/65 text-[8px] font-mono text-white/80 leading-tight opacity-85 group-hover:opacity-100">
+                    DSS2
+                  </span>
+                )}
+              </button>
+            )}
           </div>
           {objectNamesSummary.allLabels.length > 0 && (
             <div className="pt-1 flex flex-wrap gap-1">
@@ -1293,6 +1645,15 @@ export function CelestialInfoWindow({
                 </div>
               )}
             </>
+          ) : selected.data.supernova ? (
+            <div className="flex items-center justify-between gap-1 px-2 py-1.5">
+              <span className={`whitespace-nowrap tracking-[-0.06em] shrink-0 ${ui.textMuted}`}>
+                카탈로그 출처
+              </span>
+              <span className="font-mono text-[10px] tracking-[-0.04em] text-right truncate">
+                Latest Supernovae (Rochester)
+              </span>
+            </div>
           ) : (
             <>
               <div className="flex items-center justify-between gap-1 px-2 py-1.5">
@@ -1355,6 +1716,1072 @@ export function CelestialInfoWindow({
             </>
           )}
         </div>
+
+        {/* Live Supernova Observation Info (Rochester Astronomy) */}
+        {selected.kind === 'star' &&
+          selected.data.supernova &&
+          (() => {
+            const sn = selected.data.supernova;
+            const hasHost =
+              Boolean(sn.hostGalaxy) &&
+              sn.hostGalaxy.toLowerCase() !== 'none' &&
+              sn.hostGalaxy.toLowerCase() !== 'anonymous' &&
+              sn.hostGalaxy.toLowerCase() !== 'anonymous galaxy';
+            const hostDsoMatch = sn.hostDsoId
+              ? catalogs.dsosBright.find((d) => d.id === sn.hostDsoId) ??
+                catalogs.dsosDeep.find((d) => d.id === sn.hostDsoId) ??
+                null
+              : null;
+            const DockBackArrowIcon = dockSide === 'left' ? ArrowLeftToLine : ArrowRightToLine;
+            const snTypeInfo = getSupernovaTypeDescriptionKo(sn.snType);
+            const snDist = formatSupernovaDistanceFromZ(sn.redshift);
+            const detail = snDetailState.snId === sn.snId ? snDetailState.data : null;
+            const totalObsCount = detail?.summary.totalObservations ?? 0;
+
+            const renderSupernovaBody = (expanded: boolean) => {
+              const latestMag = detail?.summary.latestMag ?? selected.data.mag;
+              const latestDate = detail?.summary.latestDate ?? sn.lastObsDate ?? null;
+              const latestFilter = detail?.summary.latestFilter ?? null;
+              const peakMag = detail?.summary.peakMag ?? null;
+              const peakDate = detail?.summary.peakDate ?? null;
+              const visibleObs =
+                expanded || snShowAllObs
+                  ? detail?.recentObservations ?? []
+                  : (detail?.recentObservations ?? []).slice(0, 4);
+
+              return (
+                <div className={expanded ? 'space-y-3' : 'space-y-2'}>
+                  {/* Photometry, Type & Distance Summary Grid (2 cols inline, 4 cols popped out) */}
+                  <div
+                    className={`grid ${
+                      expanded
+                        ? 'grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]'
+                        : 'grid-cols-2 gap-1 text-[10px]'
+                    }`}
+                  >
+                    <div className={`px-2 py-1.5 border rounded ${ui.panelMuted} ${ui.border}`}>
+                      <div className={`${expanded ? 'text-[10px]' : 'text-[9px]'} ${ui.textMuted}`}>
+                        최근 관측 등급
+                      </div>
+                      <div className={`font-mono font-semibold tabular-nums ${ui.textPrimary}`}>
+                        {latestMag.toFixed(1)}m
+                        {sn.isStaleOverMonth ? '*' : ''}
+                        {(latestFilter || latestDate) && (
+                          <span className={`ml-1 font-normal text-[9px] ${ui.textMuted}`}>
+                            {latestFilter ? `${latestFilter} ` : ''}
+                            {latestDate ? latestDate.replace(/^\d{4}\//, '').slice(0, 5) : ''}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className={`px-2 py-1.5 border rounded ${ui.panelMuted} ${ui.border}`}>
+                      <div className={`${expanded ? 'text-[10px]' : 'text-[9px]'} ${ui.textMuted}`}>
+                        최대 밝기 (Peak)
+                      </div>
+                      <div className={`font-mono font-semibold tabular-nums ${ui.textPrimary}`}>
+                        {peakMag !== null ? `${peakMag.toFixed(1)}m` : `${selected.data.mag.toFixed(1)}m`}
+                        {peakDate && (
+                          <span className={`ml-1 font-normal text-[9px] ${ui.textMuted}`}>
+                            {peakDate.replace(/^\d{4}\//, '').slice(0, 5)}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {(expanded || sn.snType || snDist) && (
+                      <>
+                        <div className={`px-2 py-1.5 border rounded ${ui.panelMuted} ${ui.border}`}>
+                          <div className={`${expanded ? 'text-[10px]' : 'text-[9px]'} ${ui.textMuted}`}>
+                            초신성 유형
+                          </div>
+                          <div className={`font-mono font-semibold truncate ${ui.textPrimary}`}>
+                            {sn.snType && sn.snType.toLowerCase() !== 'unk'
+                              ? `Type ${sn.snType}`
+                              : '미분류 (AT)'}
+                          </div>
+                        </div>
+                        <div className={`px-2 py-1.5 border rounded ${ui.panelMuted} ${ui.border}`}>
+                          <div className={`${expanded ? 'text-[10px]' : 'text-[9px]'} ${ui.textMuted}`}>
+                            추정 거리 · z
+                          </div>
+                          <div className={`font-mono truncate tabular-nums ${ui.textPrimary}`}>
+                            {snDist ? snDist.mlyText : sn.redshift ? `z=${sn.redshift}` : '—'}
+                          </div>
+                        </div>
+                      </>
+                    )}
+                  </div>
+
+                  {/* Loading indicator while fetching Rochester detail page */}
+                  {snDetailState.loading && !detail && (
+                    <div className={`flex items-center gap-1.5 py-1 text-[10px] ${ui.textMuted}`}>
+                      <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                      <span>Rochester Astronomy 상세 관측 기록 조회 중...</span>
+                    </div>
+                  )}
+
+                  {/* Interactive Supernova Lightcurve Chart (when >= 2 photometry measurements exist) */}
+                  {detail && detail.lightcurve.length >= 2 && (
+                    <CobsLightcurveChart
+                      points={detail.lightcurve}
+                      perihelionDate={sn.discoveryDate ?? null}
+                      eventMarkerLabel="발견일"
+                      title={`최신 광도 곡선 (등급 · 측광 ${detail.summary.photometryCount}건)`}
+                      ariaLabel={`${sn.displayName} 초신성 최신 광도 곡선`}
+                      visualLabel="필터 측광 (V/R/g)"
+                      ccdLabel="CCD/무필터"
+                      theme={theme}
+                      expanded={expanded}
+                    />
+                  )}
+
+                  {/* Expanded Thumbnail & Rochester Summary Notes */}
+                  {expanded && (detail?.thumbnailUrl || detail?.summaryText) && (
+                    <div
+                      className={`border rounded p-2.5 flex items-start gap-3 ${ui.panelMuted} ${ui.border}`}
+                    >
+                      {detail.thumbnailUrl && (
+                        <a
+                          href={detail.subPageUrl || sn.rochesterUrl || detail.thumbnailUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className={`shrink-0 border rounded overflow-hidden block hover:opacity-90 transition-opacity ${ui.border}`}
+                          title="Rochester Astronomy 원본 관측 페이지 열기"
+                        >
+                          <img
+                            src={detail.thumbnailUrl}
+                            alt={`${sn.displayName} 관측 썸네일`}
+                            className="w-24 h-24 object-cover bg-black block"
+                            loading="lazy"
+                            referrerPolicy="no-referrer"
+                          />
+                        </a>
+                      )}
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className={`text-[10.5px] font-semibold ${ui.textPrimary}`}>
+                          {snTypeInfo.short}
+                        </div>
+                        <p className={`text-[10.5px] leading-relaxed ${ui.textSecondary}`}>
+                          {snTypeInfo.detail}
+                        </p>
+                        {detail.summaryText && (
+                          <p className={`text-[10px] leading-relaxed pt-1 border-t ${ui.divider} ${ui.textMuted}`}>
+                            {detail.summaryText}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Detailed Key-Value Table */}
+                  <div
+                    className={`divide-y ${ui.divider} border rounded ${
+                      expanded ? 'text-[11px]' : 'text-[10px]'
+                    } ${ui.border}`}
+                  >
+                    <div className="flex items-center justify-between gap-2 px-2.5 py-1.5">
+                      <span className={`shrink-0 ${ui.textMuted}`}>모은하 (소속 천체)</span>
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className={`font-mono font-semibold truncate ${ui.textPrimary}`}>
+                          {hasHost
+                            ? sn.hostDsoName && sn.hostDsoName !== sn.hostGalaxy
+                              ? `${sn.hostGalaxy} (${sn.hostDsoName})`
+                              : sn.hostGalaxy
+                            : '미확인 은하 (Anonymous)'}
+                        </span>
+                        {hostDsoMatch && onSelectObject && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSnPoppedOut(false);
+                              onSelectObject({ kind: 'dso', data: hostDsoMatch });
+                              onChangeView((p) => ({
+                                ...p,
+                                ra: ((hostDsoMatch.ra / 15) % 24 + 24) % 24,
+                                dec: hostDsoMatch.dec,
+                                fsz: Math.min(p.fsz, 2.5),
+                              }));
+                            }}
+                            className={`px-1.5 py-0.5 border text-[9px] font-medium shrink-0 cursor-pointer ${ui.buttonActive}`}
+                            style={{ borderRadius: '4px' }}
+                            title={`${hostDsoMatch.id} 모은하 정보로 이동`}
+                          >
+                            은하 보기
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {!expanded && (
+                      <div className="flex items-center justify-between gap-2 px-2.5 py-1.5">
+                        <span className={`shrink-0 ${ui.textMuted}`}>분광 분류</span>
+                        <span className={`text-right truncate ${ui.textSecondary}`}>
+                          {snTypeInfo.short}
+                        </span>
+                      </div>
+                    )}
+
+                    {sn.discoveryDate && (
+                      <div className="flex items-center justify-between gap-2 px-2.5 py-1.5">
+                        <span className={`shrink-0 ${ui.textMuted}`}>발견일 · 발견자</span>
+                        <span
+                          className={`font-mono text-right ${
+                            expanded ? 'whitespace-normal' : 'truncate'
+                          } ${ui.textSecondary}`}
+                        >
+                          {sn.discoveryDate}
+                          {sn.discoverer ? ` · ${sn.discoverer}` : ''}
+                        </span>
+                      </div>
+                    )}
+
+                    {sn.offsetText && (
+                      <div className="flex items-center justify-between gap-2 px-2.5 py-1.5">
+                        <span className={`shrink-0 ${ui.textMuted}`}>모은하 중심 오프셋</span>
+                        <span
+                          className={`font-mono text-right ${
+                            expanded ? 'whitespace-normal' : 'truncate text-[9.5px]'
+                          } ${ui.textSecondary}`}
+                        >
+                          {sn.offsetText}
+                        </span>
+                      </div>
+                    )}
+
+                    {sn.redshift && (
+                      <div className="flex items-center justify-between gap-2 px-2.5 py-1.5">
+                        <span className={`shrink-0 ${ui.textMuted}`}>적색편이 · 추정 거리</span>
+                        <span className={`font-mono tabular-nums text-right ${ui.textSecondary}`}>
+                          z = {sn.redshift}
+                          {snDist ? ` (${snDist.mlyText} · ${snDist.mpcText})` : ''}
+                        </span>
+                      </div>
+                    )}
+
+                    {detail?.summary.firstObsDate && detail?.summary.lastObsDate && (
+                      <div className="flex items-center justify-between gap-2 px-2.5 py-1.5">
+                        <span className={`shrink-0 ${ui.textMuted}`}>관측 기록 기간</span>
+                        <span className={`font-mono tabular-nums text-right ${ui.textSecondary}`}>
+                          {detail.summary.firstObsDate.slice(0, 10)} ~{' '}
+                          {detail.summary.lastObsDate.slice(0, 10)} ({detail.summary.totalObservations}건)
+                        </span>
+                      </div>
+                    )}
+
+                    {sn.aliases && sn.aliases.length > 0 && (
+                      <div className="flex items-center justify-between gap-2 px-2.5 py-1.5">
+                        <span className={`shrink-0 ${ui.textMuted}`}>서베이 별칭</span>
+                        <span
+                          className={`font-mono text-right ${
+                            expanded ? 'whitespace-normal' : 'truncate text-[9.5px]'
+                          } ${ui.textSecondary}`}
+                        >
+                          {sn.aliases.join(', ')}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Chronological Worldwide Observation & Image Reports */}
+                  {visibleObs.length > 0 && (
+                    <div className="space-y-1">
+                      <div
+                        className={`flex items-center justify-between ${
+                          expanded ? 'text-[10.5px]' : 'text-[9.5px]'
+                        }`}
+                      >
+                        <span className={`font-medium ${ui.textSecondary}`}>
+                          최근 관측·촬영 보고 (UTC · {detail!.recentObservations.length}건)
+                        </span>
+                        {!expanded && detail!.recentObservations.length > 4 && (
+                          <button
+                            type="button"
+                            onClick={() => setSnShowAllObs((v) => !v)}
+                            className={`text-[9.5px] underline cursor-pointer ${ui.accentText}`}
+                          >
+                            {snShowAllObs
+                              ? '접기'
+                              : `더 보기 (${detail!.recentObservations.length}건)`}
+                          </button>
+                        )}
+                      </div>
+                      <div
+                        className={`divide-y ${ui.divider} border rounded ${ui.border} ${
+                          expanded ? 'max-h-60' : 'max-h-44'
+                        } overflow-y-auto astro-scroll`}
+                      >
+                        {visibleObs.map((obs, idx) => (
+                          <div
+                            key={`${obs.date}-${obs.observer}-${idx}`}
+                            className={`${
+                              expanded ? 'px-2.5 py-1.5 text-[10.5px]' : 'px-2 py-1 text-[9.5px]'
+                            } space-y-0.5`}
+                          >
+                            <div className="flex items-center justify-between gap-1 font-mono tabular-nums">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                {obs.filter && (
+                                  <span
+                                    className={`px-1 py-0.2 rounded text-[8.5px] font-sans font-semibold shrink-0 ${
+                                      ['V', 'R', 'B', 'I', 'G', 'VIS', 'CV'].includes(
+                                        obs.filter.toUpperCase()
+                                      )
+                                        ? theme === 'white'
+                                          ? 'bg-emerald-100 text-emerald-800'
+                                          : 'bg-emerald-500/20 text-emerald-300'
+                                        : theme === 'white'
+                                        ? 'bg-fuchsia-100 text-fuchsia-800'
+                                        : 'bg-fuchsia-500/20 text-fuchsia-300'
+                                    }`}
+                                  >
+                                    {obs.filter}
+                                  </span>
+                                )}
+                                <span className={ui.textMuted}>
+                                  {obs.date.slice(0, 10)}
+                                </span>
+                                {obs.imageUrl && (
+                                  <a
+                                    href={obs.imageUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className={`inline-flex items-center gap-0.5 text-[9px] font-sans hover:underline ${ui.accentText}`}
+                                    title="관측 사진 열기"
+                                  >
+                                    <span>사진</span>
+                                    <ExternalLink className="w-2.5 h-2.5" />
+                                  </a>
+                                )}
+                              </div>
+                              <span className={`font-semibold shrink-0 ${ui.textPrimary}`}>
+                                {obs.mag !== null ? `${obs.mag.toFixed(1)}m` : '촬영'}
+                              </span>
+                            </div>
+                            <div
+                              className={`flex items-center justify-between gap-2 ${
+                                expanded ? 'text-[9.5px]' : 'text-[9px]'
+                              } ${ui.textMuted}`}
+                            >
+                              <span className="truncate">{obs.observer}</span>
+                              {obs.comments && (
+                                <span className="truncate text-right opacity-85">
+                                  {obs.comments}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Related Articles & Light Curves / Spectra Links (in expanded view) */}
+                  {expanded &&
+                    detail &&
+                    (detail.references.length > 0 || detail.spectraLinks.length > 0) && (
+                      <div className="space-y-1.5">
+                        <div className={`text-[10.5px] font-medium ${ui.textSecondary}`}>
+                          관련 자료 · 광도곡선 및 스펙트럼
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {detail.spectraLinks.map((lnk, idx) => (
+                            <a
+                              key={`spec-${idx}`}
+                              href={lnk.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className={`px-2 py-1 border text-[10px] inline-flex items-center gap-1 transition-colors ${ui.buttonActive}`}
+                              style={{ borderRadius: '4px' }}
+                            >
+                              <span className="truncate max-w-[220px]">{lnk.label}</span>
+                              <ExternalLink className="w-2.5 h-2.5 shrink-0" />
+                            </a>
+                          ))}
+                          {detail.references.map((lnk, idx) => (
+                            <a
+                              key={`ref-${idx}`}
+                              href={lnk.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className={`px-2 py-1 border text-[10px] inline-flex items-center gap-1 transition-colors ${ui.buttonIdle}`}
+                              style={{ borderRadius: '4px' }}
+                            >
+                              <span className="truncate max-w-[220px]">
+                                {lnk.source ? `${lnk.source}: ${lnk.label}` : lnk.label}
+                              </span>
+                              <ExternalLink className="w-2.5 h-2.5 shrink-0" />
+                            </a>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                  {/* Info note when no dedicated Rochester sub-page exists yet */}
+                  {expanded && detail && !detail.hasSubPage && (
+                    <div
+                      className={`border rounded px-2.5 py-2 text-[10px] leading-relaxed ${ui.panelMuted} ${ui.border} ${ui.textMuted}`}
+                    >
+                      이 초신성은 아직 Rochester Astronomy 개별 관측 사진·측광 페이지가 개설되지 않았습니다. 상단의{' '}
+                      <span className="font-semibold">Rochester</span> 또는{' '}
+                      <span className="font-semibold">TNS</span> 링크에서 최신 보고 내역을 확인할 수 있습니다.
+                    </div>
+                  )}
+
+                  {sn.isStaleOverMonth && (
+                    <div className={`text-[9.5px] leading-snug ${ui.textMuted}`}>
+                      * 마지막 관측 보고가 1개월 이상 경과한 초신성입니다.
+                    </div>
+                  )}
+                </div>
+              );
+            };
+
+            return (
+              <>
+                <div
+                  className={`border p-2 space-y-2 ${ui.border}`}
+                  style={{ borderRadius: '6px' }}
+                >
+                  <div className="flex items-center justify-between gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setSnPoppedOut((v) => !v)}
+                      title={
+                        snPoppedOut
+                          ? '천체 정보창에 다시 넣기'
+                          : '초신성 관측 정보를 가운데 큰 창으로 열기'
+                      }
+                      className="flex items-center gap-1.5 min-w-0 text-left group cursor-pointer hover:opacity-90"
+                    >
+                      <Star className={`w-3 h-3 shrink-0 ${ui.accentText}`} />
+                      <span
+                        className={`font-semibold whitespace-nowrap tracking-[-0.05em] group-hover:underline ${ui.textPrimary}`}
+                      >
+                        초신성 관측 정보
+                      </span>
+                      {totalObsCount > 0 && (
+                        <span className={`font-mono text-[9.5px] tabular-nums shrink-0 ${ui.accentText}`}>
+                          {totalObsCount.toLocaleString()}건
+                        </span>
+                      )}
+                      {!snPoppedOut && (
+                        <Maximize2
+                          className={`w-2.5 h-2.5 shrink-0 opacity-60 group-hover:opacity-100 ${ui.textMuted}`}
+                        />
+                      )}
+                    </button>
+                    <div className="flex items-center gap-1 shrink-0">
+                      {snPoppedOut ? (
+                        <button
+                          type="button"
+                          onClick={() => setSnPoppedOut(false)}
+                          title="천체 정보창에 다시 넣기"
+                          className={`px-1.5 py-0.5 border text-[9.5px] flex items-center gap-1 transition-colors cursor-pointer ${ui.buttonActive}`}
+                          style={{ borderRadius: '4px' }}
+                        >
+                          <DockBackArrowIcon className="w-2.5 h-2.5" />
+                          <span>넣기</span>
+                        </button>
+                      ) : (
+                        <>
+                          {sn.rochesterUrl && (
+                            <a
+                              href={detail?.subPageUrl || sn.subPageUrl || sn.rochesterUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className={`px-1.5 py-0.5 border text-[9.5px] font-medium inline-flex items-center gap-0.5 whitespace-nowrap ${ui.buttonIdle}`}
+                              style={{ borderRadius: '4px' }}
+                              title="Latest Supernovae (Rochester Astronomy)에서 보기"
+                            >
+                              <span>Rochester</span>
+                              <ExternalLink className="w-2.5 h-2.5" />
+                            </a>
+                          )}
+                          {sn.tnsUrl && (
+                            <a
+                              href={sn.tnsUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className={`px-1.5 py-0.5 border text-[9.5px] font-medium inline-flex items-center gap-0.5 whitespace-nowrap ${ui.buttonIdle}`}
+                              style={{ borderRadius: '4px' }}
+                              title="IAU Transient Name Server(TNS)에서 보기"
+                            >
+                              <span>TNS</span>
+                              <ExternalLink className="w-2.5 h-2.5" />
+                            </a>
+                          )}
+                          <button
+                            type="button"
+                            disabled={snDetailState.loading}
+                            onClick={() => setSnReloadTick((n) => n + 1)}
+                            title="초신성 상세 관측 정보 새로고침"
+                            aria-label="초신성 상세 정보 새로고침"
+                            className={`p-1 border transition-colors cursor-pointer disabled:opacity-50 ${ui.buttonIdle}`}
+                            style={{ borderRadius: '4px' }}
+                          >
+                            <RefreshCw
+                              className={`w-2.5 h-2.5 ${snDetailState.loading ? 'animate-spin' : ''}`}
+                            />
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+
+                  {snPoppedOut ? (
+                    <div className={`text-[10px] py-0.5 flex items-center justify-between gap-2 ${ui.textMuted}`}>
+                      <span>가운데 창에서 상세 보기 중입니다.</span>
+                    </div>
+                  ) : (
+                    renderSupernovaBody(false)
+                  )}
+                </div>
+
+                {/* Popped-Out Center Window for Supernova Observation Details (identical choreography to COBS) */}
+                {snPoppedOut &&
+                  typeof document !== 'undefined' &&
+                  createPortal(
+                    <div
+                      className="no-print fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-[2px] p-4"
+                      onClick={() => setSnPoppedOut(false)}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onWheel={(e) => e.stopPropagation()}
+                      role="dialog"
+                      aria-modal="true"
+                      aria-label={`초신성 관측 정보 - ${objectNamesSummary.primaryTitle}`}
+                    >
+                      <div
+                        className={`border shadow-2xl backdrop-blur-md flex flex-col max-w-[660px] w-[min(660px,calc(100vw-32px))] max-h-[calc(100vh-64px)] overflow-hidden ${ui.panel}`}
+                        style={{ borderRadius: '10px' }}
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        {/* Centered Window Header with Dock-Back Arrow */}
+                        <div
+                          className={`flex items-center justify-between gap-2 px-3.5 py-2.5 border-b shrink-0 ${ui.divider}`}
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <Star className={`w-3.5 h-3.5 shrink-0 ${ui.accentText}`} />
+                            <span className={`text-[13px] font-semibold truncate ${ui.textPrimary}`}>
+                              초신성 관측 정보
+                            </span>
+                            <span className={`text-[11px] truncate ${ui.textSecondary}`}>
+                              · {objectNamesSummary.primaryTitle}
+                            </span>
+                            {totalObsCount > 0 && (
+                              <span
+                                className={`font-mono text-[10.5px] tabular-nums shrink-0 ${ui.accentText}`}
+                              >
+                                ({totalObsCount.toLocaleString()}건)
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {(detail?.subPageUrl || sn.subPageUrl || sn.rochesterUrl) && (
+                              <a
+                                href={detail?.subPageUrl || sn.subPageUrl || sn.rochesterUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                title="Rochester Astronomy 페이지 열기"
+                                className={`px-2 py-1 border text-[10.5px] flex items-center gap-1 transition-colors ${ui.buttonIdle}`}
+                                style={{ borderRadius: '5px' }}
+                              >
+                                <span>Rochester</span>
+                                <ExternalLink className="w-3 h-3" />
+                              </a>
+                            )}
+                            {sn.tnsUrl && (
+                              <a
+                                href={sn.tnsUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                title="IAU TNS 공식 페이지 열기"
+                                className={`px-2 py-1 border text-[10.5px] flex items-center gap-1 transition-colors ${ui.buttonIdle}`}
+                                style={{ borderRadius: '5px' }}
+                              >
+                                <span>TNS</span>
+                                <ExternalLink className="w-3 h-3" />
+                              </a>
+                            )}
+                            <button
+                              type="button"
+                              disabled={snDetailState.loading}
+                              onClick={() => setSnReloadTick((n) => n + 1)}
+                              title="초신성 상세 관측 정보 새로고침"
+                              aria-label="초신성 상세 정보 새로고침"
+                              className={`p-1.5 border transition-colors cursor-pointer disabled:opacity-50 ${ui.buttonIdle}`}
+                              style={{ borderRadius: '5px' }}
+                            >
+                              <RefreshCw
+                                className={`w-3.5 h-3.5 ${snDetailState.loading ? 'animate-spin' : ''}`}
+                              />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setSnPoppedOut(false)}
+                              title="천체 정보창에 다시 넣기 (Esc)"
+                              aria-label="천체 정보창에 넣기"
+                              className={`px-2 py-1 border text-[10.5px] font-medium flex items-center gap-1 transition-colors cursor-pointer ${ui.buttonActive}`}
+                              style={{ borderRadius: '5px' }}
+                            >
+                              <DockBackArrowIcon className="w-3.5 h-3.5" />
+                              <span>넣기</span>
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Centered Window Scrollable Body */}
+                        <div className="flex-1 min-h-0 overflow-y-auto astro-scroll p-3.5">
+                          {renderSupernovaBody(true)}
+                        </div>
+                      </div>
+                    </div>,
+                    document.body
+                  )}
+              </>
+            );
+          })()}
+
+        {/* COBS (Comet Observation Database) Live Details & Recent Observations */}
+        {selected.kind === 'planet' &&
+          selected.data.group === 'comet' &&
+          (() => {
+            const DockBackArrowIcon = dockSide === 'left' ? ArrowLeftToLine : ArrowRightToLine;
+
+            const renderCobsBody = (expanded: boolean) => {
+              if (cobsState.loading && !cobsState.data) {
+                return (
+                  <div className={`flex items-center gap-1.5 py-2 text-[10px] ${ui.textMuted}`}>
+                    <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                    <span>COBS 관측 데이터베이스 조회 중...</span>
+                  </div>
+                );
+              }
+              if (cobsState.error && !cobsState.data) {
+                return <div className={`text-[10px] py-1 ${ui.textMuted}`}>{cobsState.error}</div>;
+              }
+              if (!cobsState.data) {
+                return (
+                  <div className={`text-[10px] py-1 ${ui.textMuted}`}>
+                    COBS에 등록된 이 혜성의 관측 데이터가 없습니다.
+                  </div>
+                );
+              }
+
+              const cobs = cobsState.data;
+              const { object: co, orbit: corb, physPar: cphys, summary: csum } = cobs;
+              const visibleObs =
+                expanded || cobsShowAllObs
+                  ? cobs.recentObservations
+                  : cobs.recentObservations.slice(0, 4);
+
+              return (
+                <div className={expanded ? 'space-y-3' : 'space-y-2'}>
+                  {/* Observed Photometry & Peak/Physical Summary Grid */}
+                  <div
+                    className={`grid ${
+                      expanded ? 'grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]' : 'grid-cols-2 gap-1 text-[10px]'
+                    }`}
+                  >
+                    <div className={`px-2 py-1.5 border rounded ${ui.panelMuted} ${ui.border}`}>
+                      <div className={`${expanded ? 'text-[10px]' : 'text-[9px]'} ${ui.textMuted}`}>
+                        최근 관측 등급
+                      </div>
+                      <div className={`font-mono font-semibold tabular-nums ${ui.textPrimary}`}>
+                        {csum.medianRecentMag !== null
+                          ? `${csum.medianRecentMag.toFixed(1)}m`
+                          : co.currentMag !== null
+                          ? `${co.currentMag.toFixed(1)}m`
+                          : '—'}
+                        {co.currentMag !== null && csum.medianRecentMag !== null && (
+                          <span className={`ml-1 font-normal text-[9px] ${ui.textMuted}`}>
+                            (예측 {co.currentMag.toFixed(1)}m)
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className={`px-2 py-1.5 border rounded ${ui.panelMuted} ${ui.border}`}>
+                      <div className={`${expanded ? 'text-[10px]' : 'text-[9px]'} ${ui.textMuted}`}>
+                        최대 밝기 (Peak)
+                      </div>
+                      <div className={`font-mono font-semibold tabular-nums ${ui.textPrimary}`}>
+                        {co.peakMag !== null ? `${co.peakMag.toFixed(1)}m` : '—'}
+                        {co.peakMagDate && (
+                          <span className={`ml-1 font-normal text-[9px] ${ui.textMuted}`}>
+                            {formatCobsShortDate(co.peakMagDate)}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {(expanded || csum.latestVisualMag !== null || csum.latestCcdMag !== null) && (
+                      <>
+                        <div className={`px-2 py-1.5 border rounded ${ui.panelMuted} ${ui.border}`}>
+                          <div className={`${expanded ? 'text-[10px]' : 'text-[9px]'} ${ui.textMuted}`}>
+                            최근 안시 (Visual)
+                          </div>
+                          <div className={`font-mono tabular-nums ${ui.textPrimary}`}>
+                            {csum.latestVisualMag !== null
+                              ? `${csum.latestVisualMag.toFixed(1)}m`
+                              : '—'}
+                            {csum.latestVisualDate && (
+                              <span className={`ml-1 text-[9px] ${ui.textMuted}`}>
+                                {formatCobsShortDate(csum.latestVisualDate).slice(5)}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        <div className={`px-2 py-1.5 border rounded ${ui.panelMuted} ${ui.border}`}>
+                          <div className={`${expanded ? 'text-[10px]' : 'text-[9px]'} ${ui.textMuted}`}>
+                            최근 CCD/CMOS
+                          </div>
+                          <div className={`font-mono tabular-nums ${ui.textPrimary}`}>
+                            {csum.latestCcdMag !== null ? `${csum.latestCcdMag.toFixed(1)}m` : '—'}
+                            {csum.latestCcdDate && (
+                              <span className={`ml-1 text-[9px] ${ui.textMuted}`}>
+                                {formatCobsShortDate(csum.latestCcdDate).slice(5)}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </>
+                    )}
+                  </div>
+
+                  {/* Interactive COBS Lightcurve Graph */}
+                  {cobs.lightcurve && cobs.lightcurve.length >= 2 && (
+                    <CobsLightcurveChart
+                      points={cobs.lightcurve}
+                      perihelionDate={co.perihelionDate}
+                      theme={theme}
+                      expanded={expanded}
+                    />
+                  )}
+
+                  {/* Detailed Key-Value Table (Observed Coma/DC/Tail, Phys Par, Orbit) */}
+                  <div
+                    className={`divide-y ${ui.divider} border rounded ${
+                      expanded ? 'text-[11px]' : 'text-[10px]'
+                    } ${ui.border}`}
+                  >
+                    {(csum.latestComaArcmin !== null ||
+                      csum.latestDc !== null ||
+                      csum.latestTailLength !== null) && (
+                      <div className="flex items-center justify-between gap-2 px-2.5 py-1.5">
+                        <span className={`shrink-0 ${ui.textMuted}`}>실측 코마 · DC · 꼬리</span>
+                        <span
+                          className={`font-mono tabular-nums text-right ${
+                            expanded ? 'whitespace-normal' : 'truncate'
+                          }`}
+                        >
+                          {csum.latestComaArcmin !== null ? `Ø${csum.latestComaArcmin.toFixed(1)}′` : '—'}
+                          {csum.latestDc ? ` · DC ${csum.latestDc}` : ''}
+                          {csum.latestTailLength !== null
+                            ? ` · 꼬리 ${csum.latestTailLength}${formatCobsTailUnit(csum.latestTailUnit)}${
+                                csum.latestTailPa !== null ? ` (PA ${csum.latestTailPa}°)` : ''
+                              }`
+                            : ''}
+                        </span>
+                      </div>
+                    )}
+
+                    {cphys && (cphys.H0 !== null || cphys.n !== null) && (
+                      <div className="flex items-center justify-between gap-2 px-2.5 py-1.5">
+                        <span className={`shrink-0 ${ui.textMuted}`}>광도 파라미터 (H₀ / n)</span>
+                        <span className="font-mono tabular-nums text-right">
+                          {cphys.H0 !== null ? `H₀=${cphys.H0.toFixed(1)}` : '—'}
+                          {cphys.n !== null ? ` · n=${cphys.n.toFixed(1)}` : ''}
+                        </span>
+                      </div>
+                    )}
+
+                    {co.perihelionDate && (
+                      <div className="flex items-center justify-between gap-2 px-2.5 py-1.5">
+                        <span className={`shrink-0 ${ui.textMuted}`}>근일점 통과 · 예상 등급</span>
+                        <span className="font-mono tabular-nums text-right">
+                          {formatCobsShortDate(co.perihelionDate)}
+                          {co.perihelionMag !== null ? ` · ${co.perihelionMag.toFixed(1)}m` : ''}
+                        </span>
+                      </div>
+                    )}
+
+                    {corb && (
+                      <>
+                        <div className="flex items-center justify-between gap-2 px-2.5 py-1.5">
+                          <span className={`shrink-0 ${ui.textMuted}`}>근일점(q) · 원일점(Q)</span>
+                          <span
+                            className={`font-mono tabular-nums text-right ${
+                              expanded ? 'whitespace-normal' : 'truncate'
+                            }`}
+                          >
+                            {corb.q !== null ? `${corb.q.toFixed(3)} AU` : '—'}
+                            {corb.ad !== null ? ` / ${corb.ad.toFixed(2)} AU` : ''}
+                            {corb.periodYears !== null && corb.periodYears > 0
+                              ? ` · P=${corb.periodYears.toFixed(1)}년`
+                              : ''}
+                          </span>
+                        </div>
+                        {(corb.i !== null || corb.om !== null || corb.w !== null) && (
+                          <div className="flex items-center justify-between gap-2 px-2.5 py-1.5">
+                            <span className={`shrink-0 ${ui.textMuted}`}>궤도면 (i / Ω / ω)</span>
+                            <span className="font-mono tabular-nums text-right">
+                              {corb.i !== null ? `${corb.i.toFixed(1)}°` : '—'} /{' '}
+                              {corb.om !== null ? `${corb.om.toFixed(1)}°` : '—'} /{' '}
+                              {corb.w !== null ? `${corb.w.toFixed(1)}°` : '—'}
+                            </span>
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </div>
+
+                  {/* Recent Worldwide Observation Reports */}
+                  {visibleObs.length > 0 && (
+                    <div className="space-y-1">
+                      <div className={`flex items-center justify-between ${expanded ? 'text-[10.5px]' : 'text-[9.5px]'}`}>
+                        <span className={`font-medium ${ui.textSecondary}`}>
+                          최근 관측 보고 (UTC · {cobs.recentObservations.length}건)
+                        </span>
+                        {!expanded && cobs.recentObservations.length > 4 && (
+                          <button
+                            type="button"
+                            onClick={() => setCobsShowAllObs((v) => !v)}
+                            className={`text-[9.5px] underline cursor-pointer ${ui.accentText}`}
+                          >
+                            {cobsShowAllObs
+                              ? '접기'
+                              : `더 보기 (${cobs.recentObservations.length}건)`}
+                          </button>
+                        )}
+                      </div>
+                      <div
+                        className={`divide-y ${ui.divider} border rounded ${ui.border} ${
+                          expanded ? 'max-h-60' : 'max-h-44'
+                        } overflow-y-auto astro-scroll`}
+                      >
+                        {visibleObs.map((obs, idx) => (
+                          <div
+                            key={`${obs.obsDate}-${obs.observer}-${idx}`}
+                            className={`${expanded ? 'px-2.5 py-1.5 text-[10.5px]' : 'px-2 py-1 text-[9.5px]'} space-y-0.5`}
+                          >
+                            <div className="flex items-center justify-between gap-1 font-mono tabular-nums">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <span
+                                  className={`px-1 py-0.2 rounded text-[8.5px] font-sans font-semibold shrink-0 ${
+                                    obs.type === 'V'
+                                      ? theme === 'white'
+                                        ? 'bg-emerald-100 text-emerald-800'
+                                        : 'bg-emerald-500/20 text-emerald-300'
+                                      : theme === 'white'
+                                      ? 'bg-sky-100 text-sky-800'
+                                      : 'bg-sky-500/20 text-sky-300'
+                                  }`}
+                                >
+                                  {obs.type === 'V' ? '안시' : 'CCD'}
+                                </span>
+                                <span className={ui.textMuted}>
+                                  {formatCobsShortDate(obs.obsDate)}
+                                </span>
+                                {expanded && obs.instrumentApertureCm !== null && (
+                                  <span className={`text-[9.5px] ${ui.textMuted}`}>
+                                    · Ø{Math.round(obs.instrumentApertureCm * 10)}mm
+                                  </span>
+                                )}
+                              </div>
+                              <span className={`font-semibold shrink-0 ${ui.textPrimary}`}>
+                                {obs.magnitude !== null ? `${obs.magnitude.toFixed(1)}m` : '—'}
+                                {obs.comaArcmin !== null ? ` · Ø${obs.comaArcmin.toFixed(1)}′` : ''}
+                                {obs.dc ? ` · DC${obs.dc}` : ''}
+                              </span>
+                            </div>
+                            <div className={`flex items-center justify-between gap-1 ${expanded ? 'text-[9.5px]' : 'text-[9px]'} ${ui.textMuted}`}>
+                              <span className="truncate">
+                                {obs.observer}
+                                {obs.country ? ` (${obs.country})` : ''}
+                                {expanded && obs.location ? ` · ${obs.location}` : ''}
+                              </span>
+                              {obs.tailLength !== null && (
+                                <span className="font-mono shrink-0">
+                                  꼬리 {obs.tailLength}
+                                  {formatCobsTailUnit(obs.tailUnit)}
+                                  {obs.tailPa !== null ? ` PA ${obs.tailPa}°` : ''}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            };
+
+            return (
+              <>
+                <div className={`border p-2 space-y-2 ${ui.border}`} style={{ borderRadius: '6px' }}>
+                  <div className="flex items-center justify-between gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setCobsPoppedOut((v) => !v)}
+                      title={
+                        cobsPoppedOut
+                          ? '천체 정보창에 다시 넣기'
+                          : 'COBS 혜성 관측 정보를 가운데 큰 창으로 열기'
+                      }
+                      className={`flex items-center gap-1.5 min-w-0 text-left group cursor-pointer hover:opacity-90`}
+                    >
+                      <span
+                        className={`font-semibold whitespace-nowrap tracking-[-0.05em] group-hover:underline ${ui.textPrimary}`}
+                      >
+                        COBS 혜성 관측 정보
+                      </span>
+                      {cobsState.data && cobsState.data.summary.totalObservations > 0 && (
+                        <span className={`font-mono text-[9.5px] tabular-nums shrink-0 ${ui.accentText}`}>
+                          {cobsState.data.summary.totalObservations.toLocaleString()}건
+                        </span>
+                      )}
+                      {!cobsPoppedOut && (
+                        <Maximize2 className={`w-2.5 h-2.5 shrink-0 opacity-60 group-hover:opacity-100 ${ui.textMuted}`} />
+                      )}
+                    </button>
+                    <div className="flex items-center gap-1 shrink-0">
+                      {cobsPoppedOut ? (
+                        <button
+                          type="button"
+                          onClick={() => setCobsPoppedOut(false)}
+                          title="천체 정보창에 다시 넣기"
+                          className={`px-1.5 py-0.5 border text-[9.5px] flex items-center gap-1 transition-colors cursor-pointer ${ui.buttonActive}`}
+                          style={{ borderRadius: '4px' }}
+                        >
+                          <DockBackArrowIcon className="w-2.5 h-2.5" />
+                          <span>넣기</span>
+                        </button>
+                      ) : (
+                        <>
+                          {cobsState.data?.cobsUrl && /^https:\/\/cobs\.si\//.test(cobsState.data.cobsUrl) && (
+                            <a
+                              href={cobsState.data.cobsUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              title="COBS 공식 페이지에서 광도곡선 및 상세 관측 기록 보기"
+                              className={`px-1.5 py-0.5 border text-[9.5px] flex items-center gap-0.5 transition-colors ${ui.buttonIdle}`}
+                              style={{ borderRadius: '4px' }}
+                            >
+                              <span>COBS</span>
+                              <ExternalLink className="w-2.5 h-2.5" />
+                            </a>
+                          )}
+                          <button
+                            type="button"
+                            disabled={cobsState.loading}
+                            onClick={() => setCobsReloadTick((n) => n + 1)}
+                            title="COBS 최신 관측 정보 새로고침"
+                            aria-label="COBS 새로고침"
+                            className={`p-1 border transition-colors cursor-pointer disabled:opacity-50 ${ui.buttonIdle}`}
+                            style={{ borderRadius: '4px' }}
+                          >
+                            <RefreshCw className={`w-2.5 h-2.5 ${cobsState.loading ? 'animate-spin' : ''}`} />
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+
+                  {cobsPoppedOut ? (
+                    <div className={`text-[10px] py-0.5 flex items-center justify-between gap-2 ${ui.textMuted}`}>
+                      <span>가운데 창에서 상세 보기 중입니다.</span>
+                    </div>
+                  ) : (
+                    renderCobsBody(false)
+                  )}
+                </div>
+
+                {/* Popped-Out Center Window for COBS Comet Observation Details */}
+                {cobsPoppedOut &&
+                  typeof document !== 'undefined' &&
+                  createPortal(
+                    <div
+                      className="no-print fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-[2px] p-4"
+                      onClick={() => setCobsPoppedOut(false)}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onWheel={(e) => e.stopPropagation()}
+                      role="dialog"
+                      aria-modal="true"
+                      aria-label={`COBS 혜성 관측 정보 - ${objectNamesSummary.primaryTitle}`}
+                    >
+                      <div
+                        className={`border shadow-2xl backdrop-blur-md flex flex-col max-w-[660px] w-[min(660px,calc(100vw-32px))] max-h-[calc(100vh-64px)] overflow-hidden ${ui.panel}`}
+                        style={{ borderRadius: '10px' }}
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        {/* Centered Window Header with Dock-Back Arrow */}
+                        <div
+                          className={`flex items-center justify-between gap-2 px-3.5 py-2.5 border-b shrink-0 ${ui.divider}`}
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className={`text-[13px] font-semibold truncate ${ui.textPrimary}`}>
+                              COBS 혜성 관측 정보
+                            </span>
+                            <span className={`text-[11px] truncate ${ui.textSecondary}`}>
+                              · {objectNamesSummary.primaryTitle}
+                            </span>
+                            {cobsState.data && cobsState.data.summary.totalObservations > 0 && (
+                              <span className={`font-mono text-[10.5px] tabular-nums shrink-0 ${ui.accentText}`}>
+                                ({cobsState.data.summary.totalObservations.toLocaleString()}건)
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {cobsState.data?.cobsUrl && /^https:\/\/cobs\.si\//.test(cobsState.data.cobsUrl) && (
+                              <a
+                                href={cobsState.data.cobsUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                title="COBS 공식 페이지 열기"
+                                className={`px-2 py-1 border text-[10.5px] flex items-center gap-1 transition-colors ${ui.buttonIdle}`}
+                                style={{ borderRadius: '5px' }}
+                              >
+                                <span>COBS</span>
+                                <ExternalLink className="w-3 h-3" />
+                              </a>
+                            )}
+                            <button
+                              type="button"
+                              disabled={cobsState.loading}
+                              onClick={() => setCobsReloadTick((n) => n + 1)}
+                              title="COBS 최신 관측 정보 새로고침"
+                              aria-label="COBS 새로고침"
+                              className={`p-1.5 border transition-colors cursor-pointer disabled:opacity-50 ${ui.buttonIdle}`}
+                              style={{ borderRadius: '5px' }}
+                            >
+                              <RefreshCw className={`w-3.5 h-3.5 ${cobsState.loading ? 'animate-spin' : ''}`} />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setCobsPoppedOut(false)}
+                              title="천체 정보창에 다시 넣기 (Esc)"
+                              aria-label="천체 정보창에 넣기"
+                              className={`px-2 py-1 border text-[10.5px] font-medium flex items-center gap-1 transition-colors cursor-pointer ${ui.buttonActive}`}
+                              style={{ borderRadius: '5px' }}
+                            >
+                              <DockBackArrowIcon className="w-3.5 h-3.5" />
+                              <span>넣기</span>
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Centered Window Scrollable Body */}
+                        <div className="flex-1 min-h-0 overflow-y-auto astro-scroll p-3.5">
+                          {renderCobsBody(true)}
+                        </div>
+                      </div>
+                    </div>,
+                    document.body
+                  )}
+              </>
+            );
+          })()}
 
         {/* Multiple Star Component Pairs Breakdown */}
         {selected.kind === 'double' && selected.data.pairs && selected.data.pairs.length > 1 && (
@@ -1658,115 +3085,197 @@ export function CelestialInfoWindow({
         </div>
 
         {/* Star-Hopping Guide(s) */}
-        {hopGuides.length > 0 && (
-          <div className={`border p-2 space-y-2 ${ui.border}`} style={{ borderRadius: '6px' }}>
-            <div className="flex items-center justify-between gap-1">
-              <span
-                className={`font-semibold flex items-center gap-1 whitespace-nowrap tracking-[-0.05em] ${ui.textPrimary}`}
-              >
-                <Navigation className="w-3 h-3 shrink-0" />
-                <span>별 호핑{hopGuides.length > 1 ? ` (${hopGuides.length})` : ''}</span>
-              </span>
-              <button
-                type="button"
-                onClick={() =>
-                  onChangeOptics((p) => ({ ...p, showStarHop: !p.showStarHop }))
-                }
-                className={`px-1.5 py-0.5 border text-[10px] tracking-[-0.05em] font-medium whitespace-nowrap shrink-0 ${
-                  optics.showStarHop ? ui.buttonActive : ui.buttonIdle
-                }`}
-                style={{ borderRadius: '4px' }}
-              >
-                {optics.showStarHop ? '표시 중' : '경로 표시'}
-              </button>
-            </div>
-
-            <div className={`divide-y ${ui.divider}`}>
-              {hopGuides.map((guide, idx) => (
-                <div
-                  key={guide.fromStar.id}
-                  className={idx > 0 ? 'pt-2 mt-2 space-y-1' : 'space-y-1'}
+        {hopGuides.length > 0 && (() => {
+          const isAnyHopVisible = optics.showStarHop || Boolean(activeStarHopStartId);
+          const focusedGuideForStep =
+            (activeHopAnchorId
+              ? hopGuides.find((g) => g.fromStar.id === activeHopAnchorId)
+              : null) ?? hopGuides[0];
+          const focusedStarLabel =
+            nameLanguage === 'en'
+              ? focusedGuideForStep.fromStar.name ||
+                focusedGuideForStep.fromStar.bayer ||
+                focusedGuideForStep.fromStar.flamsteed ||
+                focusedGuideForStep.fromStar.id
+              : focusedGuideForStep.fromStar.koName ||
+                focusedGuideForStep.fromStar.name ||
+                focusedGuideForStep.fromStar.bayer ||
+                focusedGuideForStep.fromStar.id;
+          return (
+            <div className={`border p-2 space-y-2 ${ui.border}`} style={{ borderRadius: '6px' }}>
+              <div className="flex items-center justify-between gap-1">
+                <span
+                  className={`font-semibold flex items-center gap-1 whitespace-nowrap tracking-[-0.05em] ${ui.textPrimary}`}
                 >
-                  <div className="flex items-center justify-between gap-1">
-                    <div
-                      className={`font-mono text-[10px] tracking-[-0.04em] tabular-nums truncate ${ui.textSecondary}`}
-                    >
-                      {hopGuides.length > 1 ? `${idx + 1}. ` : ''}
-                      {guide.fromConstellationKo && (
-                        <span className={`${ui.accentText} mr-1`}>{guide.fromConstellationKo}</span>
-                      )}
-                      <span className="font-semibold">
-                        {guide.fromStar.koName || guide.fromStar.name || guide.fromStar.bayer || guide.fromStar.id}
-                      </span>{' '}
-                      ({guide.fromStar.mag.toFixed(1)}m)
-                    </div>
-                    <div className="flex items-center gap-1 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          focusAnchorStar(
-                            guide.fromStar.ra,
-                            guide.fromStar.dec,
-                            guide.distanceDeg
-                          )
-                        }
-                        title="출발 별자리 항성을 중심으로 이동"
-                        className={`px-1.5 py-0.5 border text-[9.5px] tracking-[-0.05em] font-medium whitespace-nowrap shrink-0 cursor-pointer ${ui.buttonIdle}`}
-                        style={{ borderRadius: '4px' }}
-                      >
-                        기준별
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          focusHopRoute(
-                            guide.fromStar.ra,
-                            guide.fromStar.dec,
-                            guide.toRa,
-                            guide.toDec,
-                            guide.distanceDeg
-                          )
-                        }
-                        title="출발 별자리 항성과 대상 천체 경로를 한눈에 보기"
-                        className={`px-1.5 py-0.5 border text-[9.5px] tracking-[-0.05em] font-medium whitespace-nowrap shrink-0 cursor-pointer ${ui.buttonIdle}`}
-                        style={{ borderRadius: '4px' }}
-                      >
-                        보기
-                      </button>
-                    </div>
-                  </div>
-                  <div className={`font-mono text-[10px] tracking-[-0.04em] tabular-nums ${ui.textMuted}`}>
-                    이격 {guide.distanceDeg.toFixed(2)}° · 방위 {guide.paDeg.toFixed(0)}° ({getCompassDirection(guide.paDeg, nameLanguage)})
-                  </div>
-                  {guide.note && (
-                    <div className={`text-[10px] tracking-[-0.03em] leading-snug break-keep ${ui.textMuted}`}>
-                      {guide.note}
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
+                  <Navigation className="w-3 h-3 shrink-0" />
+                  <span>별 호핑{hopGuides.length > 1 ? ` (${hopGuides.length})` : ''}</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (isAnyHopVisible) {
+                      onChangeOptics((p) => ({
+                        ...p,
+                        showStarHop: false,
+                        starHopAnchorStarId: null,
+                      }));
+                      if (activeStarHopStartId) {
+                        onClearInteractiveStarHop?.();
+                      }
+                    } else {
+                      onChangeOptics((p) => ({
+                        ...p,
+                        showStarHop: true,
+                        starHopAnchorStarId: null,
+                      }));
+                    }
+                  }}
+                  className={`px-1.5 py-0.5 border text-[10px] tracking-[-0.05em] font-medium whitespace-nowrap shrink-0 cursor-pointer ${
+                    isAnyHopVisible ? ui.buttonActive : ui.buttonIdle
+                  }`}
+                  style={{ borderRadius: '4px' }}
+                >
+                  {isAnyHopVisible ? '표시 중' : '경로 표시'}
+                </button>
+              </div>
 
-            {hopGuides.length > 1 && (
-              <button
-                type="button"
-                onClick={() => {
-                  onChangeOptics((p) => ({ ...p, showStarHop: true }));
-                  onChangeView((p) => ({
-                    ...p,
-                    ra: ((selected.data.ra / 15) % 24 + 24) % 24,
-                    dec: selected.data.dec,
-                    fsz: 74,
-                  }));
-                }}
-                className={`w-full py-1 px-1.5 border text-[10px] tracking-[-0.05em] font-medium transition-colors ${ui.buttonIdle}`}
-                style={{ borderRadius: '4px' }}
+              <div className={`divide-y ${ui.divider}`}>
+                {hopGuides.map((guide, idx) => {
+                  const isFocusedGuide = activeHopAnchorId === guide.fromStar.id;
+                  return (
+                    <div
+                      key={guide.fromStar.id}
+                      className={`${idx > 0 ? 'pt-2 mt-2' : ''} space-y-1 ${
+                        isFocusedGuide
+                          ? 'pl-1.5 border-l-2 border-l-[var(--ui-accent)]'
+                          : ''
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <div
+                          className={`font-mono text-[10px] tracking-[-0.04em] tabular-nums truncate ${
+                            isFocusedGuide ? ui.textPrimary : ui.textSecondary
+                          }`}
+                        >
+                          {hopGuides.length > 1 ? `${idx + 1}. ` : ''}
+                          {(nameLanguage === 'en'
+                            ? guide.fromConstellationName || guide.fromConstellationAbbr
+                            : guide.fromConstellationKo || guide.fromConstellationName) && (
+                            <span className={`${ui.accentText} mr-1`}>
+                              {nameLanguage === 'en'
+                                ? guide.fromConstellationName || guide.fromConstellationAbbr
+                                : guide.fromConstellationKo || guide.fromConstellationName}
+                            </span>
+                          )}
+                          <span className="font-semibold">
+                            {nameLanguage === 'en'
+                              ? guide.fromStar.name ||
+                                guide.fromStar.bayer ||
+                                guide.fromStar.flamsteed ||
+                                guide.fromStar.koName ||
+                                guide.fromStar.id
+                              : guide.fromStar.koName ||
+                                guide.fromStar.name ||
+                                guide.fromStar.bayer ||
+                                guide.fromStar.id}
+                          </span>{' '}
+                          ({guide.fromStar.mag.toFixed(1)}m)
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => focusAnchorStar(guide)}
+                            title="출발 별자리 항성을 중심으로 이동"
+                            className={`px-1.5 py-0.5 border text-[9.5px] tracking-[-0.05em] font-medium whitespace-nowrap shrink-0 cursor-pointer ${ui.buttonIdle}`}
+                            style={{ borderRadius: '4px' }}
+                          >
+                            기준별
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => focusHopRoute(guide)}
+                            title={
+                              isFocusedGuide
+                                ? '이 기준별 호핑 경로 보기 해제'
+                                : hopGuides.length > 1
+                                ? '이 기준별에서 대상 천체까지의 호핑 경로만 단독 보기 (다시 클릭 시 해제)'
+                                : '출발 별자리 항성과 대상 천체 경로 보기 (다시 클릭 시 해제)'
+                            }
+                            aria-pressed={isFocusedGuide}
+                            className={`px-1.5 py-0.5 border text-[9.5px] tracking-[-0.05em] font-medium whitespace-nowrap shrink-0 cursor-pointer ${
+                              isFocusedGuide ? ui.buttonActive : ui.buttonIdle
+                            }`}
+                            style={{ borderRadius: '4px' }}
+                          >
+                            보기
+                          </button>
+                        </div>
+                      </div>
+                      <div
+                        className={`font-mono text-[10px] tracking-[-0.04em] tabular-nums ${ui.textMuted}`}
+                      >
+                        {`이격 ${guide.distanceDeg.toFixed(2)}° · 방위 ${guide.paDeg.toFixed(0)}° (${getCompassDirection(guide.paDeg, nameLanguage)})`}
+                      </div>
+                      {guide.note && (
+                        <div
+                          className={`text-[10px] tracking-[-0.03em] leading-snug break-keep ${ui.textMuted}`}
+                        >
+                          {guide.note}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div
+                className={
+                  hopGuides.length > 1 && onStartStarHopFromGuide
+                    ? 'grid grid-cols-2 gap-1'
+                    : 'flex flex-col gap-1'
+                }
               >
-                두 경로 한눈에 보기
-              </button>
-            )}
-          </div>
-        )}
+                {hopGuides.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={focusAllHopRoutes}
+                    title="모든 기준별의 호핑 경로를 한눈에 보기"
+                    className={`py-1 px-1.5 border text-[10px] tracking-[-0.05em] font-medium transition-colors cursor-pointer whitespace-nowrap truncate ${
+                      optics.showStarHop && !activeHopAnchorId && !activeStarHopStartId
+                        ? ui.buttonActive
+                        : ui.buttonIdle
+                    }`}
+                    style={{ borderRadius: '4px' }}
+                  >
+                    {hopGuides.length === 2
+                      ? '두 경로 한눈에'
+                      : `전체 ${hopGuides.length}경로 보기`}
+                  </button>
+                )}
+                {onStartStarHopFromGuide && (
+                  <button
+                    type="button"
+                    onClick={() => onStartStarHopFromGuide(focusedGuideForStep)}
+                    title={`${focusedStarLabel}에서 중간별 패턴을 따라가는 단계별 호핑 경로 보기`}
+                    className={`py-1 px-1.5 border text-[10px] tracking-[-0.05em] font-medium transition-colors cursor-pointer flex items-center justify-center gap-1 whitespace-nowrap truncate ${
+                      activeStarHopStartId ? ui.buttonActive : ui.buttonIdle
+                    }`}
+                    style={{ borderRadius: '4px' }}
+                  >
+                    <Route className="w-3 h-3 shrink-0" />
+                    <span className="truncate">
+                      {hopGuides.length > 1
+                        ? activeHopAnchorId
+                          ? `${focusedStarLabel} 단계별`
+                          : '단계별 호핑'
+                        : '단계별 호핑 (중간별 경로)'}
+                    </span>
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+        })()}
 
         {/* Observed Status & Observation Logs for Selected Object */}
         <div className={`border p-2 space-y-2 ${ui.border}`} style={{ borderRadius: '6px' }}>
@@ -2120,13 +3629,74 @@ export function CelestialInfoWindow({
           altDeg: selectedAltAz.altDeg,
           azDeg: selectedAltAz.azDeg,
           altProfile,
-          hopGuides,
+          hopGuides: orderedHopGuidesForShare,
           observer,
           obsTimeMs,
           nameLanguage,
           activeEquipSummary,
         }}
       />
+
+      {dsoPhotoModalOpen &&
+        dsoPhotoPreview &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-xs p-4"
+            onClick={() => setDsoPhotoModalOpen(false)}
+            role="dialog"
+            aria-modal="true"
+            aria-label={`${objectNamesSummary.primaryTitle} 천체 사진`}
+          >
+            <div
+              className={`border shadow-2xl overflow-hidden max-w-[440px] w-full ${ui.panel}`}
+              style={{ borderRadius: '10px' }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className={`flex items-center justify-between gap-2 px-3 py-2 border-b ${ui.divider}`}>
+                <div className="min-w-0">
+                  <div className={`text-[12.5px] font-semibold truncate ${ui.textPrimary}`}>
+                    {objectNamesSummary.primaryTitle}
+                  </div>
+                  <div className={`text-[10px] ${ui.textMuted}`}>
+                    DSS2 Color 광학 실사 · 시야{' '}
+                    {dsoPhotoPreview.fovArcmin >= 60
+                      ? `${(dsoPhotoPreview.fovArcmin / 60).toFixed(2)}°`
+                      : `${dsoPhotoPreview.fovArcmin.toFixed(1)}′`}{' '}
+                    ×{' '}
+                    {dsoPhotoPreview.fovArcmin >= 60
+                      ? `${(dsoPhotoPreview.fovArcmin / 60).toFixed(2)}°`
+                      : `${dsoPhotoPreview.fovArcmin.toFixed(1)}′`}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDsoPhotoModalOpen(false)}
+                  aria-label="사진 닫기"
+                  className={`p-1 border transition-colors cursor-pointer shrink-0 ${ui.buttonIdle}`}
+                  style={{ borderRadius: '4px' }}
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <div className="relative bg-black aspect-square w-full">
+                <img
+                  src={dsoPhotoPreview.largeUrl}
+                  alt={objectNamesSummary.primaryTitle}
+                  className={`w-full h-full object-contain ${
+                    theme === 'red'
+                      ? 'grayscale sepia hue-rotate-[-50deg] saturate-[3.5] brightness-75'
+                      : ''
+                  }`}
+                />
+                <span className="absolute bottom-2 right-2 px-1.5 py-0.5 rounded bg-black/65 text-[9.5px] font-mono text-white/80">
+                  CDS Aladin · DSS2 Color (N↑ E←)
+                </span>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </section>
   );
 }

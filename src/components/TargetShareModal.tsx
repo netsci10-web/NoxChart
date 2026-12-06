@@ -591,14 +591,27 @@ function renderShareCardCanvas(
   // 8. Star-Hopping Summary Strip (if enabled and available)
   if (options.includeStarHop && hopGuides.length > 0) {
     const primaryHop = hopGuides[0];
-    const hopStarName =
-      primaryHop.fromStar.koName ||
-      primaryHop.fromStar.name ||
-      primaryHop.fromStar.bayer ||
-      primaryHop.fromStar.id;
-    const hopCon = primaryHop.fromConstellationKo ? `${primaryHop.fromConstellationKo} ` : '';
+    const isEn = nameLanguage === 'en';
+    const hopStarName = isEn
+      ? primaryHop.fromStar.name ||
+        primaryHop.fromStar.bayer ||
+        primaryHop.fromStar.koName ||
+        primaryHop.fromStar.id
+      : primaryHop.fromStar.koName ||
+        primaryHop.fromStar.name ||
+        primaryHop.fromStar.bayer ||
+        primaryHop.fromStar.id;
+    const hopCon = isEn
+      ? primaryHop.fromConstellationName
+        ? `${primaryHop.fromConstellationName} `
+        : ''
+      : primaryHop.fromConstellationKo
+      ? `${primaryHop.fromConstellationKo} `
+      : '';
     const hopCompass = getCompassDirection(primaryHop.paDeg, nameLanguage);
-    const hopStr = `★ ${hopCon}${hopStarName} (${primaryHop.fromStar.mag.toFixed(1)}m)  →  이격 ${primaryHop.distanceDeg.toFixed(1)}° · 방위 ${primaryHop.paDeg.toFixed(0)}° (${hopCompass})`;
+    const hopStr = isEn
+      ? `★ ${hopCon}${hopStarName} (${primaryHop.fromStar.mag.toFixed(1)}m)  →  Sep ${primaryHop.distanceDeg.toFixed(1)}° · PA ${primaryHop.paDeg.toFixed(0)}° (${hopCompass})`
+      : `★ ${hopCon}${hopStarName} (${primaryHop.fromStar.mag.toFixed(1)}m)  →  이격 ${primaryHop.distanceDeg.toFixed(1)}° · 방위 ${primaryHop.paDeg.toFixed(0)}° (${hopCompass})`;
 
     const hopH = aspect === 'landscape' ? 42 : 52;
     drawRoundedRectPath(ctx, pad, y, contentW, hopH, 9);
@@ -737,13 +750,29 @@ export function TargetShareModal({ open, theme, data, onClose }: TargetShareModa
     const locLine = `${observer.name || '관측지'} (${observer.lat.toFixed(2)}°, ${observer.lon.toFixed(2)}°) · ${formatDateTimeReadable(obsTimeMs)}`;
 
     const primaryHop = hopGuides[0];
+    const isEnShare = nameLanguage === 'en';
     const hopLine = primaryHop
-      ? `${primaryHop.fromConstellationKo ? `${primaryHop.fromConstellationKo} ` : ''}${
-          primaryHop.fromStar.koName ||
-          primaryHop.fromStar.name ||
-          primaryHop.fromStar.bayer ||
-          primaryHop.fromStar.id
-        }(${primaryHop.fromStar.mag.toFixed(1)}m) → ${primaryHop.distanceDeg.toFixed(1)}° · 방위 ${primaryHop.paDeg.toFixed(0)}°(${getCompassDirection(primaryHop.paDeg, nameLanguage)})`
+      ? `${
+          isEnShare
+            ? primaryHop.fromConstellationName
+              ? `${primaryHop.fromConstellationName} `
+              : ''
+            : primaryHop.fromConstellationKo
+            ? `${primaryHop.fromConstellationKo} `
+            : ''
+        }${
+          isEnShare
+            ? primaryHop.fromStar.name ||
+              primaryHop.fromStar.bayer ||
+              primaryHop.fromStar.koName ||
+              primaryHop.fromStar.id
+            : primaryHop.fromStar.koName ||
+              primaryHop.fromStar.name ||
+              primaryHop.fromStar.bayer ||
+              primaryHop.fromStar.id
+        }(${primaryHop.fromStar.mag.toFixed(1)}m) → ${primaryHop.distanceDeg.toFixed(1)}° · ${
+          isEnShare ? 'PA' : '방위'
+        } ${primaryHop.paDeg.toFixed(0)}°(${getCompassDirection(primaryHop.paDeg, nameLanguage)})`
       : null;
 
     if (textFormat === 'compact') {

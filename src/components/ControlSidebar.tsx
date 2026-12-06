@@ -19,6 +19,7 @@ import {
   FolderOpen,
   HardDrive,
   Image,
+  Languages,
   Layers,
   LayoutGrid,
   Link2,
@@ -111,10 +112,27 @@ import {
   UiFontFamily,
 } from '../utils/uiTypography';
 import {
+  clearTranslationCache,
+  getLiveTranslationState,
+  LiveTranslationState,
+  setUiLanguage,
+  subscribeLiveTranslation,
+  UI_LANGUAGE_OPTIONS,
+  UiLanguageCode,
+} from '../utils/liveTranslator';
+import {
+  DEFAULT_HEADER_TOOLBAR_VISIBILITY,
+  HEADER_TOOLBAR_ITEMS,
+  HeaderToolbarItemId,
+  HeaderToolbarVisibility,
+} from '../utils/headerToolbarConfig';
+import {
   cancelStarPackDownload,
   connectNoxchartFolder,
   disconnectNoxchartFolder,
+  downloadAllRemainingStarTiersFromGitHub,
   downloadStarCatalogTier,
+  exportAllInstalledStarPacksForGitHub,
   exportStarPackToFile,
   findLocalStarById,
   formatByteSize,
@@ -126,6 +144,7 @@ import {
   pickAndImportStarPackFiles,
   removeStarCatalogTier,
   searchLocalStarCatalogs,
+  setStarPackGitHubMirrorUrl,
   setStarPackMirrorMode,
   STAR_CATALOG_TIERS,
   STAR_PACK_MIRROR_OPTIONS,
@@ -185,6 +204,19 @@ import {
   syncMpcBrightAsteroids,
   syncMpcComets,
 } from '../utils/solarSystem';
+import {
+  clearStoredSupernovae,
+  getSupernovaAutoRefresh,
+  getSupernovaSyncMeta,
+  isSupernovaAutoRefreshDue,
+  setSupernovaAutoRefresh,
+  subscribeSupernovae,
+  SUPERNOVA_AUTO_REFRESH_OPTIONS,
+  SupernovaAutoRefreshConfig,
+  SupernovaAutoRefreshInterval,
+  SupernovaSyncMeta,
+  syncSupernovae,
+} from '../utils/supernovae';
 import { getUiTheme, UI_THEME_PRESETS } from '../utils/themeClasses';
 import { ColorCirclePopover } from './ColorCirclePopover';
 import { EquipmentLockerPanel } from './EquipmentLockerPanel';
@@ -200,11 +232,12 @@ type ExploreCategory =
   | 'constellation';
 type ExploreSortMode = 'default' | 'category' | 'constellation' | 'name' | 'mag' | 'alt';
 type ExploreSortDir = 'asc' | 'desc';
-type StarSubFilter = 'all' | 'named' | 'bayer' | 'viewport';
+type StarSubFilter = 'all' | 'named' | 'bayer' | 'viewport' | 'supernova';
 
 const GLOBAL_CATEGORY_INFO = (item: GlobalSearchItem): { rank: number; label: string } => {
   if (item.kind === 'planet') return { rank: 0, label: '태양계' };
   if (item.kind === 'constellation') return { rank: 1, label: '별자리' };
+  if (item.kind === 'star' && item.star.supernova) return { rank: 2, label: '초신성' };
   if (item.kind === 'star') return { rank: 2, label: '항성' };
   if (item.kind === 'double') return { rank: 3, label: '이중성/다중성' };
   if (item.badge === '메시에') return { rank: 4, label: '메시에' };
@@ -215,11 +248,12 @@ const GLOBAL_CATEGORY_INFO = (item: GlobalSearchItem): { rank: number; label: st
 };
 
 const STAR_CATEGORY_INFO = (star: Star, sourceBadge?: string): { rank: number; label: string } => {
-  if (star.koName || star.name) return { rank: 0, label: '고유명 항성' };
-  if (star.bayer) return { rank: 1, label: '바이어/플램스티드' };
-  if (star.hip && !sourceBadge?.includes('Gaia')) return { rank: 2, label: 'HIP 항성' };
-  if (star.gaiaId || sourceBadge?.includes('Gaia')) return { rank: 3, label: 'Gaia DR3' };
-  return { rank: 4, label: sourceBadge || '항성' };
+  if (star.supernova) return { rank: 0, label: '초신성 (Supernova)' };
+  if (star.koName || star.name) return { rank: 1, label: '고유명 항성' };
+  if (star.bayer) return { rank: 2, label: '바이어/플램스티드' };
+  if (star.hip && !sourceBadge?.includes('Gaia')) return { rank: 3, label: 'HIP 항성' };
+  if (star.gaiaId || sourceBadge?.includes('Gaia')) return { rank: 4, label: 'Gaia DR3' };
+  return { rank: 5, label: sourceBadge || '항성' };
 };
 
 const SOLAR_GROUP_RANK: Record<string, number> = {
@@ -338,6 +372,10 @@ interface ControlSidebarProps {
   onChangeUiFontSizeStep: (step: number) => void;
   sidebarsPinned: boolean;
   onChangeSidebarsPinned: (pinned: boolean) => void;
+  headerToolbarVisibility: HeaderToolbarVisibility;
+  onChangeHeaderToolbarVisibility: (
+    updater: (prev: HeaderToolbarVisibility) => HeaderToolbarVisibility
+  ) => void;
   authUser: User | null;
   authReady: boolean;
   authBusy: boolean;
@@ -450,6 +488,8 @@ export function ControlSidebar({
   onChangeUiFontSizeStep,
   sidebarsPinned,
   onChangeSidebarsPinned,
+  headerToolbarVisibility,
+  onChangeHeaderToolbarVisibility,
   authUser,
   authReady,
   authBusy,
@@ -642,6 +682,23 @@ export function ControlSidebar({
       exploreListRef.current.scrollTop = 0;
     }
   }, [query, exploreCategory, starFilter, exploreSort, exploreSortDir]);
+
+  const [liveTranslation, setLiveTranslation] = useState<LiveTranslationState>(() =>
+    getLiveTranslationState()
+  );
+
+  useEffect(() => {
+    return subscribeLiveTranslation((st) => setLiveTranslation(st));
+  }, []);
+
+  const handleSelectUiLanguage = (code: UiLanguageCode) => {
+    setUiLanguage(code);
+    onChangeLayers((prev) => {
+      const targetStarLang = code === 'ko' ? 'ko' : 'en';
+      if (prev.starLabelLanguage === targetStarLang) return prev;
+      return { ...prev, starLabelLanguage: targetStarLang };
+    });
+  };
 
   const isSectionOpen = (id: string) => Boolean(openSections[id]);
   const toggleSection = (id: string) =>
@@ -1025,6 +1082,13 @@ export function ControlSidebar({
   const [mpcAutoRefresh, setMpcAutoRefresh] = useState<MpcAutoRefreshConfig>(() =>
     getMpcAutoRefreshConfig()
   );
+
+  const [snMeta, setSnMeta] = useState<SupernovaSyncMeta | null>(() => getSupernovaSyncMeta());
+  const [snSyncing, setSnSyncing] = useState(false);
+  const [snStatusMsg, setSnStatusMsg] = useState<{ text: string; isError?: boolean } | null>(null);
+  const [snAutoRefresh, setSnAutoRefresh] = useState<SupernovaAutoRefreshConfig>(() =>
+    getSupernovaAutoRefresh()
+  );
   const [serverDownloadInfo, setServerDownloadInfo] = useState<{
     rootDir: string;
     starsCount: number;
@@ -1068,9 +1132,13 @@ export function ControlSidebar({
       setMpcRev((r) => r + 1);
       void refreshServerDownloadInfo();
     });
+    const unsubSn = subscribeSupernovae(() => {
+      setSnMeta(getSupernovaSyncMeta());
+    });
     return () => {
       unsubAst();
       unsubCom();
+      unsubSn();
     };
   }, []);
 
@@ -1106,6 +1174,20 @@ export function ControlSidebar({
           // Retry on next cycle
         }
       }
+      if (cancelled) return;
+      if (isSupernovaAutoRefreshDue()) {
+        try {
+          const meta = await syncSupernovae(false);
+          if (!cancelled) {
+            setSnMeta(meta);
+            setSnStatusMsg({
+              text: `자동 갱신 완료: 최신 초신성 ${meta.totalCount}개`,
+            });
+          }
+        } catch {
+          // Retry on next cycle
+        }
+      }
     };
     const initTimer = window.setTimeout(() => {
       void runCheck();
@@ -1123,6 +1205,8 @@ export function ControlSidebar({
     mpcAutoRefresh.asteroids.interval,
     mpcAutoRefresh.comets.enabled,
     mpcAutoRefresh.comets.interval,
+    snAutoRefresh.enabled,
+    snAutoRefresh.interval,
   ]);
 
   const handleToggleMpcAutoRefresh = (target: 'asteroids' | 'comets', enabled: boolean) => {
@@ -1216,6 +1300,40 @@ export function ControlSidebar({
     setCometStatusMsg({ text: `기본 내장 주요 혜성(${getBuiltinCometCount()}개)으로 복원했습니다.` });
   };
 
+  const handleToggleSnAutoRefresh = (enabled: boolean) => {
+    setSnAutoRefresh(setSupernovaAutoRefresh({ enabled }));
+  };
+
+  const handleChangeSnAutoRefreshInterval = (interval: SupernovaAutoRefreshInterval) => {
+    setSnAutoRefresh(setSupernovaAutoRefresh({ interval }));
+  };
+
+  const handleSyncSupernovae = async () => {
+    if (snSyncing) return;
+    setSnSyncing(true);
+    setSnStatusMsg(null);
+    try {
+      const meta = await syncSupernovae(true);
+      setSnMeta(meta);
+      setSnStatusMsg({
+        text: `최신 초신성 ${meta.totalCount}개 (17등급 이내 주요 ${meta.activeBrightCount}개)를 불러왔습니다.`,
+      });
+    } catch (err) {
+      setSnStatusMsg({
+        text: err instanceof Error ? err.message : 'Rochester 초신성 목록 갱신에 실패했습니다.',
+        isError: true,
+      });
+    } finally {
+      setSnSyncing(false);
+    }
+  };
+
+  const handleResetSupernovae = () => {
+    clearStoredSupernovae();
+    setSnMeta(null);
+    setSnStatusMsg({ text: '저장된 초신성 목록을 초기화했습니다.' });
+  };
+
   // Stellarium-style tiered local star catalog manager (문서/noxchart + IndexedDB)
   const [localStarState, setLocalStarState] = useState<LocalStarCatalogState>(() =>
     getLocalStarCatalogState()
@@ -1303,6 +1421,39 @@ export function ControlSidebar({
         text: `${tierNum}단계 별 목록(.noxstars) 파일을 내려받았습니다. 문서/noxchart 폴더에 보관해 두세요.`,
       });
     }
+  };
+
+  const [githubMirrorDraft, setGithubMirrorDraft] = useState<string>(
+    () => getLocalStarCatalogState().githubMirrorUrl
+  );
+
+  const handleSaveGitHubMirrorUrl = () => {
+    const trimmed = githubMirrorDraft.trim();
+    setStarPackGitHubMirrorUrl(trimmed);
+    if (trimmed) {
+      setStarPackMirrorMode('github');
+      setStarPackNotice({
+        text: 'GitHub 별 목록 미러 주소를 저장했습니다. 이제 단일 파일 고속 다운로드를 사용할 수 있습니다.',
+      });
+    } else {
+      setStarPackNotice({ text: 'GitHub 미러 주소를 비웠습니다.' });
+    }
+  };
+
+  const handleDownloadAllFromGitHub = async () => {
+    setStarPackNotice(null);
+    const trimmed = githubMirrorDraft.trim();
+    if (trimmed && trimmed !== localStarState.githubMirrorUrl) {
+      setStarPackGitHubMirrorUrl(trimmed);
+    }
+    const res = await downloadAllRemainingStarTiersFromGitHub();
+    setStarPackNotice({ text: res.message, isError: !res.ok });
+  };
+
+  const handleExportAllForGitHub = async () => {
+    setStarPackNotice(null);
+    const res = await exportAllInstalledStarPacksForGitHub();
+    setStarPackNotice({ text: res.message, isError: !res.ok });
   };
 
   const handleRemoveStarPack = async (tierNum: number) => {
@@ -1818,6 +1969,61 @@ export function ControlSidebar({
           star,
           sourceBadge: 'Gaia DR3',
         });
+      }
+    }
+
+    // 3d-sn. Live Observable Supernovae (Rochester Astronomy)
+    if (catalogs.supernovae && catalogs.supernovae.length > 0) {
+      for (const sn of catalogs.supernovae) {
+        if (seenStarIds.has(sn.id)) continue;
+        const meta = sn.supernova;
+        if (!meta) continue;
+        const conMeta = sn.con ? conLookupByAbbr.get(sn.con.toLowerCase()) : undefined;
+        const primaryFields = [
+          meta.displayName,
+          meta.snId,
+          `SN ${meta.snId}`,
+          meta.hostGalaxy,
+          meta.hostDsoId,
+          meta.hostDsoName,
+          ...(meta.aliases ?? []),
+        ];
+        const secondaryFields = [
+          '초신성',
+          'supernova',
+          meta.snType ? `Type ${meta.snType}` : '',
+          meta.snType,
+          meta.discoverer,
+          sn.con,
+          conMeta?.koName,
+          conMeta?.name,
+        ];
+        const score = scoreSearchMatch(primaryFields, secondaryFields, q, qCompact);
+        if (score > 0) {
+          registerStarSeen(sn);
+          const hasHost =
+            meta.hostGalaxy &&
+            meta.hostGalaxy.toLowerCase() !== 'none' &&
+            meta.hostGalaxy.toLowerCase() !== 'anonymous' &&
+            meta.hostGalaxy.toLowerCase() !== 'anonymous galaxy';
+          const conDisp = conMeta ? `${conMeta.koName} (${conMeta.abbr})` : sn.con;
+          const detailStr = [
+            hasHost ? `모은하 ${meta.hostGalaxy}` : '미확인 은하',
+            conDisp || undefined,
+            meta.snType && meta.snType.toLowerCase() !== 'unk' ? `Type ${meta.snType}` : undefined,
+          ]
+            .filter(Boolean)
+            .join(' · ');
+          results.push({
+            kind: 'star',
+            key: `star:${sn.id}`,
+            score: score + 4,
+            mag: sn.mag,
+            star: sn,
+            sourceBadge: '초신성',
+            detail: detailStr,
+          });
+        }
       }
     }
 
@@ -2359,11 +2565,112 @@ export function ControlSidebar({
       seenIds.add(st.id);
       if (st.gaiaId) seenGaia.add(st.gaiaId);
     };
+
+    const buildSupernovaDetail = (sn: Star): string => {
+      const meta = sn.supernova;
+      if (!meta) return '';
+      const conMeta = sn.con ? conLookupByAbbr.get(sn.con.toLowerCase()) : undefined;
+      const conDisp = conMeta ? `${conMeta.koName}(${conMeta.abbr})` : sn.con;
+      const hasHost =
+        Boolean(meta.hostGalaxy) &&
+        meta.hostGalaxy.toLowerCase() !== 'none' &&
+        meta.hostGalaxy.toLowerCase() !== 'anonymous' &&
+        meta.hostGalaxy.toLowerCase() !== 'anonymous galaxy';
+      const hostDisp = hasHost
+        ? meta.hostDsoName && meta.hostDsoName !== meta.hostGalaxy
+          ? `${meta.hostGalaxy} (${meta.hostDsoName})`
+          : meta.hostGalaxy
+        : '모은하 미확인';
+      return [
+        hostDisp,
+        conDisp || undefined,
+        meta.snType && meta.snType.toLowerCase() !== 'unk' ? `Type ${meta.snType}` : undefined,
+        meta.discoveryDate ? `발견 ${meta.discoveryDate}` : undefined,
+      ]
+        .filter(Boolean)
+        .join(' · ');
+    };
+
+    const scoreSupernova = (sn: Star): number => {
+      const meta = sn.supernova;
+      if (!meta) return 0;
+      if (!q) return 100;
+      const conMeta = sn.con ? conLookupByAbbr.get(sn.con.toLowerCase()) : undefined;
+      return scoreSearchMatch(
+        [
+          meta.displayName,
+          meta.snId,
+          `SN ${meta.snId}`,
+          meta.hostGalaxy,
+          meta.hostDsoId,
+          meta.hostDsoName,
+          ...(meta.aliases ?? []),
+        ],
+        [
+          '초신성',
+          'supernova',
+          meta.snType ? `Type ${meta.snType}` : '',
+          meta.snType,
+          meta.discoverer,
+          meta.discoveryDate,
+          sn.con,
+          conMeta?.koName,
+          conMeta?.name,
+        ],
+        q,
+        qCompact
+      );
+    };
+
+    if (starFilter === 'supernova') {
+      for (const sn of catalogs.supernovae ?? []) {
+        if (!sn.supernova) continue;
+        const score = scoreSupernova(sn);
+        if (score > 0) {
+          registerSeen(sn);
+          entries.push({
+            key: `star:${sn.id}`,
+            star: sn,
+            score,
+            sourceBadge:
+              sn.supernova.snType && sn.supernova.snType.toLowerCase() !== 'unk'
+                ? `SN·${sn.supernova.snType}`
+                : '초신성',
+            detail: buildSupernovaDetail(sn),
+          });
+        }
+      }
+      sortStarEntries(entries, Boolean(q));
+      return {
+        items: entries.slice(0, viewportResultLimit),
+        totalMatches: entries.length,
+        isViewportMode: false,
+        viewportMagLimit: 0,
+      };
+    }
+
     const matchesSubFilter = (star: Star): boolean => {
       if (starFilter === 'named') return Boolean(star.koName || star.name);
       if (starFilter === 'bayer') return Boolean(star.bayer || star.flamsteed);
       return true;
     };
+
+    if (q && starFilter === 'all' && catalogs.supernovae && catalogs.supernovae.length > 0) {
+      for (const sn of catalogs.supernovae) {
+        if (!sn.supernova || seenIds.has(sn.id)) continue;
+        const score = scoreSupernova(sn);
+        if (score > 0) {
+          registerSeen(sn);
+          entries.push({
+            key: `star:${sn.id}`,
+            star: sn,
+            score: score + 4,
+            sourceBadge: '초신성',
+            detail: buildSupernovaDetail(sn),
+          });
+        }
+      }
+    }
 
     for (const star of catalogs.brightStars) {
       if (!matchesSubFilter(star)) continue;
@@ -2531,6 +2838,7 @@ export function ControlSidebar({
     catalogs.gaiaStars,
     catalogs.localStarCount,
     catalogs.localStarRevision,
+    catalogs.supernovae,
     localStarState.totalStars,
     localStarState.revision,
     view,
@@ -2605,6 +2913,29 @@ export function ControlSidebar({
 
   const jumpToStar = (star: Star) => {
     setActiveConAbbr(null);
+    if (star.supernova) {
+      onChangeLayers((p) => {
+        const curMax = p.supernovaMaxMag ?? 17.5;
+        const needEnable = !(p.showSupernovae ?? true);
+        const needMag = star.mag > curMax;
+        const needUnhideStale = Boolean(p.supernovaHideStale && star.supernova?.isStaleOverMonth);
+        if (!needEnable && !needMag && !needUnhideStale) return p;
+        return {
+          ...p,
+          showSupernovae: true,
+          supernovaMaxMag: needMag ? Math.min(19.0, Math.ceil((star.mag + 0.5) * 2) / 2) : curMax,
+          supernovaHideStale: needUnhideStale ? false : p.supernovaHideStale,
+        };
+      });
+      onChangeView((p) => ({
+        ...p,
+        ra: ((star.ra / 15) % 24 + 24) % 24,
+        dec: star.dec,
+        fsz: 3.5,
+      }));
+      onSelect({ kind: 'star', data: star });
+      return;
+    }
     // Faint downloaded & Gaia stars (mag > 8) automatically zoom in deep enough to be immediately visible
     const targetFsz =
       star.mag <= 8.0
@@ -2996,20 +3327,21 @@ export function ControlSidebar({
 
           {/* Star (항성) Sub-Category Filter Chips */}
           {exploreCategory === 'star' && (
-            <div className="grid grid-cols-4 gap-1 shrink-0">
+            <div className="grid grid-cols-5 gap-1 shrink-0">
               {(
                 [
                   { id: 'all', label: '전체' },
                   { id: 'named', label: '고유명' },
                   { id: 'bayer', label: '바이어' },
                   { id: 'viewport', label: '현재창' },
+                  { id: 'supernova', label: '초신성' },
                 ] as const
               ).map((chip) => (
                 <button
                   key={chip.id}
                   type="button"
                   onClick={() => setStarFilter(chip.id)}
-                  className={`py-1 px-1 border text-[10px] tracking-[-0.05em] font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                  className={`py-1 px-0.5 border text-[9.5px] tracking-[-0.06em] font-medium whitespace-nowrap transition-colors cursor-pointer ${
                     starFilter === chip.id ? ui.buttonActive : ui.buttonIdle
                   }`}
                   style={{ borderRadius: '4px' }}
@@ -3577,20 +3909,55 @@ export function ControlSidebar({
               <>
                 <div className={`flex items-center justify-between px-0.5 text-[9.5px] tracking-[-0.05em] ${ui.textMuted}`}>
                   <span>
-                    {filteredStars.isViewportMode
+                    {starFilter === 'supernova'
+                      ? `최신 초신성 ${filteredStars.totalMatches.toLocaleString()}개 (Rochester)`
+                      : filteredStars.isViewportMode
                       ? `현재창 구도 내 항성 ${filteredStars.totalMatches.toLocaleString()}개 (≤${filteredStars.viewportMagLimit.toFixed(1)}m)`
                       : `항성 ${filteredStars.totalMatches.toLocaleString()}개`}
                   </span>
-                  {filteredStars.totalMatches > filteredStars.items.length && (
-                    <span className="font-mono">
-                      상위 {filteredStars.items.length}
-                    </span>
+                  {starFilter === 'supernova' ? (
+                    <button
+                      type="button"
+                      disabled={snSyncing}
+                      onClick={handleSyncSupernovae}
+                      className={`px-1.5 py-0.5 border rounded text-[9.5px] font-medium inline-flex items-center gap-1 cursor-pointer disabled:opacity-60 ${ui.buttonIdle}`}
+                      title="Rochester Astronomy 최신 초신성 목록 새로고침"
+                    >
+                      <RefreshCw className={`w-2.5 h-2.5 ${snSyncing ? 'animate-spin' : ''}`} />
+                      <span>{snSyncing ? '갱신 중' : '갱신'}</span>
+                    </button>
+                  ) : (
+                    filteredStars.totalMatches > filteredStars.items.length && (
+                      <span className="font-mono">
+                        상위 {filteredStars.items.length}
+                      </span>
+                    )
                   )}
                 </div>
 
                 {filteredStars.items.length === 0 ? (
-                  <div className={`py-8 text-center ${ui.textMuted}`}>
-                    {gaiaSearching ? 'Gaia DR3 목록을 조회하는 중...' : '일치하는 항성이 없습니다.'}
+                  <div className={`py-8 text-center space-y-2 ${ui.textMuted}`}>
+                    <div>
+                      {starFilter === 'supernova'
+                        ? snSyncing
+                          ? 'Rochester Astronomy에서 최신 초신성 목록을 불러오는 중...'
+                          : (catalogs.supernovae?.length ?? 0) === 0
+                          ? '아직 불러온 최신 초신성 데이터가 없습니다.'
+                          : '일치하는 초신성(이름·모은하·별자리)이 없습니다.'
+                        : gaiaSearching
+                        ? 'Gaia DR3 목록을 조회하는 중...'
+                        : '일치하는 항성이 없습니다.'}
+                    </div>
+                    {starFilter === 'supernova' && (catalogs.supernovae?.length ?? 0) === 0 && (
+                      <button
+                        type="button"
+                        disabled={snSyncing}
+                        onClick={handleSyncSupernovae}
+                        className={`px-2.5 py-1 border rounded text-[10px] font-medium cursor-pointer ${ui.buttonActive}`}
+                      >
+                        최신 초신성 지금 불러오기
+                      </button>
+                    )}
                   </div>
                 ) : (
                   filteredStars.items.map((entry, idx) => {
@@ -3674,17 +4041,29 @@ export function ControlSidebar({
                                 below ? belowHorizonSubCls : ui.textMuted
                               }`}
                             >
-                              {star.mag.toFixed(2)}m
+                              {star.supernova
+                                ? `${star.mag.toFixed(1)}m${star.supernova.isStaleOverMonth ? '*' : ''}`
+                                : `${star.mag.toFixed(2)}m`}
                             </span>
                           </div>
-                          <div
-                            className={`mt-0.5 font-mono text-[10px] tracking-[-0.05em] tabular-nums truncate ${
-                              below ? belowHorizonSubCls : ui.textMuted
-                            }`}
-                          >
-                            {subInfo ? `${subInfo} · ` : ''}
-                            {formatCompactRaDec(star.ra, star.dec)}
-                          </div>
+                          {star.supernova ? (
+                            <div
+                              className={`mt-0.5 text-[10px] tracking-[-0.04em] truncate ${
+                                below ? belowHorizonSubCls : ui.textSecondary
+                              }`}
+                            >
+                              {entry.detail || formatCompactRaDec(star.ra, star.dec)}
+                            </div>
+                          ) : (
+                            <div
+                              className={`mt-0.5 font-mono text-[10px] tracking-[-0.05em] tabular-nums truncate ${
+                                below ? belowHorizonSubCls : ui.textMuted
+                              }`}
+                            >
+                              {subInfo ? `${subInfo} · ` : ''}
+                              {formatCompactRaDec(star.ra, star.dec)}
+                            </div>
+                          )}
                         </button>
                       </React.Fragment>
                     );
@@ -6307,7 +6686,8 @@ export function ControlSidebar({
                   const anyDsoActive =
                     layers.showDso ||
                     layers.showMessierCatalog ||
-                    layers.showCaldwellCatalog;
+                    layers.showCaldwellCatalog ||
+                    (layers.showSupernovae ?? true);
                   return (
                     <div className="pl-2 pt-0.5 pb-1 grid grid-cols-2 gap-2">
                       <div
@@ -6387,32 +6767,39 @@ export function ControlSidebar({
                   );
                 })()}
 
-                <label
-                  className={`flex items-center justify-between gap-1.5 py-0.5 ${
-                    layers.showDso ? 'cursor-pointer' : 'opacity-45 cursor-not-allowed'
-                  }`}
-                >
-                  <span className={`flex items-center gap-1.5 whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
-                    <span aria-hidden="true" className="text-[13px] leading-none opacity-80 shrink-0">•</span>
-                    <span>DSO 이름 라벨</span>
-                  </span>
-                  <input
-                    type="checkbox"
-                    checked={layers.showDsoLabels}
-                    disabled={!layers.showDso}
-                    onChange={(e) =>
-                      onChangeLayers((p) => ({ ...p, showDsoLabels: e.target.checked }))
-                    }
-                    className="w-3.5 h-3.5 shrink-0 accent-cyan-500"
-                  />
-                </label>
+                {(() => {
+                  const canToggleDsoLabels =
+                    layers.showDso || (layers.showSupernovae ?? true);
+                  return (
+                    <label
+                      className={`flex items-center justify-between gap-1.5 py-0.5 ${
+                        canToggleDsoLabels ? 'cursor-pointer' : 'opacity-45 cursor-not-allowed'
+                      }`}
+                    >
+                      <span className={`flex items-center gap-1.5 whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
+                        <span aria-hidden="true" className="text-[13px] leading-none opacity-80 shrink-0">•</span>
+                        <span>DSO 이름 라벨</span>
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={layers.showDsoLabels}
+                        disabled={!canToggleDsoLabels}
+                        onChange={(e) =>
+                          onChangeLayers((p) => ({ ...p, showDsoLabels: e.target.checked }))
+                        }
+                        className="w-3.5 h-3.5 shrink-0 accent-cyan-500"
+                      />
+                    </label>
+                  );
+                })()}
 
                 {(() => {
                   const dsoLabelDensityActive = layers.showDso && layers.showDsoLabels;
                   const anyDsoLabelActive =
                     dsoLabelDensityActive ||
                     layers.showMessierCatalog ||
-                    layers.showCaldwellCatalog;
+                    layers.showCaldwellCatalog ||
+                    ((layers.showSupernovae ?? true) && layers.showDsoLabels);
                   return (
                     <div className="pl-2 pt-0.5 pb-1 grid grid-cols-2 gap-2">
                       <div
@@ -6630,6 +7017,29 @@ export function ControlSidebar({
                     </div>
                   </div>
                 </div>
+
+                <label
+                  className="flex items-center justify-between gap-1.5 py-0.5 cursor-pointer"
+                  title="최신 관측 가능한 초신성 심볼과 이름 라벨을 성도에 표시합니다 (DSO 심볼 진하기·이름 라벨 연동)"
+                >
+                  <span className={`flex items-center gap-1.5 whitespace-nowrap tracking-[-0.05em] min-w-0 ${ui.textSecondary}`}>
+                    <span aria-hidden="true" className="text-[13px] leading-none opacity-80 shrink-0">•</span>
+                    <span>초신성 대상 표시</span>
+                    {catalogs.supernovae.length > 0 && (
+                      <span className={`text-[9.5px] font-mono tabular-nums ${ui.textMuted}`}>
+                        ({catalogs.supernovae.length})
+                      </span>
+                    )}
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={layers.showSupernovae ?? true}
+                    onChange={(e) =>
+                      onChangeLayers((p) => ({ ...p, showSupernovae: e.target.checked }))
+                    }
+                    className="w-3.5 h-3.5 shrink-0 accent-cyan-500 cursor-pointer"
+                  />
+                </label>
 
                 <label className="flex items-center justify-between gap-1.5 py-0.5 cursor-pointer">
                   <span className={`flex items-center gap-1.5 whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
@@ -6923,61 +7333,63 @@ export function ControlSidebar({
                       </div>
                     </div>
 
-                    <div className="space-y-0.5">
-                      <div className="flex items-center justify-between text-[10px]">
-                        <span className={`whitespace-nowrap tracking-[-0.05em] ${ui.textMuted}`}>
-                          그리드 선 굵기
-                        </span>
-                        <span className={`font-mono tabular-nums ${ui.textSecondary}`}>
-                          {layers.gridLineWidth.toFixed(1)}px
-                        </span>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div className="space-y-0.5">
+                        <div className="flex items-center justify-between text-[10px]">
+                          <span className={`whitespace-nowrap tracking-[-0.05em] ${ui.textMuted}`}>
+                            선 굵기
+                          </span>
+                          <span className={`font-mono tabular-nums ${ui.textSecondary}`}>
+                            {layers.gridLineWidth.toFixed(1)}px
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0.2}
+                          max={2.5}
+                          step={0.1}
+                          disabled={!anyGridActive}
+                          value={layers.gridLineWidth}
+                          onChange={(e) =>
+                            onChangeLayers((p) => ({
+                              ...p,
+                              gridLineWidth: Number(e.target.value),
+                            }))
+                          }
+                          aria-label="좌표 그리드 선 굵기"
+                          className={`w-full h-1.5 [accent-color:var(--ui-accent)] ${
+                            anyGridActive ? 'cursor-pointer' : 'cursor-not-allowed'
+                          }`}
+                        />
                       </div>
-                      <input
-                        type="range"
-                        min={0.2}
-                        max={2.5}
-                        step={0.1}
-                        disabled={!anyGridActive}
-                        value={layers.gridLineWidth}
-                        onChange={(e) =>
-                          onChangeLayers((p) => ({
-                            ...p,
-                            gridLineWidth: Number(e.target.value),
-                          }))
-                        }
-                        aria-label="좌표 그리드 선 굵기"
-                        className={`w-full h-1.5 [accent-color:var(--ui-accent)] ${
-                          anyGridActive ? 'cursor-pointer' : 'cursor-not-allowed'
-                        }`}
-                      />
-                    </div>
-                    <div className="space-y-0.5">
-                      <div className="flex items-center justify-between text-[10px]">
-                        <span className={`whitespace-nowrap tracking-[-0.05em] ${ui.textMuted}`}>
-                          그리드 선 진하기
-                        </span>
-                        <span className={`font-mono tabular-nums ${ui.textSecondary}`}>
-                          {Math.round((layers.gridLineOpacity ?? 0.35) * 100)}%
-                        </span>
+                      <div className="space-y-0.5">
+                        <div className="flex items-center justify-between text-[10px]">
+                          <span className={`whitespace-nowrap tracking-[-0.05em] ${ui.textMuted}`}>
+                            선 진하기
+                          </span>
+                          <span className={`font-mono tabular-nums ${ui.textSecondary}`}>
+                            {Math.round((layers.gridLineOpacity ?? 0.35) * 100)}%
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0.05}
+                          max={1}
+                          step={0.05}
+                          disabled={!anyGridActive}
+                          value={layers.gridLineOpacity ?? 0.35}
+                          onChange={(e) =>
+                            onChangeLayers((p) => ({
+                              ...p,
+                              gridLineOpacity: Number(e.target.value),
+                            }))
+                          }
+                          aria-label="좌표 그리드 선 진하기"
+                          className={`w-full h-1.5 [accent-color:var(--ui-accent)] ${
+                            anyGridActive ? 'cursor-pointer' : 'cursor-not-allowed'
+                          }`}
+                        />
                       </div>
-                      <input
-                        type="range"
-                        min={0.05}
-                        max={1}
-                        step={0.05}
-                        disabled={!anyGridActive}
-                        value={layers.gridLineOpacity ?? 0.35}
-                        onChange={(e) =>
-                          onChangeLayers((p) => ({
-                            ...p,
-                            gridLineOpacity: Number(e.target.value),
-                          }))
-                        }
-                        aria-label="좌표 그리드 선 진하기"
-                        className={`w-full h-1.5 [accent-color:var(--ui-accent)] ${
-                          anyGridActive ? 'cursor-pointer' : 'cursor-not-allowed'
-                        }`}
-                      />
                     </div>
                   </div>
                 );
@@ -10425,13 +10837,16 @@ export function ControlSidebar({
 
           const SETTINGS_SECTION_IDS = [
             'settings_account',
+            'settings_translate',
             'settings_theme',
             'settings_notation',
             'settings_font',
             'settings_sidebar_pin',
+            'settings_header_toolbar',
             'settings_star_catalog',
             'settings_mpc_asteroids',
             'settings_mpc_comets',
+            'settings_supernovae',
             'settings_layer_backup',
           ] as const;
           const allSettingsOpen = SETTINGS_SECTION_IDS.every((id) => isSectionOpen(id));
@@ -10680,6 +11095,101 @@ export function ControlSidebar({
                   </div>
                 )}
               </div>
+
+              {/* 1.5. Real-Time UI Translation (Default: Korean) */}
+              {(() => {
+                const activeLangOpt =
+                  UI_LANGUAGE_OPTIONS.find((o) => o.code === liveTranslation.lang) ??
+                  UI_LANGUAGE_OPTIONS[0];
+                return (
+                  <div className="space-y-1.5">
+                    <button
+                      type="button"
+                      onClick={() => toggleSection('settings_translate')}
+                      aria-expanded={isSectionOpen('settings_translate')}
+                      className={`w-full font-semibold text-[11px] flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-md border whitespace-nowrap tracking-[-0.04em] text-left transition-colors cursor-pointer ${ui.textPrimary} ${sectionHeaderCls(
+                        isSectionOpen('settings_translate')
+                      )}`}
+                    >
+                      <span className="flex items-center gap-1.5 min-w-0">
+                        <ChevronDown
+                          className={`w-3.5 h-3.5 shrink-0 transition-transform duration-150 ${sectionChevronCls(
+                            isSectionOpen('settings_translate')
+                          )} ${isSectionOpen('settings_translate') ? '' : '-rotate-90'}`}
+                        />
+                        {liveTranslation.translating ? (
+                          <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" />
+                        ) : (
+                          <Languages className="w-3.5 h-3.5 shrink-0" />
+                        )}
+                        <span className="truncate">실시간 번역</span>
+                      </span>
+                      <span
+                        data-no-translate="true"
+                        className={`text-[9.5px] font-normal truncate max-w-[92px] shrink-0 ${
+                          liveTranslation.lang !== 'ko' ? ui.accentText : ui.textMuted
+                        }`}
+                      >
+                        {activeLangOpt.nativeName}
+                        {activeLangOpt.isDefault ? ' (기본)' : ''}
+                      </span>
+                    </button>
+
+                    {isSectionOpen('settings_translate') && (
+                      <div className={`space-y-2 ${sectionBodyCls}`}>
+                        <p className={`text-[10px] leading-relaxed break-keep ${ui.textMuted}`}>
+                          메뉴·천체 정보·설정을 선택한 언어로 실시간 번역합니다. 기본 언어는 한국어이며, 다른 언어를 선택하면 성도 천체 이름 표기도 함께 전환됩니다.
+                        </p>
+                        <div className="grid grid-cols-2 gap-1" data-no-translate="true">
+                          {UI_LANGUAGE_OPTIONS.map((opt) => {
+                            const active = liveTranslation.lang === opt.code;
+                            return (
+                              <button
+                                key={opt.code}
+                                type="button"
+                                onClick={() => handleSelectUiLanguage(opt.code)}
+                                className={`px-2 py-1.5 border rounded text-[10.5px] flex items-center justify-between gap-1 transition-colors cursor-pointer ${
+                                  active ? ui.buttonActive : ui.buttonIdle
+                                }`}
+                              >
+                                <span className="flex items-center gap-1.5 min-w-0">
+                                  <span className="font-mono text-[9.5px] opacity-80 shrink-0">
+                                    {opt.shortBadge}
+                                  </span>
+                                  <span className="truncate font-medium">
+                                    {opt.nativeName}
+                                  </span>
+                                </span>
+                                {active ? (
+                                  <Check className="w-3 h-3 shrink-0" />
+                                ) : opt.isDefault ? (
+                                  <span className="text-[9px] opacity-65 shrink-0">기본</span>
+                                ) : null}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        {liveTranslation.lang !== 'ko' && (
+                          <div className="flex items-center justify-between gap-1.5 pt-0.5">
+                            <span className={`text-[9.5px] ${ui.textMuted}`}>
+                              {liveTranslation.translating
+                                ? `실시간 번역 적용 중... (${liveTranslation.pendingCount})`
+                                : '번역 캐시 적용됨'}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => clearTranslationCache()}
+                              className={`px-2 py-0.5 border rounded text-[9.5px] transition-colors cursor-pointer ${ui.buttonIdle}`}
+                            >
+                              번역 캐시 초기화
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
               {/* 2. Screen Theme Preset Selector (9 Curated Presets + Red Night-Vision Intensity) */}
               <div className="space-y-1.5">
@@ -11092,6 +11602,120 @@ export function ControlSidebar({
                 )}
               </div>
 
+              {/* 5.2. Top Menu Bar Item Customization */}
+              {(() => {
+                const visibleToolbarCount = HEADER_TOOLBAR_ITEMS.filter(
+                  (it) => headerToolbarVisibility[it.id]
+                ).length;
+                const toggleToolbarItem = (id: HeaderToolbarItemId) => {
+                  onChangeHeaderToolbarVisibility((prev) => ({
+                    ...prev,
+                    [id]: !prev[id],
+                  }));
+                };
+                return (
+                  <div className="space-y-1.5">
+                    <button
+                      type="button"
+                      onClick={() => toggleSection('settings_header_toolbar')}
+                      aria-expanded={isSectionOpen('settings_header_toolbar')}
+                      className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-md border font-semibold text-[11px] text-left whitespace-nowrap tracking-[-0.04em] transition-colors cursor-pointer ${sectionHeaderCls(
+                        isSectionOpen('settings_header_toolbar')
+                      )} ${ui.textPrimary}`}
+                    >
+                      <span className="flex items-center gap-1.5 min-w-0">
+                        <ChevronDown
+                          className={`w-3.5 h-3.5 shrink-0 transition-transform duration-150 ${sectionChevronCls(
+                            isSectionOpen('settings_header_toolbar')
+                          )} ${isSectionOpen('settings_header_toolbar') ? '' : '-rotate-90'}`}
+                        />
+                        <LayoutGrid className="w-3.5 h-3.5 shrink-0" />
+                        <span className="truncate">상단 메뉴바 설정</span>
+                      </span>
+                      <span className={`font-mono text-[10px] tabular-nums shrink-0 ${ui.textMuted}`}>
+                        {visibleToolbarCount}/{HEADER_TOOLBAR_ITEMS.length}
+                      </span>
+                    </button>
+
+                    {isSectionOpen('settings_header_toolbar') && (
+                      <div className={`${sectionBodyCls} space-y-2`}>
+                        <p className={`text-[10px] leading-relaxed break-keep ${ui.textMuted}`}>
+                          상단 메뉴바에 표시할 아이콘과 도구를 선택합니다. 항목이 화면보다 많아지면 좌우 슬라이드 화살표가 자동으로 나타납니다.
+                        </p>
+                        <div className="grid grid-cols-3 gap-1">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onChangeHeaderToolbarVisibility(() => ({
+                                ...DEFAULT_HEADER_TOOLBAR_VISIBILITY,
+                              }))
+                            }
+                            className={`py-1 px-1.5 border rounded text-[10px] font-medium cursor-pointer transition-colors ${ui.buttonIdle}`}
+                          >
+                            전체 표시
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onChangeHeaderToolbarVisibility(() => {
+                                const minimal = {} as HeaderToolbarVisibility;
+                                for (const it of HEADER_TOOLBAR_ITEMS) {
+                                  minimal[it.id] =
+                                    it.id === 'quickSearch' ||
+                                    it.id === 'coordSystem' ||
+                                    it.id === 'magLimit' ||
+                                    it.id === 'themeMenu' ||
+                                    it.id === 'rightTools' ||
+                                    it.id === 'account';
+                                }
+                                return minimal;
+                              })
+                            }
+                            className={`py-1 px-1.5 border rounded text-[10px] font-medium cursor-pointer transition-colors ${ui.buttonIdle}`}
+                          >
+                            간편 구성
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onChangeHeaderToolbarVisibility(() => ({
+                                ...DEFAULT_HEADER_TOOLBAR_VISIBILITY,
+                              }))
+                            }
+                            className={`py-1 px-1.5 border rounded text-[10px] font-medium cursor-pointer transition-colors ${ui.buttonIdle}`}
+                          >
+                            기본값
+                          </button>
+                        </div>
+                        <div className="space-y-1 max-h-60 overflow-y-auto astro-scroll pr-0.5">
+                          {HEADER_TOOLBAR_ITEMS.map((item) => {
+                            const checked = headerToolbarVisibility[item.id];
+                            return (
+                              <label
+                                key={item.id}
+                                className={`flex items-center justify-between gap-2 px-2 py-1 rounded border text-[10.5px] cursor-pointer transition-colors ${
+                                  checked
+                                    ? `${ui.panelMuted} ${ui.border} ${ui.textPrimary}`
+                                    : `border-transparent ${ui.textMuted} hover:bg-[var(--ui-bg-hover)]`
+                                }`}
+                              >
+                                <span className="truncate">{item.label}</span>
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() => toggleToolbarItem(item.id)}
+                                  className="w-3.5 h-3.5 shrink-0 cursor-pointer"
+                                />
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
               {/* 5.5. Unified Download Storage Folder (별 목록 · 소행성 · 혜성 통합 저장) */}
               <div className={`p-2 rounded-md border space-y-1.5 ${ui.panelMuted} ${ui.border}`}>
                 <div className="flex items-center justify-between gap-1.5 text-[10.5px]">
@@ -11246,6 +11870,57 @@ export function ControlSidebar({
                       </select>
                     </div>
 
+                    {/* GitHub Fast Mirror URL (Repo / Releases / Raw / Pages) */}
+                    <div className={`p-2 rounded border space-y-1.5 ${ui.panelMuted} ${ui.border}`}>
+                      <div className="flex items-center justify-between gap-1 text-[9.5px]">
+                        <span className={`font-semibold ${ui.textPrimary}`}>
+                          GitHub 고속 다운로드 주소
+                        </span>
+                        {localStarState.githubMirrorUrl && (
+                          <span className={`text-[9px] font-mono ${ui.accentText}`}>연결됨</span>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <input
+                          type="text"
+                          value={githubMirrorDraft}
+                          disabled={Boolean(localStarState.downloading)}
+                          onChange={(e) => setGithubMirrorDraft(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              handleSaveGitHubMirrorUrl();
+                            }
+                          }}
+                          placeholder="owner/repo 또는 GitHub 릴리즈·폴더 URL"
+                          className={`flex-1 min-w-0 px-2 py-1 border rounded text-[10px] font-mono ${ui.input}`}
+                        />
+                        <button
+                          type="button"
+                          disabled={Boolean(localStarState.downloading)}
+                          onClick={handleSaveGitHubMirrorUrl}
+                          className={`px-2 py-1 border rounded text-[10px] font-medium shrink-0 cursor-pointer ${ui.buttonIdle}`}
+                        >
+                          적용
+                        </button>
+                      </div>
+                      <p className={`text-[9px] leading-relaxed break-keep ${ui.textMuted}`}>
+                        <span className="font-mono">noxchart_stars_tier1~6.noxstars</span> 파일을 GitHub 저장소(<span className="font-mono">stars/</span>)나 Releases에 올려두면 1~3초 만에 고속 다운로드합니다.
+                      </p>
+                      {localStarState.githubMirrorUrl && nextStarTier && !localStarState.downloading && (
+                        <button
+                          type="button"
+                          onClick={handleDownloadAllFromGitHub}
+                          className={`w-full py-1 px-2 border rounded text-[10px] font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${ui.buttonActive}`}
+                        >
+                          <Download className="w-3 h-3" />
+                          <span>
+                            GitHub에서 남은 {STAR_CATALOG_TIERS.length - localStarState.installedTiers.length}단계 일괄 고속 받기
+                          </span>
+                        </button>
+                      )}
+                    </div>
+
                     {/* Stellarium-Style Sequential Download Button & Metadata */}
                     {localStarState.downloading ? (
                       <div className={`p-2 rounded border space-y-2 ${ui.panelMuted} ${ui.border}`}>
@@ -11312,7 +11987,9 @@ export function ControlSidebar({
                               {STAR_CATALOG_TIERS.length}개 중 {nextStarTier.tier}번째 목록 받기
                             </div>
                             <div className="text-[9.5px] opacity-85 leading-tight mt-0.5 break-keep">
-                              더 많은 별을 볼 수 있게 파일 내려받기
+                              {localStarState.githubMirrorUrl
+                                ? 'GitHub 미러에서 단일 파일로 빠르게 내려받기'
+                                : '더 많은 별을 볼 수 있게 파일 내려받기'}
                             </div>
                           </div>
                         </button>
@@ -11347,13 +12024,23 @@ export function ControlSidebar({
                     {/* Installed Local Star Packs List */}
                     {localStarState.installedTiers.length > 0 && (
                       <div className="space-y-1">
-                        <div className={`flex items-center justify-between text-[9.5px] ${ui.textMuted}`}>
+                        <div className={`flex items-center justify-between gap-1 text-[9.5px] ${ui.textMuted}`}>
                           <span>
                             설치된 로컬 목록 ({localStarState.totalStars.toLocaleString()}개)
                           </span>
-                          <span className="font-mono tabular-nums">
-                            {formatByteSize(localStarState.totalBytes)}
-                          </span>
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-mono tabular-nums">
+                              {formatByteSize(localStarState.totalBytes)}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={handleExportAllForGitHub}
+                              title="설치된 모든 단계(.noxstars)를 GitHub 업로드용으로 일괄 저장"
+                              className={`px-1.5 py-0.5 border rounded text-[9px] font-medium cursor-pointer ${ui.buttonIdle}`}
+                            >
+                              전체 내보내기
+                            </button>
+                          </div>
                         </div>
                         <div className="space-y-1 max-h-36 overflow-y-auto astro-scroll pr-0.5">
                           {localStarState.installedTiers.map((pack) => (
@@ -11680,6 +12367,196 @@ export function ControlSidebar({
                         }`}
                       >
                         {cometStatusMsg.text}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* 8.5. Latest Supernovae (Rochester Astronomy) */}
+              <div className="space-y-1.5">
+                <button
+                  type="button"
+                  onClick={() => toggleSection('settings_supernovae')}
+                  aria-expanded={isSectionOpen('settings_supernovae')}
+                  className={`w-full font-semibold text-[11px] flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-md border whitespace-nowrap tracking-[-0.04em] text-left transition-colors cursor-pointer ${ui.textPrimary} ${sectionHeaderCls(
+                    isSectionOpen('settings_supernovae')
+                  )}`}
+                >
+                  <span className="flex items-center gap-1.5 min-w-0">
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 shrink-0 transition-transform duration-150 ${sectionChevronCls(
+                        isSectionOpen('settings_supernovae')
+                      )} ${isSectionOpen('settings_supernovae') ? '' : '-rotate-90'}`}
+                    />
+                    <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${snSyncing ? 'animate-spin' : ''}`} />
+                    <span className="truncate">최신 초신성 목록 (Rochester)</span>
+                  </span>
+                  <span className={`font-mono text-[9.5px] tabular-nums shrink-0 ${ui.accentText}`}>
+                    {snMeta ? `${snMeta.totalCount}개` : '대기'}
+                  </span>
+                </button>
+
+                {isSectionOpen('settings_supernovae') && (
+                  <div className={`space-y-2 ${sectionBodyCls}`}>
+                    <p className={`text-[10px] leading-relaxed break-keep ${ui.textMuted}`}>
+                      Latest Supernovae (Rochester Astronomy · rochesterastronomy.org/supernova.html)에서 현재 관측 가능한 최신 초신성 목록을 가져와 모은하·별자리 정보와 함께 성도에 표시합니다.
+                    </p>
+
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        disabled={snSyncing}
+                        onClick={handleSyncSupernovae}
+                        className={`flex-1 min-w-0 py-1.5 px-1.5 border rounded text-[10px] font-semibold flex items-center justify-center gap-1 whitespace-nowrap transition-colors cursor-pointer disabled:opacity-60 ${ui.buttonActive}`}
+                      >
+                        {snSyncing ? (
+                          <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                        ) : (
+                          <RefreshCw className="w-3 h-3 shrink-0" />
+                        )}
+                        <span className="truncate">
+                          {snSyncing ? '받는 중...' : '최신 초신성 갱신'}
+                        </span>
+                      </button>
+                      <label
+                        title="최신 초신성 자동갱신 사용"
+                        className={`inline-flex items-center gap-1 px-1.5 py-1 border rounded shrink-0 cursor-pointer select-none ${ui.panelMuted} ${ui.border}`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={snAutoRefresh.enabled}
+                          onChange={(e) => handleToggleSnAutoRefresh(e.target.checked)}
+                          aria-label="초신성 자동갱신"
+                          className="w-3 h-3 accent-cyan-400 cursor-pointer"
+                        />
+                        <select
+                          value={snAutoRefresh.interval}
+                          onChange={(e) =>
+                            handleChangeSnAutoRefreshInterval(
+                              e.target.value as SupernovaAutoRefreshInterval
+                            )
+                          }
+                          aria-label="초신성 자동갱신 주기"
+                          title="초신성 자동갱신 주기"
+                          className={`bg-transparent text-[9.5px] font-medium focus:outline-none cursor-pointer ${
+                            snAutoRefresh.enabled ? ui.textPrimary : ui.textMuted
+                          }`}
+                        >
+                          {SUPERNOVA_AUTO_REFRESH_OPTIONS.map((opt) => (
+                            <option
+                              key={opt.id}
+                              value={opt.id}
+                              className={
+                                theme === 'white'
+                                  ? 'bg-white text-slate-900'
+                                  : theme === 'red'
+                                  ? 'bg-[#1a0506] text-red-100'
+                                  : 'bg-slate-900 text-slate-100'
+                              }
+                            >
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      {snMeta && (
+                        <button
+                          type="button"
+                          disabled={snSyncing}
+                          onClick={handleResetSupernovae}
+                          title="저장된 초신성 데이터 초기화"
+                          aria-label="초신성 초기화"
+                          className={`p-1.5 border rounded shrink-0 cursor-pointer disabled:opacity-60 ${ui.buttonIdle}`}
+                        >
+                          <RotateCcw className="w-3 h-3 shrink-0" />
+                        </button>
+                      )}
+                    </div>
+
+                    {/* Supernova Display & Filter Controls */}
+                    <div className={`px-2 py-1.5 rounded border space-y-1.5 ${ui.panelMuted} ${ui.border}`}>
+                      <label className="flex items-center justify-between gap-2 cursor-pointer text-[10px]">
+                        <span className={ui.textSecondary}>성도에 초신성 표시</span>
+                        <input
+                          type="checkbox"
+                          checked={layers.showSupernovae ?? true}
+                          onChange={(e) =>
+                            onChangeLayers((p) => ({
+                              ...p,
+                              showSupernovae: e.target.checked,
+                            }))
+                          }
+                          className="w-3.5 h-3.5 [accent-color:var(--ui-accent)] cursor-pointer"
+                        />
+                      </label>
+
+                      <div className="space-y-0.5">
+                        <div className="flex items-center justify-between text-[10px]">
+                          <span className={ui.textMuted}>초신성 한계 등급</span>
+                          <span className={`font-mono tabular-nums ${ui.textSecondary}`}>
+                            ≤{(layers.supernovaMaxMag ?? 17.5).toFixed(1)}m
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={12.0}
+                          max={19.0}
+                          step={0.5}
+                          disabled={!(layers.showSupernovae ?? true)}
+                          value={layers.supernovaMaxMag ?? 17.5}
+                          onChange={(e) =>
+                            onChangeLayers((p) => ({
+                              ...p,
+                              supernovaMaxMag: Number(e.target.value),
+                            }))
+                          }
+                          aria-label="초신성 한계 등급"
+                          className="w-full h-1.5 [accent-color:var(--ui-accent)] cursor-pointer disabled:opacity-40"
+                        />
+                      </div>
+
+                      <label className="flex items-center justify-between gap-2 cursor-pointer text-[10px]">
+                        <span className={ui.textMuted}>1개월 이상 미관측(*) 숨기기</span>
+                        <input
+                          type="checkbox"
+                          disabled={!(layers.showSupernovae ?? true)}
+                          checked={layers.supernovaHideStale ?? false}
+                          onChange={(e) =>
+                            onChangeLayers((p) => ({
+                              ...p,
+                              supernovaHideStale: e.target.checked,
+                            }))
+                          }
+                          className="w-3.5 h-3.5 [accent-color:var(--ui-accent)] cursor-pointer disabled:opacity-40"
+                        />
+                      </label>
+                    </div>
+
+                    {snMeta && (
+                      <div className={`px-2 py-1.5 rounded border text-[9.5px] space-y-0.5 ${ui.panelMuted} ${ui.border}`}>
+                        <div className={`flex items-center justify-between gap-1 ${ui.textSecondary}`}>
+                          <span className="truncate">{snMeta.sourceLabel}</span>
+                          <span className="font-mono tabular-nums shrink-0">
+                            {snMeta.totalCount}개 (≤17m {snMeta.activeBrightCount}개)
+                          </span>
+                        </div>
+                        <div className={`font-mono tabular-nums text-[9px] ${ui.textMuted}`}>
+                          최근 갱신: {new Date(snMeta.updatedAt).toLocaleString('ko-KR', { hour12: false })}
+                        </div>
+                      </div>
+                    )}
+                    {snStatusMsg && (
+                      <div
+                        className={`text-[10px] leading-snug ${
+                          snStatusMsg.isError
+                            ? theme === 'white'
+                              ? 'text-red-600'
+                              : 'text-red-400'
+                            : ui.accentText
+                        }`}
+                      >
+                        {snStatusMsg.text}
                       </div>
                     )}
                   </div>

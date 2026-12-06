@@ -43,8 +43,10 @@ import {
   SelectedItem,
   Star,
   StarHopGuide,
+  StarHopRenderContext,
   ThemeMode,
 } from '../types/astronomy';
+import { drawStarHopOverlay } from './starHopping';
 import {
   angularDistanceDeg,
   bvToStarColor,
@@ -75,6 +77,7 @@ import {
   projectStereographicRaw,
   ProjectionParams,
   RAD2DEG,
+  unprojectRadialAngle,
 } from './astronomy';
 import {
   formatLinkedReticleTitle,
@@ -741,6 +744,8 @@ function drawTerrainSilhouette(
   lstDeg: number,
   observerLat: number
 ) {
+  if (width < 2 || height < 2 || proj.scale <= 1e-6) return;
+
   const groundFillTop =
     theme === 'white'
       ? 'rgba(148, 163, 184, 0.22)'
@@ -760,206 +765,215 @@ function drawTerrainSilhouette(
       ? 'rgba(180, 48, 48, 0.45)'
       : 'rgba(56, 189, 248, 0.36)';
 
-  const projectAltAz = (altDeg: number, azDeg: number) => {
-    if (view.coordSystem === 'horizontal') {
-      return projectHorizontalRaw(altDeg, azDeg, proj, -0.78);
-    }
-    const eq = horizontalToEquatorial(altDeg, azDeg, lstDeg, observerLat);
-    return projectStereographicRaw(eq.raDeg, eq.decDeg, proj, -0.78);
-  };
-
-  const renderRidgeBand = (
-    altFn: (az: number) => number,
-    fillStyle: string | CanvasGradient,
-    strokeStyle?: string
-  ) => {
-    const stepDeg = 1.5;
-    const totalSteps = Math.round(360 / stepDeg);
-    const maxJump = Math.max(width, height) * 0.65;
-    const maxCoord = Math.max(width, height) * 6;
-
-    const samples: ({ x: number; y: number; az: number; alt: number } | null)[] = [];
-    let allValid = true;
-    let anyNearViewport = false;
-
-    for (let i = 0; i < totalSteps; i++) {
-      const az = i * stepDeg;
-      const alt = altFn(az);
-      const p = projectAltAz(alt, az);
-      if (
-        !p ||
-        !Number.isFinite(p.x) ||
-        !Number.isFinite(p.y) ||
-        Math.abs(p.x) > maxCoord ||
-        Math.abs(p.y) > maxCoord
-      ) {
-        samples.push(null);
-        allValid = false;
-      } else {
-        samples.push({ x: p.x, y: p.y, az, alt });
-        if (p.x >= -260 && p.x <= width + 260 && p.y >= -260 && p.y <= height + 260) {
-          anyNearViewport = true;
-        }
-      }
-    }
-
-    // Check if the entire viewport is strictly above or below the horizon
-    if (!anyNearViewport) {
-      const centerAlt = proj.alt0Deg;
-      if (centerAlt < 0) {
-        ctx.save();
-        ctx.fillStyle = fillStyle;
-        ctx.fillRect(0, 0, width, height);
-        ctx.restore();
-      }
-      return;
-    }
-
-    // Closed loop case (e.g., 180° all-sky dome or high-altitude wide view)
-    if (allValid && samples.length > 20) {
-      let seamless = true;
-      for (let i = 0; i < samples.length; i++) {
-        const a = samples[i]!;
-        const b = samples[(i + 1) % samples.length]!;
-        if (Math.hypot(b.x - a.x, b.y - a.y) > maxJump) {
-          seamless = false;
-          break;
-        }
-      }
-
-      if (seamless) {
-        ctx.save();
-        ctx.fillStyle = fillStyle;
-        ctx.beginPath();
-        if (proj.alt0Deg >= 0) {
-          // Looking into sky: exterior of closed terrain ring is ground
-          ctx.rect(-40, -40, width + 80, height + 80);
-          ctx.moveTo(samples[0]!.x, samples[0]!.y);
-          for (let i = 1; i < samples.length; i++) {
-            ctx.lineTo(samples[i]!.x, samples[i]!.y);
-          }
-          ctx.closePath();
-          ctx.fill('evenodd');
-        } else {
-          // Looking into ground/nadir: interior of ring is ground
-          ctx.moveTo(samples[0]!.x, samples[0]!.y);
-          for (let i = 1; i < samples.length; i++) {
-            ctx.lineTo(samples[i]!.x, samples[i]!.y);
-          }
-          ctx.closePath();
-          ctx.fill();
-        }
-
-        if (strokeStyle) {
-          ctx.strokeStyle = strokeStyle;
-          ctx.lineWidth = 1.25;
-          ctx.beginPath();
-          ctx.moveTo(samples[0]!.x, samples[0]!.y);
-          for (let i = 1; i < samples.length; i++) {
-            ctx.lineTo(samples[i]!.x, samples[i]!.y);
-          }
-          ctx.closePath();
-          ctx.stroke();
-        }
-        ctx.restore();
-        return;
-      }
-    }
-
-    // Open arc case: find contiguous visible segments around the horizon
-    const segments: { x: number; y: number; az: number; alt: number }[][] = [];
-    let current: { x: number; y: number; az: number; alt: number }[] = [];
-
-    for (let i = 0; i < samples.length; i++) {
-      const s = samples[i];
-      if (!s) {
-        if (current.length >= 2) segments.push(current);
-        current = [];
-        continue;
-      }
-      if (current.length > 0) {
-        const prev = current[current.length - 1];
-        if (Math.hypot(s.x - prev.x, s.y - prev.y) > maxJump) {
-          if (current.length >= 2) segments.push(current);
-          current = [s];
-          continue;
-        }
-      }
-      current.push(s);
-    }
-    if (current.length >= 2) segments.push(current);
-
-    // Stitch wrap-around segment (az 358.5 -> 0) if continuous
-    if (segments.length >= 2) {
-      const firstSeg = segments[0];
-      const lastSeg = segments[segments.length - 1];
-      const endPt = lastSeg[lastSeg.length - 1];
-      const startPt = firstSeg[0];
-      if (Math.hypot(startPt.x - endPt.x, startPt.y - endPt.y) <= maxJump) {
-        segments[0] = [...lastSeg, ...firstSeg];
-        segments.pop();
-      }
-    }
-
-    const farDist = Math.max(width, height) * 3.5;
-
-    const getDownVec = (pt: { x: number; y: number; az: number; alt: number }) => {
-      const pBelow = projectAltAz(pt.alt - 2.0, pt.az);
-      if (pBelow) {
-        const dx = pBelow.x - pt.x;
-        const dy = pBelow.y - pt.y;
-        const len = Math.hypot(dx, dy);
-        if (len > 1e-3) return { dx: dx / len, dy: dy / len };
-      }
-      return { dx: 0, dy: view.flipV ? -1 : 1 };
-    };
-
-    for (const seg of segments) {
-      const near = seg.some(
-        (p) => p.x >= -260 && p.x <= width + 260 && p.y >= -260 && p.y <= height + 260
-      );
-      if (!near) continue;
-
-      const first = seg[0];
-      const mid = seg[Math.floor(seg.length / 2)];
-      const last = seg[seg.length - 1];
-
-      const dFirst = getDownVec(first);
-      const dMid = getDownVec(mid);
-      const dLast = getDownVec(last);
-
-      ctx.save();
-      ctx.fillStyle = fillStyle;
-      ctx.beginPath();
-      ctx.moveTo(first.x, first.y);
-      for (let i = 1; i < seg.length; i++) {
-        ctx.lineTo(seg[i].x, seg[i].y);
-      }
-      ctx.lineTo(last.x + dLast.dx * farDist, last.y + dLast.dy * farDist);
-      ctx.lineTo(mid.x + dMid.dx * farDist, mid.y + dMid.dy * farDist);
-      ctx.lineTo(first.x + dFirst.dx * farDist, first.y + dFirst.dy * farDist);
-      ctx.closePath();
-      ctx.fill();
-
-      if (strokeStyle) {
-        ctx.strokeStyle = strokeStyle;
-        ctx.lineWidth = 1.25;
-        ctx.beginPath();
-        ctx.moveTo(first.x, first.y);
-        for (let i = 1; i < seg.length; i++) {
-          ctx.lineTo(seg[i].x, seg[i].y);
-        }
-        ctx.stroke();
-      }
-      ctx.restore();
-    }
-  };
-
-  // Translucent below-horizon ground veil strictly under Alt = 0°
   const grad = ctx.createLinearGradient(0, 0, 0, height);
   grad.addColorStop(0, groundFillTop);
   grad.addColorStop(1, groundFillBot);
-  renderRidgeBand(() => 0, grad, horizonEdgeStroke);
+
+  const { zF: rawZF, zE, zN, invScaleX, invScaleY } = getZenithBasis(
+    view,
+    proj,
+    lstDeg,
+    observerLat
+  );
+  const zF = Math.max(-1, Math.min(1, rawZF));
+  const hLen = Math.hypot(zE, zN);
+  const absAlt0 = Math.abs(Math.asin(zF));
+
+  const halfW = width * 0.5;
+  const halfH = height * 0.5;
+  const hasRot = proj.rotationDeg !== 0;
+  const cosRot = proj.cosRot;
+  const sinRot = proj.sinRot;
+  const isHoriz = view.coordSystem === 'horizontal';
+  const dirX = isHoriz ? (proj.flipH ? -1 : 1) : proj.flipH ? 1 : -1;
+  const dirY = proj.flipV ? 1 : -1;
+  const projD = proj.projD;
+
+  // Clip disk strictly encloses the entire viewport with generous margin
+  const rClip = Math.hypot(width, height) * 1.5 + 120;
+  const rhoClip = rClip / proj.scale;
+  const cClip = unprojectRadialAngle(rhoClip, projD);
+
+  // Case A: Horizon (Alt = 0°) does not enter the clip disk at all
+  if (cClip <= absAlt0 + 1e-6) {
+    if (zF < 0) {
+      ctx.save();
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, width, height);
+      ctx.restore();
+    }
+    return;
+  }
+
+  const projectBasisPoint = (xS: number, yS: number, zS: number) => {
+    const k = (1 + projD) / (projD + zS);
+    const u = k * xS * proj.scale * dirX;
+    const v = k * yS * proj.scale * dirY;
+    return {
+      x: halfW + (hasRot ? u * cosRot - v * sinRot : u),
+      y: halfH + (hasRot ? u * sinRot + v * cosRot : v),
+    };
+  };
+
+  // Case B: Entire closed horizon loop fits strictly inside the clip disk
+  if (hLen < 1e-7 || cClip >= Math.PI - absAlt0 - 1e-6) {
+    ctx.save();
+    ctx.fillStyle = grad;
+
+    if (hLen < 1e-7) {
+      // Looking directly at Zenith or Nadir: horizon is an exact circle centered on screen
+      const rPx = proj.scale * projectRadialFactor(Math.PI * 0.5, projD);
+      ctx.beginPath();
+      if (zF > 0) {
+        ctx.rect(-10, -10, width + 20, height + 20);
+        ctx.moveTo(halfW + rPx, halfH);
+        ctx.arc(halfW, halfH, rPx, 0, Math.PI * 2);
+        ctx.fill('evenodd');
+      } else {
+        ctx.arc(halfW, halfH, rPx, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.strokeStyle = horizonEdgeStroke;
+      ctx.lineWidth = 1.25;
+      ctx.beginPath();
+      ctx.arc(halfW, halfH, rPx, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+      return;
+    }
+
+    const eX = zE / hLen;
+    const eY = zN / hLen;
+    const u1x = -zF * eX;
+    const u1y = -zF * eY;
+    const u1z = hLen;
+    const u2x = -eY;
+    const u2y = eX;
+
+    const steps = 240;
+    const pts: { x: number; y: number }[] = [];
+    for (let i = 0; i < steps; i++) {
+      const theta = (i / steps) * Math.PI * 2;
+      const cosT = Math.cos(theta);
+      const sinT = Math.sin(theta);
+      pts.push(
+        projectBasisPoint(
+          cosT * u1x + sinT * u2x,
+          cosT * u1y + sinT * u2y,
+          cosT * u1z
+        )
+      );
+    }
+
+    ctx.beginPath();
+    if (zF > 0) {
+      // Sky is inside the closed horizon loop; ground is outside
+      ctx.rect(-10, -10, width + 20, height + 20);
+      ctx.moveTo(pts[0].x, pts[0].y);
+      for (let i = 1; i < pts.length; i++) {
+        ctx.lineTo(pts[i].x, pts[i].y);
+      }
+      ctx.closePath();
+      ctx.fill('evenodd');
+    } else {
+      // Ground/Nadir is inside the closed horizon loop
+      ctx.moveTo(pts[0].x, pts[0].y);
+      for (let i = 1; i < pts.length; i++) {
+        ctx.lineTo(pts[i].x, pts[i].y);
+      }
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    ctx.strokeStyle = horizonEdgeStroke;
+    ctx.lineWidth = 1.25;
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, pts[0].y);
+    for (let i = 1; i < pts.length; i++) {
+      ctx.lineTo(pts[i].x, pts[i].y);
+    }
+    ctx.closePath();
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
+
+  // Case C: Open horizon curve entering and exiting the clip disk at exact points ±thetaMax
+  const eX = zE / hLen;
+  const eY = zN / hLen;
+  const u1x = -zF * eX;
+  const u1y = -zF * eY;
+  const u1z = hLen;
+  const u2x = -eY;
+  const u2y = eX;
+
+  const cosThetaMax = Math.max(-1, Math.min(1, Math.cos(cClip) / hLen));
+  const thetaMax = Math.acos(cosThetaMax);
+  const steps = 160;
+  const pts: { x: number; y: number }[] = [];
+
+  for (let i = 0; i <= steps; i++) {
+    const theta = -thetaMax + (2 * thetaMax * i) / steps;
+    const cosT = Math.cos(theta);
+    const sinT = Math.sin(theta);
+    pts.push(
+      projectBasisPoint(
+        cosT * u1x + sinT * u2x,
+        cosT * u1y + sinT * u2y,
+        cosT * u1z
+      )
+    );
+  }
+
+  const first = pts[0];
+  const last = pts[pts.length - 1];
+  const phiStart = Math.atan2(first.y - halfH, first.x - halfW);
+  const phiEnd = Math.atan2(last.y - halfH, last.x - halfW);
+
+  // Determine which circular arc along rClip (CW vs CCW) encloses the Alt < 0° ground region
+  const twoPi = Math.PI * 2;
+  const deltaCW = (((phiStart - phiEnd) % twoPi) + twoPi) % twoPi;
+  const phiMidCW = phiEnd + deltaCW * 0.5;
+  const midX = halfW + rClip * Math.cos(phiMidCW);
+  const midY = halfH + rClip * Math.sin(phiMidCW);
+
+  const aProj = 1 + projD;
+  const invAProj2 = 1 / (aProj * aProj);
+  const oneMinusD2 = 1 - projD * projD;
+  const dx = midX - halfW;
+  const dy = midY - halfH;
+  const u = hasRot ? dx * cosRot + dy * sinRot : dx;
+  const v = hasRot ? -dx * sinRot + dy * cosRot : dy;
+  const px = u * invScaleX;
+  const py = v * invScaleY;
+  const s = (px * px + py * py) * invAProj2;
+  const root = Math.sqrt(1 + s * oneMinusD2);
+  const invOnePlusS = 1 / (1 + s);
+  const vz = (root - s * projD) * invOnePlusS;
+  const kxy = ((projD + root) * invOnePlusS) / aProj;
+  const sinAltMidCW = vz * zF + px * kxy * zE + py * kxy * zN;
+  const anticlockwise = sinAltMidCW >= 0;
+
+  ctx.save();
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.moveTo(first.x, first.y);
+  for (let i = 1; i < pts.length; i++) {
+    ctx.lineTo(pts[i].x, pts[i].y);
+  }
+  ctx.arc(halfW, halfH, rClip, phiEnd, phiStart, anticlockwise);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.strokeStyle = horizonEdgeStroke;
+  ctx.lineWidth = 1.25;
+  ctx.beginPath();
+  ctx.moveTo(first.x, first.y);
+  for (let i = 1; i < pts.length; i++) {
+    ctx.lineTo(pts[i].x, pts[i].y);
+  }
+  ctx.stroke();
+  ctx.restore();
 }
 
 // Reusable offscreen buffer for smooth continuous altitude-based atmospheric & Bortle gradients
@@ -1615,10 +1629,10 @@ function materializeDrawableStar(item: DrawableStar): Star {
   return item.star;
 }
 
-function getOpticalFlipTag(flipH: boolean, flipV: boolean): string {
-  if (flipH && flipV) return '상하·좌우반전';
-  if (flipH) return '좌우반전';
-  if (flipV) return '상하반전';
+function getOpticalFlipTag(flipH: boolean, flipV: boolean, isEn = false): string {
+  if (flipH && flipV) return isEn ? 'Flip H·V' : '상하·좌우반전';
+  if (flipH) return isEn ? 'Flip H' : '좌우반전';
+  if (flipV) return isEn ? 'Flip V' : '상하반전';
   return '';
 }
 
@@ -1632,8 +1646,10 @@ function drawOpticalReticles(
   proj: ProjectionParams,
   palette: ThemePalette,
   eyepieceFlipActive: boolean,
-  finderFlipActive = false
+  finderFlipActive = false,
+  nameLang: ObjectNameLanguage = 'ko'
 ) {
+  const isEn = nameLang === 'en';
   const cx = width / 2;
   const cy = height / 2;
 
@@ -1984,16 +2000,19 @@ function drawOpticalReticles(
 
       if (showReticleLabel && finderR >= 4) {
         const finderFlipTag = finderFlipActive
-          ? getOpticalFlipTag(Boolean(optics.finderFlipH), Boolean(optics.finderFlipV))
+          ? getOpticalFlipTag(Boolean(optics.finderFlipH), Boolean(optics.finderFlipV), isEn)
           : '';
         const finderFlipSuffix = finderFlipTag ? ` · ${finderFlipTag}` : '';
         const customName = optics.finderLabel?.trim();
+        const finderPrefix = isEn ? 'Finder' : '파인더';
         const finderTitle = customName
-          ? customName.includes('파인더')
+          ? customName.includes('파인더') || /finder/i.test(customName)
             ? `${customName} (${formatRingFovDeg(finderFov)}${finderFlipSuffix})`
-            : `파인더 · ${customName} (${formatRingFovDeg(finderFov)}${finderFlipSuffix})`
+            : `${finderPrefix} · ${customName} (${formatRingFovDeg(finderFov)}${finderFlipSuffix})`
           : finderFlipTag
-          ? `파인더 (${formatRingFovDeg(finderFov)} · ${finderFlipTag})`
+          ? `${finderPrefix} (${formatRingFovDeg(finderFov)} · ${finderFlipTag})`
+          : isEn
+          ? `Finder (${formatRingFovDeg(finderFov)})`
           : formatLinkedReticleTitle('finder', finderFov);
         drawSmartRingLabel(finderR, finderTitle, finderColor, reticleOpacity, 0);
       }
@@ -2054,18 +2073,19 @@ function drawOpticalReticles(
             ? ` · ${(optics.telescopeFocalLengthMm / optics.eyepieceFocalLengthMm).toFixed(0)}×`
             : '';
         const flipTag = eyepieceFlipActive
-          ? getOpticalFlipTag(Boolean(optics.eyepieceFlipH), Boolean(optics.eyepieceFlipV))
+          ? getOpticalFlipTag(Boolean(optics.eyepieceFlipH), Boolean(optics.eyepieceFlipV), isEn)
           : '';
-        const rotTag = rotActive ? `회전 ${Math.round(normRot)}°` : '';
+        const rotTag = rotActive ? `${isEn ? 'Rot' : '회전'} ${Math.round(normRot)}°` : '';
         const extraTags = [flipTag, rotTag].filter(Boolean).join(' · ');
         const extraSuffix = extraTags ? ` · ${extraTags}` : '';
         const rawEpName = optics.eyepieceLabel?.trim() || '';
+        const epBase = isEn ? 'Eyepiece' : '아이피스';
         const epKindPrefix =
           rawEpName && rawEpName !== '망원경 아이피스'
-            ? rawEpName.includes('아이피스')
+            ? rawEpName.includes('아이피스') || /eyepiece/i.test(rawEpName)
               ? rawEpName
-              : `아이피스 · ${rawEpName}`
-            : '아이피스';
+              : `${epBase} · ${rawEpName}`
+            : epBase;
         const fullLabel = `${epKindPrefix} (${formatRingFovDeg(optics.eyepieceFovDeg)}${magText}${extraSuffix})`;
         drawSmartRingLabel(rPx, fullLabel, epColor, reticleOpacity, -26);
       }
@@ -2167,10 +2187,10 @@ function drawOpticalReticles(
       ctx.font = '500 10px "IBM Plex Mono", "Pretendard", monospace';
       const rotTag =
         sensorRotActive || view.coordSystem === 'equatorial'
-          ? ` · 지평 ${Math.round(normSensorRot)}°`
+          ? ` · ${isEn ? 'Alt-Az' : '지평'} ${Math.round(normSensorRot)}°`
           : '';
       const frameLabel = isMosaicExpanded
-        ? `모자이크 ${effW.toFixed(2)}° × ${effH.toFixed(2)}° (${scaleW.toFixed(1)}×${scaleH.toFixed(1)})${rotTag}`
+        ? `${isEn ? 'Mosaic' : '모자이크'} ${effW.toFixed(2)}° × ${effH.toFixed(2)}° (${scaleW.toFixed(1)}×${scaleH.toFixed(1)})${rotTag}`
         : `FOV ${optics.sensorWidthDeg.toFixed(2)}° × ${optics.sensorHeightDeg.toFixed(2)}°${rotTag}`;
       ctx.fillText(frameLabel, -wPx / 2, -hPx / 2 - 5);
       ctx.restore();
@@ -2866,7 +2886,11 @@ function renderStarChartPass(
     if (lblPt) {
       ctx.font = '600 10.5px "IBM Plex Mono", monospace';
       ctx.fillStyle = palette.minAltText;
-      ctx.fillText(`최소고도 ${observer.minAltitudeDeg}°`, lblPt.x + 6, lblPt.y - 6);
+      ctx.fillText(
+        `${nameLang === 'en' ? 'Min Alt' : '최소고도'} ${observer.minAltitudeDeg}°`,
+        lblPt.x + 6,
+        lblPt.y - 6
+      );
     }
     ctx.restore();
   }
@@ -4268,7 +4292,11 @@ function renderStarChartPass(
           nameLang
         );
         const sepTxt = sys.sep >= 10 ? `${sys.sep.toFixed(0)}″` : `${sys.sep.toFixed(1)}″`;
-        const tag = sys.isMultiple ? `(${sys.compCount}성)` : sepTxt;
+        const tag = sys.isMultiple
+          ? nameLang === 'en'
+            ? `(${sys.compCount}★)`
+            : `(${sys.compCount}성)`
+          : sepTxt;
         const text = `${baseName} ${tag}`;
 
         const isDoubleHovered = hoveredId === sys.id;
@@ -5133,7 +5161,7 @@ function renderStarChartPass(
             : inSolarSession
             ? -470 + body.mag * 0.2
             : body.mag - 5.5,
-          text: isPlanetaryMoon ? solarDisplayName : `${body.symbol} ${solarDisplayName}`,
+          text: solarDisplayName,
           x: pt.x,
           y: pt.y,
           radius: baseR + 3,
@@ -5260,21 +5288,141 @@ function renderStarChartPass(
     }
   }
 
+  // 8.5. Live Observable Supernovae (Latest Supernovae — Rochester Astronomy)
+  if ((layers.showSupernovae ?? true) && catalogs.supernovae && catalogs.supernovae.length > 0) {
+    const maxSnMag = layers.supernovaMaxMag ?? 17.5;
+    const hideStaleSn = Boolean(layers.supernovaHideStale);
+    const snSymbolOpacity = Math.max(0.05, Math.min(1, layers.dsoSymbolOpacity ?? 1));
+    const snLabelOpacity = Math.max(0.05, Math.min(1, layers.dsoLabelOpacity ?? 1));
+    const snAccent =
+      theme === 'white' ? '#C026D3' : theme === 'red' ? '#FF7B7B' : '#F472B6';
+    const snCore =
+      theme === 'white' ? '#9333EA' : theme === 'red' ? '#FCA5A5' : '#FEF08A';
+    const snHalo =
+      theme === 'white'
+        ? 'rgba(255,255,255,0.92)'
+        : theme === 'red'
+        ? 'rgba(12,0,0,0.9)'
+        : 'rgba(6,10,20,0.9)';
+
+    ctx.save();
+    ctx.font = '600 10px "IBM Plex Mono", "Noto Sans KR", monospace';
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+
+    for (const sn of catalogs.supernovae) {
+      const meta = sn.supernova;
+      if (!meta) continue;
+      const isSelectedSn = selected?.kind === 'star' && selected.data.id === sn.id;
+      if (!isSelectedSn) {
+        if (sn.mag > maxSnMag + 0.01) continue;
+        if (hideStaleSn && meta.isStaleOverMonth) continue;
+      }
+
+      const p = projectStereographic(sn.ra, sn.dec, proj, 30);
+      if (!p) continue;
+
+      const isBright = sn.mag <= 15.0;
+      const rRing = isSelectedSn ? 10.5 : isBright ? 8.2 : 6.8;
+      const rSpike = isSelectedSn ? 15.5 : isBright ? 12.2 : 10.0;
+
+      // 4-point starburst reticle + dashed ring so supernovae stand out from field stars & host galaxies
+      ctx.save();
+      ctx.globalAlpha = isSelectedSn ? 1 : snSymbolOpacity;
+      ctx.strokeStyle = snHalo;
+      ctx.lineWidth = 3.0;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, rRing, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = snAccent;
+      ctx.lineWidth = isSelectedSn ? 1.7 : 1.3;
+      ctx.setLineDash(meta.isStaleOverMonth ? [2.5, 2.5] : []);
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, rRing, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // 4 cardinal burst ticks outside the ring
+      for (const [dx, dy] of [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+      ]) {
+        ctx.beginPath();
+        ctx.moveTo(p.x + dx * (rRing + 1.2), p.y + dy * (rRing + 1.2));
+        ctx.lineTo(p.x + dx * rSpike, p.y + dy * rSpike);
+        ctx.stroke();
+      }
+
+      // Bright central star core
+      ctx.fillStyle = snCore;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, isBright ? 2.8 : 2.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // Label linked to DSO name label toggle & opacity (always shown when selected)
+      if (isSelectedSn || (layers.showDsoLabels && (sn.mag <= 15.5 || view.fsz <= 95))) {
+        const hostTag =
+          meta.hostGalaxy &&
+          meta.hostGalaxy.toLowerCase() !== 'none' &&
+          meta.hostGalaxy.toLowerCase() !== 'anonymous' &&
+          meta.hostGalaxy.toLowerCase() !== 'anonymous galaxy' &&
+          view.fsz <= 45
+            ? ` · ${meta.hostGalaxy}`
+            : '';
+        const lbl = `${meta.displayName} (${sn.mag.toFixed(1)}m${
+          meta.isStaleOverMonth ? '*' : ''
+        })${hostTag}`;
+        const lx = p.x + rSpike + 3.5;
+        const ly = p.y - 1;
+        ctx.save();
+        ctx.globalAlpha = isSelectedSn ? 1 : snLabelOpacity;
+        ctx.lineWidth = 3.0;
+        ctx.strokeStyle = snHalo;
+        ctx.strokeText(lbl, lx, ly);
+        ctx.fillStyle = snAccent;
+        ctx.fillText(lbl, lx, ly);
+        ctx.restore();
+      }
+
+      targets.push({
+        kind: 'star',
+        id: sn.id,
+        x: p.x,
+        y: p.y,
+        radius: Math.max(11, rRing + 3),
+        mag: Math.min(sn.mag, 4.5), // Prioritize clicking supernovae near host galaxies
+        item: { kind: 'star', data: sn },
+      });
+    }
+    ctx.restore();
+  }
+
   // 9. Star-Hopping Guide Path(s) — supports multi-route pointers (e.g., Dubhe & Navi -> Polaris)
   let activeStarHop: StarHopGuide | null = null;
   if (optics.showStarHop && selected) {
     const targetRa = selected.data.ra;
     const targetDec = selected.data.dec;
+    const isEnTarget = nameLang === 'en';
     const targetLabel =
       selected.kind === 'dso'
         ? selected.data.id
         : selected.kind === 'planet'
-        ? selected.data.koName
+        ? isEnTarget
+          ? selected.data.name || selected.data.koName
+          : selected.data.koName
         : selected.kind === 'double'
-        ? selected.data.koName || selected.data.name || selected.data.bayer || selected.data.disc
+        ? isEnTarget
+          ? selected.data.name || selected.data.bayer || selected.data.disc
+          : selected.data.koName || selected.data.name || selected.data.bayer || selected.data.disc
+        : isEnTarget
+        ? selected.data.name || selected.data.bayer || selected.data.id
         : selected.data.koName || selected.data.name || selected.data.bayer || selected.data.id;
 
-    const hopGuides = findStarHopGuides(
+    const allHopGuides = findStarHopGuides(
       targetRa,
       targetDec,
       targetLabel,
@@ -5282,8 +5430,16 @@ function renderStarChartPass(
       selected.kind === 'star' ? selected.data.id : undefined,
       selected.kind === 'star' ? selected.data.hip : undefined,
       catalogs.constellations,
-      layers.constellationLineStyle
+      layers.constellationLineStyle,
+      nameLang
     );
+    const focusedAnchorId = optics.starHopAnchorStarId ?? null;
+    const focusedGuide = focusedAnchorId
+      ? allHopGuides.find((g) => g.fromStar.id === focusedAnchorId) ?? null
+      : null;
+    const hopGuides = focusedGuide
+      ? [{ ...focusedGuide, isPrimary: true }]
+      : allHopGuides;
     activeStarHop = hopGuides[0] ?? null;
 
     if (hopGuides.length > 0) {
@@ -5693,7 +5849,7 @@ function renderStarChartPass(
             ? `${badgePrefix}${fromStarName} → ${guide.distanceDeg.toFixed(1)}° (${compass})`
             : isMultiGuide
             ? `${badgePrefix}${guide.distanceDeg.toFixed(1)}° · ${guide.paDeg.toFixed(0)}° (${compass})`
-            : `${guide.distanceDeg.toFixed(1)}° · 방위 ${guide.paDeg.toFixed(0)}° (${compass}) → ${guide.toLabel}`;
+            : `${guide.distanceDeg.toFixed(1)}° · ${nameLang === 'en' ? 'PA' : '방위'} ${guide.paDeg.toFixed(0)}° (${compass}) → ${guide.toLabel}`;
 
           pendingRoutes.push({
             guideIndex: guideIdx,
@@ -5803,8 +5959,21 @@ function renderStarChartPass(
         ctx.restore();
       };
 
+      // Compute each guide's on-screen pixel span so cramped zoomed-out guides hide overlapping text pills
+      const MIN_GUIDE_PILL_SPAN_PX = 105;
+      const guideSpanByIndex = new Map<number, number>();
+      for (const routeSpec of pendingRoutes) {
+        const spanPx = Math.hypot(
+          routeSpec.pEnd.x - routeSpec.pStart.x,
+          routeSpec.pEnd.y - routeSpec.pStart.y
+        );
+        guideSpanByIndex.set(routeSpec.guideIndex, spanPx);
+      }
+
       // 9e-1. Place starting landmark star pills cleanly around each start reticle (outward from arrow cluster)
       for (const anchorSpec of pendingAnchors) {
+        const spanPx = guideSpanByIndex.get(anchorSpec.guideIndex) ?? Infinity;
+        if (spanPx < MIN_GUIDE_PILL_SPAN_PX) continue;
         const { w, h } = measureHopPill(anchorSpec.text, anchorSpec.font, anchorSpec.h);
         const hw = w / 2;
         const hh = h / 2;
@@ -5866,7 +6035,7 @@ function renderStarChartPass(
           if (bestScore < 1000) break;
         }
 
-        if (bestBox && (anchorSpec.isPrimary || bestScore < 10000)) {
+        if (bestBox && bestScore < 10000) {
           placedHopPills.push(bestBox);
           drawLeaderTickIfClear(bestBox, pStart.x, pStart.y, 28, baseRadius - 2, 0.42);
           drawHopPillBox(bestBox, anchorSpec.text, anchorSpec.font);
@@ -5875,6 +6044,8 @@ function renderStarChartPass(
 
       // 9e-2. Place route pills strictly clear of ALL dashed path arrows, arrowheads, reticles & pills
       for (const routeSpec of pendingRoutes) {
+        const spanPx = guideSpanByIndex.get(routeSpec.guideIndex) ?? Infinity;
+        if (spanPx < MIN_GUIDE_PILL_SPAN_PX) continue;
         const { w, h } = measureHopPill(routeSpec.text, routeSpec.font, routeSpec.h);
         const hw = w / 2;
         const hh = h / 2;
@@ -6018,8 +6189,8 @@ function renderStarChartPass(
           }
         }
 
-        // Never render an overlapping secondary pill on an ultra-tight zoomed-out canvas
-        if (bestBox && (routeSpec.isPrimary || bestScore < 10000)) {
+        // Never render an overlapping pill when space is too tight on screen
+        if (bestBox && bestScore < 10000) {
           placedHopPills.push(bestBox);
           drawLeaderTickIfClear(bestBox, bestAnchorPt.x, bestAnchorPt.y, 24, 6, 0.48);
           drawHopPillBox(bestBox, routeSpec.text, routeSpec.font);
@@ -6041,7 +6212,8 @@ function renderStarChartPass(
       proj,
       palette,
       Boolean(passOptions?.eyepieceFlipActive),
-      Boolean(passOptions?.finderFlipActive)
+      Boolean(passOptions?.finderFlipActive),
+      nameLang
     );
   }
 
@@ -7766,7 +7938,7 @@ function drawRulerOverlay(
       // 4. Distance & Bearing (방위) badges with zero-overlap placement
       const distStr = formatAngularDistanceDMS(sepDeg);
       const compass = getCompassDirection(paDeg, nameLang);
-      const bearingStr = `방위 ${paDeg.toFixed(1)}° (${compass})`;
+      const bearingStr = `${nameLang === 'en' ? 'PA' : '방위'} ${paDeg.toFixed(1)}° (${compass})`;
 
       // Find midpoint on the rendered geodesic (or visible clipped segment)
       const midIdx = Math.floor(linePts.length / 2);
@@ -7873,7 +8045,8 @@ export function renderStarChart(
   sensorPhotoMode?: boolean,
   asterismCtx?: AsterismRenderContext,
   rulerCtx?: RulerRenderContext,
-  hoverPreview?: ChartHoverPreview | null
+  hoverPreview?: ChartHoverPreview | null,
+  starHopCtx?: StarHopRenderContext
 ): RenderResult {
   const allowOpticalSplit = overrideRotationDeg === undefined && !sensorPhotoMode;
   const diagHalf = Math.hypot(width / 2, height / 2);
@@ -7980,9 +8153,9 @@ export function renderStarChart(
       asterismCtx,
       hoverPreview
     );
-    if (rulerCtx && !sensorPhotoMode) {
+    if ((rulerCtx || starHopCtx) && !sensorPhotoMode) {
       const lstDeg = getLSTDeg(observer.timestampMs, observer.lon);
-      const rulerProj = createProjectionParams(
+      const overlayProj = createProjectionParams(
         baseView,
         width,
         height,
@@ -7990,16 +8163,31 @@ export function renderStarChart(
         observer.lat,
         baseRotDeg
       );
-      drawRulerOverlay(
-        ctx,
-        width,
-        height,
-        theme,
-        rulerProj,
-        rulerCtx,
-        undefined,
-        layers.starLabelLanguage ?? 'ko'
-      );
+      if (starHopCtx) {
+        drawStarHopOverlay(
+          ctx,
+          width,
+          height,
+          theme,
+          overlayProj,
+          starHopCtx,
+          view.fsz,
+          undefined,
+          layers.starLabelLanguage ?? 'ko'
+        );
+      }
+      if (rulerCtx) {
+        drawRulerOverlay(
+          ctx,
+          width,
+          height,
+          theme,
+          overlayProj,
+          rulerCtx,
+          undefined,
+          layers.starLabelLanguage ?? 'ko'
+        );
+      }
     }
     return passRes;
   }
@@ -8086,24 +8274,40 @@ export function renderStarChart(
     outerProj,
     palette,
     epTransformActive,
-    finderTransformActive
+    finderTransformActive,
+    layers.starLabelLanguage ?? 'ko'
   );
 
-  if (rulerCtx) {
-    const innerRulerZones = [...renderedZones].reverse().map((z) => ({
+  if (rulerCtx || starHopCtx) {
+    const innerOverlayZones = [...renderedZones].reverse().map((z) => ({
       proj: createProjectionParams(z.view, width, height, lstDeg, observer.lat, z.rotDeg),
       clipR: z.clipR,
     }));
-    drawRulerOverlay(
-      ctx,
-      width,
-      height,
-      theme,
-      outerProj,
-      rulerCtx,
-      innerRulerZones,
-      layers.starLabelLanguage ?? 'ko'
-    );
+    if (starHopCtx) {
+      drawStarHopOverlay(
+        ctx,
+        width,
+        height,
+        theme,
+        outerProj,
+        starHopCtx,
+        view.fsz,
+        innerOverlayZones,
+        layers.starLabelLanguage ?? 'ko'
+      );
+    }
+    if (rulerCtx) {
+      drawRulerOverlay(
+        ctx,
+        width,
+        height,
+        theme,
+        outerProj,
+        rulerCtx,
+        innerOverlayZones,
+        layers.starLabelLanguage ?? 'ko'
+      );
+    }
   }
 
   const largestClipR = renderedZones[0].clipR;

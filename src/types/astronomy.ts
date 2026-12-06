@@ -26,6 +26,26 @@ export interface HipsSettings {
   linkToMagLimit?: boolean; // 한계등급 연동 (한계등급에 따라 실사 배경 불투명도 자동 조절)
 }
 
+export interface SupernovaMeta {
+  snId: string; // e.g., '2026ahvu'
+  displayName: string; // e.g., 'SN 2026ahvu' or 'AT2026aloe'
+  snType: string; // e.g., 'Ia', 'Ia-CSM', 'II', 'IIP', 'Ib', 'Ic-BL', 'unk'
+  hostGalaxy: string; // e.g., 'NGC 1433', 'UGC 3486', 'anonymous', 'none'
+  hostDsoId?: string; // Matched local DSO catalog ID (e.g., 'NGC 1433')
+  hostDsoName?: string; // Matched local DSO display/Korean name
+  discoveryDate?: string; // e.g., '2026/11/02'
+  lastObsDate?: string; // e.g., '11/26'
+  discoverer?: string; // e.g., 'ATLAS', 'Koichi Itagaki'
+  offsetText?: string; // e.g., '60".7 west and 20".6 south'
+  redshift?: string; // e.g., '0.003589'
+  aliases?: string[]; // e.g., ['ATLAS26ncp', 'GOTO26ltt']
+  isActiveBright?: boolean; // Listed in Rochester "All active supernova over mag 17.0"
+  isStaleOverMonth?: boolean; // Marked with '*' (last observation over one month old)
+  tnsUrl?: string; // https://www.wis-tns.org/object/...
+  rochesterUrl?: string; // https://www.rochesterastronomy.org/supernova.html#...
+  subPageUrl?: string; // https://www.rochesterastronomy.org/sn2026/...
+}
+
 export interface Star {
   id: string;
   hip?: number;
@@ -39,6 +59,7 @@ export interface Star {
   bayer?: string; // Bayer/Flamsteed (e.g., α Ori)
   flamsteed?: string; // Flamsteed designation (e.g., 42 Ori)
   con: string; // IAU 3-letter constellation abbreviation
+  supernova?: SupernovaMeta; // Present when this star entry represents a live supernova
 }
 
 export interface DeepSkyObject {
@@ -163,6 +184,9 @@ export interface LayerSettings {
   cometMaxMag: number; // 6.0..18.0 혜성 한계 실시등급
   cometHideBelowHorizon: boolean; // 지평선 아래(고도 < 0°) 혜성 숨기기
   cometHideNearSun: boolean; // 태양 근처(이각 < 15°) 혜성 숨기기
+  showSupernovae?: boolean; // 최신 초신성 (Rochester Astronomy) 성도 표시 여부
+  supernovaMaxMag?: number; // 12.0..19.0 초신성 표시 한계 등급
+  supernovaHideStale?: boolean; // 1개월 이상 미관측(*) 초신성 숨기기
   showPlanetSurface: boolean;
   showSolarSystemOrbits: boolean;
   showSolarSystemLabels: boolean;
@@ -290,6 +314,7 @@ export interface OpticsSettings {
   sensorMosaicScaleH?: number; // Vertical mosaic multiplier (1.0 .. maxScale)
   sensorExportCaption?: SensorExportCaptionConfig; // 촬영센서 화각 PNG 저장 시 하단 설명 설정
   showStarHop: boolean;
+  starHopAnchorStarId?: string | null; // 별 호핑에서 특정 기준별 1개의 경로만 단독 표시할 때 해당 기준별 ID
   showSelectionMark: boolean; // 선택 천체 타겟 마크 표시 여부
   showFinderInset?: boolean; // 아이피스/센서 활성화 시 광시야 파인더 인셋(미니맵) 표시 여부
 }
@@ -778,3 +803,72 @@ export interface RulerMeasurement {
   start: RulerPoint;
   end: RulerPoint | null;
 }
+
+export interface StarHopAnchor {
+  kind: 'star' | 'dso' | 'double' | 'planet';
+  id: string;
+  label: string;
+  raDeg: number;
+  decDeg: number;
+  mag?: number;
+  con?: string;
+  bayer?: string;
+  dsoType?: DsoType;
+}
+
+export interface StarHopNode {
+  id: string;
+  kind: 'start' | 'waypoint' | 'target';
+  raDeg: number;
+  decDeg: number;
+  label: string;
+  mag?: number;
+  bayer?: string;
+  hip?: number;
+  patternHint?: string;
+}
+
+export interface StarHopLeg {
+  from: StarHopNode;
+  to: StarHopNode;
+  sepDeg: number;
+  paDeg: number;
+  compass: string;
+  finderSteps: number;
+}
+
+export interface StarHopPattern {
+  kind: 'triangle' | 'pair';
+  waypointId: string;
+  label: string;
+  vertices: {
+    raDeg: number;
+    decDeg: number;
+    label?: string;
+    mag?: number;
+  }[];
+}
+
+export interface StarHopRoute {
+  start: StarHopAnchor;
+  target: StarHopAnchor;
+  nodes: StarHopNode[];
+  legs: StarHopLeg[];
+  patterns: StarHopPattern[];
+  totalHopDeg: number;
+  directSepDeg: number;
+  finderFovDeg: number;
+  eyepieceFovDeg: number;
+}
+
+export interface StarHopRenderContext {
+  active: boolean;
+  start: StarHopAnchor | null;
+  target: StarHopAnchor | null;
+  route: StarHopRoute | null;
+  hoverAnchor: StarHopAnchor | null;
+  activeLegIndex: number | null;
+  showFinderCircles: boolean;
+  finderFovDeg: number;
+}
+

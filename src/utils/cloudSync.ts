@@ -138,7 +138,11 @@ export function stripUndefinedDeep<T>(value: T): T {
 
 export function stripEphemeralOptics(optics?: OpticsSettings) {
   if (!optics) return optics;
-  const { showSelectionMark: _ignored, ...persistedOptics } = optics;
+  const {
+    showSelectionMark: _ignoredSelectionMark,
+    starHopAnchorStarId: _ignoredHopAnchor,
+    ...persistedOptics
+  } = optics;
   return persistedOptics;
 }
 

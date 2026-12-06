@@ -16,14 +16,18 @@ import {
   Minus,
   MousePointer2,
   Plus,
+  Route,
   Ruler,
+  Search,
   Settings2,
   SlidersHorizontal,
   Spline,
   StickyNote,
+  Target,
   Trash2,
   Type,
   Undo2,
+  Waypoints,
   X,
 } from 'lucide-react';
 import { CatalogSnapshot, GAIA_LIVE_MAX_FSZ } from '../data/catalogLoader';
@@ -52,6 +56,8 @@ import {
   RulerPoint,
   ScreenTarget,
   SelectedItem,
+  StarHopAnchor,
+  StarHopRoute,
   ThemeMode,
 } from '../types/astronomy';
 import {
@@ -97,7 +103,10 @@ import { WideFieldInset } from './WideFieldInset';
 export interface StarChartCanvasHandle {
   exportPng: () => void;
   exportSensorFovPng: (equipmentName?: string) => Promise<void>;
-  renderPrintableChart: (options?: { title?: string }) => string | null;
+  renderPrintableChart: (options?: {
+    title?: string;
+    mode?: 'as-is' | 'inverted';
+  }) => string | null;
   cancelSmoothCenter: () => void;
   smoothCenterOn: (
     targetRaDeg: number,
@@ -154,6 +163,22 @@ interface StarChartCanvasProps {
   onRulerPickPoint?: (point: RulerPoint) => void;
   onClearRuler?: () => void;
   onCloseRulerMode?: () => void;
+  // Interactive Star Hopping Guide (스타 호핑)
+  starHopMode?: boolean;
+  starHopStart?: StarHopAnchor | null;
+  starHopTarget?: StarHopAnchor | null;
+  starHopRoute?: StarHopRoute | null;
+  starHopActiveLegIndex?: number | null;
+  starHopShowFinderCircles?: boolean;
+  onStarHopPickAnchor?: (anchor: StarHopAnchor) => void;
+  onStarHopSelectLeg?: (legIndex: number | null) => void;
+  onStarHopFitRoute?: () => void;
+  onStarHopToggleFinderCircles?: () => void;
+  onClearStarHop?: () => void;
+  onCloseStarHopMode?: () => void;
+  onToggleStarHopMode?: () => void;
+  onToggleAsterismMode?: () => void;
+  onOpenQuickSearch?: () => void;
   onToggleSessionItem?: (item: SelectedItem, targetListId?: string) => void;
   onJumpCardinal?: (azDeg: number) => void;
   // Custom Asterism & Star Chain Drawing Mode
@@ -499,6 +524,21 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
       onRulerPickPoint,
       onClearRuler,
       onCloseRulerMode,
+      starHopMode = false,
+      starHopStart = null,
+      starHopTarget = null,
+      starHopRoute = null,
+      starHopActiveLegIndex = null,
+      starHopShowFinderCircles = false,
+      onStarHopPickAnchor,
+      onStarHopSelectLeg,
+      onStarHopFitRoute,
+      onStarHopToggleFinderCircles,
+      onClearStarHop,
+      onCloseStarHopMode,
+      onToggleStarHopMode,
+      onToggleAsterismMode,
+      onOpenQuickSearch,
       onToggleSessionItem,
       onJumpCardinal,
       asterismMode,
@@ -608,6 +648,7 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
     const noteTextareaRef = useRef<HTMLTextAreaElement>(null);
     const [asterismHoverSnap, setAsterismHoverSnap] = useState<AsterismSnapPreview | null>(null);
     const [rulerHoverPoint, setRulerHoverPoint] = useState<RulerPoint | null>(null);
+    const [starHopHoverAnchor, setStarHopHoverAnchor] = useState<StarHopAnchor | null>(null);
     const [contextMenu, setContextMenu] = useState<
       | { mode: 'chart'; x: number; y: number; target: SelectedItem | null }
       | {
@@ -718,6 +759,12 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
         setRulerHoverPoint(null);
       }
     }, [rulerMode]);
+
+    useEffect(() => {
+      if (!starHopMode) {
+        setStarHopHoverAnchor(null);
+      }
+    }, [starHopMode]);
 
     useEffect(() => {
       return getPlanetRenderer().onTextureReady(() => {
@@ -864,7 +911,8 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
         link.href = canvas.toDataURL('image/png');
         link.click();
       },
-      renderPrintableChart: (options?: { title?: string }) => {
+      renderPrintableChart: (options?: { title?: string; mode?: 'as-is' | 'inverted' }) => {
+        const mode: 'as-is' | 'inverted' = options?.mode ?? 'inverted';
         const outW = 2200;
         const chartH = 1440;
         const footerH = 115;
@@ -876,10 +924,28 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
         const outCtx = outCanvas.getContext('2d');
         if (!outCtx) return null;
 
-        outCtx.fillStyle = '#FFFFFF';
+        const renderTheme: ThemeMode =
+          mode === 'as-is' ? theme : theme === 'white' ? 'dark' : 'white';
+        const isDarkPrint = renderTheme === 'dark';
+        const isRedPrint = renderTheme === 'red';
+        const useHips = mode === 'as-is' && hips.enabled && hips.opacity > 0.02;
+
+        const bgFill = isRedPrint ? '#060000' : isDarkPrint ? '#070A12' : '#FFFFFF';
+        outCtx.fillStyle = bgFill;
         outCtx.fillRect(0, 0, outW, totalH);
 
-        const printHips: HipsSettings = { ...hips, enabled: false, opacity: 0 };
+        if (useHips) {
+          outCtx.save();
+          outCtx.beginPath();
+          outCtx.rect(0, 0, outW, chartH);
+          outCtx.clip();
+          hipsRef.current?.renderSnapshotToCanvas(outCtx, outW, chartH, view, 0);
+          outCtx.restore();
+        }
+
+        const printHips: HipsSettings = useHips
+          ? hips
+          : { ...hips, enabled: false, opacity: 0 };
         const vecCanvas = document.createElement('canvas');
         vecCanvas.width = outW;
         vecCanvas.height = chartH;
@@ -891,7 +957,7 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
           outW,
           chartH,
           view,
-          'white',
+          renderTheme,
           layers,
           optics,
           observer,
@@ -911,21 +977,49 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
             selectedObjectId: null,
             draft: null,
             hoverSnap: null,
-          }
+          },
+          rulerMeasurement
+            ? {
+                active: false,
+                measurement: rulerMeasurement,
+                hoverPoint: null,
+              }
+            : undefined,
+          undefined,
+          starHopRoute || starHopStart || starHopTarget
+            ? {
+                active: false,
+                start: starHopStart,
+                target: starHopTarget,
+                route: starHopRoute,
+                hoverAnchor: null,
+                activeLegIndex: starHopActiveLegIndex,
+                showFinderCircles: starHopShowFinderCircles,
+                finderFovDeg: optics.finderFovDeg ?? 7.0,
+              }
+            : undefined
         );
 
         outCtx.drawImage(vecCanvas, 0, 0);
 
+        const footerBg = isRedPrint ? '#0D0202' : isDarkPrint ? '#0B1120' : '#FFFFFF';
+        const frameBorder = isRedPrint ? '#7F1D1D' : isDarkPrint ? '#334155' : '#0F172A';
+        const dividerStroke = isRedPrint ? '#450A0A' : isDarkPrint ? '#1E293B' : '#CBD5E1';
+        const headingColor = isRedPrint ? '#FCA5A5' : isDarkPrint ? '#F1F5F9' : '#0F172A';
+        const subColor = isRedPrint ? '#DC2626' : isDarkPrint ? '#94A3B8' : '#334155';
+        const metaTopColor = isRedPrint ? '#F87171' : isDarkPrint ? '#E2E8F0' : '#0F172A';
+        const metaSubColor = isRedPrint ? '#B91C1C' : isDarkPrint ? '#94A3B8' : '#475569';
+
         // Crisp chart frame border
         outCtx.save();
-        outCtx.strokeStyle = '#0F172A';
+        outCtx.strokeStyle = frameBorder;
         outCtx.lineWidth = 2;
         outCtx.strokeRect(1, 1, outW - 2, chartH - 2);
 
-        // White paper metadata footer bar
-        outCtx.fillStyle = '#FFFFFF';
+        // Theme-matched metadata footer bar
+        outCtx.fillStyle = footerBg;
         outCtx.fillRect(0, chartH, outW, footerH);
-        outCtx.strokeStyle = '#CBD5E1';
+        outCtx.strokeStyle = dividerStroke;
         outCtx.lineWidth = 1.5;
         outCtx.beginPath();
         outCtx.moveTo(0, chartH + 1);
@@ -978,22 +1072,22 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
         const lonStr = `${Math.abs(observer.lon).toFixed(2)}°${observer.lon >= 0 ? 'E' : 'W'}`;
         const rightBottom = `${dateTimeTxt}  ·  ${observer.name || '관측지'} (${latStr}, ${lonStr})`;
 
-        outCtx.fillStyle = '#0F172A';
+        outCtx.fillStyle = headingColor;
         outCtx.textBaseline = 'middle';
         outCtx.textAlign = 'left';
         outCtx.font = '700 30px "Pretendard", "Noto Sans KR", "IBM Plex Sans", sans-serif';
         outCtx.fillText(heading, padX, chartH + 40);
 
-        outCtx.fillStyle = '#334155';
+        outCtx.fillStyle = subColor;
         outCtx.font = '500 21px "IBM Plex Mono", "Noto Sans KR", monospace';
         outCtx.fillText(coordLine, padX, chartH + 82);
 
         outCtx.textAlign = 'right';
-        outCtx.fillStyle = '#0F172A';
+        outCtx.fillStyle = metaTopColor;
         outCtx.font = '600 22px "IBM Plex Mono", "Noto Sans KR", monospace';
         outCtx.fillText(rightTop, outW - padX, chartH + 40);
 
-        outCtx.fillStyle = '#475569';
+        outCtx.fillStyle = metaSubColor;
         outCtx.font = '500 20px "IBM Plex Mono", "Noto Sans KR", monospace';
         outCtx.fillText(rightBottom, outW - padX, chartH + 82);
 
@@ -1460,7 +1554,19 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
                 hoverPoint: rulerMode ? rulerHoverPoint : null,
               }
             : undefined,
-          hoverPreview
+          hoverPreview,
+          starHopMode || starHopStart || starHopTarget || starHopRoute
+            ? {
+                active: starHopMode,
+                start: starHopStart,
+                target: starHopTarget,
+                route: starHopRoute,
+                hoverAnchor: starHopMode ? starHopHoverAnchor : null,
+                activeLegIndex: starHopActiveLegIndex,
+                showFinderCircles: starHopShowFinderCircles,
+                finderFovDeg: optics.finderFovDeg ?? 7.0,
+              }
+            : undefined
         );
         targetsRef.current = result.targets;
         setRenderStats({
@@ -1505,6 +1611,13 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
       rulerMode,
       rulerMeasurement,
       rulerHoverPoint,
+      starHopMode,
+      starHopStart,
+      starHopTarget,
+      starHopRoute,
+      starHopHoverAnchor,
+      starHopActiveLegIndex,
+      starHopShowFinderCircles,
     ]);
 
     const findHitTarget = useCallback(
@@ -1821,6 +1934,128 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
       };
     };
 
+    const resolveStarHopAnchorAt = (
+      x: number,
+      y: number
+    ): { anchor: StarHopAnchor; hit: ScreenTarget } | null => {
+      const needTargetDso = Boolean(starHopStart && !starHopTarget);
+      const needStartStar = Boolean(!starHopStart && starHopTarget);
+      let best: ScreenTarget | null = null;
+      let bestScore = Infinity;
+
+      for (const t of targetsRef.current) {
+        const d = Math.hypot(t.x - x, t.y - y);
+        const maxRad =
+          t.kind === 'dso'
+            ? Math.max(t.radius + 10, needTargetDso ? 28 : 20)
+            : Math.max(t.radius + 8, 22);
+        if (d > maxRad) continue;
+
+        let kindAdjust = 0;
+        if (needTargetDso) {
+          kindAdjust = t.kind === 'dso' ? -10 : t.kind === 'planet' ? -4 : 3;
+        } else if (needStartStar) {
+          kindAdjust = t.kind === 'star' || t.kind === 'double' ? -8 : 5;
+        } else {
+          // Picking initial anchor: bright stars preferred, DSO still selectable on direct hit
+          kindAdjust = t.kind === 'star' ? -2 : t.kind === 'dso' ? -1.5 : 0;
+        }
+        const magAdjust =
+          t.kind === 'star' || t.kind === 'double'
+            ? Math.min(4, Math.max(-2, (t.mag - 3.0) * 0.45))
+            : 0;
+        const score = d + kindAdjust + magAdjust;
+        if (score < bestScore) {
+          bestScore = score;
+          best = t;
+        }
+      }
+
+      if (!best) return null;
+      const item = best.item;
+      if (item.kind === 'dso') {
+        const displayName = formatObjectDisplayName(
+          item.data.koName,
+          item.data.name,
+          '',
+          nameLang
+        );
+        const code = formatCatalogCode(item.data.id);
+        return {
+          anchor: {
+            kind: 'dso',
+            id: item.data.id,
+            label: displayName ? `${code} ${displayName}` : code,
+            raDeg: item.data.ra,
+            decDeg: item.data.dec,
+            mag: item.data.mag,
+            con: item.data.con,
+            dsoType: item.data.type,
+          },
+          hit: best,
+        };
+      }
+      if (item.kind === 'planet') {
+        const displayName = formatObjectDisplayName(
+          item.data.koName,
+          item.data.name,
+          item.data.id,
+          nameLang
+        );
+        return {
+          anchor: {
+            kind: 'planet',
+            id: item.data.id,
+            label: displayName,
+            raDeg: item.data.ra,
+            decDeg: item.data.dec,
+            mag: item.data.mag,
+          },
+          hit: best,
+        };
+      }
+      if (item.kind === 'double') {
+        const displayName = formatObjectDisplayName(
+          item.data.koName,
+          item.data.name,
+          item.data.bayer || item.data.disc || item.data.id,
+          nameLang
+        );
+        return {
+          anchor: {
+            kind: 'double',
+            id: item.data.id,
+            label: displayName,
+            raDeg: item.data.ra,
+            decDeg: item.data.dec,
+            mag: item.data.mag,
+            con: item.data.con,
+            bayer: item.data.bayer,
+          },
+          hit: best,
+        };
+      }
+      const proper = formatObjectDisplayName(item.data.koName, item.data.name, '', nameLang);
+      const starLabel = proper
+        ? item.data.bayer
+          ? `${proper} (${item.data.bayer})`
+          : proper
+        : item.data.bayer || item.data.flamsteed || (item.data.hip ? `HIP ${item.data.hip}` : item.data.id);
+      return {
+        anchor: {
+          kind: 'star',
+          id: item.data.id,
+          label: starLabel,
+          raDeg: item.data.ra,
+          decDeg: item.data.dec,
+          mag: item.data.mag,
+          con: item.data.con,
+          bayer: item.data.bayer,
+        },
+        hit: best,
+      };
+    };
+
     const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
       if (contextMenu) {
         setContextMenu(null);
@@ -2097,6 +2332,15 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
         setRulerHoverPoint(null);
       }
 
+      if (starHopMode && !challengePickMode) {
+        const resolved = resolveStarHopAnchorAt(x, y);
+        setStarHopHoverAnchor(resolved ? resolved.anchor : null);
+        setHoveredTarget(resolved ? resolved.hit : null);
+        return;
+      } else if (starHopHoverAnchor !== null) {
+        setStarHopHoverAnchor(null);
+      }
+
       if (asterismMode && !challengePickMode && asterismTool !== 'select') {
         const snap = computeSnapAtPoint(x, y);
         setAsterismHoverSnap(
@@ -2248,6 +2492,15 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
           return;
         }
 
+        // Interactive Star Hopping Mode clicks (snap to bright star / DSO)
+        if (starHopMode && !challengePickMode && onStarHopPickAnchor) {
+          const resolved = resolveStarHopAnchorAt(clickX, clickY);
+          if (resolved) {
+            onStarHopPickAnchor(resolved.anchor);
+          }
+          return;
+        }
+
         // Custom Asterism & Star Chain Drawing Mode clicks
         if (asterismMode && !challengePickMode) {
           if (asterismTool === 'select') {
@@ -2336,7 +2589,7 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
         }
 
         // Allow collapsing/expanding AND direct inline typing inside pinned Memo Boxes even when Drawing Mode is OFF
-        if (!challengePickMode && !rulerMode) {
+        if (!challengePickMode && !rulerMode && !starHopMode) {
           const effNote = getEffectiveTransformAtPoint(clickX, clickY, view);
           const projNote = createProjectionParams(
             effNote.view,
@@ -2435,7 +2688,7 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
     };
 
     const handleDoubleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
-      if (challengePickMode || rulerMode) return;
+      if (challengePickMode || rulerMode || starHopMode) return;
       if (asterismMode && (asterismDraft || asterismTool !== 'select')) {
         if (asterismDraft && asterismDraft.vertices.length >= 2) {
           onFinishAsterismDraft();
@@ -2588,8 +2841,8 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
         return;
       }
 
-      const menuW = target ? 196 : 124;
-      const menuH = target ? 272 : 132;
+      const menuW = target ? 196 : 148;
+      const menuH = target ? 372 : 232;
       const clampedX = Math.max(8, Math.min(size.width - menuW - 8, x));
       const clampedY = Math.max(8, Math.min(size.height - menuH - 8, y));
 
@@ -2718,6 +2971,7 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
             setHoverNoteZone(null);
             setAsterismHoverSnap(null);
             setRulerHoverPoint(null);
+            setStarHopHoverAnchor(null);
             setPointerEq(null);
             setPointerScreen(null);
           }}
@@ -2728,7 +2982,7 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
               ? 'cursor-pointer'
               : hoverNoteZone === 'body'
               ? 'cursor-text'
-              : !rulerMode && asterismMode && asterismTool === 'select'
+              : !rulerMode && !starHopMode && asterismMode && asterismTool === 'select'
               ? 'cursor-default'
               : 'cursor-crosshair'
           }`}
@@ -2845,7 +3099,7 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
                 ? 'min-w-[178px]'
                 : contextMenu.mode === 'asterism'
                 ? 'min-w-[152px]'
-                : 'min-w-[116px]'
+                : 'min-w-[140px]'
             }`}
             style={{
               left: `${contextMenu.x}px`,
@@ -2929,6 +3183,67 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
                         </button>
                         <div className={`my-1 border-t ${dividerCls}`} />
                       </>
+                    )}
+                    {onOpenQuickSearch && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setContextMenu(null);
+                          onOpenQuickSearch();
+                        }}
+                        className={baseItemCls}
+                      >
+                        <Search className="w-3.5 h-3.5 shrink-0 opacity-80" />
+                        <span>탐색</span>
+                      </button>
+                    )}
+                    {onToggleAsterismMode && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setContextMenu(null);
+                          onToggleAsterismMode();
+                        }}
+                        className={`w-full px-2.5 ${rowPad} flex items-center justify-between gap-2 text-left text-[11.5px] font-medium transition-colors cursor-pointer ${
+                          asterismMode
+                            ? 'bg-[var(--ui-bg-hover)] text-[var(--ui-accent-text)]'
+                            : 'text-[var(--ui-text-primary)] hover:bg-[var(--ui-bg-hover)] hover:text-[var(--ui-accent-text)]'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2">
+                          <Waypoints className="w-3.5 h-3.5 shrink-0 opacity-80" />
+                          <span>그리기</span>
+                        </span>
+                        {asterismMode && <Check className="w-3 h-3 shrink-0 opacity-90" />}
+                      </button>
+                    )}
+                    {onToggleStarHopMode && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setContextMenu(null);
+                          onToggleStarHopMode();
+                        }}
+                        className={`w-full px-2.5 ${rowPad} flex items-center justify-between gap-2 text-left text-[11.5px] font-medium transition-colors cursor-pointer ${
+                          starHopMode || starHopRoute
+                            ? 'bg-[var(--ui-bg-hover)] text-[var(--ui-accent-text)]'
+                            : 'text-[var(--ui-text-primary)] hover:bg-[var(--ui-bg-hover)] hover:text-[var(--ui-accent-text)]'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2">
+                          <Route className="w-3.5 h-3.5 shrink-0 opacity-80" />
+                          <span>스타 호핑</span>
+                        </span>
+                        {(starHopMode || starHopRoute) && (
+                          <Check className="w-3 h-3 shrink-0 opacity-90" />
+                        )}
+                      </button>
+                    )}
+                    {(onOpenQuickSearch || onToggleAsterismMode || onToggleStarHopMode) && (
+                      <div className={`my-1 border-t ${dividerCls}`} />
                     )}
                     {(
                       [
@@ -3425,6 +3740,160 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
               >
                 <X className="w-3 h-3" />
               </button>
+            )}
+          </div>
+        )}
+
+        {/* Bottom-Right Interactive Star Hopping Guide HUD */}
+        {(starHopMode || starHopRoute) && !challengePickMode && !rulerMode && (
+          <div
+            className={`no-print absolute z-20 bottom-3 border px-2.5 py-2 text-[11px] backdrop-blur-sm transition-[right] duration-200 ease-out shadow-lg max-w-[340px] w-[min(340px,calc(100vw-24px))] ${ui.hudOverlay}`}
+            style={{ borderRadius: '6px', right: rightDrawerOpen ? '282px' : '12px' }}
+          >
+            <div className="flex items-center justify-between gap-1.5">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <Route className={`w-3.5 h-3.5 shrink-0 ${ui.accentText}`} />
+                <span className={`font-semibold truncate ${ui.accentText}`}>스타 호핑</span>
+                {starHopRoute && (
+                  <span className={`text-[10px] font-mono ${ui.textMuted}`}>
+                    {starHopRoute.legs.length}단계 · {starHopRoute.totalHopDeg.toFixed(1)}°
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-1 shrink-0">
+                {starHopRoute && onStarHopToggleFinderCircles && (
+                  <button
+                    type="button"
+                    onClick={onStarHopToggleFinderCircles}
+                    title={`파인더 시야원 (${(optics.finderFovDeg ?? 7.0).toFixed(1)}°) 표시 전환`}
+                    className={`px-1.5 py-0.5 border text-[10px] font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                      starHopShowFinderCircles ? ui.buttonActive : ui.buttonIdle
+                    }`}
+                    style={{ borderRadius: '4px' }}
+                  >
+                    파인더원
+                  </button>
+                )}
+                {starHopRoute && onStarHopFitRoute && (
+                  <button
+                    type="button"
+                    onClick={onStarHopFitRoute}
+                    title="전체 호핑 경로에 맞춰 성도 배율 조정"
+                    className={`px-1.5 py-0.5 border text-[10px] font-medium transition-colors whitespace-nowrap cursor-pointer ${ui.buttonIdle}`}
+                    style={{ borderRadius: '4px' }}
+                  >
+                    전체
+                  </button>
+                )}
+                {(starHopStart || starHopTarget) && onClearStarHop && (
+                  <button
+                    type="button"
+                    onClick={onClearStarHop}
+                    title="호핑 경로 초기화"
+                    className={`px-1.5 py-0.5 border text-[10px] font-medium transition-colors whitespace-nowrap cursor-pointer ${ui.buttonIdle}`}
+                    style={{ borderRadius: '4px' }}
+                  >
+                    지우기
+                  </button>
+                )}
+                {onCloseStarHopMode && (
+                  <button
+                    type="button"
+                    onClick={onCloseStarHopMode}
+                    title="스타 호핑 종료 (Esc)"
+                    aria-label="스타 호핑 종료"
+                    className={`p-0.5 border transition-colors cursor-pointer ${ui.buttonIdle}`}
+                    style={{ borderRadius: '4px' }}
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {!starHopRoute ? (
+              <div className={`mt-1.5 space-y-1 text-[10.5px] ${ui.textMuted}`}>
+                <div className="flex items-center gap-1.5">
+                  <span className={starHopStart ? `font-semibold ${ui.textPrimary}` : ''}>
+                    {starHopStart
+                      ? `★ 출발: ${starHopStart.label}${starHopStart.mag != null ? ` (${starHopStart.mag.toFixed(1)}m)` : ''}`
+                      : '1. 출발할 밝은 별을 성도에서 클릭하세요'}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className={starHopTarget ? `font-semibold ${ui.textPrimary}` : ''}>
+                    {starHopTarget
+                      ? `◎ 목표: ${starHopTarget.label}`
+                      : starHopStart
+                      ? '2. 목표 딥스카이 천체(DSO)를 클릭하세요'
+                      : '2. 이어서 목표 딥스카이 천체(DSO)를 클릭하세요'}
+                  </span>
+                </div>
+              </div>
+            ) : (
+              <div className="mt-1.5 space-y-1">
+                <div className={`flex items-center justify-between gap-2 text-[10px] ${ui.textMuted}`}>
+                  <span className="truncate">
+                    ★ {starHopRoute.start.label} → ◎ {starHopRoute.target.label}
+                  </span>
+                  {starHopRoute.patterns.length > 0 && (
+                    <span className={`shrink-0 font-medium ${ui.accentText}`}>
+                      패턴 {starHopRoute.patterns.length}개
+                    </span>
+                  )}
+                </div>
+                <div className="max-h-40 overflow-y-auto space-y-0.5 pr-0.5">
+                  {starHopRoute.legs.map((leg, idx) => {
+                    const isActive = starHopActiveLegIndex === idx;
+                    const pattern = starHopRoute.patterns.find(
+                      (p) => p.waypointId === leg.to.id
+                    );
+                    return (
+                      <button
+                        key={`${leg.from.id}-${leg.to.id}-${idx}`}
+                        type="button"
+                        onClick={() =>
+                          onStarHopSelectLeg?.(isActive ? null : idx)
+                        }
+                        className={`w-full text-left px-1.5 py-1 border text-[10.5px] transition-colors flex items-center justify-between gap-1.5 cursor-pointer ${
+                          isActive ? ui.buttonActive : ui.buttonIdle
+                        }`}
+                        style={{ borderRadius: '4px' }}
+                      >
+                        <div className="flex items-center gap-1 min-w-0">
+                          <span className="font-mono font-bold text-[10px] opacity-80 shrink-0">
+                            {idx + 1}.
+                          </span>
+                          <span className="truncate">
+                            {leg.from.label} → {leg.to.label}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0 font-mono text-[10px]">
+                          {pattern && (
+                            <span
+                              className="px-1 py-0.2 rounded text-[9px] opacity-85 border border-current/25"
+                              title={pattern.label}
+                            >
+                              {pattern.kind === 'triangle' ? '△' : '⫶'}
+                            </span>
+                          )}
+                          <span>
+                            {leg.sepDeg >= 1 ? `${leg.sepDeg.toFixed(1)}°` : `${Math.round(leg.sepDeg * 60)}′`}
+                          </span>
+                          <span className="opacity-75">{leg.compass}</span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className={`text-[9.5px] flex items-center justify-between ${ui.textMuted}`}>
+                  <span>구간 클릭 시 해당 호핑 시야로 이동</span>
+                  <span className="flex items-center gap-0.5">
+                    <Target className="w-2.5 h-2.5" />
+                    직선 {starHopRoute.directSepDeg.toFixed(1)}°
+                  </span>
+                </div>
+              </div>
             )}
           </div>
         )}

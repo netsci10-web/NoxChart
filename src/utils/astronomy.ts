@@ -1307,7 +1307,8 @@ export function findStarHopGuides(
   excludeId?: string,
   targetHip?: number,
   constellations?: Constellation[],
-  lineStyle: ConstellationLineStyle = 'traditional'
+  lineStyle: ConstellationLineStyle = 'traditional',
+  nameLanguage: ObjectNameLanguage = 'ko'
 ): StarHopGuide[] {
   const lowerLabel = targetLabel.toLowerCase();
   const isPolaris =
@@ -1340,7 +1341,7 @@ export function findStarHopGuides(
     const dubheEntry = anchorEntries.find((e) => e.star.id === dubhe.id);
     const naviEntry = anchorEntries.find((e) => e.star.id === navi.id);
 
-    const toLabel = '북극성';
+    const toLabel = nameLanguage === 'en' ? 'Polaris' : '북극성';
     return [
       {
         fromStar: dubhe,
@@ -1354,7 +1355,10 @@ export function findStarHopGuides(
         toLabel,
         distanceDeg: angularDistanceDeg(dubhe.ra, dubhe.dec, targetRa, targetDec),
         paDeg: positionAngleDeg(dubhe.ra, dubhe.dec, targetRa, targetDec),
-        note: '큰곰자리 두베(α UMa)에서 메라크→두베 연장선 5배 방향',
+        note:
+          nameLanguage === 'en'
+            ? 'Extend 5× along the Merak → Dubhe line from Ursa Major Dubhe (α UMa)'
+            : '큰곰자리 두베(α UMa)에서 메라크→두베 연장선 5배 방향',
       },
       {
         fromStar: navi,
@@ -1368,7 +1372,10 @@ export function findStarHopGuides(
         toLabel,
         distanceDeg: angularDistanceDeg(navi.ra, navi.dec, targetRa, targetDec),
         paDeg: positionAngleDeg(navi.ra, navi.dec, targetRa, targetDec),
-        note: '카시오페아 나비(γ Cas · W자 중심)에서 북극성 연장선',
+        note:
+          nameLanguage === 'en'
+            ? 'Follow the Polaris line from Cassiopeia Navi (γ Cas · center of W)'
+            : '카시오페아 나비(γ Cas · W자 중심)에서 북극성 연장선',
       },
     ];
   }
@@ -1511,9 +1518,21 @@ export function findStarHopGuides(
 
   return ordered.map((item, idx) => {
     const s = item.star;
-    const starLabel = s.koName || s.name || s.bayer || s.id;
-    const conPrefix = item.conKo ? `${item.conKo} ` : '';
+    const isEn = nameLanguage === 'en';
+    const starLabel = isEn
+      ? s.name || s.bayer || s.flamsteed || s.koName || s.id
+      : s.koName || s.name || s.bayer || s.id;
+    const conPrefix = isEn
+      ? item.conName
+        ? `${item.conName} `
+        : item.conAbbr
+        ? `${item.conAbbr} `
+        : ''
+      : item.conKo
+      ? `${item.conKo} `
+      : '';
     const dirKo = getKoreanCompassDirection(item.pa);
+    const dirEn = getCompassDirection(item.pa, 'en');
     return {
       fromStar: s,
       fromConstellationKo: item.conKo,
@@ -1527,7 +1546,9 @@ export function findStarHopGuides(
       toLabel: targetLabel,
       distanceDeg: item.dist,
       paDeg: item.pa,
-      note: `${conPrefix}${starLabel}(${s.mag.toFixed(1)}m)에서 ${dirKo}쪽(방위 ${item.pa.toFixed(0)}°)으로 ${item.dist.toFixed(1)}° 이동`,
+      note: isEn
+        ? `Move ${item.dist.toFixed(1)}° ${dirEn} (PA ${item.pa.toFixed(0)}°) from ${conPrefix}${starLabel} (${s.mag.toFixed(1)}m)`
+        : `${conPrefix}${starLabel}(${s.mag.toFixed(1)}m)에서 ${dirKo}쪽(방위 ${item.pa.toFixed(0)}°)으로 ${item.dist.toFixed(1)}° 이동`,
     };
   });
 }
@@ -1543,7 +1564,8 @@ export function findStarHopGuide(
   excludeId?: string,
   targetHip?: number,
   constellations?: Constellation[],
-  lineStyle: ConstellationLineStyle = 'traditional'
+  lineStyle: ConstellationLineStyle = 'traditional',
+  nameLanguage: ObjectNameLanguage = 'ko'
 ): StarHopGuide | null {
   return (
     findStarHopGuides(
@@ -1554,7 +1576,8 @@ export function findStarHopGuide(
       excludeId,
       targetHip,
       constellations,
-      lineStyle
+      lineStyle,
+      nameLanguage
     )[0] ?? null
   );
 }
