@@ -275,6 +275,19 @@ export const LunarToolModal = forwardRef<LunarToolModalHandle, LunarToolModalPro
     });
   };
 
+  const latestSyncRef = useRef({
+    observer,
+    todayFilterChecked,
+    sensorFovPayload,
+    onRequestPrint,
+  });
+  latestSyncRef.current = {
+    observer,
+    todayFilterChecked,
+    sensorFovPayload,
+    onRequestPrint,
+  };
+
   // Listen to sync messages from luna100.html / lunarexplorer.html iframes
   useEffect(() => {
     if (!mode) return;
@@ -284,10 +297,13 @@ export const LunarToolModal = forwardRef<LunarToolModalHandle, LunarToolModalPro
     const onMessage = (event: MessageEvent) => {
       const data = event.data;
       if (!data || typeof data !== 'object') return;
+      const latest = latestSyncRef.current;
       if (data.type === 'NOX_LUNAR_MOON_INFO' && typeof data.todayFilterChecked === 'boolean') {
-        setTodayFilterChecked(data.todayFilterChecked);
+        setTodayFilterChecked((prev) =>
+          prev === data.todayFilterChecked ? prev : data.todayFilterChecked
+        );
       } else if (data.type === 'NOX_LUNAR_REQUEST_PRINT') {
-        onRequestPrint?.('as-is');
+        latest.onRequestPrint?.('as-is');
       } else if (data.type === 'NOX_LUNAR_PRINT_RESULT' && typeof data.requestId === 'string') {
         const resolver = pendingPrintResolversRef.current.get(data.requestId);
         if (resolver) {
@@ -311,17 +327,17 @@ export const LunarToolModal = forwardRef<LunarToolModalHandle, LunarToolModalPro
           iframeRef.current?.contentWindow?.postMessage(
             {
               type: 'NOX_LUNAR_SET_OBSERVER',
-              lat: observer.lat,
-              lon: observer.lon,
-              timestampMs: observer.timestampMs,
+              lat: latest.observer.lat,
+              lon: latest.observer.lon,
+              timestampMs: latest.observer.timestampMs,
             },
             '*'
           );
           iframeRef.current?.contentWindow?.postMessage(
-            { type: 'NOX_LUNAR_SET_TODAY_FILTER', checked: todayFilterChecked },
+            { type: 'NOX_LUNAR_SET_TODAY_FILTER', checked: latest.todayFilterChecked },
             '*'
           );
-          iframeRef.current?.contentWindow?.postMessage(sensorFovPayload, '*');
+          iframeRef.current?.contentWindow?.postMessage(latest.sensorFovPayload, '*');
         } catch {
           // Ignore postMessage failure
         }
@@ -330,7 +346,7 @@ export const LunarToolModal = forwardRef<LunarToolModalHandle, LunarToolModalPro
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [mode, sensorFovPayload, observer.lat, observer.lon, observer.timestampMs, todayFilterChecked]);
+  }, [mode]);
 
   useImperativeHandle(
     ref,

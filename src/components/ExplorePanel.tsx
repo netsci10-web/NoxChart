@@ -296,6 +296,14 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
 
   const exploreListRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const viewCoordsRef = useRef({ ra: view.ra, dec: view.dec });
+  viewCoordsRef.current = { ra: view.ra, dec: view.dec };
+  const remoteHipHitsLenRef = useRef(remoteHipHits.length);
+  remoteHipHitsLenRef.current = remoteHipHits.length;
+  const remoteGaiaHitsLenRef = useRef(remoteGaiaHits.length);
+  remoteGaiaHitsLenRef.current = remoteGaiaHits.length;
+  const gaiaSearchingRef = useRef(gaiaSearching);
+  gaiaSearchingRef.current = gaiaSearching;
 
   const snSyncing = externalSnSyncing ?? localSnSyncing;
   const handleSyncSupernovae = async () => {
@@ -355,7 +363,7 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
     const isHipQuery =
       (exploreCategory === 'all' || exploreCategory === 'star') && Boolean(hipMatch);
     if (!isHipQuery || !hipMatch) {
-      setRemoteHipHits([]);
+      if (remoteHipHitsLenRef.current > 0) setRemoteHipHits([]);
       return;
     }
 
@@ -365,7 +373,7 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
       catalogs.deepStars.some((s) => s.hip === hipNum) ||
       Boolean(findLocalStarById(`HIP ${hipNum}`));
     if (hasExactBuiltInOrLocal) {
-      setRemoteHipHits([]);
+      if (remoteHipHitsLenRef.current > 0) setRemoteHipHits([]);
       return;
     }
 
@@ -389,32 +397,32 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
       (exploreCategory === 'all' || exploreCategory === 'star') &&
       (/^gaia(?:dr3)?\d{4,20}$/i.test(compact) || /^\d{7,20}$/.test(compact));
     if (!isGaiaQuery) {
-      setRemoteGaiaHits([]);
-      setGaiaSearching(false);
+      if (remoteGaiaHitsLenRef.current > 0) setRemoteGaiaHits([]);
+      if (gaiaSearchingRef.current) setGaiaSearching(false);
       return;
     }
 
     if (catalogs.localStarCount > 0) {
       const exactLocal = findLocalStarById(trimmed);
       if (exactLocal) {
-        setRemoteGaiaHits([]);
-        setGaiaSearching(false);
+        if (remoteGaiaHitsLenRef.current > 0) setRemoteGaiaHits([]);
+        if (gaiaSearchingRef.current) setGaiaSearching(false);
         return;
       }
       const localMatches = searchLocalStarCatalogs(
         trimmed,
-        { raHours: view.ra, decDeg: view.dec },
+        { raHours: viewCoordsRef.current.ra, decDeg: viewCoordsRef.current.dec },
         5
       );
       if (localMatches.some((h) => h.score >= 112)) {
-        setRemoteGaiaHits([]);
-        setGaiaSearching(false);
+        if (remoteGaiaHitsLenRef.current > 0) setRemoteGaiaHits([]);
+        if (gaiaSearchingRef.current) setGaiaSearching(false);
         return;
       }
     }
 
     let cancelled = false;
-    setGaiaSearching(true);
+    if (!gaiaSearchingRef.current) setGaiaSearching(true);
     const timer = window.setTimeout(() => {
       void searchGaiaCatalog(trimmed)
         .then((hits) => {
@@ -431,7 +439,7 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [exploreCategory, query, catalogs.localStarCount, catalogs.localStarRevision, view.ra, view.dec]);
+  }, [exploreCategory, query, catalogs.localStarCount, catalogs.localStarRevision]);
 
   useEffect(() => {
     setViewportResultLimit(150);

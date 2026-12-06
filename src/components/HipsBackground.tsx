@@ -1184,7 +1184,7 @@ export const HipsBackground = forwardRef<HipsBackgroundHandle, HipsBackgroundPro
       className="pointer-events-none absolute inset-0 overflow-hidden"
       style={{
         backgroundColor:
-          theme === 'white' ? '#FFFFFF' : theme === 'red' ? '#060000' : '#070A12',
+          theme === 'white' ? '#FFFFFF' : theme === 'red' ? '#060000' : '#020306',
       }}
     >
       <canvas ref={canvasRef} className="block w-full h-full" />

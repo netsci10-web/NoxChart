@@ -17,6 +17,7 @@ import {
   getLSTDeg,
   getProjectionPerspectiveD,
   getStereographicRadiusPx,
+  panProjectionCenter,
   projectRadialFactor,
   projectStereographic,
   projectStereographicRaw,
@@ -841,13 +842,9 @@ export const WideFieldInset: React.FC<WideFieldInsetProps> = ({
         setIsDragging(true);
       }
       if (drag.moved) {
-        const nextCenter = unprojectStereographic(
-          drag.startProj.width / 2 - dx,
-          drag.startProj.height / 2 - dy,
-          drag.startProj
-        );
-        if (nextCenter && Number.isFinite(nextCenter.raDeg) && Number.isFinite(nextCenter.decDeg)) {
-          onPanTo(nextCenter.raDeg, clamp(nextCenter.decDeg, -89.9, 89.9));
+        const nextCenter = panProjectionCenter(drag.startProj, dx, dy);
+        if (Number.isFinite(nextCenter.raDeg) && Number.isFinite(nextCenter.decDeg)) {
+          onPanTo(nextCenter.raDeg, clamp(nextCenter.decDeg, -89.99, 89.99));
         }
       }
     },

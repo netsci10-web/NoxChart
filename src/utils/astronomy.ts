@@ -355,6 +355,66 @@ export function unprojectStereographic(
 }
 
 /**
+ * Parallel-preserving spherical pan from a pointer drag offset `(dx, dy)` in screen pixels.
+ * - Horizontal mode (`Alt/Az`): left/right dragging sweeps Azimuth along a constant-altitude
+ *   parallel while up/down dragging adjusts Altitude clamped to [-89.5°, +89.5°], keeping
+ *   the horizon steady and upright across full 360° drags without dipping underground or
+ *   flipping across Zenith/Nadir.
+ * - Equatorial mode (`RA/Dec`): left/right dragging sweeps RA along a constant-declination
+ *   parallel while up/down dragging adjusts Declination clamped to [-89.5°, +89.5°],
+ *   preventing great-circle drift across the celestial poles at wide FOV.
+ */
+export function panProjectionCenter(
+  p: ProjectionParams,
+  dx: number,
+  dy: number
+): { raDeg: number; decDeg: number } {
+  if (
+    !Number.isFinite(dx) ||
+    !Number.isFinite(dy) ||
+    !Number.isFinite(p.scale) ||
+    p.scale <= 0
+  ) {
+    return { raDeg: ((p.ra0Deg % 360) + 360) % 360, decDeg: p.dec0Deg };
+  }
+
+  // Positive (dx, dy) drags the sky along with the pointer, shifting the view center toward (-dx, -dy).
+  const sdx = -dx;
+  const sdy = -dy;
+  const u = p.rotationDeg !== 0 ? sdx * p.cosRot + sdy * p.sinRot : sdx;
+  const v = p.rotationDeg !== 0 ? -sdx * p.sinRot + sdy * p.cosRot : sdy;
+
+  if (p.coordSystem === 'horizontal') {
+    const dirX = p.flipH ? -1 : 1;
+    const dirY = p.flipV ? 1 : -1;
+    const px = u / (p.scale * dirX);
+    const py = v / (p.scale * dirY);
+
+    const nextAlt = Math.max(-89.5, Math.min(89.5, p.alt0Deg + py * RAD2DEG));
+    const cosAltScale = Math.max(0.22, Math.cos(p.alt0Deg * DEG2RAD));
+    const nextAz = ((p.az0Deg + (px * RAD2DEG) / cosAltScale) % 360 + 360) % 360;
+    const eq = horizontalToEquatorial(nextAlt, nextAz, p.lstDeg, p.latDeg);
+    return {
+      raDeg: ((eq.raDeg % 360) + 360) % 360,
+      decDeg: Math.max(-89.99, Math.min(89.99, eq.decDeg)),
+    };
+  }
+
+  const dirX = p.flipH ? 1 : -1;
+  const dirY = p.flipV ? 1 : -1;
+  const px = u / (p.scale * dirX);
+  const py = v / (p.scale * dirY);
+
+  const nextDec = Math.max(-89.5, Math.min(89.5, p.dec0Deg + py * RAD2DEG));
+  const cosDecScale = Math.max(0.22, Math.cos(p.dec0Deg * DEG2RAD));
+  const nextRa = ((p.ra0Deg + (px * RAD2DEG) / cosDecScale) % 360 + 360) % 360;
+  return {
+    raDeg: nextRa,
+    decDeg: nextDec,
+  };
+}
+
+/**
  * Exact horizontal FOV (degrees) matching our hybrid projection scale.
  */
 export function getHorizontalFovDeg(fovMinDimDeg: number, width: number, height: number): number {
@@ -384,42 +444,45 @@ export function getStarRadiusPogson(
   magLimit: number,
   fszDeg: number
 ): number {
-  const dm = Math.max(0, magLimit - mag);
+  const rawDm = Math.max(0, magLimit - mag);
+  // Keep 0-3m landmark stars visually prominent even at shallow wide-field limits
+  const shallowBoost =
+    magLimit < 9.5 && mag < 4.2
+      ? (4.2 - mag) * Math.min(1, (9.5 - magLimit) / 4.2) * 0.42
+      : 0;
+  const dm = rawDm + shallowBoost;
   // Smoothly compress growth exponent when displaying 14–20m deep fields so bright stars don't bloat
-  const deepFactor = Math.max(0, Math.min(1, (magLimit - 14.0) / 6.0));
-  // Smooth logarithmic zoom-in boost (0 at fsz >= 10°, rising to 1.0 at fsz <= 0.05°)
-  // Ensures stars remain clearly distinguishable circular discs even at high magnification
+  const deepFactor = Math.max(0, Math.min(1, (magLimit - 13.5) / 6.5));
+  // Subtle zoom-in boost so faint stars remain delicate pinpoints rather than chunky discs
   const zoomInFactor =
-    fszDeg < 10
+    fszDeg < 8
       ? Math.max(
           0,
-          Math.min(1, Math.log10(10 / Math.max(0.05, fszDeg)) / Math.log10(10 / 0.05))
+          Math.min(1, Math.log10(8 / Math.max(0.05, fszDeg)) / Math.log10(8 / 0.05))
         )
       : 0;
 
   const fovScale =
-    fszDeg <= 0.5
-      ? 1.18 - 0.06 * deepFactor
-      : fszDeg <= 2.5
-      ? 1.2 - 0.06 * deepFactor
-      : fszDeg <= 10
-      ? 1.08
-      : fszDeg <= 40
-      ? 0.98
-      : fszDeg <= 100
-      ? 0.9
-      : 0.82;
-  const baseFloor = 0.82 - 0.1 * deepFactor + 0.95 * zoomInFactor;
-  const slope = 0.54 - 0.06 * deepFactor + 0.1 * zoomInFactor;
-  const exp = 0.235 - 0.042 * deepFactor;
-  const minFloor = Math.max(0.76 - 0.12 * deepFactor, 0.76 + 1.28 * zoomInFactor);
+    fszDeg <= 0.8
+      ? 1.15 - 0.05 * deepFactor
+      : fszDeg <= 4.0
+      ? 1.08 - 0.04 * deepFactor
+      : fszDeg <= 18
+      ? 1.0
+      : fszDeg <= 55
+      ? 0.88
+      : 0.78;
+  const baseFloor = 0.72 - 0.08 * deepFactor + 0.28 * zoomInFactor;
+  const slope = 0.36 - 0.05 * deepFactor + 0.05 * zoomInFactor;
+  const exp = 0.214 - 0.036 * deepFactor;
+  const minFloor = Math.max(0.62, 0.66 - 0.08 * deepFactor + 0.34 * zoomInFactor);
   const base = baseFloor + slope * (Math.pow(2.5118864, dm * exp) - 1);
   const maxR =
-    fszDeg <= 12
-      ? 7.6 + 2.2 * zoomInFactor
+    fszDeg <= 15
+      ? 5.6 + 0.8 * zoomInFactor
       : fszDeg <= 60
-      ? 6.2
-      : 5.2;
+      ? 4.6
+      : 4.0;
   return Math.max(minFloor, Math.min(maxR, base * fovScale));
 }
 
@@ -894,17 +957,47 @@ export function bvToStarColor(
     return '#DC2626';
   }
   if (!useSpectralColors) {
-    return '#F8FAFC';
+    return '#EEF4FF';
   }
 
-  // O/B blue-white -> A white -> F/G pale yellow -> K orange -> M warm red
-  if (bv < -0.1) return '#9BB8FF';
-  if (bv < 0.15) return '#CAD8FF';
-  if (bv < 0.45) return '#F4F7FF';
-  if (bv < 0.75) return '#FFF4D8';
-  if (bv < 1.15) return '#FFD6A1';
-  if (bv < 1.55) return '#FFB37B';
-  return '#FF8E6B';
+  // Continuous SkySafari-calibrated B-V spectral color interpolation
+  const stops: ReadonlyArray<readonly [number, number, number, number]> = [
+    [-0.35, 108, 188, 255],
+    [-0.12, 146, 214, 255],
+    [0.06, 206, 232, 255],
+    [0.2, 248, 245, 226],
+    [0.36, 255, 244, 196],
+    [0.6, 255, 232, 128],
+    [0.88, 255, 214, 66],
+    [1.15, 255, 184, 50],
+    [1.45, 255, 134, 38],
+    [1.68, 255, 98, 28],
+    [2.1, 255, 68, 26],
+  ];
+  const safeBv = Number.isFinite(bv) ? bv : 0.6;
+  let r = stops[stops.length - 1][1];
+  let g = stops[stops.length - 1][2];
+  let b = stops[stops.length - 1][3];
+  if (safeBv <= stops[0][0]) {
+    r = stops[0][1];
+    g = stops[0][2];
+    b = stops[0][3];
+  } else {
+    for (let i = 0; i < stops.length - 1; i++) {
+      const s0 = stops[i];
+      const s1 = stops[i + 1];
+      if (safeBv <= s1[0]) {
+        const t = (safeBv - s0[0]) / (s1[0] - s0[0]);
+        r = Math.round(s0[1] + (s1[1] - s0[1]) * t);
+        g = Math.round(s0[2] + (s1[2] - s0[2]) * t);
+        b = Math.round(s0[3] + (s1[3] - s0[3]) * t);
+        break;
+      }
+    }
+  }
+  return `#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${b
+    .toString(16)
+    .padStart(2, '0')}`;
 }
 
 /**

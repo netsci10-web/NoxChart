@@ -2732,6 +2732,8 @@ export default function App() {
 
   const authUserRef = useRef<User | null>(null);
   authUserRef.current = authUser;
+  const syncStatusRef = useRef<CloudSyncStatus>(syncStatus);
+  syncStatusRef.current = syncStatus;
   const hydratingCloudRef = useRef(false);
   const cloudHydratedUidRef = useRef<string | null>(null);
   const lastSyncedHashesRef = useRef<SyncHashes | null>(null);
@@ -3503,7 +3505,9 @@ export default function App() {
 
     if (!isDirty) return;
 
-    setSyncStatus('pending');
+    if (syncStatusRef.current !== 'pending') {
+      setSyncStatus('pending');
+    }
     if (cloudSyncTimerRef.current !== null) {
       window.clearTimeout(cloudSyncTimerRef.current);
     }

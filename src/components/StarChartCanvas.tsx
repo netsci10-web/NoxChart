@@ -78,6 +78,7 @@ import {
   getLSTDeg,
   getProjectionPerspectiveD,
   getStereographicRadiusPx,
+  panProjectionCenter,
   positionAngleDeg,
   projectRadialFactor,
   projectStereographic,
@@ -951,7 +952,7 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
         const isRedPrint = renderTheme === 'red';
         const useHips = mode === 'as-is' && hips.enabled && hips.opacity > 0.02;
 
-        const bgFill = isRedPrint ? '#060000' : isDarkPrint ? '#070A12' : '#FFFFFF';
+        const bgFill = isRedPrint ? '#060000' : isDarkPrint ? '#020306' : '#FFFFFF';
         outCtx.fillStyle = bgFill;
         outCtx.fillRect(0, 0, outW, totalH);
 
@@ -1457,7 +1458,7 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
 
         if (hipsVisible) {
           outCtx.fillStyle =
-            theme === 'white' ? '#FFFFFF' : theme === 'red' ? '#060000' : '#070A12';
+            theme === 'white' ? '#FFFFFF' : theme === 'red' ? '#060000' : '#020306';
           outCtx.fillRect(0, 0, outW, photoH);
           hipsRef.current?.renderSnapshotToCanvas(
             outCtx,
@@ -1653,7 +1654,9 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
         for (const entry of entries) {
           const w = Math.max(320, Math.floor(entry.contentRect.width));
           const h = Math.max(320, Math.floor(entry.contentRect.height));
-          setSize({ width: w, height: h });
+          setSize((prev) =>
+            prev.width === w && prev.height === h ? prev : { width: w, height: h }
+          );
         }
       });
       ro.observe(el);
@@ -1724,15 +1727,29 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
             : undefined
         );
         targetsRef.current = result.targets;
-        setRenderStats({
-          magLimit: result.magLimit,
-          dsoMagLimit: result.dsoMagLimit,
-          stars: result.visibleStarCount,
-          gaiaStars: result.visibleGaiaCount,
-          dsos: result.visibleDsoCount,
-          doubles: result.visibleDoubleCount,
-          solar: result.visibleSolarCount,
-          northAngleDeg: result.northAngleDeg,
+        setRenderStats((prev) => {
+          if (
+            prev.magLimit === result.magLimit &&
+            prev.dsoMagLimit === result.dsoMagLimit &&
+            prev.stars === result.visibleStarCount &&
+            prev.gaiaStars === result.visibleGaiaCount &&
+            prev.dsos === result.visibleDsoCount &&
+            prev.doubles === result.visibleDoubleCount &&
+            prev.solar === result.visibleSolarCount &&
+            prev.northAngleDeg === result.northAngleDeg
+          ) {
+            return prev;
+          }
+          return {
+            magLimit: result.magLimit,
+            dsoMagLimit: result.dsoMagLimit,
+            stars: result.visibleStarCount,
+            gaiaStars: result.visibleGaiaCount,
+            dsos: result.visibleDsoCount,
+            doubles: result.visibleDoubleCount,
+            solar: result.visibleSolarCount,
+            northAngleDeg: result.northAngleDeg,
+          };
         });
       });
 
@@ -2377,15 +2394,9 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
               observer.lat,
               0
             );
-            const nextCenter = unprojectStereographic(
-              size.width / 2 - dxMid,
-              size.height / 2 - dyMid,
-              panProj
-            );
-            if (nextCenter) {
-              nextRa = ((nextCenter.raDeg / 15) % 24 + 24) % 24;
-              nextDec = Math.max(-89.5, Math.min(89.5, nextCenter.decDeg));
-            }
+            const nextCenter = panProjectionCenter(panProj, dxMid, dyMid);
+            nextRa = ((nextCenter.raDeg / 15) % 24 + 24) % 24;
+            nextDec = Math.max(-89.99, Math.min(89.99, nextCenter.decDeg));
           }
           onChangeView((prev) => ({
             ...prev,
@@ -2460,18 +2471,12 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
             observer.lat,
             drag.startRotationDeg
           );
-          const nextCenter = unprojectStereographic(
-            size.width / 2 - dx,
-            size.height / 2 - dy,
-            startProj
-          );
-          if (nextCenter) {
-            onChangeView((prev) => ({
-              ...prev,
-              ra: ((nextCenter.raDeg / 15) % 24 + 24) % 24,
-              dec: Math.max(-89.5, Math.min(89.5, nextCenter.decDeg)),
-            }));
-          }
+          const nextCenter = panProjectionCenter(startProj, dx, dy);
+          onChangeView((prev) => ({
+            ...prev,
+            ra: ((nextCenter.raDeg / 15) % 24 + 24) % 24,
+            dec: Math.max(-89.99, Math.min(89.99, nextCenter.decDeg)),
+          }));
           setHoveredTarget(null);
           setAsterismHoverSnap(null);
           return;

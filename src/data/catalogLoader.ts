@@ -972,6 +972,36 @@ export function useCatalogData(
   const lastGaiaRetryNonceRef = useRef(0);
   const gaiaPatchRef = useRef<GaiaPatchMeta | null>(null);
   gaiaPatchRef.current = gaiaPatch;
+  const gaiaLoadingRef = useRef(gaiaLoading);
+  gaiaLoadingRef.current = gaiaLoading;
+  const gaiaProgressRef = useRef<GaiaLoadProgress>(gaiaProgress);
+  gaiaProgressRef.current = gaiaProgress;
+
+  const setGaiaLoadingIfChanged = (next: boolean) => {
+    if (gaiaLoadingRef.current !== next) {
+      gaiaLoadingRef.current = next;
+      setGaiaLoading(next);
+    }
+  };
+
+  const setGaiaProgressIfChanged = (next: GaiaLoadProgress) => {
+    const prev = gaiaProgressRef.current;
+    if (
+      prev.status === next.status &&
+      prev.mode === next.mode &&
+      prev.loadedTiles === next.loadedTiles &&
+      prev.totalTiles === next.totalTiles &&
+      prev.loadedStars === next.loadedStars &&
+      prev.minMag === next.minMag &&
+      prev.targetMag === next.targetMag &&
+      prev.reason === next.reason &&
+      prev.errorMessage === next.errorMessage
+    ) {
+      return;
+    }
+    gaiaProgressRef.current = next;
+    setGaiaProgress(next);
+  };
 
   useEffect(() => {
     let mounted = true;
@@ -1005,25 +1035,21 @@ export function useCatalogData(
     };
   }, []);
 
+  const coreLoaded = cache.coreLoaded;
+
   // Lazy-load deep Hipparcos stars (mag 6.01–8.00, 36,367 stars) after core bundle completes
   useEffect(() => {
-    if (!cache.coreLoaded) return;
+    if (!coreLoaded) return;
     const magLimit = getLimitingMagnitude(fsz, magOffset);
     if ((magLimit > 5.8 || fsz <= 50 || searchActive) && !cache.deepStarsLoaded) {
-      let mounted = true;
-      ensureDeepStars().then(() => {
-        if (mounted) setTick((t) => t + 1);
-      });
-      return () => {
-        mounted = false;
-      };
+      void ensureDeepStars();
     }
-  }, [fsz, magOffset, searchActive, tick]);
+  }, [coreLoaded, fsz, magOffset, searchActive]);
 
   // Lazy-load spatial Hipparcos ultra tiles (mag 8.01–13.78, 76,805 stars) only when
   // downloaded local star catalogs do not already cover the current limiting magnitude.
   useEffect(() => {
-    if (!cache.coreLoaded) return;
+    if (!coreLoaded) return;
     const magLimit = getLimitingMagnitude(fsz, magOffset);
     if (magLimit <= 8.0 && fsz > 28) return;
     const localContMax = getLocalContinuousMaxMag();
@@ -1050,36 +1076,24 @@ export function useCatalogData(
       mounted = false;
       window.clearTimeout(timer);
     };
-  }, [raHours, decDeg, fsz, magOffset, tick]);
+  }, [coreLoaded, raHours, decDeg, fsz, magOffset]);
 
   // Lazy-load deep NGC/IC catalog (~10.8k DSOs) after core bundle completes
   useEffect(() => {
-    if (!cache.coreLoaded) return;
+    if (!coreLoaded) return;
     const dsoMagLimit = getDsoLimitingMagnitude(fsz, dsoMagOffset);
     if ((fsz <= 45 || searchActive || dsoMagLimit > 10.5) && !cache.deepDsosLoaded) {
-      let mounted = true;
-      ensureDeepDsos().then(() => {
-        if (mounted) setTick((t) => t + 1);
-      });
-      return () => {
-        mounted = false;
-      };
+      void ensureDeepDsos();
     }
-  }, [fsz, searchActive, dsoMagOffset, tick]);
+  }, [coreLoaded, fsz, searchActive, dsoMagOffset]);
 
   // Lazy-load WDS visual double & multiple star catalog (~8.2k systems) after core bundle completes
   useEffect(() => {
-    if (!cache.coreLoaded) return;
+    if (!coreLoaded) return;
     if ((loadDoubleStars || searchActive) && !cache.doubleStarsLoaded) {
-      let mounted = true;
-      ensureDoubleStars().then(() => {
-        if (mounted) setTick((t) => t + 1);
-      });
-      return () => {
-        mounted = false;
-      };
+      void ensureDoubleStars();
     }
-  }, [loadDoubleStars, searchActive, tick]);
+  }, [coreLoaded, loadDoubleStars, searchActive]);
 
   const localState = getLocalStarCatalogState();
   const localContinuousMaxMag = getLocalContinuousMaxMag();
@@ -1182,13 +1196,13 @@ export function useCatalogData(
   useEffect(() => {
     const plan = gaiaPlanRef.current;
     if (plan.kind === 'off' || plan.kind === 'local') {
-      setGaiaLoading(false);
+      setGaiaLoadingIfChanged(false);
       if (gaiaPatchRef.current !== null) {
         setGaiaStars([]);
         setGaiaPatch(null);
       }
       if (plan.kind === 'local') {
-        setGaiaProgress({
+        setGaiaProgressIfChanged({
           status: 'local',
           mode: 'idle',
           loadedTiles: 0,
@@ -1199,7 +1213,7 @@ export function useCatalogData(
           reason: `다운로드된 로컬 별목록(≤${plan.localMaxMag.toFixed(2)}m)으로 즉시 표시 중 · 초과 확대 시 Gaia DR3 자동 보완`,
         });
       } else {
-        setGaiaProgress({
+        setGaiaProgressIfChanged({
           status: plan.offReason === 'disabled' ? 'off' : 'standby',
           mode: 'idle',
           loadedTiles: 0,
@@ -1283,8 +1297,8 @@ export function useCatalogData(
       const initialMergedCount = emitMergedTiles();
 
       if (missingTiles.length === 0) {
-        setGaiaLoading(false);
-        setGaiaProgress({
+        setGaiaLoadingIfChanged(false);
+        setGaiaProgressIfChanged({
           status: 'loaded',
           mode: 'tile',
           loadedTiles: totalTiles,
@@ -1297,19 +1311,18 @@ export function useCatalogData(
       }
 
       let cancelled = false;
-      setGaiaLoading(true);
-      setGaiaProgress({
-        status: 'loading',
-        mode: 'tile',
-        loadedTiles: initialCachedCount,
-        totalTiles,
-        loadedStars: initialMergedCount,
-        minMag: qMinMag,
-        targetMag: qMag,
-      });
-
       const timer = window.setTimeout(async () => {
         if (cancelled) return;
+        setGaiaLoadingIfChanged(true);
+        setGaiaProgressIfChanged({
+          status: 'loading',
+          mode: 'tile',
+          loadedTiles: initialCachedCount,
+          totalTiles,
+          loadedStars: initialMergedCount,
+          minMag: qMinMag,
+          targetMag: qMag,
+        });
         let completedTiles = initialCachedCount;
         let latestMergedCount = initialMergedCount;
         let succeededNewTiles = 0;
@@ -1435,10 +1448,12 @@ export function useCatalogData(
 
     const existing = gaiaPatchCache.get(patchKey);
     if (existing) {
-      setGaiaStars(existing.stars);
-      setGaiaPatch(existing.patch);
-      setGaiaLoading(false);
-      setGaiaProgress({
+      if (gaiaPatchRef.current !== existing.patch) {
+        setGaiaStars(existing.stars);
+        setGaiaPatch(existing.patch);
+      }
+      setGaiaLoadingIfChanged(false);
+      setGaiaProgressIfChanged({
         status: 'loaded',
         mode: 'cone',
         loadedTiles: 1,
@@ -1466,19 +1481,18 @@ export function useCatalogData(
     }
 
     let cancelled = false;
-    setGaiaLoading(true);
-    setGaiaProgress({
-      status: 'loading',
-      mode: 'cone',
-      loadedTiles: 0,
-      totalTiles: 1,
-      loadedStars: 0,
-      minMag: qMinMag,
-      targetMag: qMag,
-    });
-
     const timer = window.setTimeout(async () => {
       if (cancelled) return;
+      setGaiaLoadingIfChanged(true);
+      setGaiaProgressIfChanged({
+        status: 'loading',
+        mode: 'cone',
+        loadedTiles: 0,
+        totalTiles: 1,
+        loadedStars: 0,
+        minMag: qMinMag,
+        targetMag: qMag,
+      });
       try {
         const params = new URLSearchParams({
           ra: qRa.toFixed(4),
@@ -1572,33 +1586,47 @@ export function useCatalogData(
 
   cache.supernovae = supernovae;
 
-  return {
-    brightStars: cache.brightStars,
-    deepStars: cache.deepStars,
-    ultraStarTiles: cache.ultraStarTiles,
-    localStarTiles: getLocalStarSpatialIndex(),
-    localStarCount: localState.totalStars,
-    localStarMaxMag: localState.maxMag,
-    localContinuousMaxMag,
-    localStarRevision: localState.revision,
-    gaiaStars,
-    gaiaPatch,
-    gaiaLoading,
-    gaiaStatus: gaiaProgress.status,
-    gaiaProgress,
-    doubleStars: cache.doubleStars,
-    dsosBright: cache.dsosBright,
-    dsosDeep: cache.dsosDeep,
-    caldwell: cache.caldwell,
-    darkNebulae: cache.darkNebulae,
-    nebulaContours: cache.nebulaContours,
-    constellations: cache.constellations,
-    constellationBoundaries: cache.constellationBoundaries,
-    milkyWay: cache.milkyWay,
-    supernovae,
-    coreLoaded: cache.coreLoaded,
-    deepStarsLoaded: cache.deepStarsLoaded,
-    deepDsosLoaded: cache.deepDsosLoaded,
-    doubleStarsLoaded: cache.doubleStarsLoaded,
-  };
+  return useMemo(
+    () => ({
+      brightStars: cache.brightStars,
+      deepStars: cache.deepStars,
+      ultraStarTiles: cache.ultraStarTiles,
+      localStarTiles: getLocalStarSpatialIndex(),
+      localStarCount: localState.totalStars,
+      localStarMaxMag: localState.maxMag,
+      localContinuousMaxMag,
+      localStarRevision: localState.revision,
+      gaiaStars,
+      gaiaPatch,
+      gaiaLoading,
+      gaiaStatus: gaiaProgress.status,
+      gaiaProgress,
+      doubleStars: cache.doubleStars,
+      dsosBright: cache.dsosBright,
+      dsosDeep: cache.dsosDeep,
+      caldwell: cache.caldwell,
+      darkNebulae: cache.darkNebulae,
+      nebulaContours: cache.nebulaContours,
+      constellations: cache.constellations,
+      constellationBoundaries: cache.constellationBoundaries,
+      milkyWay: cache.milkyWay,
+      supernovae,
+      coreLoaded: cache.coreLoaded,
+      deepStarsLoaded: cache.deepStarsLoaded,
+      deepDsosLoaded: cache.deepDsosLoaded,
+      doubleStarsLoaded: cache.doubleStarsLoaded,
+    }),
+    [
+      tick,
+      localState.totalStars,
+      localState.maxMag,
+      localState.revision,
+      localContinuousMaxMag,
+      gaiaStars,
+      gaiaPatch,
+      gaiaLoading,
+      gaiaProgress,
+      supernovae,
+    ]
+  );
 }

@@ -111,6 +111,7 @@ import {
   isCometVisibleByFilter,
 } from './solarSystem';
 import { drawCometVisualization } from './cometModule';
+import { drawSkySafariStar } from './starSpriteRenderer';
 
 export interface AsterismRenderContext {
   store: AsterismStoreState;
@@ -275,11 +276,11 @@ export function getThemePalette(theme: ThemeMode): ThemePalette {
     };
   }
 
-  // Dark Mode (Deep Space Obsidian)
+  // Dark Mode (SkySafari Deep Space Obsidian)
   return {
-    bg: '#05070C',
-    skyCircleBg: '#070A12',
-    starHaloStroke: '#070A12',
+    bg: '#010204',
+    skyCircleBg: '#020306',
+    starHaloStroke: '#020306',
     belowHorizonFill: 'rgba(2, 6, 18, 0.58)',
     minAltStroke: 'rgba(34, 211, 238, 0.72)',
     minAltText: '#22D3EE',
@@ -4005,54 +4006,78 @@ function renderStarChartPass(
 
   if (!(isSensorPhoto && hipsVisible)) {
     ctx.save();
-    ctx.lineWidth = 1.15;
-    ctx.strokeStyle = palette.starHaloStroke;
+    if (theme === 'white') {
+      // White Print Atlas: razor-sharp ink disks with crisp white separation halos
+      ctx.lineWidth = 1.15;
+      ctx.strokeStyle = palette.starHaloStroke;
 
-    for (let i = 0; i < renderStars.length; i++) {
-      const { star, x, y, radius, isBright, dimmed, isSelected, extMag } = renderStars[i];
-      const reddenBv =
-        extActive && theme === 'dark' && layers.showStarColors && extMag > 0.25
-          ? Math.min(1.25, extMag * 0.42)
-          : 0;
-      const color = bvToStarColor(star.bv + reddenBv, theme, layers.showStarColors);
+      for (let i = 0; i < renderStars.length; i++) {
+        const { star, x, y, radius, dimmed, isSelected, extMag } = renderStars[i];
+        const color = bvToStarColor(star.bv, theme, layers.showStarColors);
 
-      // Gentle faint-end luminance roll-off near magLimit keeps 17-20m fields refined and legible
-      let starAlpha = dimmed ? 0.16 : 1.0;
-      const effMag = star.mag + extMag;
-      if (!dimmed && !isSelected && deepAlphaActive) {
-        const dm = magLimit - effMag;
-        if (dm < 1.8) {
-          const t = Math.max(0, Math.min(1, dm / 1.8));
-          starAlpha = faintMinAlpha + (1 - faintMinAlpha) * (t * t * (3 - 2 * t));
+        let starAlpha = dimmed ? 0.16 : 1.0;
+        const effMag = star.mag + extMag;
+        if (!dimmed && !isSelected && deepAlphaActive) {
+          const dm = magLimit - effMag;
+          if (dm < 1.8) {
+            const t = Math.max(0, Math.min(1, dm / 1.8));
+            starAlpha = faintMinAlpha + (1 - faintMinAlpha) * (t * t * (3 - 2 * t));
+          }
         }
-      }
-      if (extActive && !dimmed && !isSelected && extMag > 0.05) {
-        const extAlpha = Math.max(0.12, Math.pow(10, -0.22 * extMag));
-        starAlpha *= extAlpha;
-      }
-      ctx.globalAlpha = starAlpha;
+        if (extActive && !dimmed && !isSelected && extMag > 0.05) {
+          const extAlpha = Math.max(0.12, Math.pow(10, -0.22 * extMag));
+          starAlpha *= extAlpha;
+        }
+        ctx.globalAlpha = starAlpha;
 
-      if (theme === 'dark' && isBright && effMag < 2.1 && !hipsVisible && !dimmed) {
-        const glowR = radius * 2.6;
-        const grad = ctx.createRadialGradient(x, y, radius * 0.35, x, y, glowR);
-        grad.addColorStop(0, color);
-        grad.addColorStop(1, 'rgba(0,0,0,0)');
-        ctx.fillStyle = grad;
+        if (drawHalo && radius >= haloMinRadius && !dimmed) {
+          ctx.beginPath();
+          ctx.arc(x, y, radius + 0.55, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+
+        ctx.fillStyle = color;
         ctx.beginPath();
-        ctx.arc(x, y, glowR, 0, Math.PI * 2);
+        ctx.arc(x, y, radius, 0, Math.PI * 2);
         ctx.fill();
       }
+    } else {
+      // Dark & Red Night Modes: SkySafari-style Moffat + Gaussian PSF sprites
+      // Pure white-hot pinpoint cores, vivid continuous B-V spectral coronas, silky gossamer halos,
+      // and smooth magnitude-graded faint colored pinpoints.
+      const useAdditiveStars = !hipsVisible && (!twilightActive || sunAltDeg < -7);
+      ctx.globalCompositeOperation = useAdditiveStars ? 'lighter' : 'screen';
+      const haloScaleMul = hipsVisible && hips.opacity >= 0.45 ? 0.76 : 1.0;
 
-      if (drawHalo && radius >= haloMinRadius && !dimmed) {
-        ctx.beginPath();
-        ctx.arc(x, y, radius + 0.55, 0, Math.PI * 2);
-        ctx.stroke();
+      for (let i = 0; i < renderStars.length; i++) {
+        const { star, x, y, dimmed, isSelected, extMag } = renderStars[i];
+        const effMag = star.mag + extMag;
+        const reddenBv =
+          extActive && theme === 'dark' && layers.showStarColors && extMag > 0.25
+            ? Math.min(1.25, extMag * 0.42)
+            : 0;
+
+        let alphaMul = dimmed ? 0.18 : 1.0;
+        if (extActive && !dimmed && !isSelected && extMag > 0.05) {
+          alphaMul *= Math.max(0.14, Math.pow(10, -0.22 * extMag));
+        }
+
+        drawSkySafariStar(
+          ctx,
+          x,
+          y,
+          star.bv + reddenBv,
+          effMag,
+          magLimit,
+          view.fsz,
+          theme,
+          layers.showStarColors,
+          alphaMul,
+          haloScaleMul
+        );
       }
 
-      ctx.fillStyle = color;
-      ctx.beginPath();
-      ctx.arc(x, y, radius, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.globalCompositeOperation = 'source-over';
     }
 
     if (layers.showStarOutlines) {
@@ -4194,6 +4219,33 @@ function renderStarChartPass(
       const barHalf = Math.max(5.5, starR + 3.8);
       const ringR = Math.max(4.4, starR + 2.4);
 
+      // Snap primary anchor onto the exact rendered catalog star to eliminate WDS rounding drift
+      let matchedPrimary: DrawableStar | null = null;
+      let bestPrimaryScore = Infinity;
+      const primarySnapR = 8.5;
+      const primarySnapRSq = primarySnapR * primarySnapR;
+      const targetPrimMag = Number.isFinite(sys.mag1) ? sys.mag1 : sys.mag;
+      for (let si = renderStars.length - 1; si >= 0; si--) {
+        const cand = renderStars[si];
+        const dx = cand.x - pt.x;
+        const dy = cand.y - pt.y;
+        const dSq = dx * dx + dy * dy;
+        if (dSq > primarySnapRSq) continue;
+        const d = Math.sqrt(dSq);
+        const magDiff = Math.abs(cand.star.mag - targetPrimMag);
+        if (magDiff > 2.8 && d > 3.5) continue;
+        const score = d + magDiff * 1.6;
+        if (score < bestPrimaryScore) {
+          bestPrimaryScore = score;
+          matchedPrimary = cand;
+        }
+      }
+      const anchorX = matchedPrimary ? matchedPrimary.x : pt.x;
+      const anchorY = matchedPrimary ? matchedPrimary.y : pt.y;
+      const anchorRa = matchedPrimary ? matchedPrimary.star.ra : sys.ra;
+      const anchorDec = matchedPrimary ? matchedPrimary.star.dec : sys.dec;
+      entry.pt = { x: anchorX, y: anchorY };
+
       if (!isSensorPhoto) {
         const strokeCol =
           customDoubleColor ||
@@ -4205,14 +4257,14 @@ function renderStarChartPass(
 
         // Classic horizontal bisecting bar (─●─) for Double & Multiple Stars
         ctx.beginPath();
-        ctx.moveTo(pt.x - barHalf, pt.y);
-        ctx.lineTo(pt.x + barHalf, pt.y);
+        ctx.moveTo(anchorX - barHalf, anchorY);
+        ctx.lineTo(anchorX + barHalf, anchorY);
         ctx.stroke();
 
         // Concentric companion ring (─(●)─) distinguishing Multiple Star systems (3+ components)
         if (sys.isMultiple) {
           ctx.beginPath();
-          ctx.arc(pt.x, pt.y, ringR, 0, Math.PI * 2);
+          ctx.arc(anchorX, anchorY, ringR, 0, Math.PI * 2);
           ctx.stroke();
         }
 
@@ -4221,7 +4273,7 @@ function renderStarChartPass(
           sys.pairs && sys.pairs.length > 0
             ? sys.pairs
             : [{ comp: 'AB', sep: sys.sep, pa: sys.pa, mag1: sys.mag1, mag2: sys.mag2, disc: sys.disc }];
-        const cosDecSafe = Math.max(0.05, Math.cos(sys.dec * DEG2RAD));
+        const cosDecSafe = Math.max(0.05, Math.cos(anchorDec * DEG2RAD));
 
         for (let pIdx = 0; pIdx < pairList.length; pIdx++) {
           const pair = pairList[pIdx];
@@ -4232,10 +4284,43 @@ function renderStarChartPass(
 
           const sepDeg = pair.sep / 3600;
           const paRad = pair.pa * DEG2RAD;
-          const compDec = Math.max(-89.999, Math.min(89.999, sys.dec + sepDeg * Math.cos(paRad)));
-          const compRa = ((sys.ra + (sepDeg * Math.sin(paRad)) / cosDecSafe) % 360 + 360) % 360;
+          const compDec = Math.max(-89.999, Math.min(89.999, anchorDec + sepDeg * Math.cos(paRad)));
+          const compRa = ((anchorRa + (sepDeg * Math.sin(paRad)) / cosDecSafe) % 360 + 360) % 360;
           const compPt = projectStereographic(compRa, compDec, proj, 24);
           if (!compPt) continue;
+
+          // Match against already-rendered Hipparcos/Gaia catalog stars so integer-rounded WDS PA/sep
+          // snaps dead-center to the real companion star and never draws a duplicate ghost dot beside it.
+          const compSnapR = Math.min(
+            sepPx * 0.38,
+            Math.max(6.5, Math.min(30, sepPx * 0.1 + 4.5))
+          );
+          const compSnapRSq = compSnapR * compSnapR;
+          const minDistFromPrimarySq = (sepPx * 0.62) * (sepPx * 0.62);
+          let matchedComp: DrawableStar | null = null;
+          let bestCompScore = Infinity;
+          for (let si = renderStars.length - 1; si >= 0; si--) {
+            const cand = renderStars[si];
+            if (cand === matchedPrimary) continue;
+            const dx = cand.x - compPt.x;
+            const dy = cand.y - compPt.y;
+            const dSq = dx * dx + dy * dy;
+            if (dSq > compSnapRSq) continue;
+            const pdx = cand.x - anchorX;
+            const pdy = cand.y - anchorY;
+            if (pdx * pdx + pdy * pdy < minDistFromPrimarySq) continue;
+            const d = Math.sqrt(dSq);
+            const magDiff = Number.isFinite(pair.mag2) ? Math.abs(cand.star.mag - pair.mag2) : 0;
+            if (magDiff > 3.2 && d > Math.min(8, compSnapR * 0.45)) continue;
+            const score = d + magDiff * 2.0;
+            if (score < bestCompScore) {
+              bestCompScore = score;
+              matchedComp = cand;
+            }
+          }
+
+          const finalCompX = matchedComp ? matchedComp.x : compPt.x;
+          const finalCompY = matchedComp ? matchedComp.y : compPt.y;
 
           const compR = Math.max(1.35, getStarRadiusPogson(pair.mag2, Math.max(magLimit, pair.mag2 + 1.2), view.fsz));
           if (isSelected || hoveredId === sys.id || sepPx >= 5.2) {
@@ -4247,22 +4332,43 @@ function renderStarChartPass(
             ctx.lineWidth = isSelected ? 1.35 : 1.15;
             ctx.setLineDash([4, 3]);
             ctx.beginPath();
-            ctx.moveTo(pt.x, pt.y);
-            ctx.lineTo(compPt.x, compPt.y);
+            ctx.moveTo(anchorX, anchorY);
+            ctx.lineTo(finalCompX, finalCompY);
             ctx.stroke();
             ctx.restore();
           }
 
-          ctx.save();
-          ctx.globalAlpha = (dimmed ? 0.2 : 0.96) * doubleStarSymbolOpacity;
-          ctx.fillStyle = theme === 'white' ? '#1E293B' : theme === 'red' ? '#FCA5A5' : '#F8FAFC';
-          ctx.strokeStyle = strokeCol;
-          ctx.lineWidth = 0.9;
-          ctx.beginPath();
-          ctx.arc(compPt.x, compPt.y, compR, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.stroke();
-          ctx.restore();
+          // Only draw a synthetic companion star when the real catalog does not already render it
+          if (!matchedComp) {
+            ctx.save();
+            if (theme === 'white') {
+              ctx.globalAlpha = (dimmed ? 0.2 : 0.96) * doubleStarSymbolOpacity;
+              ctx.fillStyle = '#1E293B';
+              ctx.strokeStyle = strokeCol;
+              ctx.lineWidth = 0.9;
+              ctx.beginPath();
+              ctx.arc(finalCompX, finalCompY, compR, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.stroke();
+            } else {
+              ctx.globalCompositeOperation =
+                !hipsVisible && (!twilightActive || sunAltDeg < -7) ? 'lighter' : 'screen';
+              drawSkySafariStar(
+                ctx,
+                finalCompX,
+                finalCompY,
+                0.35,
+                pair.mag2,
+                Math.max(magLimit, pair.mag2 + 1.8),
+                view.fsz,
+                theme,
+                layers.showStarColors,
+                (dimmed ? 0.22 : 0.96) * doubleStarSymbolOpacity,
+                hipsVisible && hips.opacity >= 0.45 ? 0.76 : 1.0
+              );
+            }
+            ctx.restore();
+          }
         }
       }
 
@@ -4270,8 +4376,8 @@ function renderStarChartPass(
       targets.push({
         kind: 'double',
         id: sys.id,
-        x: pt.x,
-        y: pt.y,
+        x: anchorX,
+        y: anchorY,
         radius: hitR,
         mag: sys.mag,
         item: { kind: 'double', data: sys },
@@ -7384,8 +7490,8 @@ function renderStarChartPass(
         ? 'rgba(6,0,0,0.88)'
         : 'rgba(6,0,0,0.68)'
       : hipsVisible
-      ? 'rgba(5,7,12,0.88)'
-      : 'rgba(5,7,12,0.68)';
+      ? 'rgba(2,3,6,0.88)'
+      : 'rgba(2,3,6,0.72)';
   ctx.lineWidth = labelHaloWidth;
   ctx.strokeStyle = labelHaloStroke;
 
