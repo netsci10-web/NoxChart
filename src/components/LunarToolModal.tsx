@@ -1,6 +1,7 @@
 import React, { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { Loader2, Map as MapIcon, Maximize2, Minimize2, Moon, Printer, Trophy, X } from 'lucide-react';
-import { ObserverConfig, OpticsSettings, ThemeMode } from '../types/astronomy';
+import { EQUIPMENT_PRESETS } from '../data/equipmentCatalog';
+import { EquipmentLockerState, ObserverConfig, OpticsSettings, ThemeMode } from '../types/astronomy';
 import { equatorialToHorizontal, getLSTDeg } from '../utils/astronomy';
 import { attachExternalTranslationRoot } from '../utils/liveTranslator';
 import { getSolarSystemBodies } from '../utils/solarSystem';
@@ -32,6 +33,7 @@ interface LunarToolModalProps {
   theme: ThemeMode;
   observer: ObserverConfig;
   optics: OpticsSettings;
+  equipmentLocker?: EquipmentLockerState;
   sensorEquipmentLabel?: string;
 }
 
@@ -165,6 +167,7 @@ export const LunarToolModal = forwardRef<LunarToolModalHandle, LunarToolModalPro
   theme,
   observer,
   optics,
+  equipmentLocker,
   sensorEquipmentLabel,
 }, ref) => {
   const ui = getUiTheme(theme);
@@ -245,6 +248,54 @@ export const LunarToolModal = forwardRef<LunarToolModalHandle, LunarToolModalPro
     moonGeometry,
   ]);
 
+  const equipmentCatalogPayload = useMemo(() => {
+    const allowedCats = new Set(['telescope', 'eyepiece', 'camera', 'barlow']);
+    const lockerItems = (equipmentLocker?.items ?? [])
+      .filter((it) => allowedCats.has(it.category))
+      .map((it) => ({
+        id: it.id,
+        category: it.category,
+        name: it.name,
+        apertureMm: it.apertureMm,
+        focalLengthMm: it.focalLengthMm,
+        opticalType: it.opticalType,
+        afovDeg: it.afovDeg,
+        factor: it.factor,
+        sensorWidthMm: it.sensorWidthMm,
+        sensorHeightMm: it.sensorHeightMm,
+        pixelSizeUm: it.pixelSizeUm,
+        isSmartTelescope: it.isSmartTelescope,
+        supportsSensorRotation: it.supportsSensorRotation,
+        supportsMosaic: it.supportsMosaic,
+        mosaicMaxScale: it.mosaicMaxScale,
+      }));
+    const presets = EQUIPMENT_PRESETS.filter((p) => allowedCats.has(p.category)).map((p) => ({
+      id: p.id,
+      category: p.category,
+      brand: p.brand,
+      name: p.name,
+      apertureMm: p.apertureMm,
+      focalLengthMm: p.focalLengthMm,
+      opticalType: p.opticalType,
+      afovDeg: p.afovDeg,
+      factor: p.factor,
+      sensorWidthMm: p.sensorWidthMm,
+      sensorHeightMm: p.sensorHeightMm,
+      pixelSizeUm: p.pixelSizeUm,
+      isSmartTelescope: p.isSmartTelescope,
+      supportsSensorRotation: p.supportsSensorRotation,
+      supportsMosaic: p.supportsMosaic,
+      mosaicMaxScale: p.mosaicMaxScale,
+    }));
+    return {
+      type: 'NOX_LUNAR_SET_EQUIPMENT',
+      lockerItems,
+      activeIds: equipmentLocker?.activeIds ?? {},
+      sensorActiveIds: equipmentLocker?.sensorActiveIds ?? {},
+      presets,
+    };
+  }, [equipmentLocker]);
+
   useEffect(() => {
     detachTranslatorRef.current?.();
     detachTranslatorRef.current = null;
@@ -279,12 +330,14 @@ export const LunarToolModal = forwardRef<LunarToolModalHandle, LunarToolModalPro
     observer,
     todayFilterChecked,
     sensorFovPayload,
+    equipmentCatalogPayload,
     onRequestPrint,
   });
   latestSyncRef.current = {
     observer,
     todayFilterChecked,
     sensorFovPayload,
+    equipmentCatalogPayload,
     onRequestPrint,
   };
 
@@ -338,6 +391,7 @@ export const LunarToolModal = forwardRef<LunarToolModalHandle, LunarToolModalPro
             '*'
           );
           iframeRef.current?.contentWindow?.postMessage(latest.sensorFovPayload, '*');
+          iframeRef.current?.contentWindow?.postMessage(latest.equipmentCatalogPayload, '*');
         } catch {
           // Ignore postMessage failure
         }
@@ -431,6 +485,16 @@ export const LunarToolModal = forwardRef<LunarToolModalHandle, LunarToolModalPro
     }
   }, [mode, loading, sensorFovPayload]);
 
+  // Push NoxChart equipment locker & presets into lunarexplorer iframe when it changes
+  useEffect(() => {
+    if (mode !== 'lunarexplorer' || loading) return;
+    try {
+      iframeRef.current?.contentWindow?.postMessage(equipmentCatalogPayload, '*');
+    } catch {
+      // Ignore postMessage failure
+    }
+  }, [mode, loading, equipmentCatalogPayload]);
+
   useEffect(() => {
     if (!mode) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -454,7 +518,7 @@ export const LunarToolModal = forwardRef<LunarToolModalHandle, LunarToolModalPro
   const baseUrl = import.meta.env.BASE_URL.replace(/\/?$/, '/');
   const iframeSrc = isLuna100
     ? `${baseUrl}lunar/luna100.html?v=20261206v5`
-    : `${baseUrl}lunar/lunarexplorer.html?v=20261206v6`;
+    : `${baseUrl}lunar/lunarexplorer.html?v=20261207v1`;
   const title = isLuna100 ? '루나 100 챌린지 (Lunar 100 Challenge)' : '달 지형 탐색 (Lunar Explorer)';
 
   const handleToggleTodayFilter = (checked: boolean) => {
@@ -660,6 +724,7 @@ export const LunarToolModal = forwardRef<LunarToolModalHandle, LunarToolModalPro
                 }
                 if (!isLuna100) {
                   iframeRef.current?.contentWindow?.postMessage(sensorFovPayload, '*');
+                  iframeRef.current?.contentWindow?.postMessage(equipmentCatalogPayload, '*');
                   postLunarBundleToIframe();
                 }
               } catch {

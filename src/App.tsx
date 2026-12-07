@@ -9772,6 +9772,7 @@ export default function App() {
               theme={theme}
               observer={observer}
               optics={optics}
+              equipmentLocker={equipmentLocker}
               sensorEquipmentLabel={activeSensorEquipmentName}
             />
             <SolarWeatherModal
