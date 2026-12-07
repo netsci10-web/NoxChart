@@ -24,7 +24,7 @@ interface PreparedConstellationArt {
   segVecs: Array<[Vec3, Vec3]>;
 }
 
-const ART_IMAGE_BASE_PATH = '/assets/constellations';
+const ART_IMAGE_BASE_PATH = `${import.meta.env.BASE_URL.replace(/\/?$/, '/')}assets/constellations`;
 
 const artImageCache = new Map<string, HTMLImageElement | 'loading' | 'error'>();
 const themedSpriteCache = new WeakMap<

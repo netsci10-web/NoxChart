@@ -451,7 +451,10 @@ export const LunarToolModal = forwardRef<LunarToolModalHandle, LunarToolModalPro
   if (!mode) return null;
 
   const isLuna100 = mode === 'luna100';
-  const iframeSrc = isLuna100 ? '/lunar/luna100.html?v=20261206v5' : '/lunar/lunarexplorer.html?v=20261206v6';
+  const baseUrl = import.meta.env.BASE_URL.replace(/\/?$/, '/');
+  const iframeSrc = isLuna100
+    ? `${baseUrl}lunar/luna100.html?v=20261206v5`
+    : `${baseUrl}lunar/lunarexplorer.html?v=20261206v6`;
   const title = isLuna100 ? '루나 100 챌린지 (Lunar 100 Challenge)' : '달 지형 탐색 (Lunar Explorer)';
 
   const handleToggleTodayFilter = (checked: boolean) => {
