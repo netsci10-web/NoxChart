@@ -21,6 +21,7 @@ import {
   projectMarsSurfacePoint,
 } from '../utils/marsSystem';
 import { checkPlanetEventObservability } from '../utils/planetEventVisibility';
+import { usePlanetPhotoDisc } from '../utils/planetTextureRenderer';
 import { getUiTheme } from '../utils/themeClasses';
 import { OpticalOrientation } from './JupiterSimulatorPanel';
 import { SimulatorTargetHighlight, useEventTargetHighlight } from './SimulatorTargetHighlight';
@@ -302,6 +303,19 @@ export function MarsSimulatorPanel({
 
   const isRed = theme === 'red';
   const isWhite = theme === 'white';
+  const marsPhotoUrl = usePlanetPhotoDisc({
+    planet: 'mars',
+    centerLonEDeg: -snapshot.cmWestDeg,
+    subEarthLatDeg: snapshot.subEarthLatDeg,
+    xSign: orientMeta.xSign,
+    ySign: orientMeta.ySign,
+    size: expanded ? 260 : 220,
+    theme,
+    limbExp: 0.38,
+    limbMin: 0.58,
+    contrast: 1.12,
+    brightness: 1.04,
+  });
   const stageBg = isRed ? '#0A0101' : isWhite ? '#0F172A' : '#070B14';
   const stageBorder = isRed
     ? 'border-red-900/70'
@@ -879,8 +893,26 @@ export function MarsSimulatorPanel({
 
           {/* Mars Globe Layer (clipped to disc) */}
           <g clipPath={`url(#${discClipId})`}>
-            {/* Base dusty ochre-orange Mars sphere */}
-            <circle cx={viewCx} cy={viewCy} r={marsR} fill={`url(#${bodyGradId})`} />
+            {marsPhotoUrl ? (
+              <image
+                href={marsPhotoUrl}
+                x={viewCx - marsR}
+                y={viewCy - marsR}
+                width={marsR * 2}
+                height={marsR * 2}
+                preserveAspectRatio="none"
+              />
+            ) : (
+              <>
+                {/* Fallback base dusty ochre-orange Mars sphere */}
+                <circle cx={viewCx} cy={viewCy} r={marsR} fill={`url(#${bodyGradId})`} />
+
+                {/* Projected 3D Albedo Map Regions */}
+                {albedoPaths.map((reg) => (
+                  <path key={reg.id} d={reg.d} fill={getRegionFill(reg.tone)} />
+                ))}
+              </>
+            )}
 
             {/* Subtle Central Meridian guideline */}
             <line
@@ -888,34 +920,31 @@ export function MarsSimulatorPanel({
               y1={viewCy - marsR}
               x2={viewCx}
               y2={viewCy + marsR}
-              stroke="rgba(255,255,255,0.12)"
+              stroke={isRed ? 'rgba(252,165,165,0.16)' : 'rgba(255,255,255,0.14)'}
               strokeDasharray="2 3"
               strokeWidth={0.7}
             />
-
-            {/* Projected 3D Albedo Map Regions */}
-            {albedoPaths.map((reg) => (
-              <path key={reg.id} d={reg.d} fill={getRegionFill(reg.tone)} />
-            ))}
 
             {/* Seasonal North & South Polar Ice Caps */}
             {northCapPath && (
               <path
                 d={northCapPath}
                 fill={isRed ? '#FECACA' : '#F8FAFC'}
-                opacity={0.9}
+                opacity={marsPhotoUrl ? 0.55 : 0.9}
               />
             )}
             {southCapPath && (
               <path
                 d={southCapPath}
                 fill={isRed ? '#FECACA' : '#F8FAFC'}
-                opacity={0.9}
+                opacity={marsPhotoUrl ? 0.55 : 0.9}
               />
             )}
 
-            {/* Limb darkening */}
-            <circle cx={viewCx} cy={viewCy} r={marsR} fill={`url(#${limbShadeId})`} />
+            {/* Fallback limb darkening when photo not yet loaded */}
+            {!marsPhotoUrl && (
+              <circle cx={viewCx} cy={viewCy} r={marsR} fill={`url(#${limbShadeId})`} />
+            )}
 
             {/* Real-time Phase Terminator Shadow (Gibbous shading) */}
             {phaseShadowPath && (
@@ -936,14 +965,17 @@ export function MarsSimulatorPanel({
           {/* 6 Core Albedo Landmark Pins */}
           {showLabels &&
             visibleLandmarks.map((lm) => {
-              const pinColor =
-                lm.landmark.kind === 'bright'
-                  ? '#FEF08A'
+              const pinColor = isRed
+                ? lm.landmark.kind === 'bright'
+                  ? '#FECACA'
                   : lm.landmark.kind === 'volcano'
-                  ? '#7DD3FC'
-                  : isRed
                   ? '#FCA5A5'
-                  : '#38BDF8';
+                  : '#EF4444'
+                : lm.landmark.kind === 'bright'
+                ? '#FEF08A'
+                : lm.landmark.kind === 'volcano'
+                ? '#7DD3FC'
+                : '#38BDF8';
               const placeRight = lm.px >= viewCx;
               const labelX = placeRight ? lm.px + 6 : lm.px - 6;
               return (
@@ -960,7 +992,7 @@ export function MarsSimulatorPanel({
                     x={labelX}
                     y={lm.py + 3}
                     textAnchor={placeRight ? 'start' : 'end'}
-                    fill="#F8FAFC"
+                    fill={isRed ? '#FECACA' : '#F8FAFC'}
                     stroke="#020617"
                     strokeWidth={2.4}
                     paintOrder="stroke"

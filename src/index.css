@@ -98,7 +98,106 @@ html[data-font-step]:not([data-font-step="0"]) .text-xl { font-size: calc(20px *
   background: rgba(148, 163, 184, 0.45);
 }
 
-/* True scotopic red night-vision styling for native controls & scrollbars */
+/* True scotopic red night-vision styling for native controls, scrollbars, Tailwind scales & embedded media */
+html[data-theme="red"] {
+  color-scheme: dark;
+
+  /* Neutral gray/slate scales -> deep scotopic red-black to crimson-rose */
+  --color-white: #fca5a5;
+  --color-slate-50: #fecaca;
+  --color-slate-100: #fca5a5;
+  --color-slate-200: #f87171;
+  --color-slate-300: #ef4444;
+  --color-slate-400: #cc2929;
+  --color-slate-500: #991b1b;
+  --color-slate-600: #6e1920;
+  --color-slate-700: #4d1418;
+  --color-slate-800: #2b090c;
+  --color-slate-900: #1e0507;
+  --color-slate-950: #120203;
+
+  --color-gray-50: #fecaca;
+  --color-gray-100: #fca5a5;
+  --color-gray-200: #f87171;
+  --color-gray-300: #ef4444;
+  --color-gray-400: #cc2929;
+  --color-gray-500: #991b1b;
+  --color-gray-600: #6e1920;
+  --color-gray-700: #4d1418;
+  --color-gray-800: #2b090c;
+  --color-gray-900: #1e0507;
+  --color-gray-950: #120203;
+
+  --color-zinc-50: #fecaca;
+  --color-zinc-100: #fca5a5;
+  --color-zinc-200: #f87171;
+  --color-zinc-300: #ef4444;
+  --color-zinc-400: #cc2929;
+  --color-zinc-500: #991b1b;
+  --color-zinc-600: #6e1920;
+  --color-zinc-700: #4d1418;
+  --color-zinc-800: #2b090c;
+  --color-zinc-900: #1e0507;
+  --color-zinc-950: #120203;
+
+  --color-neutral-50: #fecaca;
+  --color-neutral-100: #fca5a5;
+  --color-neutral-200: #f87171;
+  --color-neutral-300: #ef4444;
+  --color-neutral-400: #cc2929;
+  --color-neutral-500: #991b1b;
+  --color-neutral-600: #6e1920;
+  --color-neutral-700: #4d1418;
+  --color-neutral-800: #2b090c;
+  --color-neutral-900: #1e0507;
+  --color-neutral-950: #120203;
+
+  --color-stone-50: #fecaca;
+  --color-stone-100: #fca5a5;
+  --color-stone-200: #f87171;
+  --color-stone-300: #ef4444;
+  --color-stone-400: #cc2929;
+  --color-stone-500: #991b1b;
+  --color-stone-600: #6e1920;
+  --color-stone-700: #4d1418;
+  --color-stone-800: #2b090c;
+  --color-stone-900: #1e0507;
+  --color-stone-950: #120203;
+
+  /* Chromatic accent scales (blue/sky/cyan/emerald/green/amber/yellow/violet/purple/indigo/orange/teal/pink) -> scotopic red */
+  --color-sky-50: #fecaca; --color-sky-100: #fca5a5; --color-sky-200: #f87171; --color-sky-300: #ef4444; --color-sky-400: #dc2626; --color-sky-500: #b91c1c; --color-sky-600: #991b1b; --color-sky-700: #7f1d1d; --color-sky-800: #5c1215; --color-sky-900: #380a0c; --color-sky-950: #1c0406;
+  --color-blue-50: #fecaca; --color-blue-100: #fca5a5; --color-blue-200: #f87171; --color-blue-300: #ef4444; --color-blue-400: #dc2626; --color-blue-500: #b91c1c; --color-blue-600: #991b1b; --color-blue-700: #7f1d1d; --color-blue-800: #5c1215; --color-blue-900: #380a0c; --color-blue-950: #1c0406;
+  --color-cyan-50: #fecaca; --color-cyan-100: #fca5a5; --color-cyan-200: #f87171; --color-cyan-300: #ef4444; --color-cyan-400: #dc2626; --color-cyan-500: #b91c1c; --color-cyan-600: #991b1b; --color-cyan-700: #7f1d1d; --color-cyan-800: #5c1215; --color-cyan-900: #380a0c; --color-cyan-950: #1c0406;
+  --color-teal-50: #fecaca; --color-teal-100: #fca5a5; --color-teal-200: #f87171; --color-teal-300: #ef4444; --color-teal-400: #dc2626; --color-teal-500: #b91c1c; --color-teal-600: #991b1b; --color-teal-700: #7f1d1d; --color-teal-800: #5c1215; --color-teal-900: #380a0c; --color-teal-950: #1c0406;
+  --color-emerald-50: #fecaca; --color-emerald-100: #fca5a5; --color-emerald-200: #f87171; --color-emerald-300: #ef4444; --color-emerald-400: #dc2626; --color-emerald-500: #b91c1c; --color-emerald-600: #991b1b; --color-emerald-700: #7f1d1d; --color-emerald-800: #5c1215; --color-emerald-900: #380a0c; --color-emerald-950: #1c0406;
+  --color-green-50: #fecaca; --color-green-100: #fca5a5; --color-green-200: #f87171; --color-green-300: #ef4444; --color-green-400: #dc2626; --color-green-500: #b91c1c; --color-green-600: #991b1b; --color-green-700: #7f1d1d; --color-green-800: #5c1215; --color-green-900: #380a0c; --color-green-950: #1c0406;
+  --color-lime-50: #fecaca; --color-lime-100: #fca5a5; --color-lime-200: #f87171; --color-lime-300: #ef4444; --color-lime-400: #dc2626; --color-lime-500: #b91c1c; --color-lime-600: #991b1b; --color-lime-700: #7f1d1d; --color-lime-800: #5c1215; --color-lime-900: #380a0c; --color-lime-950: #1c0406;
+  --color-amber-50: #fecaca; --color-amber-100: #fca5a5; --color-amber-200: #f87171; --color-amber-300: #ef4444; --color-amber-400: #dc2626; --color-amber-500: #b91c1c; --color-amber-600: #991b1b; --color-amber-700: #7f1d1d; --color-amber-800: #5c1215; --color-amber-900: #380a0c; --color-amber-950: #1c0406;
+  --color-yellow-50: #fecaca; --color-yellow-100: #fca5a5; --color-yellow-200: #f87171; --color-yellow-300: #ef4444; --color-yellow-400: #dc2626; --color-yellow-500: #b91c1c; --color-yellow-600: #991b1b; --color-yellow-700: #7f1d1d; --color-yellow-800: #5c1215; --color-yellow-900: #380a0c; --color-yellow-950: #1c0406;
+  --color-orange-50: #fecaca; --color-orange-100: #fca5a5; --color-orange-200: #f87171; --color-orange-300: #ef4444; --color-orange-400: #dc2626; --color-orange-500: #b91c1c; --color-orange-600: #991b1b; --color-orange-700: #7f1d1d; --color-orange-800: #5c1215; --color-orange-900: #380a0c; --color-orange-950: #1c0406;
+  --color-indigo-50: #fecaca; --color-indigo-100: #fca5a5; --color-indigo-200: #f87171; --color-indigo-300: #ef4444; --color-indigo-400: #dc2626; --color-indigo-500: #b91c1c; --color-indigo-600: #991b1b; --color-indigo-700: #7f1d1d; --color-indigo-800: #5c1215; --color-indigo-900: #380a0c; --color-indigo-950: #1c0406;
+  --color-violet-50: #fecaca; --color-violet-100: #fca5a5; --color-violet-200: #f87171; --color-violet-300: #ef4444; --color-violet-400: #dc2626; --color-violet-500: #b91c1c; --color-violet-600: #991b1b; --color-violet-700: #7f1d1d; --color-violet-800: #5c1215; --color-violet-900: #380a0c; --color-violet-950: #1c0406;
+  --color-purple-50: #fecaca; --color-purple-100: #fca5a5; --color-purple-200: #f87171; --color-purple-300: #ef4444; --color-purple-400: #dc2626; --color-purple-500: #b91c1c; --color-purple-600: #991b1b; --color-purple-700: #7f1d1d; --color-purple-800: #5c1215; --color-purple-900: #380a0c; --color-purple-950: #1c0406;
+  --color-fuchsia-50: #fecaca; --color-fuchsia-100: #fca5a5; --color-fuchsia-200: #f87171; --color-fuchsia-300: #ef4444; --color-fuchsia-400: #dc2626; --color-fuchsia-500: #b91c1c; --color-fuchsia-600: #991b1b; --color-fuchsia-700: #7f1d1d; --color-fuchsia-800: #5c1215; --color-fuchsia-900: #380a0c; --color-fuchsia-950: #1c0406;
+  --color-pink-50: #fecaca; --color-pink-100: #fca5a5; --color-pink-200: #f87171; --color-pink-300: #ef4444; --color-pink-400: #dc2626; --color-pink-500: #b91c1c; --color-pink-600: #991b1b; --color-pink-700: #7f1d1d; --color-pink-800: #5c1215; --color-pink-900: #380a0c; --color-pink-950: #1c0406;
+}
+
+/* Convert all external photos (SDO solar images, aurora maps, profile avatars, DSS thumbnails) & embedded lunar iframes to pure scotopic red */
+html[data-theme="red"] img:not(.nox-red-native),
+html[data-theme="red"] .nox-red-media-filter {
+  filter: url(#nox-scotopic-red-media);
+}
+
+html[data-theme="red"] .print-only img {
+  filter: none !important;
+}
+
+html[data-theme="red"] select,
+html[data-theme="red"] option {
+  background-color: #200709;
+  color: #fca5a5;
+}
+
 [data-theme="red"] {
   color-scheme: dark;
 }

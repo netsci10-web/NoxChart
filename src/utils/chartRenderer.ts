@@ -1659,7 +1659,9 @@ function drawOpticalReticles(
   if (optics.showCrosshair) {
     ctx.save();
     const customCrossColor =
-      typeof optics.crosshairColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(optics.crosshairColor.trim())
+      theme !== 'red' &&
+      typeof optics.crosshairColor === 'string' &&
+      /^#[0-9a-fA-F]{6}$/.test(optics.crosshairColor.trim())
         ? optics.crosshairColor.trim()
         : '';
     const crossColor =
@@ -1907,7 +1909,9 @@ function drawOpticalReticles(
   if (optics.showTelrad) {
     ctx.save();
     const customTelradColor =
-      typeof optics.telradColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(optics.telradColor.trim())
+      theme !== 'red' &&
+      typeof optics.telradColor === 'string' &&
+      /^#[0-9a-fA-F]{6}$/.test(optics.telradColor.trim())
         ? optics.telradColor.trim()
         : '';
     const telradColor = customTelradColor || palette.reticleTelrad;
@@ -1947,7 +1951,9 @@ function drawOpticalReticles(
     if (finderR >= 4 && finderR < Math.max(width, height) * 1.8) {
       ctx.save();
       const customFinderColor =
-        typeof optics.finderColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(optics.finderColor.trim())
+        theme !== 'red' &&
+        typeof optics.finderColor === 'string' &&
+        /^#[0-9a-fA-F]{6}$/.test(optics.finderColor.trim())
           ? optics.finderColor.trim()
           : '';
       const finderColor =
@@ -2028,7 +2034,9 @@ function drawOpticalReticles(
     if (rPx >= 3 && rPx < Math.max(width, height) * 1.8) {
       ctx.save();
       const customEyepieceColor =
-        typeof optics.eyepieceColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(optics.eyepieceColor.trim())
+        theme !== 'red' &&
+        typeof optics.eyepieceColor === 'string' &&
+        /^#[0-9a-fA-F]{6}$/.test(optics.eyepieceColor.trim())
           ? optics.eyepieceColor.trim()
           : '';
       const epColor =
@@ -2128,7 +2136,9 @@ function drawOpticalReticles(
       const screenRotActive = screenSensorRotDeg > 0.05 && screenSensorRotDeg < 359.95;
 
       const customSensorColor =
-        typeof optics.sensorBoxColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(optics.sensorBoxColor.trim())
+        theme !== 'red' &&
+        typeof optics.sensorBoxColor === 'string' &&
+        /^#[0-9a-fA-F]{6}$/.test(optics.sensorBoxColor.trim())
           ? optics.sensorBoxColor.trim()
           : '';
       const sensorColor = customSensorColor || palette.reticleSensor;
@@ -2420,11 +2430,11 @@ function renderStarChartPass(
   };
   const gridHexRe = /^#[0-9A-Fa-f]{6}$/;
   const customGridEqColor =
-    layers.gridEqColor && gridHexRe.test(layers.gridEqColor.trim())
+    theme !== 'red' && layers.gridEqColor && gridHexRe.test(layers.gridEqColor.trim())
       ? layers.gridEqColor.trim()
       : '';
   const customGridAltAzColor =
-    layers.gridAltAzColor && gridHexRe.test(layers.gridAltAzColor.trim())
+    theme !== 'red' && layers.gridAltAzColor && gridHexRe.test(layers.gridAltAzColor.trim())
       ? layers.gridAltAzColor.trim()
       : '';
   const effGridEqStroke = customGridEqColor
@@ -2946,6 +2956,7 @@ function renderStarChartPass(
     ctx.save();
     ctx.globalAlpha = Math.max(0.05, Math.min(1, layers.constellationLineOpacity ?? 0.35));
     const customConstLineColor =
+      theme !== 'red' &&
       layers.constellationLineColor &&
       /^#[0-9A-Fa-f]{6}$/.test(layers.constellationLineColor.trim())
         ? layers.constellationLineColor.trim()
@@ -3291,11 +3302,11 @@ function renderStarChartPass(
     );
     const hexColorRe = /^#[0-9A-Fa-f]{6}$/;
     const dsoCustomColor =
-      layers.dsoColor && hexColorRe.test(layers.dsoColor) ? layers.dsoColor : '';
+      theme !== 'red' && layers.dsoColor && hexColorRe.test(layers.dsoColor) ? layers.dsoColor : '';
     const messierCustomColor =
-      layers.messierColor && hexColorRe.test(layers.messierColor) ? layers.messierColor : '';
+      theme !== 'red' && layers.messierColor && hexColorRe.test(layers.messierColor) ? layers.messierColor : '';
     const caldwellCustomColor =
-      layers.caldwellColor && hexColorRe.test(layers.caldwellColor) ? layers.caldwellColor : '';
+      theme !== 'red' && layers.caldwellColor && hexColorRe.test(layers.caldwellColor) ? layers.caldwellColor : '';
 
     for (const entry of pendingDsos) {
       if (!allowedDsoSet.has(entry)) continue;
@@ -4084,7 +4095,9 @@ function renderStarChartPass(
       const outlineOpacity = Math.max(0.05, Math.min(1, layers.starOutlineOpacity ?? 1));
       const baseActiveRingAlpha = 0.85;
       const customStarOutlineColor =
-        layers.starOutlineColor && /^#[0-9A-Fa-f]{6}$/.test(layers.starOutlineColor.trim())
+        theme !== 'red' &&
+        layers.starOutlineColor &&
+        /^#[0-9A-Fa-f]{6}$/.test(layers.starOutlineColor.trim())
           ? layers.starOutlineColor.trim()
           : '';
       ctx.strokeStyle =
@@ -4207,7 +4220,9 @@ function renderStarChartPass(
     const renderedOnScreenDoubles: { entry: PendingDouble; markerR: number }[] = [];
 
     const customDoubleColor =
-      layers.doubleStarColor && /^#[0-9A-Fa-f]{6}$/.test(layers.doubleStarColor.trim())
+      theme !== 'red' &&
+      layers.doubleStarColor &&
+      /^#[0-9A-Fa-f]{6}$/.test(layers.doubleStarColor.trim())
         ? layers.doubleStarColor.trim()
         : '';
 

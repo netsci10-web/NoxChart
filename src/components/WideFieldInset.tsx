@@ -334,6 +334,7 @@ export const WideFieldInset: React.FC<WideFieldInsetProps> = ({
     if (catalogs.constellations.length > 0) {
       ctx.save();
       ctx.strokeStyle =
+        theme !== 'red' &&
         layers.constellationLineColor &&
         /^#[0-9A-Fa-f]{6}$/.test(layers.constellationLineColor.trim())
           ? layers.constellationLineColor.trim()
@@ -553,7 +554,9 @@ export const WideFieldInset: React.FC<WideFieldInsetProps> = ({
       if (fRadius >= 1.5 && fRadius < Math.max(w, h) * 1.1) {
         ctx.save();
         ctx.strokeStyle =
-          optics.finderColor && /^#[0-9a-fA-F]{6}$/.test(optics.finderColor.trim())
+          theme !== 'red' &&
+          optics.finderColor &&
+          /^#[0-9a-fA-F]{6}$/.test(optics.finderColor.trim())
             ? optics.finderColor.trim()
             : theme === 'red'
             ? 'rgba(239, 68, 68, 0.55)'
@@ -574,7 +577,9 @@ export const WideFieldInset: React.FC<WideFieldInsetProps> = ({
     if (optics.showEyepiece) {
       const epRadius = insetStereoRadiusPx(optics.eyepieceFovDeg);
       const epColor =
-        optics.eyepieceColor && /^#[0-9a-fA-F]{6}$/.test(optics.eyepieceColor.trim())
+        theme !== 'red' &&
+        optics.eyepieceColor &&
+        /^#[0-9a-fA-F]{6}$/.test(optics.eyepieceColor.trim())
           ? optics.eyepieceColor.trim()
           : theme === 'white'
           ? '#D97706'
@@ -653,7 +658,9 @@ export const WideFieldInset: React.FC<WideFieldInsetProps> = ({
       );
 
       const sensorCol =
-        optics.sensorBoxColor && /^#[0-9a-fA-F]{6}$/.test(optics.sensorBoxColor.trim())
+        theme !== 'red' &&
+        optics.sensorBoxColor &&
+        /^#[0-9a-fA-F]{6}$/.test(optics.sensorBoxColor.trim())
           ? optics.sensorBoxColor.trim()
           : palette.reticleSensor;
 

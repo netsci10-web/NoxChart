@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
+  ChevronRight,
   RefreshCw,
   Search,
   X,
@@ -67,6 +68,7 @@ import {
 } from '../utils/solarSystem';
 import { syncSupernovae } from '../utils/supernovae';
 import { getUiTheme } from '../utils/themeClasses';
+import { SOLAR_EXPLORE_TOOLS, SolarExploreToolId } from './SolarExplorerModal';
 
 export type ExploreCategory =
   | 'all'
@@ -245,6 +247,7 @@ export interface ExplorePanelProps {
   onUnlockCenter?: () => void;
   onAfterJump?: () => void;
   onOpenCometFilterSettings?: () => void;
+  onOpenSolarExploreTool?: (tool: SolarExploreToolId) => void;
   autoFocusInput?: boolean;
   snSyncing?: boolean;
   onSyncSupernovae?: () => void;
@@ -265,6 +268,7 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
   onUnlockCenter,
   onAfterJump,
   onOpenCometFilterSettings,
+  onOpenSolarExploreTool,
   autoFocusInput = false,
   snSyncing: externalSnSyncing,
   onSyncSupernovae: externalOnSyncSupernovae,
@@ -279,7 +283,7 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
   const [exploreSortDir, setExploreSortDir] = useState<ExploreSortDir>('asc');
   const [ngcIcFilter, setNgcIcFilter] = useState<'all' | 'ngc' | 'ic'>('all');
   const [solarGroupFilter, setSolarGroupFilter] = useState<
-    'all' | 'planet' | 'dwarf' | 'asteroid' | 'comet' | 'moon'
+    'all' | 'planet' | 'explore' | 'dwarf' | 'asteroid' | 'comet' | 'moon'
   >('all');
   const [query, setQuery] = useState('');
   const cleanQuery = query.replace(/[\u200B-\u200D\uFEFF\u3164]/g, '').trim();
@@ -846,7 +850,18 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
     observer.lat,
   ]);
 
+  const filteredSolarExploreTools = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return SOLAR_EXPLORE_TOOLS;
+    return SOLAR_EXPLORE_TOOLS.filter((item) =>
+      `${item.title} ${item.subtitle} ${item.categoryLabel} ${item.keywords}`
+        .toLowerCase()
+        .includes(q)
+    );
+  }, [query]);
+
   const filteredSolar = useMemo(() => {
+    if (solarGroupFilter === 'explore') return [];
     const q = query.trim().toLowerCase();
     const needCometAlt = layers.cometHideBelowHorizon ?? false;
     const matched = solarBodies.filter((b) => {
@@ -2430,7 +2445,9 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
       : exploreCategory === 'ngcic'
       ? 'NGC/IC 번호, 이름, M/C, 별자리...'
       : exploreCategory === 'solar'
-      ? '행성, 왜행성, 소행성, 혜성, 위성 검색...'
+      ? solarGroupFilter === 'explore'
+        ? '태양관측, 루나100, 달 지형, 행성 시뮬레이터 검색...'
+        : '행성, 왜행성, 소행성, 혜성, 위성 검색...'
       : '88개 별자리 이름, 영문, 약어...';
 
   return (
@@ -2518,6 +2535,14 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
             } else if (exploreCategory === 'ngcic' && filteredNgcIc.items.length > 0) {
               e.preventDefault();
               jumpToDso(filteredNgcIc.items[0].dso);
+            } else if (
+              exploreCategory === 'solar' &&
+              solarGroupFilter === 'explore' &&
+              filteredSolarExploreTools.length > 0
+            ) {
+              e.preventDefault();
+              onOpenSolarExploreTool?.(filteredSolarExploreTools[0].id);
+              onAfterJump?.();
             } else if (exploreCategory === 'solar' && filteredSolar.length > 0) {
               e.preventDefault();
               jumpToPlanet(filteredSolar[0]);
@@ -2606,15 +2631,20 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
 
       {/* Solar System Sub-Category Filter Chips */}
       {exploreCategory === 'solar' && (
-        <div className={`grid ${isModal ? 'grid-cols-6' : 'grid-cols-3'} gap-1 shrink-0`}>
+        <div
+          className={
+            isModal ? 'flex items-center gap-1 shrink-0' : 'grid grid-cols-12 gap-1 shrink-0'
+          }
+        >
           {(
             [
-              { id: 'all', label: '전체' },
-              { id: 'planet', label: '행성' },
-              { id: 'dwarf', label: '왜행성' },
-              { id: 'asteroid', label: '소행성' },
-              { id: 'comet', label: '혜성' },
-              { id: 'moon', label: '위성' },
+              { id: 'all', label: '전체', span: 'col-span-3' },
+              { id: 'planet', label: '행성', span: 'col-span-4' },
+              { id: 'explore', label: '태양계 탐색', span: 'col-span-5' },
+              { id: 'dwarf', label: '왜행성', span: 'col-span-3' },
+              { id: 'asteroid', label: '소행성', span: 'col-span-3' },
+              { id: 'comet', label: '혜성', span: 'col-span-3' },
+              { id: 'moon', label: '위성', span: 'col-span-3' },
             ] as const
           ).map((chip) => (
             <button
@@ -2622,8 +2652,10 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
               type="button"
               onClick={() => setSolarGroupFilter(chip.id)}
               className={`${
-                isModal ? 'py-1.5 px-1 text-[10.5px]' : 'py-1 px-0.5 text-[9.5px] tracking-[-0.06em]'
-              } border font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                isModal
+                  ? 'flex-auto py-1.5 px-1.5 text-[10.5px]'
+                  : `${chip.span} py-1 px-0.5 text-[9.5px] tracking-[-0.06em]`
+              } border font-medium whitespace-nowrap text-center transition-colors cursor-pointer ${
                 solarGroupFilter === chip.id ? ui.buttonActive : ui.buttonIdle
               }`}
               style={{ borderRadius: '4px' }}
@@ -2635,7 +2667,8 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
       )}
 
       {/* Search & List Sort Bar */}
-      {(exploreCategory !== 'all' || cleanQuery.length > 0) && (
+      {(exploreCategory !== 'all' || cleanQuery.length > 0) &&
+        !(exploreCategory === 'solar' && solarGroupFilter === 'explore') && (
         <div className="flex items-center gap-0.5 shrink-0">
           {(
             [
@@ -3562,7 +3595,59 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
           </>
         )}
 
-        {exploreCategory === 'solar' && (
+        {exploreCategory === 'solar' && solarGroupFilter === 'explore' && (
+          <>
+            {filteredSolarExploreTools.length === 0 ? (
+              <div className={`py-8 text-center ${ui.textMuted}`}>
+                일치하는 태양계 탐색 도구가 없습니다.
+              </div>
+            ) : (
+              filteredSolarExploreTools.map((tool) => {
+                const launchTool = () => {
+                  onOpenSolarExploreTool?.(tool.id);
+                  onAfterJump?.();
+                };
+                return (
+                  <div
+                    key={tool.id}
+                    className={`w-full border rounded-lg transition-colors ${cardIdleCls}`}
+                  >
+                    <button
+                      type="button"
+                      onClick={launchTool}
+                      className="w-full text-left px-2.5 py-2 cursor-pointer"
+                    >
+                      <div className="flex items-center justify-between gap-1.5">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span
+                            className={`font-mono font-bold shrink-0 text-[12px] leading-none ${ui.accentText}`}
+                            aria-hidden="true"
+                          >
+                            {tool.symbol}
+                          </span>
+                          <span
+                            title={tool.title}
+                            className={`font-semibold truncate tracking-[-0.04em] ${ui.textPrimary}`}
+                          >
+                            {tool.title}
+                          </span>
+                        </div>
+                        <ChevronRight className={`w-3.5 h-3.5 shrink-0 ${ui.textMuted}`} />
+                      </div>
+                      <div
+                        className={`mt-1 text-[10px] leading-snug tracking-[-0.04em] line-clamp-2 ${ui.textMuted}`}
+                      >
+                        {tool.subtitle}
+                      </div>
+                    </button>
+                  </div>
+                );
+              })
+            )}
+          </>
+        )}
+
+        {exploreCategory === 'solar' && solarGroupFilter !== 'explore' && (
           <>
             {solarGroupFilter === 'comet' && (
               <div

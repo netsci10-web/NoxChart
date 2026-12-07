@@ -88,6 +88,8 @@ export function ConfirmDialogModal({ request, theme, onResolve }: ConfirmDialogM
                   : 'bg-red-500/15 text-red-400'
                 : theme === 'white'
                 ? 'bg-blue-100 text-blue-600'
+                : theme === 'red'
+                ? 'bg-red-500/15 text-red-400'
                 : 'bg-cyan-500/15 text-cyan-400'
             }`}
           >

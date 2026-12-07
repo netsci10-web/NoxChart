@@ -72,6 +72,114 @@
         
         body.is-3d #cesium-container { z-index: 15; opacity: 1; pointer-events: auto; }
         body.is-3d #leaflet-map { opacity: 0; pointer-events: none; }
+
+        /* Leaflet 줌 버튼(+/-) 텍스트 선택 방지 및 다크 테마 정돈 */
+        #leaflet-map .leaflet-control-zoom {
+            border: 1px solid #334155;
+            border-radius: 8px;
+            overflow: hidden;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.55);
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        #leaflet-map .leaflet-control-zoom a {
+            width: 30px;
+            height: 30px;
+            line-height: 28px;
+            background: rgba(15, 23, 42, 0.92);
+            color: #f8fafc;
+            border-bottom: 1px solid #334155;
+            font-size: 18px;
+            font-weight: 700;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            text-decoration: none;
+            user-select: none !important;
+            -webkit-user-select: none !important;
+            outline: none !important;
+            -webkit-tap-highlight-color: transparent;
+            transition: background 0.15s, color 0.15s;
+        }
+        #leaflet-map .leaflet-control-zoom a:last-child { border-bottom: none; }
+        #leaflet-map .leaflet-control-zoom a:hover { background: #1e293b; color: #38bdf8; }
+        #leaflet-map .leaflet-control-zoom a.leaflet-disabled {
+            background: rgba(15, 23, 42, 0.65);
+            color: #475569;
+            cursor: default;
+        }
+        #leaflet-map .leaflet-control-zoom a span,
+        #leaflet-map .leaflet-control-zoom a::selection,
+        #leaflet-map .leaflet-control-zoom a span::selection {
+            user-select: none !important;
+            -webkit-user-select: none !important;
+            background: transparent !important;
+            color: inherit !important;
+        }
+
+        /* 2D/3D 달 표면 롤오버 지형 툴팁 및 클릭 가능 커서 */
+        #leaflet-map.lunar-hover-pickable,
+        #leaflet-map.lunar-hover-pickable.leaflet-grab {
+            cursor: pointer !important;
+        }
+        #leaflet-map.leaflet-dragging,
+        #leaflet-map.lunar-hover-pickable.leaflet-dragging {
+            cursor: grabbing !important;
+        }
+        #cesium-container.lunar-hover-pickable,
+        #cesium-container.lunar-hover-pickable canvas {
+            cursor: pointer !important;
+        }
+        #lunar-hover-tooltip {
+            position: absolute;
+            left: 0;
+            top: 0;
+            z-index: 960;
+            display: none;
+            pointer-events: none;
+            max-width: 290px;
+            padding: 6px 10px;
+            border-radius: 8px;
+            background: rgba(15, 23, 42, 0.94);
+            border: 1px solid rgba(56, 189, 248, 0.8);
+            box-shadow: 0 6px 18px rgba(0, 0, 0, 0.65);
+            color: #f8fafc;
+            font-size: 12px;
+            line-height: 1.35;
+            white-space: nowrap;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        #lunar-hover-tooltip .hover-tip-main {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            font-weight: 700;
+        }
+        #lunar-hover-tooltip .hover-tip-id {
+            display: inline-block;
+            padding: 1px 5px;
+            border-radius: 4px;
+            background: rgba(37, 99, 235, 0.9);
+            color: #ffffff;
+            font-size: 10px;
+            font-weight: 800;
+            font-family: monospace;
+            flex-shrink: 0;
+        }
+        #lunar-hover-tooltip .hover-tip-name {
+            color: #f8fafc;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+        #lunar-hover-tooltip .hover-tip-sub {
+            margin-top: 2px;
+            font-size: 10.5px;
+            color: #93c5fd;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
         
         #sidebar { 
             width: 420px; 
@@ -754,6 +862,7 @@
             transition: all 0.15s;
         }
         .detail-zoom-btn:hover { background: #334155; color: #fff; }
+        .detail-home-btn { padding: 5px 8px; }
         .detail-scroll {
             flex: 1;
             min-height: 0;
@@ -779,7 +888,7 @@
             background: #020617;
             margin-top: 12px;
         }
-        #detail-minimap { width: 100%; height: 100%; background: #000; }
+        #detail-minimap { width: 100%; height: 100%; background: #000; pointer-events: none; cursor: default; user-select: none; }
         .detail-chip-btn {
             display: inline-flex;
             align-items: center;
@@ -845,6 +954,36 @@
             white-space: nowrap;
         }
         .show-names .feature-label-icon .marker-name { display: block; }
+
+        /* 선택된 지형 하이라이트 라벨 (2D) */
+        .selected-feature-tag {
+            pointer-events: none;
+            overflow: visible !important;
+        }
+        .selected-feature-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: #38bdf8;
+            border: 1.5px solid #ffffff;
+            box-shadow: 0 0 8px rgba(56, 189, 248, 0.95);
+            transform: translate(-50%, -50%);
+        }
+        .selected-feature-pill {
+            position: absolute;
+            left: 0;
+            top: 8px;
+            transform: translateX(-50%);
+            background: rgba(15, 23, 42, 0.92);
+            color: #e0f2fe;
+            border: 1px solid rgba(56, 189, 248, 0.85);
+            border-radius: 6px;
+            padding: 2px 7px;
+            font-size: 11px;
+            font-weight: 700;
+            white-space: nowrap;
+            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.65);
+        }
         
         /* 뤼클 챠트 커스텀 스타일 */
         .rukl-label {
@@ -932,6 +1071,7 @@
         <div id="map-container">
             <div id="leaflet-map"></div>
             <div id="cesium-container"></div>
+            <div id="lunar-hover-tooltip" aria-hidden="true"></div>
 
             <!-- 장비 조합 화각 실제 비율 오버레이 (2D/3D 공용: 사각 센서 / 원형 아이피스) -->
             <div id="sensor-fov-overlay" aria-hidden="true">
@@ -1166,6 +1306,9 @@
                             <span>목록으로</span>
                         </button>
                         <div style="display:flex; align-items:center; gap:6px;">
+                            <button type="button" id="btn-detail-home" class="detail-zoom-btn detail-home-btn" title="선택 지형을 중심으로 재정렬 및 초기 확대 복원" aria-label="선택 지형 중심 및 확대 복원">
+                                <svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 10.5L12 3l9 7.5"></path><path stroke-linecap="round" stroke-linejoin="round" d="M5 9.5V20a1 1 0 0 0 1 1h4.5v-5.5h3V21H18a1 1 0 0 0 1-1V9.5"></path></svg>
+                            </button>
                             <button type="button" id="btn-detail-zoom" class="detail-zoom-btn" title="전체 달 보기 / 선택 지형 확대 전환">
                                 <svg width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
                                 <span id="detail-zoom-label">전체 보기</span>
@@ -1192,7 +1335,7 @@
             { id: 'M4', name: '풍요의 바다 (Mare Fecunditatis)', lat: -7.8, lng: 51.3, diam: 909, types: ['sea'], desc: '불규칙한 형태의 오래된 바다.' },
             { id: 'M5', name: '구름의 바다 (Mare Nubium)', lat: -21.3, lng: -16.6, diam: 715, types: ['sea'], desc: '유명한 직선 절벽을 품고 있는 바다.' },
             { id: 'M6', name: '습기의 바다 (Mare Humorum)', lat: -24.4, lng: -38.6, diam: 389, types: ['sea'], desc: '가센디가 북쪽 테두리에 걸쳐 있는 작고 둥근 바다.' },
-            { id: 'M7', name: '감로주의 바다 (Mare Nectaris)', lat: -15.2, lng: 27.3, diam: 333, types: ['sea'], desc: '알타이 절벽으로 둘러싸인 고대 바다.' },
+            { id: 'M7', name: '감로주의 바다 (Mare Nectaris)', lat: -15.2, lng: 34.6, diam: 333, types: ['sea'], desc: '알타이 절벽으로 둘러싸인 고대 바다.' },
             { id: 'M8', name: '중앙의 만 (Sinus Medii)', lat: 2.4, lng: 1.7, diam: 335, types: ['sea'], desc: '달의 정중앙 적도 부근에 위치한 작은 용암 평원.' },
             { id: 'M9', name: '열기의 만 (Sinus Aestuum)', lat: 10.9, lng: -8.8, diam: 290, types: ['sea'], desc: '에라토스테네스 크레이터 남서쪽에 있는 어두운 용암 평원.' },
             { id: 'M10', name: '꿈의 호수 (Lacus Somniorum)', lat: 38.0, lng: 29.2, diam: 384, types: ['sea'], desc: '맑은 바다 북동쪽에 있는 불규칙한 모양의 바다.' },
@@ -1815,15 +1958,130 @@
                 // [수정] 3D 카메라가 지표면에 더 가까이 접근할 수 있도록 최소 제한 거리 해제 (130km -> 15km)
                 map3D.scene.screenSpaceCameraController.minimumZoomDistance = 15000; 
                 
-                const handler = new Cesium.ScreenSpaceEventHandler(map3D.scene.canvas);
-                handler.setInputAction((click) => {
-                    const pickedObject = map3D.scene.pick(click.position);
+                let is3DPointerDown = false;
+                let last3DHoverCheckMs = 0;
+
+                const pick3DFeatureAtScreenPos = (screenPos) => {
+                    if (!screenPos || !map3D) return null;
+                    const pickedObject = map3D.scene.pick(screenPos);
                     if (Cesium.defined(pickedObject) && pickedObject.id && pickedObject.id.moonFeature) {
-                        selectFeature(pickedObject.id.moonFeature, true);
+                        return pickedObject.id.moonFeature;
+                    }
+                    let surfacePos = null;
+                    const ray = map3D.camera.getPickRay(screenPos);
+                    if (ray) {
+                        surfacePos = map3D.scene.globe.pick(ray, map3D.scene);
+                    }
+                    if (!surfacePos) {
+                        surfacePos = map3D.camera.pickEllipsoid(screenPos, Cesium.Ellipsoid.MOON);
+                    }
+                    if (Cesium.defined(surfacePos)) {
+                        const carto = Cesium.Ellipsoid.MOON.cartesianToCartographic(surfacePos);
+                        if (carto) {
+                            const lat = Cesium.Math.toDegrees(carto.latitude);
+                            const lng = Cesium.Math.toDegrees(carto.longitude);
+                            return findLunarFeatureAtLatLng(lat, lng);
+                        }
+                    }
+                    return null;
+                };
+
+                const handler = new Cesium.ScreenSpaceEventHandler(map3D.scene.canvas);
+                handler.setInputAction(() => { is3DPointerDown = true; hideLunarHoverTooltip(); }, Cesium.ScreenSpaceEventType.LEFT_DOWN);
+                handler.setInputAction(() => { is3DPointerDown = false; }, Cesium.ScreenSpaceEventType.LEFT_UP);
+                handler.setInputAction(() => { is3DPointerDown = true; hideLunarHoverTooltip(); }, Cesium.ScreenSpaceEventType.RIGHT_DOWN);
+                handler.setInputAction(() => { is3DPointerDown = false; }, Cesium.ScreenSpaceEventType.RIGHT_UP);
+                handler.setInputAction(() => { is3DPointerDown = true; hideLunarHoverTooltip(); }, Cesium.ScreenSpaceEventType.MIDDLE_DOWN);
+                handler.setInputAction(() => { is3DPointerDown = false; }, Cesium.ScreenSpaceEventType.MIDDLE_UP);
+                handler.setInputAction(() => { hideLunarHoverTooltip(); }, Cesium.ScreenSpaceEventType.WHEEL);
+
+                handler.setInputAction((movement) => {
+                    if (!is3D || is3DPointerDown || isDetailZoomedIn() || !movement || !movement.endPosition) {
+                        hideLunarHoverTooltip();
+                        return;
+                    }
+                    const now = performance.now();
+                    if (now - last3DHoverCheckMs < 35) return;
+                    last3DHoverCheckMs = now;
+                    const matched = pick3DFeatureAtScreenPos(movement.endPosition);
+                    if (matched) {
+                        showLunarHoverTooltip(matched, movement.endPosition.x, movement.endPosition.y);
+                    } else {
+                        hideLunarHoverTooltip();
+                    }
+                }, Cesium.ScreenSpaceEventType.MOUSE_MOVE);
+
+                handler.setInputAction((click) => {
+                    if (!is3D || isDetailZoomedIn() || !click || !click.position) return;
+                    const matched = pick3DFeatureAtScreenPos(click.position);
+                    if (matched) {
+                        hideLunarHoverTooltip();
+                        selectFeature(matched, true);
                     }
                 }, Cesium.ScreenSpaceEventType.LEFT_CLICK);
 
+                const cesiumEl = document.getElementById('cesium-container');
+                if (cesiumEl) {
+                    cesiumEl.addEventListener('mouseleave', () => {
+                        is3DPointerDown = false;
+                        hideLunarHoverTooltip();
+                    });
+                }
+
             } catch (e) { console.warn("Cesium initialization failed", e); }
+
+            // 2D 달 표면 롤오버 시 선택 가능한 지형 이름 표시 + 포인터 커서 전환
+            let last2DHoverCheckMs = 0;
+            map2D.on('mousemove', (e) => {
+                if (is3D || isDetailZoomedIn() || !e || !e.latlng || !e.containerPoint) {
+                    hideLunarHoverTooltip();
+                    return;
+                }
+                const origTarget = e.originalEvent && e.originalEvent.target;
+                if (origTarget && typeof origTarget.closest === 'function' && origTarget.closest('.leaflet-control')) {
+                    hideLunarHoverTooltip();
+                    return;
+                }
+                if (e.originalEvent && e.originalEvent.buttons !== 0) {
+                    hideLunarHoverTooltip();
+                    return;
+                }
+                const now = performance.now();
+                if (now - last2DHoverCheckMs < 25) return;
+                last2DHoverCheckMs = now;
+
+                const { lat, lng } = e.latlng;
+                if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+                    hideLunarHoverTooltip();
+                    return;
+                }
+                const matched = findLunarFeatureAtLatLng(lat, lng);
+                if (matched) {
+                    showLunarHoverTooltip(matched, e.containerPoint.x, e.containerPoint.y);
+                } else {
+                    hideLunarHoverTooltip();
+                }
+            });
+            map2D.on('mouseout dragstart zoomstart', () => {
+                hideLunarHoverTooltip();
+            });
+
+            // 2D 달 지형 직접 클릭 시 해당 좌표의 달 지형을 찾아 상세설명창 열기 + 확대
+            map2D.on('click', (e) => {
+                if (is3D || isDetailZoomedIn() || !e || !e.latlng) return;
+                const origTarget = e.originalEvent && e.originalEvent.target;
+                if (origTarget && typeof origTarget.closest === 'function' && origTarget.closest('.leaflet-control')) {
+                    return;
+                }
+                const { lat, lng } = e.latlng;
+                if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+                if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return;
+                const matched = findLunarFeatureAtLatLng(lat, lng);
+                if (matched) {
+                    hideLunarHoverTooltip();
+                    selectFeature(matched, true);
+                }
+            });
 
             // Throttling이 적용된 Declutter 함수 호출 + 장비 화각 & 달 광시야 인셋 실시간 갱신
             map2D.on('zoomend move', throttledUpdate2D);
@@ -2083,7 +2341,20 @@
                     iconAnchor: isLander ? [14, 14] : [13, 13]
                 });
                 const labelMarker = L.marker([feature.lat, feature.lng], { icon: labelIcon, interactive: true });
-                labelMarker.on('click', () => selectFeature(feature, true));
+                labelMarker.on('click', (e) => {
+                    if (e) L.DomEvent.stopPropagation(e);
+                    if (isDetailZoomedIn()) return;
+                    hideLunarHoverTooltip();
+                    selectFeature(feature, true);
+                });
+                labelMarker.on('mouseover', (e) => {
+                    if (e && e.containerPoint) {
+                        showLunarHoverTooltip(feature, e.containerPoint.x, e.containerPoint.y);
+                    }
+                });
+                labelMarker.on('mouseout', () => {
+                    hideLunarHoverTooltip();
+                });
                 
                 labelMarkers2D.push({ 
                     marker: labelMarker, 
@@ -2447,21 +2718,37 @@
             const btn2D = document.getElementById('btn-2d'), btn3D = document.getElementById('btn-3d'), body = document.body;
             btn2D.addEventListener('click', () => {
                 if (!is3D) return; is3D = false;
+                hideLunarHoverTooltip();
                 btn2D.classList.add('active'); btn3D.classList.remove('active'); body.classList.remove('is-3d');
-                if (map2D) map2D.setView([0, 0], 1.5, { animate: false }); 
+                if (map2D) {
+                    if (currentDetailFeature) {
+                        const targetZoom = isZoomedOut ? 1.5 : getFeatureZoomLevel(currentDetailFeature, false);
+                        map2D.setView([currentDetailFeature.lat, currentDetailFeature.lng], targetZoom, { animate: false });
+                    } else {
+                        map2D.setView([0, 0], 1.5, { animate: false });
+                    }
+                }
                 updateRuklVisibility();
                 updateTodayShadowOverlay();
+                if (currentDetailFeature) updateSelectedFeatureHighlight(currentDetailFeature, 2000);
                 setTimeout(() => { updateSensorFovOverlay(); scheduleLunarInsetRender(); }, 30);
             });
             btn3D.addEventListener('click', () => {
                 if (is3D) return; is3D = true;
+                hideLunarHoverTooltip();
                 btn3D.classList.add('active'); btn2D.classList.remove('active'); body.classList.add('is-3d');
                 if (map3D) {
-                    flyTo3D(0, 0, 3.5, true);
+                    if (currentDetailFeature) {
+                        const targetZoom = isZoomedOut ? 3.5 : getFeatureZoomLevel(currentDetailFeature, true);
+                        flyTo3D(currentDetailFeature.lat, currentDetailFeature.lng, targetZoom, true);
+                    } else {
+                        flyTo3D(0, 0, 3.5, true);
+                    }
                     update3DDeclutter();
                 }
                 updateRuklVisibility();
                 updateTodayShadowOverlay();
+                if (currentDetailFeature) updateSelectedFeatureHighlight(currentDetailFeature, 2000);
                 setTimeout(() => { updateSensorFovOverlay(); scheduleLunarInsetRender(); }, 50);
             });
         }
@@ -3568,7 +3855,7 @@
         }
 
         function bakeOrthographicMoonDisc(equiCanvas, lon0Deg) {
-            const size = 360;
+            const size = 400;
             const out = document.createElement('canvas');
             out.width = size;
             out.height = size;
@@ -3584,7 +3871,7 @@
             const dst = dstImg.data;
 
             const half = size * 0.5;
-            const R = half - 1;
+            const R = half - 1.5;
             const lon0Rad = (lon0Deg * Math.PI) / 180;
 
             for (let py = 0; py < size; py++) {
@@ -3600,19 +3887,42 @@
                     if (lonDeg > 180) lonDeg -= 360;
                     if (lonDeg < -180) lonDeg += 360;
 
-                    const u = ((lonDeg + 180) / 360) * srcW;
-                    const v = ((90 - (latRad * 180) / Math.PI) / 180) * srcH;
-                    const sx = Math.max(0, Math.min(srcW - 1, Math.floor(u)));
-                    const sy = Math.max(0, Math.min(srcH - 1, Math.floor(v)));
-                    const si = (sy * srcW + sx) * 4;
-                    const di = (py * size + px) * 4;
+                    // Bilinear sampling from NASA LRO equirectangular global mosaic (lon -180..+180, lat +90..-90)
+                    const u = ((lonDeg + 180) / 360) * srcW - 0.5;
+                    const v = ((90 - (latRad * 180) / Math.PI) / 180) * srcH - 0.5;
+                    const x0 = ((Math.floor(u) % srcW) + srcW) % srcW;
+                    const x1 = (x0 + 1) % srcW;
+                    const y0 = Math.max(0, Math.min(srcH - 1, Math.floor(v)));
+                    const y1 = Math.max(0, Math.min(srcH - 1, y0 + 1));
+                    const fx = u - Math.floor(u);
+                    const fy = Math.max(0, Math.min(1, v - Math.floor(v)));
 
-                    // Subtle spherical limb darkening + gentle contrast lift for crisp crater/maria readability
-                    const limbShade = 0.68 + 0.34 * Math.pow(nz, 0.42);
-                    dst[di] = Math.min(255, Math.round(srcData[si] * limbShade * 1.08));
-                    dst[di + 1] = Math.min(255, Math.round(srcData[si + 1] * limbShade * 1.08));
-                    dst[di + 2] = Math.min(255, Math.round(srcData[si + 2] * limbShade * 1.12));
-                    const edgeAlpha = r2 > 0.96 ? Math.max(0, Math.min(255, Math.round(((1 - r2) / 0.04) * 255))) : 255;
+                    const i00 = (y0 * srcW + x0) * 4;
+                    const i10 = (y0 * srcW + x1) * 4;
+                    const i01 = (y1 * srcW + x0) * 4;
+                    const i11 = (y1 * srcW + x1) * 4;
+
+                    const w00 = (1 - fx) * (1 - fy);
+                    const w10 = fx * (1 - fy);
+                    const w01 = (1 - fx) * fy;
+                    const w11 = fx * fy;
+
+                    const rRaw = srcData[i00] * w00 + srcData[i10] * w10 + srcData[i01] * w01 + srcData[i11] * w11;
+                    const gRaw = srcData[i00 + 1] * w00 + srcData[i10 + 1] * w10 + srcData[i01 + 1] * w01 + srcData[i11 + 1] * w11;
+                    const bRaw = srcData[i00 + 2] * w00 + srcData[i10 + 2] * w10 + srcData[i01 + 2] * w01 + srcData[i11 + 2] * w11;
+
+                    // Realistic lunar full-Moon photographic contrast + subtle spherical limb darkening
+                    const lum = (rRaw * 0.299 + gRaw * 0.587 + bRaw * 0.114) / 255;
+                    const contrastLum = Math.max(0, Math.min(1, (lum - 0.44) * 1.24 + 0.49));
+                    const scale = lum > 0.002 ? contrastLum / lum : 1;
+                    const limbShade = 0.72 + 0.30 * Math.pow(nz, 0.36);
+                    const gain = scale * limbShade;
+
+                    const di = (py * size + px) * 4;
+                    dst[di] = Math.max(0, Math.min(255, Math.round(rRaw * gain * 1.03)));
+                    dst[di + 1] = Math.max(0, Math.min(255, Math.round(gRaw * gain * 1.02)));
+                    dst[di + 2] = Math.max(0, Math.min(255, Math.round(bRaw * gain * 0.99)));
+                    const edgeAlpha = r2 > 0.965 ? Math.max(0, Math.min(255, Math.round(((1 - r2) / 0.035) * 255))) : 255;
                     dst[di + 3] = edgeAlpha;
                 }
             }
@@ -3620,45 +3930,85 @@
             return out;
         }
 
+        function bakeEquiCanvasToInset(equi) {
+            try {
+                lunarInsetState.nearGlobeCanvas = bakeOrthographicMoonDisc(equi, 0);
+                lunarInsetState.farGlobeCanvas = bakeOrthographicMoonDisc(equi, 180);
+                lunarInsetState.tilesLoaded = Boolean(lunarInsetState.nearGlobeCanvas);
+                scheduleLunarInsetRender();
+            } catch (_) {
+                // Keep procedural fallback if canvas readback is blocked
+            }
+        }
+
         function loadLunarInsetTexturesOnce() {
             if (lunarInsetState.tilesRequested) return;
             lunarInsetState.tilesRequested = true;
 
-            const baseUrl = 'https://trek.nasa.gov/tiles/Moon/EQ/LRO_WAC_Mosaic_Global_303ppd_v02/1.0.0/default/default028mm/1';
-            const coords = [];
-            for (let y = 0; y < 2; y++) {
-                for (let x = 0; x < 4; x++) {
-                    coords.push({ x, y, url: `${baseUrl}/${y}/${x}.jpg` });
-                }
-            }
-
-            Promise.all(coords.map((c) => loadImageCorsSafe(c.url).then((img) => ({ ...c, img })))).then((results) => {
-                const validCount = results.filter((r) => r.img).length;
-                if (validCount === 0) return;
-
-                const equi = document.createElement('canvas');
-                equi.width = 1024;
-                equi.height = 512;
-                const ectx = equi.getContext('2d');
-                if (!ectx) return;
-                ectx.fillStyle = '#333b48';
-                ectx.fillRect(0, 0, 1024, 512);
-                results.forEach((r) => {
-                    if (r.img) {
-                        try {
-                            ectx.drawImage(r.img, r.x * 256, r.y * 256, 256, 256);
-                        } catch (_) {}
+            const loadRemoteTilesFallback = () => {
+                const baseUrl = 'https://trek.nasa.gov/tiles/Moon/EQ/LRO_WAC_Mosaic_Global_303ppd_v02/1.0.0/default/default028mm/1';
+                const coords = [];
+                for (let y = 0; y < 2; y++) {
+                    for (let x = 0; x < 4; x++) {
+                        coords.push({ x, y, url: `${baseUrl}/${y}/${x}.jpg` });
                     }
-                });
-                try {
-                    lunarInsetState.nearGlobeCanvas = bakeOrthographicMoonDisc(equi, 0);
-                    lunarInsetState.farGlobeCanvas = bakeOrthographicMoonDisc(equi, 180);
-                    lunarInsetState.tilesLoaded = Boolean(lunarInsetState.nearGlobeCanvas);
-                    scheduleLunarInsetRender();
-                } catch (_) {
-                    // CORS tainted fallback: procedural lunar globe remains crisp
                 }
-            });
+                const loadTileWithLongTimeout = (url) => new Promise((resolve) => {
+                    const img = new Image();
+                    img.crossOrigin = 'anonymous';
+                    let done = false;
+                    const finish = (val) => {
+                        if (done) return;
+                        done = true;
+                        clearTimeout(timer);
+                        resolve(val);
+                    };
+                    const timer = setTimeout(() => finish(null), 10000);
+                    img.onload = () => finish(img);
+                    img.onerror = () => finish(null);
+                    img.src = url;
+                });
+                Promise.all(coords.map((c) => loadTileWithLongTimeout(c.url).then((img) => ({ ...c, img })))).then((results) => {
+                    const validCount = results.filter((r) => r.img).length;
+                    if (validCount === 0) return;
+                    const equi = document.createElement('canvas');
+                    equi.width = 1024;
+                    equi.height = 512;
+                    const ectx = equi.getContext('2d');
+                    if (!ectx) return;
+                    ectx.fillStyle = '#333b48';
+                    ectx.fillRect(0, 0, 1024, 512);
+                    results.forEach((r) => {
+                        if (r.img) {
+                            try { ectx.drawImage(r.img, r.x * 256, r.y * 256, 256, 256); } catch (_) {}
+                        }
+                    });
+                    bakeEquiCanvasToInset(equi);
+                });
+            };
+
+            // Primary: load bundled real NASA LRO WAC global mosaic immediately (same-origin, instant, zero CORS issues)
+            const localImg = new Image();
+            localImg.onload = () => {
+                const equi = document.createElement('canvas');
+                equi.width = localImg.naturalWidth || 1024;
+                equi.height = localImg.naturalHeight || 512;
+                const ectx = equi.getContext('2d');
+                if (!ectx) {
+                    loadRemoteTilesFallback();
+                    return;
+                }
+                try {
+                    ectx.drawImage(localImg, 0, 0, equi.width, equi.height);
+                    bakeEquiCanvasToInset(equi);
+                } catch (_) {
+                    loadRemoteTilesFallback();
+                }
+            };
+            localImg.onerror = () => {
+                loadRemoteTilesFallback();
+            };
+            localImg.src = './moon_lro_global.jpg';
         }
 
         function projectOrthoMoon(latDeg, lngDeg, lon0Deg, cx, cy, R) {
@@ -4184,6 +4534,9 @@
                 canvas.addEventListener('pointerup', endDrag);
                 canvas.addEventListener('pointercancel', endDrag);
             }
+
+            // Pre-bake real NASA LRO full-Moon photo immediately on startup
+            loadLunarInsetTexturesOnce();
         }
 
         function fitMapToSensorFov() {
@@ -5027,13 +5380,28 @@
         function setupDetailControls() {
             const backBtn = document.getElementById('btn-back-to-list');
             if (backBtn) {
-                backBtn.addEventListener('click', () => closeFeatureDetail(true));
+                backBtn.addEventListener('click', () => closeFeatureDetail(true, true));
+            }
+            const homeBtn = document.getElementById('btn-detail-home');
+            if (homeBtn) {
+                homeBtn.addEventListener('click', () => {
+                    if (!currentDetailFeature) return;
+                    isZoomedOut = false;
+                    hideLunarHoverTooltip();
+                    updateDetailZoomButton();
+                    updateSelectedFeatureHighlight(currentDetailFeature, 3500);
+                    flyToFeature(currentDetailFeature, false);
+                });
             }
             const zoomBtn = document.getElementById('btn-detail-zoom');
             if (zoomBtn) {
                 zoomBtn.addEventListener('click', () => {
                     if (!currentDetailFeature) return;
                     isZoomedOut = !isZoomedOut;
+                    if (!isZoomedOut) {
+                        hideLunarHoverTooltip();
+                        updateSelectedFeatureHighlight(currentDetailFeature, 3500);
+                    }
                     flyToFeature(currentDetailFeature, isZoomedOut);
                     updateDetailZoomButton();
                 });
@@ -5045,8 +5413,13 @@
             if (lbl) lbl.textContent = isZoomedOut ? '지형 확대' : '전체 보기';
         }
 
-        function closeFeatureDetail(restoreScroll = true) {
+        function closeFeatureDetail(restoreScroll = true, resetMapView = false) {
             currentDetailFeature = null;
+            selectedFeatureId = null;
+            isZoomedOut = false;
+            clearBlinkingCircle();
+            clearSelectedFeatureHighlight();
+            hideLunarHoverTooltip();
             if (detailMiniMap) {
                 try { detailMiniMap.remove(); } catch (_) {}
                 detailMiniMap = null;
@@ -5057,9 +5430,17 @@
             if (sidebar) sidebar.classList.remove('detail-open');
             if (detailPanel) detailPanel.classList.remove('active');
             if (listPanel) listPanel.classList.remove('is-hidden');
+            document.querySelectorAll('.feature-item.active').forEach(el => el.classList.remove('active'));
             if (restoreScroll) {
                 const listEl = document.getElementById('feature-list');
                 if (listEl) listEl.scrollTop = savedListScrollTop;
+            }
+            if (resetMapView) {
+                if (is3D && map3D) {
+                    flyTo3D(0, 0, 3.5, false);
+                } else if (map2D) {
+                    map2D.flyTo([0, 0], 1.5, { animate: true, duration: 1.2 });
+                }
             }
             scheduleLunarInsetRender();
         }
@@ -5303,7 +5684,6 @@
                     ` : ''}
 
                     <div style="margin-top:12px;display:flex;flex-wrap:wrap;gap:6px;">
-                        <a href="${escapeHtml(moonWikiUrl)}" target="_blank" rel="noopener noreferrer" class="detail-chip-btn">🌙 The-Moon Wiki</a>
                         <a href="${escapeHtml(moonTrekUrl)}" target="_blank" rel="noopener noreferrer" class="detail-chip-btn">🛰️ NASA Moon Trek</a>
                         ${feature.iauLink ? `<a href="${escapeHtml(feature.iauLink)}" target="_blank" rel="noopener noreferrer" class="detail-chip-btn">🏛️ USGS IAU</a>` : ''}
                         <a href="${escapeHtml(wikiUrl)}" target="_blank" rel="noopener noreferrer" class="detail-chip-btn">🌐 위키백과</a>
@@ -5341,11 +5721,22 @@
                 if (!miniEl || !currentDetailFeature || currentDetailFeature.id !== feature.id) return;
                 try {
                     const isPolar = Math.abs(feature.lat) >= 72 || ['L1', 'L2', 'L3'].includes(feature.id);
+                    const lockedMiniMapOpts = {
+                        zoomControl: false,
+                        attributionControl: false,
+                        dragging: false,
+                        scrollWheelZoom: false,
+                        doubleClickZoom: false,
+                        boxZoom: false,
+                        keyboard: false,
+                        touchZoom: false,
+                        tap: false,
+                    };
                     if (isPolar) {
-                        detailMiniMap = L.map(miniEl, { crs: L.CRS.EPSG3857, zoomControl: false, attributionControl: false, scrollWheelZoom: false });
+                        detailMiniMap = L.map(miniEl, { crs: L.CRS.EPSG3857, ...lockedMiniMapOpts });
                         L.tileLayer('https://cartocdn-gusc.global.ssl.fastly.net/opmbuilder/api/v1/map/named/opm-moon-basemap-v0-1/all/{z}/{x}/{y}.png', { maxNativeZoom: 7, maxZoom: 10 }).addTo(detailMiniMap);
                     } else {
-                        detailMiniMap = L.map(miniEl, { crs: L.CRS.EPSG4326, zoomControl: false, attributionControl: false, scrollWheelZoom: false });
+                        detailMiniMap = L.map(miniEl, { crs: L.CRS.EPSG4326, ...lockedMiniMapOpts });
                         L.tileLayer('https://trek.nasa.gov/tiles/Moon/EQ/LRO_WAC_Mosaic_Global_303ppd_v02/1.0.0/default/default028mm/{z}/{y}/{x}.jpg', { maxNativeZoom: 8, maxZoom: 10, noWrap: true }).addTo(detailMiniMap);
                     }
                     if (['L1', 'L2', 'L3'].includes(feature.id)) {
@@ -5356,7 +5747,7 @@
                         const cosLat = Math.cos((feature.lat * Math.PI) / 180);
                         const dLng = cosLat > 0.08 ? (viewDiam / 2) / (30.32 * cosLat) : dLat * 2;
                         detailMiniMap.fitBounds([[feature.lat - dLat, feature.lng - dLng], [feature.lat + dLat, feature.lng + dLng]], { animate: false });
-                        L.circleMarker([feature.lat, feature.lng], { radius: 6, color: '#38bdf8', weight: 2, fillOpacity: 0.2 }).addTo(detailMiniMap);
+                        L.circleMarker([feature.lat, feature.lng], { radius: 6, color: '#38bdf8', weight: 2, fillOpacity: 0.2, interactive: false }).addTo(detailMiniMap);
                     }
                 } catch (_) {}
             }, 60);
@@ -5606,6 +5997,326 @@
             }
         }
 
+        let selectedHighlight2DGroup = null;
+        let selectedHighlight3DEntities = [];
+
+        function computeLunarDistanceKm(lat1Deg, lng1Deg, lat2Deg, lng2Deg) {
+            const toRad = Math.PI / 180;
+            const lat1 = lat1Deg * toRad;
+            const lat2 = lat2Deg * toRad;
+            const dLat = lat2 - lat1;
+            const dLng = (lng2Deg - lng1Deg) * toRad;
+            const sLat = Math.sin(dLat / 2);
+            const sLng = Math.sin(dLng / 2);
+            const a = sLat * sLat + Math.cos(lat1) * Math.cos(lat2) * sLng * sLng;
+            return 2 * MOON_RADIUS_KM * Math.asin(Math.min(1, Math.sqrt(Math.max(0, a))));
+        }
+
+        let lastHoveredFeatureId = null;
+
+        function hideLunarHoverTooltip() {
+            lastHoveredFeatureId = null;
+            const tip = document.getElementById('lunar-hover-tooltip');
+            if (tip) tip.style.display = 'none';
+            const el2d = document.getElementById('leaflet-map');
+            if (el2d) el2d.classList.remove('lunar-hover-pickable');
+            const el3d = document.getElementById('cesium-container');
+            if (el3d) el3d.classList.remove('lunar-hover-pickable');
+        }
+
+        function isDetailZoomedIn() {
+            return Boolean(currentDetailFeature && !isZoomedOut);
+        }
+
+        function showLunarHoverTooltip(feature, clientXInMap, clientYInMap) {
+            if (isDetailZoomedIn()) {
+                hideLunarHoverTooltip();
+                return;
+            }
+            const tip = document.getElementById('lunar-hover-tooltip');
+            const container = document.getElementById('map-container');
+            if (!tip || !container || !feature) return;
+
+            const activeEl = document.getElementById(is3D ? 'cesium-container' : 'leaflet-map');
+            if (activeEl) activeEl.classList.add('lunar-hover-pickable');
+
+            if (lastHoveredFeatureId !== feature.id) {
+                lastHoveredFeatureId = feature.id;
+                const badgeId = feature.lunaId || feature.id || '';
+                const diamText = feature.diam && !(feature.types && feature.types.includes('lander'))
+                    ? `Ø${feature.diam}km`
+                    : (feature.types && feature.types.includes('lander') ? '착륙 지점' : '');
+                const subParts = [];
+                if (diamText) subParts.push(diamText);
+                subParts.push('클릭하여 상세보기 · 확대');
+                tip.innerHTML =
+                    `<div class="hover-tip-main">` +
+                        (badgeId ? `<span class="hover-tip-id">${escapeHtml(badgeId)}</span>` : '') +
+                        `<span class="hover-tip-name">${escapeHtml(feature.name || '')}</span>` +
+                    `</div>` +
+                    `<div class="hover-tip-sub">${escapeHtml(subParts.join(' · '))}</div>`;
+            }
+
+            tip.style.display = 'block';
+            const cw = container.clientWidth || 800;
+            const ch = container.clientHeight || 600;
+            const tw = tip.offsetWidth || 180;
+            const th = tip.offsetHeight || 42;
+            const offsetX = 14;
+            const offsetY = -12 - th;
+            let left = clientXInMap + offsetX;
+            let top = clientYInMap + offsetY;
+            if (left + tw + 10 > cw) left = Math.max(8, clientXInMap - tw - 14);
+            if (top < 8) top = Math.min(ch - th - 8, clientYInMap + 18);
+            tip.style.transform = `translate3d(${Math.round(left)}px, ${Math.round(top)}px, 0)`;
+        }
+
+        function findLunarFeatureAtLatLng(lat, lng) {
+            if (!Array.isArray(moonFeatures) || moonFeatures.length === 0) return null;
+            const scaleInfo = getCurrentLunarPxPerKm();
+            const pxPerKm = (scaleInfo && scaleInfo.pxPerKm > 0) ? scaleInfo.pxPerKm : 0.22;
+            const markerToggleEl = document.getElementById('marker-toggle');
+            const markersOn = Boolean(markerToggleEl && markerToggleEl.checked);
+
+            let bestFootprint = null;
+            let bestFootprintScore = Infinity;
+            let bestNearest = null;
+            let bestNearestScore = Infinity;
+
+            for (let i = 0; i < moonFeatures.length; i++) {
+                const f = moonFeatures[i];
+                if (!f || ['L1', 'L2', 'L3'].includes(f.id)) continue;
+                if (!Number.isFinite(f.lat) || !Number.isFinite(f.lng)) continue;
+
+                const types = Array.isArray(f.types) ? f.types : [];
+                const isSea = types.includes('sea');
+                const isLander = types.includes('lander');
+                const isCrater = types.includes('crater');
+                const isVolcanic = types.includes('volcanic') && !isCrater && !isSea;
+                const isMountain = types.includes('mountain') && !isCrater && !isSea;
+                const diamKm = Math.max(1, Number(f.diam) || 10);
+                const radKm = diamKm * 0.5;
+                const distKm = computeLunarDistanceKm(lat, lng, f.lat, f.lng);
+                const distPx = distKm * pxPerKm;
+
+                // 열구·주름능선·계곡·산맥 등 선형 지형은 지름(길이)을 원형 반경으로 쓰면 주변 바다 전체를 덮으므로
+                // 중심 주변의 유효 클릭 반경으로 보정
+                const effRadKm = isVolcanic
+                    ? Math.min(radKm * 0.22, 22)
+                    : isMountain
+                    ? Math.min(radKm * 0.38, 55)
+                    : radKm;
+                const radPx = effRadKm * pxPerKm;
+
+                const prio = f.priority || 3;
+                const importance =
+                    (f.isCuratedAtlas ? 1.5 : 0) +
+                    (f.lunaId ? 1.2 : 0) +
+                    (prio === 1 ? 1.0 : prio === 2 ? 0.5 : 0);
+
+                // 착륙선(지름 1km)은 마커가 켜져 있거나 충분히 확대된 상태에서만 지형 직접 클릭 대상으로 인정
+                if (isLander) {
+                    if ((markersOn || pxPerKm >= 1.2) && distPx <= 14) {
+                        const score = distPx * 0.5 - importance;
+                        if (score < bestFootprintScore) {
+                            bestFootprintScore = score;
+                            bestFootprint = f;
+                        }
+                    }
+                    continue;
+                }
+
+                // 1단계: 현재 화면 배율에서 눈에 보이는 지형(유효 반경 >= 3px)의 영역 내부 직접 클릭
+                const linearEligible = !isVolcanic || pxPerKm >= 0.55 || prio <= 1 || Boolean(f.lunaId) || Boolean(f.isCuratedAtlas);
+                if (radPx >= 3.0 && linearEligible) {
+                    const hitRadiusKm = isSea
+                        ? effRadKm * 0.92
+                        : Math.max(effRadKm * 1.15, Math.min(effRadKm * 1.85, 10 / pxPerKm));
+                    if (distKm <= hitRadiusKm) {
+                        const normDist = distKm / Math.max(effRadKm, 1);
+                        // 바다보다 바다 안의 충돌구·주요 산맥·화산 지형을 우선 선택하고,
+                        // 중첩된 지형 중에서는 가장 구체적인(작고 중심에 가까운) 지형을 우선 선택
+                        const score = (isSea ? 10000 : 0) + effRadKm * (0.65 + 0.55 * normDist) - importance * (effRadKm * 0.12);
+                        if (score < bestFootprintScore) {
+                            bestFootprintScore = score;
+                            bestFootprint = f;
+                        }
+                    }
+                }
+
+                // 2단계: 지형 테두리 바로 바깥쪽이나 소형 지형 인근 클릭 시 화면 38px 이내 최단 지형 보정
+                if (distPx <= 38) {
+                    const visPenalty = radPx < 1.8 ? 14 : radPx < 3.0 ? 6 : 0;
+                    const score = distPx + visPenalty - importance * 2.5;
+                    if (score < bestNearestScore) {
+                        bestNearestScore = score;
+                        bestNearest = f;
+                    }
+                }
+            }
+
+            return bestFootprint || bestNearest;
+        }
+
+        function buildLunarCircleLatLngs(latDeg, lngDeg, radiusKm, segments = 48) {
+            const toRad = Math.PI / 180;
+            const toDeg = 180 / Math.PI;
+            const angRad = Math.min(Math.PI * 0.45, Math.max(0.002, radiusKm / MOON_RADIUS_KM));
+            const lat0 = latDeg * toRad;
+            const lng0 = lngDeg * toRad;
+            const cosLat0 = Math.cos(lat0);
+            const approxDegSpanLng = (angRad * toDeg) / Math.max(0.18, cosLat0);
+            // 극지방이나 ±180° 이음매를 넘는 경우 폴리곤 왜곡 방지를 위해 null 반환
+            if (Math.abs(latDeg) + angRad * toDeg >= 87 || Math.abs(lngDeg) + approxDegSpanLng >= 176) {
+                return null;
+            }
+            const sinLat0 = Math.sin(lat0);
+            const sinAng = Math.sin(angRad);
+            const cosAng = Math.cos(angRad);
+            const pts = [];
+            for (let i = 0; i <= segments; i++) {
+                const brng = (2 * Math.PI * i) / segments;
+                const sinLat = sinLat0 * cosAng + cosLat0 * sinAng * Math.cos(brng);
+                const latP = Math.asin(Math.max(-1, Math.min(1, sinLat)));
+                const lngP = lng0 + Math.atan2(
+                    Math.sin(brng) * sinAng * cosLat0,
+                    cosAng - sinLat0 * Math.sin(latP)
+                );
+                pts.push([latP * toDeg, lngP * toDeg]);
+            }
+            return pts;
+        }
+
+        let selectedHighlightHideTimer = null;
+
+        function clearSelectedFeatureHighlight() {
+            if (selectedHighlightHideTimer) {
+                clearTimeout(selectedHighlightHideTimer);
+                selectedHighlightHideTimer = null;
+            }
+            if (selectedHighlight2DGroup && map2D) {
+                map2D.removeLayer(selectedHighlight2DGroup);
+                selectedHighlight2DGroup = null;
+            }
+            if (selectedHighlight3DEntities.length > 0 && map3D) {
+                selectedHighlight3DEntities.forEach((ent) => {
+                    try { map3D.entities.remove(ent); } catch (_) {}
+                });
+                selectedHighlight3DEntities = [];
+            }
+        }
+
+        function updateSelectedFeatureHighlight(feature, autoHideDelayMs = 2000) {
+            clearSelectedFeatureHighlight();
+            if (!feature || ['L1', 'L2', 'L3'].includes(feature.id)) return;
+            if (feature.types && feature.types.includes('rukl')) return;
+            if (!Number.isFinite(feature.lat) || !Number.isFinite(feature.lng)) return;
+
+            const shortName = String(feature.name || '').split('(')[0].trim();
+            const isLander = feature.types && feature.types.includes('lander');
+            const radKm = isLander ? 10 : Math.max(10, (Number(feature.diam) || 10) * 0.5);
+
+            if (map2D) {
+                const group = L.layerGroup();
+                const circlePts = buildLunarCircleLatLngs(feature.lat, feature.lng, radKm);
+                if (circlePts) {
+                    L.polygon(circlePts, {
+                        color: '#38bdf8',
+                        weight: 2.2,
+                        opacity: 0.95,
+                        fillColor: '#38bdf8',
+                        fillOpacity: 0.12,
+                        dashArray: isLander ? '4 4' : null,
+                        interactive: false
+                    }).addTo(group);
+                } else {
+                    L.circleMarker([feature.lat, feature.lng], {
+                        radius: 14,
+                        color: '#38bdf8',
+                        weight: 2.2,
+                        opacity: 0.95,
+                        fillColor: '#38bdf8',
+                        fillOpacity: 0.15,
+                        interactive: false
+                    }).addTo(group);
+                }
+                if (shortName) {
+                    L.marker([feature.lat, feature.lng], {
+                        interactive: false,
+                        zIndexOffset: 900,
+                        icon: L.divIcon({
+                            className: 'selected-feature-tag',
+                            html: `<div class="selected-feature-dot"></div><div class="selected-feature-pill">${escapeHtml(shortName)}</div>`,
+                            iconSize: [0, 0],
+                            iconAnchor: [0, 0]
+                        })
+                    }).addTo(group);
+                }
+                group.addTo(map2D);
+                selectedHighlight2DGroup = group;
+            }
+
+            if (map3D) {
+                const pos = Cesium.Cartesian3.fromDegrees(feature.lng, feature.lat, 3000, Cesium.Ellipsoid.MOON);
+                const radiusMeters = radKm * 1000;
+                const ringEnt = map3D.entities.add({
+                    position: Cesium.Cartesian3.fromDegrees(feature.lng, feature.lat, 0, Cesium.Ellipsoid.MOON),
+                    ellipse: {
+                        semiMinorAxis: radiusMeters,
+                        semiMajorAxis: radiusMeters,
+                        material: Cesium.Color.fromCssColorString('#38bdf8').withAlpha(0.14),
+                        outline: true,
+                        outlineColor: Cesium.Color.fromCssColorString('#38bdf8'),
+                        outlineWidth: 2.5,
+                        height: 3000
+                    }
+                });
+                const labelEnt = map3D.entities.add({
+                    position: pos,
+                    point: {
+                        pixelSize: 8,
+                        color: Cesium.Color.fromCssColorString('#38bdf8'),
+                        outlineColor: Cesium.Color.WHITE,
+                        outlineWidth: 1.5,
+                        eyeOffset: new Cesium.Cartesian3(0, 0, -250)
+                    },
+                    label: {
+                        text: shortName,
+                        font: 'bold 12px Pretendard, sans-serif',
+                        fillColor: Cesium.Color.fromCssColorString('#e0f2fe'),
+                        style: Cesium.LabelStyle.FILL_AND_OUTLINE,
+                        outlineColor: Cesium.Color.BLACK,
+                        outlineWidth: 4,
+                        showBackground: true,
+                        backgroundColor: Cesium.Color.fromCssColorString('#0f172a').withAlpha(0.88),
+                        backgroundPadding: new Cesium.Cartesian2(7, 4),
+                        verticalOrigin: Cesium.VerticalOrigin.TOP,
+                        horizontalOrigin: Cesium.HorizontalOrigin.CENTER,
+                        pixelOffset: new Cesium.Cartesian2(0, 10),
+                        eyeOffset: new Cesium.Cartesian3(0, 0, -250)
+                    }
+                });
+                selectedHighlight3DEntities.push(ringEnt, labelEnt);
+            }
+
+            if (autoHideDelayMs > 0) {
+                selectedHighlightHideTimer = setTimeout(() => {
+                    clearSelectedFeatureHighlight();
+                }, autoHideDelayMs);
+            }
+        }
+
+        function getFeatureZoomLevel(feature, for3D) {
+            if (for3D) {
+                if (feature.types && feature.types.includes('lander')) return 9.8;
+                if (feature.diam) return Math.max(4.2, Math.min(14.5 - Math.log2(feature.diam), 9.5));
+                return 6.5;
+            }
+            if (feature.types && feature.types.includes('lander')) return 8.1;
+            if (feature.diam) return Math.max(2.4, Math.min(13.0 - Math.log2(feature.diam), 8.1));
+            return 5.0;
+        }
+
         function flyToFeature(feature, zoomOut = false) {
             clearBlinkingCircle();
             let targetZoom;
@@ -5615,21 +6326,7 @@
                 targetZoom = is3D ? 3.5 : 1.5;
                 willBlink = true;
             } else {
-                if (is3D) {
-                    targetZoom = 6.5;
-                    if (feature.types && feature.types.includes('lander')) {
-                        targetZoom = 9.8;
-                    } else if (feature.diam) {
-                        targetZoom = Math.max(2.5, Math.min(14.5 - Math.log2(feature.diam), 9.5));
-                    }
-                } else {
-                    targetZoom = 5.0;
-                    if (feature.types && feature.types.includes('lander')) {
-                        targetZoom = 8.1;
-                    } else if (feature.diam) {
-                        targetZoom = Math.max(1.8, Math.min(13.0 - Math.log2(feature.diam), 8.1));
-                    }
-                }
+                targetZoom = getFeatureZoomLevel(feature, is3D);
             }
 
             if (is3D) {
@@ -5672,6 +6369,8 @@
 
             // Show rich detail view in place of list (like Luna 100)
             renderDetailPanel(feature);
+            // 확대 애니메이션(1.5초) 완료 후 약 2초 뒤 파란 선택 영역과 이름 라벨 자동 숨김
+            updateSelectedFeatureHighlight(feature, updateMap ? 3500 : 2000);
 
             if (updateMap) {
                 flyToFeature(feature, false);

@@ -22,6 +22,7 @@ import {
   INFERIOR_PLANET_META,
   InferiorPlanetId,
 } from '../utils/inferiorPlanetSystem';
+import { usePlanetPhotoDisc } from '../utils/planetTextureRenderer';
 import { getUiTheme } from '../utils/themeClasses';
 import { OpticalOrientation } from './JupiterSimulatorPanel';
 import { SimulatorTargetHighlight, useEventTargetHighlight } from './SimulatorTargetHighlight';
@@ -268,6 +269,21 @@ export function InferiorPlanetSimulatorPanel({
 
   const isRed = theme === 'red';
   const isWhite = theme === 'white';
+  const planetPhotoUrl = usePlanetPhotoDisc({
+    planet: isVenus ? 'venus' : 'mercury',
+    centerLonEDeg: isVenus
+      ? -((simTimeMs / 86400000) * (360 / 4.0)) % 360
+      : ((simTimeMs / 86400000) * (360 / 58.646)) % 360,
+    subEarthLatDeg: 0,
+    xSign: orientMeta.xSign,
+    ySign: orientMeta.ySign,
+    size: expanded ? 240 : 200,
+    theme,
+    limbExp: isVenus ? 0.28 : 0.34,
+    limbMin: isVenus ? 0.72 : 0.62,
+    contrast: isVenus ? 1.12 : 1.14,
+    brightness: isVenus ? 1.04 : 1.04,
+  });
   const stageBg = isRed ? '#0A0101' : isWhite ? '#0F172A' : '#070B14';
   const stageBorder = isRed
     ? 'border-red-900/70'
@@ -1244,35 +1260,48 @@ export function InferiorPlanetSimulatorPanel({
             {/* Soft planetary halo */}
             <circle cx={phaseCx} cy={phaseCy} r={discR * 1.28} fill={`url(#${haloGradId})`} />
 
-            {/* Illuminated Planet Disc + Subtle Atmospheric/Surface Texture + Phase Terminator */}
+            {/* Illuminated Planet Disc + Real NASA Photo Texture + Phase Terminator */}
             <g clipPath={`url(#${discClipId})`}>
-              <circle cx={phaseCx} cy={phaseCy} r={discR} fill={`url(#${bodyGradId})`} />
-
-              {/* Subtle Venus UV cloud V-bands or Mercury mottled surface hints */}
-              {isVenus ? (
-                <g opacity={isRed ? 0.14 : 0.18}>
-                  <path
-                    d={`M ${phaseCx - discR} ${phaseCy - discR * 0.28} Q ${phaseCx} ${phaseCy} ${phaseCx + discR} ${phaseCy - discR * 0.28}`}
-                    fill="none"
-                    stroke={isRed ? '#7F1D1D' : '#92400E'}
-                    strokeWidth={Math.max(2, discR * 0.12)}
-                  />
-                  <path
-                    d={`M ${phaseCx - discR} ${phaseCy + discR * 0.28} Q ${phaseCx} ${phaseCy} ${phaseCx + discR} ${phaseCy + discR * 0.28}`}
-                    fill="none"
-                    stroke={isRed ? '#7F1D1D' : '#92400E'}
-                    strokeWidth={Math.max(2, discR * 0.1)}
-                  />
-                </g>
+              {planetPhotoUrl ? (
+                <image
+                  href={planetPhotoUrl}
+                  x={phaseCx - discR}
+                  y={phaseCy - discR}
+                  width={discR * 2}
+                  height={discR * 2}
+                  preserveAspectRatio="none"
+                />
               ) : (
-                <g opacity={0.22}>
-                  <circle cx={phaseCx - discR * 0.22} cy={phaseCy - discR * 0.18} r={discR * 0.22} fill="#334155" />
-                  <circle cx={phaseCx + discR * 0.26} cy={phaseCy + discR * 0.2} r={discR * 0.18} fill="#334155" />
-                  <circle cx={phaseCx - discR * 0.08} cy={phaseCy + discR * 0.34} r={discR * 0.15} fill="#1E293B" />
-                </g>
-              )}
+                <>
+                  <circle cx={phaseCx} cy={phaseCy} r={discR} fill={`url(#${bodyGradId})`} />
 
-              <circle cx={phaseCx} cy={phaseCy} r={discR} fill={`url(#${limbShadeId})`} />
+                  {/* Fallback Venus UV cloud V-bands or Mercury mottled surface hints */}
+                  {isVenus ? (
+                    <g opacity={isRed ? 0.14 : 0.18}>
+                      <path
+                        d={`M ${phaseCx - discR} ${phaseCy - discR * 0.28} Q ${phaseCx} ${phaseCy} ${phaseCx + discR} ${phaseCy - discR * 0.28}`}
+                        fill="none"
+                        stroke={isRed ? '#7F1D1D' : '#92400E'}
+                        strokeWidth={Math.max(2, discR * 0.12)}
+                      />
+                      <path
+                        d={`M ${phaseCx - discR} ${phaseCy + discR * 0.28} Q ${phaseCx} ${phaseCy} ${phaseCx + discR} ${phaseCy + discR * 0.28}`}
+                        fill="none"
+                        stroke={isRed ? '#7F1D1D' : '#92400E'}
+                        strokeWidth={Math.max(2, discR * 0.1)}
+                      />
+                    </g>
+                  ) : (
+                    <g opacity={0.22}>
+                      <circle cx={phaseCx - discR * 0.22} cy={phaseCy - discR * 0.18} r={discR * 0.22} fill="#334155" />
+                      <circle cx={phaseCx + discR * 0.26} cy={phaseCy + discR * 0.2} r={discR * 0.18} fill="#334155" />
+                      <circle cx={phaseCx - discR * 0.08} cy={phaseCy + discR * 0.34} r={discR * 0.15} fill="#1E293B" />
+                    </g>
+                  )}
+
+                  <circle cx={phaseCx} cy={phaseCy} r={discR} fill={`url(#${limbShadeId})`} />
+                </>
+              )}
 
               {/* Exact phase shadow */}
               {phaseShadowPath && <path d={phaseShadowPath} fill="rgba(4,7,15,0.92)" />}

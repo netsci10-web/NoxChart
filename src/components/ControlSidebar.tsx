@@ -191,6 +191,7 @@ import { getUiTheme, UI_THEME_PRESETS } from '../utils/themeClasses';
 import { ColorCirclePopover } from './ColorCirclePopover';
 import { EquipmentLockerPanel } from './EquipmentLockerPanel';
 import { ExplorePanel } from './ExplorePanel';
+import { SolarExploreToolId } from './SolarExplorerModal';
 
 type SidebarTab = 'explore' | 'layers' | 'optics' | 'observer' | 'settings';
 
@@ -256,6 +257,7 @@ interface ControlSidebarProps {
   onLogout: () => void;
   onManualSync: () => void;
   onDismissAuthError: () => void;
+  onOpenSolarExploreTool?: (tool: SolarExploreToolId) => void;
   requestedTab?: { tab: SidebarTab; seq: number } | null;
 }
 
@@ -360,6 +362,7 @@ export function ControlSidebar({
   onLogout,
   onManualSync,
   onDismissAuthError,
+  onOpenSolarExploreTool,
   requestedTab,
 }: ControlSidebarProps) {
   const [tab, setTab] = useState<SidebarTab>('explore');
@@ -1117,6 +1120,7 @@ export function ControlSidebar({
             setTab('layers');
             openSection('layers_solar');
           }}
+          onOpenSolarExploreTool={onOpenSolarExploreTool}
         />
       ) : (
       /* Scrollable Body for Layers / Optics / Observer Tabs */

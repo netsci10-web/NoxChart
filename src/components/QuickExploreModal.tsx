@@ -10,6 +10,7 @@ import {
 } from '../types/astronomy';
 import { getUiTheme } from '../utils/themeClasses';
 import { ExplorePanel } from './ExplorePanel';
+import { SolarExploreToolId } from './SolarExplorerModal';
 
 interface QuickExploreModalProps {
   open: boolean;
@@ -27,6 +28,7 @@ interface QuickExploreModalProps {
   onUnlockCenter?: () => void;
   onSearchActiveChange?: (active: boolean) => void;
   onOpenCometFilterSettings?: () => void;
+  onOpenSolarExploreTool?: (tool: SolarExploreToolId) => void;
 }
 
 export const QuickExploreModal: React.FC<QuickExploreModalProps> = ({
@@ -45,6 +47,7 @@ export const QuickExploreModal: React.FC<QuickExploreModalProps> = ({
   onUnlockCenter,
   onSearchActiveChange,
   onOpenCometFilterSettings,
+  onOpenSolarExploreTool,
 }) => {
   const ui = getUiTheme(theme);
 
@@ -126,6 +129,7 @@ export const QuickExploreModal: React.FC<QuickExploreModalProps> = ({
             onUnlockCenter={onUnlockCenter}
             onAfterJump={onClose}
             onOpenCometFilterSettings={onOpenCometFilterSettings}
+            onOpenSolarExploreTool={onOpenSolarExploreTool}
             autoFocusInput={open}
           />
         </div>

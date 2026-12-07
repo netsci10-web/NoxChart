@@ -20,6 +20,7 @@ import {
   JUPITER_ROTATION_PERIOD_LABEL,
 } from '../utils/jupiterSatellites';
 import { checkPlanetEventObservability } from '../utils/planetEventVisibility';
+import { JUPITER_TEXTURE_GRS_LON_E_DEG, usePlanetPhotoDisc } from '../utils/planetTextureRenderer';
 import { getUiTheme } from '../utils/themeClasses';
 import { SimulatorTargetHighlight, useEventTargetHighlight } from './SimulatorTargetHighlight';
 import { SimulatorTimeStepper } from './SimulatorTimeStepper';
@@ -219,6 +220,19 @@ export function JupiterSimulatorPanel({
   // Palette adapted to NoxChart themes (dark / red / white)
   const isRed = theme === 'red';
   const isWhite = theme === 'white';
+  const jupiterPhotoUrl = usePlanetPhotoDisc({
+    planet: 'jupiter',
+    centerLonEDeg: JUPITER_TEXTURE_GRS_LON_E_DEG - snapshot.grs.offsetFromCmDeg,
+    subEarthLatDeg: snapshot.subEarthLatDeg,
+    xSign: orientMeta.xSign,
+    ySign: orientMeta.ySign,
+    size: expanded ? 240 : 200,
+    theme,
+    limbExp: 0.4,
+    limbMin: 0.56,
+    contrast: 1.1,
+    brightness: 1.03,
+  });
   const stageBg = isRed ? '#0A0101' : isWhite ? '#0F172A' : '#070B14';
   const stageBorder = isRed
     ? 'border-red-900/70'
@@ -788,58 +802,71 @@ export function JupiterSimulatorPanel({
             );
           })}
 
-          {/* Z-Layer 2: Oblate Jupiter Globe + NEB/SEB Bands + Live GRS + Shadow Transit Dots */}
+          {/* Z-Layer 2: Oblate Jupiter Globe (Real NASA Photo) + Shadow Transit Dots */}
           <g clipPath={`url(#${discClipId})`}>
-            <rect
-              x={viewCx - jupRx}
-              y={viewCy - jupRy}
-              width={jupRx * 2}
-              height={jupRy * 2}
-              fill={isRed ? '#B91C1C' : '#EDE0C4'}
-            />
-            {jupiterBands.map((b, i) => {
-              const topNorm = orientMeta.ySign === 1 ? b.y0 : -(b.y0 + b.h);
-              return (
+            {jupiterPhotoUrl ? (
+              <image
+                href={jupiterPhotoUrl}
+                x={viewCx - jupRx}
+                y={viewCy - jupRy}
+                width={jupRx * 2}
+                height={jupRy * 2}
+                preserveAspectRatio="none"
+              />
+            ) : (
+              <>
                 <rect
-                  key={i}
-                  x={viewCx - jupRx - 1}
-                  y={viewCy + topNorm * jupRy}
-                  width={jupRx * 2 + 2}
-                  height={b.h * jupRy + 0.5}
-                  fill={b.col}
+                  x={viewCx - jupRx}
+                  y={viewCy - jupRy}
+                  width={jupRx * 2}
+                  height={jupRy * 2}
+                  fill={isRed ? '#B91C1C' : '#EDE0C4'}
                 />
-              );
-            })}
+                {jupiterBands.map((b, i) => {
+                  const topNorm = orientMeta.ySign === 1 ? b.y0 : -(b.y0 + b.h);
+                  return (
+                    <rect
+                      key={i}
+                      x={viewCx - jupRx - 1}
+                      y={viewCy + topNorm * jupRy}
+                      width={jupRx * 2 + 2}
+                      height={b.h * jupRy + 0.5}
+                      fill={b.col}
+                    />
+                  );
+                })}
 
-            {/* Live Great Red Spot (GRS) with hollow collar */}
-            {grsDraw && (
-              <g>
+                {/* Fallback Great Red Spot (GRS) with hollow collar */}
+                {grsDraw && (
+                  <g>
+                    <ellipse
+                      cx={grsDraw.gx}
+                      cy={grsDraw.gy}
+                      rx={grsDraw.rx * 1.24}
+                      ry={grsDraw.ry * 1.28}
+                      fill={isRed ? '#FCA5A5' : '#F3E5CA'}
+                      opacity={0.72}
+                    />
+                    <ellipse
+                      cx={grsDraw.gx}
+                      cy={grsDraw.gy}
+                      rx={grsDraw.rx}
+                      ry={grsDraw.ry}
+                      fill={isRed ? '#7F1D1D' : '#C84B22'}
+                    />
+                  </g>
+                )}
+
+                {/* Limb darkening */}
                 <ellipse
-                  cx={grsDraw.gx}
-                  cy={grsDraw.gy}
-                  rx={grsDraw.rx * 1.24}
-                  ry={grsDraw.ry * 1.28}
-                  fill={isRed ? '#FCA5A5' : '#F3E5CA'}
-                  opacity={0.72}
+                  cx={viewCx}
+                  cy={viewCy}
+                  rx={jupRx}
+                  ry={jupRy}
+                  fill={`url(#${limbShadeId})`}
                 />
-                <ellipse
-                  cx={grsDraw.gx}
-                  cy={grsDraw.gy}
-                  rx={grsDraw.rx}
-                  ry={grsDraw.ry}
-                  fill={isRed ? '#7F1D1D' : '#C84B22'}
-                />
-              </g>
+              </>
             )}
-
-            {/* Limb darkening */}
-            <ellipse
-              cx={viewCx}
-              cy={viewCy}
-              rx={jupRx}
-              ry={jupRy}
-              fill={`url(#${limbShadeId})`}
-            />
 
             {/* Shadow Transit Dots cast onto Jupiter's cloud deck */}
             {activeShadows.map(({ moon, shadowPx, shadowPy }) => (

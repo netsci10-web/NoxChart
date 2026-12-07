@@ -24,9 +24,9 @@
         #main-layout { display: flex; flex-direction: column; flex-grow: 1; overflow: hidden; }
         @media (min-width: 768px) { #main-layout { flex-direction: row; } }
 
-        #map-container { flex: 45; min-height: 35vh; position: relative; background: #000; z-index: 10; }
+        #map-container { flex: 45; min-height: 35vh; position: relative; background: #000; z-index: 10; overflow: hidden; }
         @media (min-width: 768px) { #map-container { flex: 65; height: 100%; } }
-        #map { height: 100%; width: 100%; background: #000; }
+        #map { height: 100%; width: 100%; background: #000; position: relative; z-index: 10; }
 
         .custom-lunar-marker div {
             background-color: rgba(15, 23, 42, 0.9); color: #f8fafc;
@@ -50,7 +50,11 @@
             position: absolute; bottom: 10px; right: 10px; background: rgba(15, 23, 42, 0.85); color: #e2e8f0;
             padding: 5px 12px; border-radius: 20px; font-size: 11px; font-family: monospace; z-index: 1500;
             pointer-events: none; border: 1px solid rgba(148, 163, 184, 0.28); box-shadow: 0 2px 6px rgba(0,0,0,0.6);
-            backdrop-filter: blur(4px);
+            backdrop-filter: blur(4px); transition: bottom 0.2s ease;
+        }
+        #map-container.fov-hud-visible .coord-display {
+            bottom: 66px;
+            right: 12px;
         }
 
         #content-container { flex: 55; display: flex; flex-direction: column; background: #131f35; z-index: 15; position: relative; overflow: hidden; border-top: 1px solid #1e293b; }
@@ -102,6 +106,474 @@
         ::-webkit-scrollbar-track { background: #0f172a; }
         ::-webkit-scrollbar-thumb { background: #334155; border-radius: 10px; }
         ::-webkit-scrollbar-thumb:hover { background: #475569; }
+
+        /* Equipment & Camera Sensor FOV Overlay + Builder (Unified with Lunar Explorer) */
+        .marker-toggle-label {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            font-size: 0.75rem;
+            font-weight: 700;
+            color: #e2e8f0;
+            cursor: pointer;
+            background: #1e293b;
+            padding: 5px 11px;
+            border-radius: 999px;
+            border: 1px solid #334155;
+            transition: all 0.2s;
+            white-space: nowrap;
+        }
+        .marker-toggle-label:hover { background: #334155; }
+        .marker-toggle-label input[type="checkbox"] {
+            accent-color: #3b82f6;
+            width: 14px;
+            height: 14px;
+            cursor: pointer;
+        }
+        .fov-control-group {
+            display: inline-flex;
+            align-items: center;
+            background: #1e293b;
+            border-radius: 999px;
+            border: 1px solid rgba(56, 189, 248, 0.42);
+            overflow: hidden;
+            transition: all 0.2s;
+            flex-shrink: 0;
+        }
+        .fov-control-group.is-active {
+            background: rgba(14, 116, 144, 0.34);
+            border-color: rgba(56, 189, 248, 0.78);
+        }
+        .sensor-fov-toggle-label {
+            border: none !important;
+            background: transparent !important;
+            border-radius: 0 !important;
+            padding: 4px 8px 4px 10px !important;
+        }
+        .sensor-fov-toggle-label.is-active { color: #e0f2fe; }
+        .fov-gear-btn {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            padding: 4px 10px 4px 8px;
+            border: none;
+            border-left: 1px solid rgba(148, 163, 184, 0.25);
+            background: rgba(15, 23, 42, 0.42);
+            color: #bae6fd;
+            font-size: 0.73rem;
+            font-weight: 700;
+            cursor: pointer;
+            transition: all 0.15s;
+            white-space: nowrap;
+        }
+        .fov-gear-btn:hover, .fov-gear-btn.open {
+            background: rgba(37, 99, 235, 0.45);
+            color: #ffffff;
+        }
+
+        #fov-builder-panel {
+            position: absolute;
+            top: 12px;
+            right: 12px;
+            width: 322px;
+            max-width: calc(100% - 24px);
+            max-height: calc(100% - 24px);
+            z-index: 1520;
+            display: none;
+            flex-direction: column;
+            border-radius: 12px;
+            background: rgba(11, 18, 33, 0.95);
+            border: 1px solid rgba(56, 189, 248, 0.42);
+            backdrop-filter: blur(12px);
+            box-shadow: 0 14px 36px rgba(0, 0, 0, 0.72);
+            color: #e2e8f0;
+            overflow: hidden;
+        }
+        #fov-builder-panel.open { display: flex; }
+        .fov-builder-head {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            padding: 9px 12px;
+            background: rgba(15, 23, 42, 0.92);
+            border-bottom: 1px solid #1e293b;
+            flex-shrink: 0;
+        }
+        .fov-builder-head-title {
+            font-size: 0.8rem;
+            font-weight: 800;
+            color: #f8fafc;
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+        }
+        .fov-builder-close {
+            width: 24px;
+            height: 24px;
+            border-radius: 6px;
+            border: 1px solid #334155;
+            background: #1e293b;
+            color: #cbd5e1;
+            font-size: 0.85rem;
+            font-weight: 700;
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            transition: all 0.15s;
+        }
+        .fov-builder-close:hover { background: #334155; color: #fff; }
+        .fov-builder-body {
+            padding: 10px 12px 12px;
+            overflow-y: auto;
+            display: flex;
+            flex-direction: column;
+            gap: 9px;
+            font-size: 0.74rem;
+        }
+        .fov-mode-tabs {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 4px;
+            padding: 3px;
+            border-radius: 8px;
+            background: #0f172a;
+            border: 1px solid #1e293b;
+        }
+        .fov-mode-tab {
+            padding: 5px 4px;
+            border-radius: 6px;
+            border: 1px solid transparent;
+            background: transparent;
+            color: #94a3b8;
+            font-size: 0.71rem;
+            font-weight: 700;
+            cursor: pointer;
+            transition: all 0.15s;
+            white-space: nowrap;
+        }
+        .fov-mode-tab:hover { color: #e2e8f0; background: #1e293b; }
+        .fov-mode-tab.active {
+            background: #2563eb;
+            color: #fff;
+            border-color: #3b82f6;
+        }
+        .fov-field-group { display: flex; flex-direction: column; gap: 4px; }
+        .fov-field-label {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            font-size: 0.7rem;
+            font-weight: 700;
+            color: #94a3b8;
+        }
+        .fov-select, .fov-num-input {
+            width: 100%;
+            padding: 5px 8px;
+            border-radius: 6px;
+            border: 1px solid #334155;
+            background: #131f35;
+            color: #f1f5f9;
+            font-size: 0.74rem;
+            outline: none;
+            box-sizing: border-box;
+        }
+        .fov-select:focus, .fov-num-input:focus { border-color: #38bdf8; }
+        .fov-select:disabled, .fov-num-input:disabled { opacity: 0.5; cursor: not-allowed; }
+        .fov-num-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+        .fov-num-grid-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 5px; }
+        .fov-mini-wrap { display: flex; flex-direction: column; gap: 2px; }
+        .fov-mini-wrap span { font-size: 0.64rem; color: #64748b; font-weight: 600; }
+        .fov-num-input {
+            font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+            font-size: 0.73rem;
+            padding: 4px 6px;
+        }
+        .fov-summary-card {
+            padding: 8px 10px;
+            border-radius: 8px;
+            background: rgba(15, 23, 42, 0.9);
+            border: 1px solid rgba(56, 189, 248, 0.28);
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+        }
+        .fov-summary-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 5px 8px; }
+        .fov-stat-item { display: flex; flex-direction: column; gap: 1px; }
+        .fov-stat-k { font-size: 0.63rem; color: #64748b; font-weight: 600; }
+        .fov-stat-v {
+            font-size: 0.74rem;
+            font-weight: 800;
+            color: #f8fafc;
+            font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        }
+        .fov-color-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+        .fov-swatches { display: inline-flex; align-items: center; gap: 5px; }
+        .fov-swatch-btn {
+            width: 18px;
+            height: 18px;
+            border-radius: 50%;
+            border: 2px solid transparent;
+            cursor: pointer;
+            transition: transform 0.15s, border-color 0.15s;
+            padding: 0;
+        }
+        .fov-swatch-btn:hover { transform: scale(1.12); }
+        .fov-swatch-btn.active { border-color: #ffffff; box-shadow: 0 0 8px rgba(255,255,255,0.65); }
+        .fov-rot-row { display: flex; align-items: center; gap: 6px; }
+        .fov-rot-row input[type="range"] { flex: 1; accent-color: #38bdf8; height: 4px; }
+        .fov-tiny-btn {
+            padding: 3px 6px;
+            border-radius: 5px;
+            border: 1px solid #334155;
+            background: #1e293b;
+            color: #cbd5e1;
+            font-size: 0.67rem;
+            font-weight: 700;
+            cursor: pointer;
+            white-space: nowrap;
+        }
+        .fov-tiny-btn:hover { background: #334155; color: #fff; }
+        .fov-action-row { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 2px; }
+        .fov-primary-btn {
+            padding: 6px 8px;
+            border-radius: 7px;
+            border: 1px solid rgba(56, 189, 248, 0.6);
+            background: rgba(37, 99, 235, 0.35);
+            color: #e0f2fe;
+            font-size: 0.74rem;
+            font-weight: 800;
+            cursor: pointer;
+            transition: all 0.15s;
+        }
+        .fov-primary-btn:hover { background: rgba(37, 99, 235, 0.65); color: #fff; }
+        .fov-primary-btn.is-on { background: #0284c7; border-color: #38bdf8; color: #fff; }
+        .fov-secondary-btn {
+            padding: 6px 8px;
+            border-radius: 7px;
+            border: 1px solid #334155;
+            background: #1e293b;
+            color: #e2e8f0;
+            font-size: 0.74rem;
+            font-weight: 700;
+            cursor: pointer;
+            transition: all 0.15s;
+        }
+        .fov-secondary-btn:hover { background: #334155; color: #fff; }
+
+        #sensor-fov-overlay {
+            position: absolute;
+            inset: 0;
+            pointer-events: none;
+            z-index: 900;
+            overflow: hidden;
+            display: none;
+        }
+        #sensor-fov-overlay.visible { display: block; }
+        #sensor-fov-svg { width: 100%; height: 100%; display: block; }
+        #sensor-fov-hud {
+            position: absolute;
+            right: 12px;
+            bottom: 12px;
+            z-index: 1510;
+            display: none;
+            align-items: center;
+            gap: 8px;
+            padding: 7px 10px;
+            border-radius: 10px;
+            background: rgba(15, 23, 42, 0.9);
+            border: 1px solid rgba(56, 189, 248, 0.45);
+            backdrop-filter: blur(8px);
+            box-shadow: 0 6px 20px rgba(0, 0, 0, 0.55);
+            color: #e2e8f0;
+            font-size: 0.72rem;
+            max-width: calc(100% - 242px);
+            pointer-events: auto;
+        }
+        #sensor-fov-hud.visible { display: inline-flex; flex-wrap: wrap; }
+        .sensor-hud-swatch {
+            width: 9px;
+            height: 9px;
+            border-radius: 2px;
+            flex-shrink: 0;
+            box-shadow: 0 0 8px currentColor;
+        }
+        .sensor-hud-swatch.is-circle { border-radius: 999px; }
+        .sensor-hud-meta { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+        .sensor-hud-title {
+            font-weight: 800;
+            color: #f8fafc;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            max-width: 270px;
+        }
+        .sensor-hud-sub {
+            font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+            font-size: 0.67rem;
+            color: #94a3b8;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            max-width: 340px;
+        }
+        .sensor-hud-fit-btn {
+            padding: 4px 8px;
+            border-radius: 6px;
+            background: rgba(37, 99, 235, 0.25);
+            border: 1px solid rgba(96, 165, 250, 0.55);
+            color: #bfdbfe;
+            font-size: 0.69rem;
+            font-weight: 700;
+            cursor: pointer;
+            white-space: nowrap;
+            transition: all 0.15s;
+        }
+        .sensor-hud-fit-btn:hover { background: rgba(37, 99, 235, 0.5); color: #fff; }
+
+        /* Lunar Wide-Field Inset (달 광시야 인셋) */
+        #lunar-wide-inset {
+            position: absolute;
+            left: 12px;
+            bottom: 12px;
+            z-index: 1515;
+            width: 212px;
+            display: none;
+            flex-direction: column;
+            border-radius: 11px;
+            background: rgba(11, 18, 33, 0.92);
+            border: 1px solid rgba(148, 163, 184, 0.32);
+            backdrop-filter: blur(10px);
+            box-shadow: 0 10px 28px rgba(0, 0, 0, 0.68);
+            color: #e2e8f0;
+            overflow: hidden;
+            user-select: none;
+            pointer-events: auto;
+        }
+        #lunar-wide-inset.visible { display: flex; }
+        #lunar-wide-inset.minimized .lunar-inset-body,
+        #lunar-wide-inset.minimized .lunar-inset-foot { display: none; }
+        .lunar-inset-head {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 6px;
+            padding: 5px 8px;
+            background: rgba(15, 23, 42, 0.94);
+            border-bottom: 1px solid rgba(51, 65, 85, 0.65);
+        }
+        .lunar-inset-title {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            font-size: 0.71rem;
+            font-weight: 800;
+            color: #f1f5f9;
+            min-width: 0;
+            white-space: nowrap;
+        }
+        .lunar-inset-hemi {
+            font-size: 0.61rem;
+            font-weight: 700;
+            padding: 1px 5px;
+            border-radius: 999px;
+            background: rgba(56, 189, 248, 0.16);
+            border: 1px solid rgba(56, 189, 248, 0.35);
+            color: #7dd3fc;
+        }
+        .lunar-inset-head-btns { display: inline-flex; align-items: center; gap: 3px; }
+        .lunar-inset-icon-btn {
+            width: 20px;
+            height: 20px;
+            border-radius: 5px;
+            border: 1px solid transparent;
+            background: transparent;
+            color: #94a3b8;
+            font-size: 0.74rem;
+            font-weight: 700;
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            transition: all 0.15s;
+            padding: 0;
+        }
+        .lunar-inset-icon-btn:hover { background: #1e293b; border-color: #334155; color: #f8fafc; }
+        .lunar-inset-body {
+            position: relative;
+            padding: 6px;
+            background: radial-gradient(circle at 50% 50%, #0b1220 0%, #020617 100%);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        #lunar-inset-canvas {
+            width: 196px;
+            height: 196px;
+            display: block;
+            border-radius: 8px;
+            cursor: crosshair;
+            touch-action: none;
+        }
+        .lunar-inset-foot {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 6px;
+            padding: 5px 8px;
+            background: rgba(15, 23, 42, 0.94);
+            border-top: 1px solid rgba(51, 65, 85, 0.65);
+            font-size: 0.65rem;
+        }
+        .lunar-inset-coord {
+            color: #94a3b8;
+            font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            min-width: 0;
+        }
+        .lunar-inset-full-btn {
+            padding: 2px 6px;
+            border-radius: 5px;
+            border: 1px solid #334155;
+            background: #1e293b;
+            color: #bae6fd;
+            font-size: 0.64rem;
+            font-weight: 700;
+            cursor: pointer;
+            white-space: nowrap;
+            flex-shrink: 0;
+            transition: all 0.15s;
+        }
+        .lunar-inset-full-btn:hover { background: #2563eb; border-color: #3b82f6; color: #fff; }
+        #lunar-inset-restore-btn {
+            position: absolute;
+            left: 12px;
+            bottom: 12px;
+            z-index: 1515;
+            display: none;
+            align-items: center;
+            gap: 5px;
+            padding: 5px 9px;
+            border-radius: 999px;
+            background: rgba(15, 23, 42, 0.9);
+            border: 1px solid rgba(56, 189, 248, 0.45);
+            color: #bae6fd;
+            font-size: 0.7rem;
+            font-weight: 700;
+            cursor: pointer;
+            box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55);
+            backdrop-filter: blur(8px);
+        }
+        #lunar-inset-restore-btn.visible { display: inline-flex; }
+        #lunar-inset-restore-btn:hover { background: rgba(37, 99, 235, 0.45); color: #fff; }
+        @media (max-width: 768px) {
+            #lunar-wide-inset { width: 158px; }
+            #lunar-inset-canvas { width: 146px; height: 146px; }
+            #sensor-fov-hud { max-width: calc(100% - 182px); }
+        }
     </style>
 </head>
 <body>
@@ -133,6 +605,17 @@
                 <span id="markerToggleTextMobile" class="sm:hidden">마커</span>
             </label>
 
+            <!-- 장비 화각 토글 및 조합 설정 (달 지형 탐색과 동일) -->
+            <div class="fov-control-group" id="fov-control-group">
+                <label class="marker-toggle-label sensor-fov-toggle-label" id="sensor-fov-label" title="장비 조합 화각을 달 표면에 실제 비율로 표시">
+                    <input type="checkbox" id="sensor-fov-toggle">
+                    <span>장비 화각</span>
+                </label>
+                <button type="button" class="fov-gear-btn" id="btn-fov-builder" title="경통·바로우·카메라/아이피스 조합으로 달 표면 화각 만들기">
+                    <span>⚙ 조합</span>
+                </button>
+            </div>
+
             <button onclick="openHelpModal()" class="shrink-0 inline-flex items-center gap-1 bg-slate-800 text-slate-200 py-1 px-2.5 rounded-full border border-slate-700 hover:bg-slate-700 transition-colors text-[12px] font-bold" title="망원경 달 관측 가이드">
                 <svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
                 <span class="hidden sm:inline">관측 가이드</span>
@@ -145,6 +628,176 @@
     <div id="main-layout">
         <div id="map-container">
             <div id="map"></div>
+
+            <!-- 장비 조합 화각 실제 비율 오버레이 -->
+            <div id="sensor-fov-overlay" aria-hidden="true">
+                <svg id="sensor-fov-svg" xmlns="http://www.w3.org/2000/svg"></svg>
+            </div>
+
+            <!-- 장비 조합 화각 설정 패널 -->
+            <div id="fov-builder-panel" role="dialog" aria-label="달 표면 장비 조합 화각 설정">
+                <div class="fov-builder-head">
+                    <div class="fov-builder-head-title">
+                        <span>🔭</span>
+                        <span>장비 조합 화각 설정</span>
+                    </div>
+                    <button type="button" class="fov-builder-close" id="btn-fov-builder-close" title="닫기">×</button>
+                </div>
+                <div class="fov-builder-body">
+                    <div class="fov-mode-tabs" role="tablist">
+                        <button type="button" class="fov-mode-tab active" data-fov-mode="camera" role="tab">📷 촬영 센서</button>
+                        <button type="button" class="fov-mode-tab" data-fov-mode="eyepiece" role="tab">👁 아이피스</button>
+                        <button type="button" class="fov-mode-tab" data-fov-mode="sync" role="tab">🔗 성도 연동</button>
+                    </div>
+
+                    <div id="fov-combo-fields" style="display:flex;flex-direction:column;gap:8px;">
+                        <div class="fov-field-group">
+                            <div class="fov-field-label">
+                                <span>경통 / 망원경</span>
+                                <span id="fov-smart-badge" style="display:none;color:#38bdf8;font-size:0.65rem;">스마트 망원경 일체형</span>
+                            </div>
+                            <select class="fov-select" id="fov-tel-select"></select>
+                            <div class="fov-num-grid">
+                                <div class="fov-mini-wrap">
+                                    <span>초점거리 (mm)</span>
+                                    <input type="number" class="fov-num-input" id="fov-tel-fl" min="50" max="15000" step="10" value="2032">
+                                </div>
+                                <div class="fov-mini-wrap">
+                                    <span>구경 (mm)</span>
+                                    <input type="number" class="fov-num-input" id="fov-tel-ap" min="20" max="2000" step="5" value="203">
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="fov-field-group" id="fov-barlow-group">
+                            <div class="fov-field-label">
+                                <span>바로우 / 리듀서</span>
+                                <span style="font-size:0.64rem;color:#64748b;">유효 초점거리 배율</span>
+                            </div>
+                            <div style="display:grid;grid-template-columns:1fr 78px;gap:6px;">
+                                <select class="fov-select" id="fov-barlow-select"></select>
+                                <input type="number" class="fov-num-input" id="fov-barlow-factor" min="0.3" max="6" step="0.1" value="1.0" title="바로우/리듀서 배율">
+                            </div>
+                        </div>
+
+                        <div class="fov-field-group" id="fov-camera-group">
+                            <div class="fov-field-label">
+                                <span>카메라 센서</span>
+                                <span style="font-size:0.64rem;color:#64748b;">센서 크기 (mm)</span>
+                            </div>
+                            <select class="fov-select" id="fov-cam-select"></select>
+                            <div class="fov-num-grid-3">
+                                <div class="fov-mini-wrap">
+                                    <span>가로 (mm)</span>
+                                    <input type="number" class="fov-num-input" id="fov-cam-w" min="1" max="100" step="0.1" value="11.1">
+                                </div>
+                                <div class="fov-mini-wrap">
+                                    <span>세로 (mm)</span>
+                                    <input type="number" class="fov-num-input" id="fov-cam-h" min="1" max="100" step="0.1" value="6.3">
+                                </div>
+                                <div class="fov-mini-wrap">
+                                    <span>픽셀 (μm)</span>
+                                    <input type="number" class="fov-num-input" id="fov-cam-px" min="0" max="30" step="0.01" value="2.9">
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="fov-field-group" id="fov-eyepiece-group" style="display:none;">
+                            <div class="fov-field-label">
+                                <span>아이피스 (접안렌즈)</span>
+                                <span style="font-size:0.64rem;color:#64748b;">원형 시야각 계산</span>
+                            </div>
+                            <select class="fov-select" id="fov-ep-select"></select>
+                            <div class="fov-num-grid">
+                                <div class="fov-mini-wrap">
+                                    <span>아이피스 초점 (mm)</span>
+                                    <input type="number" class="fov-num-input" id="fov-ep-fl" min="2" max="60" step="0.5" value="10">
+                                </div>
+                                <div class="fov-mini-wrap">
+                                    <span>겉보기 시야 AFOV (°)</span>
+                                    <input type="number" class="fov-num-input" id="fov-ep-afov" min="30" max="120" step="1" value="72">
+                                </div>
+                            </div>
+                            <label style="display:inline-flex;align-items:center;gap:6px;margin-top:3px;font-size:0.71rem;color:#cbd5e1;cursor:pointer;">
+                                <input type="checkbox" id="fov-ep-vignette" style="accent-color:#38bdf8;width:13px;height:13px;">
+                                <span>아이피스 시야 밖 어둡게 (비네팅)</span>
+                            </label>
+                        </div>
+
+                        <div class="fov-field-group" id="fov-rot-group">
+                            <div class="fov-field-label">
+                                <span>카메라 회전각</span>
+                                <span id="fov-rot-val" style="font-family:monospace;color:#38bdf8;">0°</span>
+                            </div>
+                            <div class="fov-rot-row">
+                                <input type="range" id="fov-rot-slider" min="-180" max="180" step="1" value="0">
+                                <button type="button" class="fov-tiny-btn" id="btn-fov-rot-90" title="90도 회전">+90°</button>
+                                <button type="button" class="fov-tiny-btn" id="btn-fov-rot-reset" title="0도 초기화">0°</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div id="fov-sync-info" style="display:none;padding:9px 10px;border-radius:8px;background:#131f35;border:1px solid #24344e;line-height:1.5;color:#cbd5e1;font-size:0.72rem;">
+                        메인 성도의 광학계 패널에 설정된 <strong style="color:#7dd3fc;">촬영센서 화각</strong>과 실시간으로 연동됩니다.
+                        <div id="fov-sync-label-preview" style="margin-top:5px;font-family:monospace;color:#f8fafc;font-weight:700;">—</div>
+                    </div>
+
+                    <div class="fov-summary-card" id="fov-calc-summary"></div>
+
+                    <div class="fov-color-row">
+                        <span style="font-size:0.7rem;font-weight:700;color:#94a3b8;">화각 색상</span>
+                        <div class="fov-swatches" id="fov-color-swatches">
+                            <button type="button" class="fov-swatch-btn active" data-color="#38bdf8" style="background:#38bdf8;" title="하늘색"></button>
+                            <button type="button" class="fov-swatch-btn" data-color="#fbbf24" style="background:#fbbf24;" title="금색"></button>
+                            <button type="button" class="fov-swatch-btn" data-color="#34d399" style="background:#34d399;" title="에메랄드"></button>
+                            <button type="button" class="fov-swatch-btn" data-color="#f472b6" style="background:#f472b6;" title="핑크"></button>
+                            <button type="button" class="fov-swatch-btn" data-color="#f87171" style="background:#f87171;" title="빨강"></button>
+                        </div>
+                    </div>
+
+                    <div class="fov-action-row">
+                        <button type="button" class="fov-primary-btn" id="btn-fov-apply-toggle">화각 표시 켜기</button>
+                        <button type="button" class="fov-secondary-btn" id="btn-fov-builder-fit">🎯 화각에 지도 맞춤</button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 달 광시야 인셋 (대상 선택/확대 시 실제 NASA LRO 달 사진 표시) -->
+            <div id="lunar-wide-inset" role="region" aria-label="달 광시야 인셋">
+                <div class="lunar-inset-head">
+                    <div class="lunar-inset-title">
+                        <span>🌙</span>
+                        <span>달 광시야 인셋</span>
+                        <span class="lunar-inset-hemi" id="lunar-inset-hemi">앞면</span>
+                    </div>
+                    <div class="lunar-inset-head-btns">
+                        <button type="button" class="lunar-inset-icon-btn" id="btn-lunar-inset-min" title="최소화 / 펼치기">−</button>
+                        <button type="button" class="lunar-inset-icon-btn" id="btn-lunar-inset-close" title="인셋 숨기기">×</button>
+                    </div>
+                </div>
+                <div class="lunar-inset-body">
+                    <canvas id="lunar-inset-canvas" width="392" height="392" title="클릭하거나 드래그해 달 표면 이동"></canvas>
+                </div>
+                <div class="lunar-inset-foot">
+                    <span class="lunar-inset-coord" id="lunar-inset-coord">앞면 중심</span>
+                    <button type="button" class="lunar-inset-full-btn" id="btn-lunar-inset-full" title="전체 달 보기">전체 달</button>
+                </div>
+            </div>
+            <button type="button" id="lunar-inset-restore-btn" title="달 광시야 인셋 다시 열기">
+                <span>🌙</span>
+                <span>광시야 인셋</span>
+            </button>
+
+            <div id="sensor-fov-hud" role="status" aria-live="polite">
+                <span class="sensor-hud-swatch" id="sensor-hud-swatch"></span>
+                <div class="sensor-hud-meta">
+                    <div class="sensor-hud-title" id="sensor-hud-title">장비 화각</div>
+                    <div class="sensor-hud-sub" id="sensor-hud-sub">—</div>
+                </div>
+                <button type="button" class="sensor-hud-fit-btn" id="btn-sensor-fov-config" title="장비 조합 변경">장비 조합</button>
+                <button type="button" class="sensor-hud-fit-btn" id="btn-sensor-fov-fit" title="현재 장비 화각이 화면에 알맞게 보이도록 확대/축소">화각 맞춤</button>
+            </div>
+
             <div id="coordDisplay" class="coord-display">월면좌표: 북위 0.00°, 동경 0.00°</div>
         </div>
 
@@ -557,7 +1210,7 @@
         }
 
         const L_SCALE = 40075017 / 10917000;
-        const map = L.map('map', { center: [0, 0], zoom: 3, minZoom: 2, maxZoom: 8, attributionControl: false });
+        const map = L.map('map', { center: [0, 0], zoom: 3, minZoom: 2, maxZoom: 8, zoomSnap: 0.25, attributionControl: false });
         L.tileLayer('https://cartocdn-gusc.global.ssl.fastly.net/opmbuilder/api/v1/map/named/opm-moon-basemap-v0-1/all/{z}/{x}/{y}.png', { maxNativeZoom: 7, maxZoom: 8, crossOrigin: 'anonymous' }).addTo(map);
         const markerGroup = L.layerGroup().addTo(map);
         let miniMap = null; // 상세 지도를 동적으로 생성하기 위해 초기화
@@ -788,6 +1441,7 @@
             }
             filterList();
             postMoonInfoToParent({ todayFilterChecked: isChecked });
+            scheduleLunarInsetRender();
         }
 
         async function loadImageCorsSafe(src) {
@@ -801,7 +1455,7 @@
             });
         }
 
-        async function capturePrintableMoonSheet(printMode = 'as-is', meta = {}) {
+        async function capturePrintableMoonSheet(printMode = 'as-is', meta = {}, sensorFovOnly = false) {
             const isInverted = printMode === 'inverted';
             const W = 1920;
             const H = 1358; // Exact A4 landscape aspect ratio
@@ -828,8 +1482,15 @@
             const frameW = W - padX * 2;
             const frameH = H - headerH - footerH;
 
+            const scaleInfoNow = getCurrentLunarPxPerKm();
+            const canCropSensorFov = Boolean(sensorFovOnly && sensorFovState.enabled && scaleInfoNow);
+
             // Header
-            const itemTitle = currentItem ? `L${currentItem.id} ${currentItem.name}` : '루나 100 챌린지 — 월면 관측도';
+            const itemTitle = canCropSensorFov
+                ? `촬영센서 화각 인쇄 — ${sensorFovState.label}`
+                : currentItem
+                ? `L${currentItem.id} ${currentItem.name}`
+                : '루나 100 챌린지 — 월면 관측도';
             ctx.fillStyle = textPrimary;
             ctx.font = '700 28px Pretendard, "Noto Sans KR", sans-serif';
             ctx.textAlign = 'left';
@@ -859,32 +1520,59 @@
             const filterTag = todayChecked
                 ? `오늘 월령 필터(${todayAgeFilter})`
                 : (ageFilterVal ? `월령 필터(${ageFilterVal})` : '전체 대상');
+            const fovStatusTag = sensorFovState.enabled ? `  ·  화각 ${sensorFovState.label}` : '';
             ctx.fillStyle = textMuted;
             ctx.font = '500 15px Pretendard, "Noto Sans KR", sans-serif';
-            ctx.fillText(`${filterTag}  ·  관측 완료 ${observedCount}/100`, W - padX, 62);
+            ctx.fillText(`${filterTag}  ·  관측 완료 ${observedCount}/100${fovStatusTag}`, W - padX, 62);
 
-            // Map viewport inside frame (preserve live map aspect ratio)
+            // Map viewport inside frame (preserve live map aspect ratio or crop to FOV)
             const mapEl = document.getElementById('map');
             const mapRect = mapEl ? mapEl.getBoundingClientRect() : { left: 0, top: 0, width: 1000, height: 700 };
             const srcW = Math.max(1, mapRect.width);
             const srcH = Math.max(1, mapRect.height);
-            const scale = Math.min(frameW / srcW, frameH / srcH);
-            const drawW = srcW * scale;
-            const drawH = srcH * scale;
-            const drawX = frameX + (frameW - drawW) / 2;
-            const drawY = frameY + (frameH - drawH) / 2;
+
+            let clipX, clipY, clipW, clipH, scale, rotRad = 0;
+            if (canCropSensorFov && scaleInfoNow) {
+                const { spanWKm, spanHKm } = computeSensorLunarSpanKm();
+                const isCircle = sensorFovState.shape === 'circle';
+                const liveBoxW = Math.max(8, spanWKm * scaleInfoNow.pxPerKm);
+                const liveBoxH = Math.max(8, (isCircle ? spanWKm : spanHKm) * scaleInfoNow.pxPerKm);
+                const innerPad = 18;
+                scale = Math.min((frameW - innerPad * 2) / liveBoxW, (frameH - innerPad * 2) / liveBoxH);
+                clipW = liveBoxW * scale;
+                clipH = liveBoxH * scale;
+                clipX = frameX + (frameW - clipW) / 2;
+                clipY = frameY + (frameH - clipH) / 2;
+                rotRad = isCircle ? 0 : (((Number(sensorFovState.rotationDeg) || 0) * Math.PI) / 180);
+            } else {
+                scale = Math.min(frameW / srcW, frameH / srcH);
+                clipW = srcW * scale;
+                clipH = srcH * scale;
+                clipX = frameX + (frameW - clipW) / 2;
+                clipY = frameY + (frameH - clipH) / 2;
+            }
 
             ctx.fillStyle = isInverted ? '#f8fafc' : '#020617';
             ctx.fillRect(frameX, frameY, frameW, frameH);
 
-            // Clip to live map viewport area
             ctx.save();
             ctx.beginPath();
-            ctx.rect(drawX, drawY, drawW, drawH);
+            ctx.rect(clipX, clipY, clipW, clipH);
             ctx.clip();
 
             ctx.fillStyle = isInverted ? '#ffffff' : '#000000';
-            ctx.fillRect(drawX, drawY, drawW, drawH);
+            ctx.fillRect(clipX, clipY, clipW, clipH);
+
+            ctx.save();
+            if (canCropSensorFov) {
+                ctx.translate(clipX + clipW / 2, clipY + clipH / 2);
+                ctx.rotate(-rotRad);
+                ctx.scale(scale, scale);
+                ctx.translate(-srcW / 2, -srcH / 2);
+            } else {
+                ctx.translate(clipX, clipY);
+                ctx.scale(scale, scale);
+            }
 
             // 1. Draw loaded Leaflet tiles
             const tileImgs = Array.from(document.querySelectorAll('#map .leaflet-tile-pane img.leaflet-tile-loaded'));
@@ -894,11 +1582,10 @@
             for (const tile of tileImgs) {
                 if (!tile.complete || tile.naturalWidth === 0) continue;
                 const r = tile.getBoundingClientRect();
-                const tx = drawX + (r.left - mapRect.left) * scale;
-                const ty = drawY + (r.top - mapRect.top) * scale;
-                const tw = r.width * scale;
-                const th = r.height * scale;
-                if (tx + tw < drawX || tx > drawX + drawW || ty + th < drawY || ty > drawY + drawH) continue;
+                const tx = r.left - mapRect.left;
+                const ty = r.top - mapRect.top;
+                const tw = r.width;
+                const th = r.height;
                 try {
                     ctx.drawImage(tile, tx, ty, tw + 0.5, th + 0.5);
                 } catch (_) {
@@ -917,10 +1604,10 @@
                     const b = layer.getBounds();
                     const nw = map.latLngToContainerPoint(b.getNorthWest());
                     const se = map.latLngToContainerPoint(b.getSouthEast());
-                    const sx = drawX + Math.min(nw.x, se.x) * scale;
-                    const sy = drawY + Math.min(nw.y, se.y) * scale;
-                    const sw = Math.abs(se.x - nw.x) * scale;
-                    const sh = Math.abs(se.y - nw.y) * scale;
+                    const sx = Math.min(nw.x, se.x);
+                    const sy = Math.min(nw.y, se.y);
+                    const sw = Math.abs(se.x - nw.x);
+                    const sh = Math.abs(se.y - nw.y);
                     const baseOp = (layer.options && typeof layer.options.fillOpacity === 'number') ? layer.options.fillOpacity : 0.6;
                     ctx.fillStyle = isInverted
                         ? `rgba(15, 23, 42, ${(baseOp * 0.32).toFixed(3)})`
@@ -929,24 +1616,24 @@
                 });
             }
 
+            const invS = 1 / Math.max(0.25, scale);
+
             // 3. Draw target highlight circles
             const drawLeafletCircle = (circleLayer, strokeCol, fillCol) => {
                 if (!circleLayer || !map.hasLayer(circleLayer)) return;
                 const ll = circleLayer.getLatLng();
                 const pt = map.latLngToContainerPoint(ll);
-                const cx = drawX + pt.x * scale;
-                const cy = drawY + pt.y * scale;
                 const b = circleLayer.getBounds ? circleLayer.getBounds() : null;
-                let radPx = 22 * scale;
+                let radPx = 22;
                 if (b) {
                     const edge = map.latLngToContainerPoint(b.getEast ? L.latLng(ll.lat, b.getEast()) : ll);
-                    radPx = Math.max(14 * scale, Math.abs(edge.x - pt.x) * scale);
+                    radPx = Math.max(14, Math.abs(edge.x - pt.x));
                 }
                 ctx.beginPath();
-                ctx.arc(cx, cy, radPx, 0, Math.PI * 2);
+                ctx.arc(pt.x, pt.y, radPx, 0, Math.PI * 2);
                 ctx.fillStyle = fillCol;
                 ctx.fill();
-                ctx.lineWidth = Math.max(2, 2.5 * scale);
+                ctx.lineWidth = Math.max(2 * invS, 2.5);
                 ctx.strokeStyle = strokeCol;
                 ctx.stroke();
             };
@@ -957,7 +1644,7 @@
             const markerToggleEl = document.getElementById('markerToggle');
             const showMarkers = !markerToggleEl || markerToggleEl.checked;
             if (showMarkers) {
-                const fontPx = Math.max(11, Math.min(15, 11.5 * scale));
+                const fontPx = Math.max(11, Math.min(15, 11.5 * scale)) * invS;
                 ctx.font = `700 ${fontPx.toFixed(1)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
                 ctx.textAlign = 'center';
                 ctx.textBaseline = 'middle';
@@ -966,71 +1653,168 @@
                     if (!m || !markerGroup.hasLayer(m)) return;
                     if (m.options && m.options.opacity === 0) return;
                     const pt = map.latLngToContainerPoint([item.lat, item.lng]);
-                    const mx = drawX + pt.x * scale;
-                    const my = drawY + pt.y * scale;
-                    if (mx < drawX - 20 || mx > drawX + drawW + 20 || my < drawY - 20 || my > drawY + drawH + 20) return;
                     const isObs = !!observedData[item.id];
                     const label = `L${item.id}`;
+                    ctx.save();
+                    ctx.translate(pt.x, pt.y);
+                    if (canCropSensorFov && rotRad) ctx.rotate(rotRad);
                     const tw = ctx.measureText(label).width;
-                    const bw = Math.max(24, tw + 12);
-                    const bh = Math.max(18, fontPx + 7);
+                    const bw = Math.max(24 * invS, tw + 12 * invS);
+                    const bh = Math.max(18 * invS, fontPx + 7 * invS);
                     ctx.beginPath();
-                    ctx.roundRect(mx - bw / 2, my - bh / 2, bw, bh, bh / 2);
+                    ctx.roundRect(-bw / 2, -bh / 2, bw, bh, bh / 2);
                     ctx.fillStyle = isObs
                         ? (isInverted ? '#047857' : '#10b981')
                         : (isInverted ? '#ffffff' : 'rgba(15, 23, 42, 0.88)');
                     ctx.fill();
-                    ctx.lineWidth = 1.5;
+                    ctx.lineWidth = 1.5 * invS;
                     ctx.strokeStyle = isObs
                         ? (isInverted ? '#065f46' : '#6ee7b7')
                         : (isInverted ? '#0f172a' : '#60a5fa');
                     ctx.stroke();
                     ctx.fillStyle = isObs ? '#ffffff' : (isInverted ? '#0f172a' : '#f8fafc');
-                    ctx.fillText(label, mx, my + 0.5);
+                    ctx.fillText(label, 0, 0.5 * invS);
+                    ctx.restore();
                 });
             }
 
             // Selected target callout badge
             if (currentItem && currentItem.id > 3) {
                 const pt = map.latLngToContainerPoint([currentItem.lat, currentItem.lng]);
-                const tx = drawX + pt.x * scale;
-                const ty = drawY + pt.y * scale;
                 const callout = `L${currentItem.id} ${currentItem.name.split('(')[0].trim()}`;
-                ctx.font = '700 16px Pretendard, "Noto Sans KR", sans-serif';
-                const cw = ctx.measureText(callout).width + 20;
-                const ch = 28;
-                const bx = Math.max(drawX + 10, Math.min(drawX + drawW - cw - 10, tx - cw / 2));
-                const by = Math.max(drawY + 10, ty - 42);
+                ctx.save();
+                ctx.translate(pt.x, pt.y);
+                if (canCropSensorFov && rotRad) ctx.rotate(rotRad);
+                ctx.font = `700 ${(16 * invS).toFixed(1)}px Pretendard, "Noto Sans KR", sans-serif`;
+                const cw = ctx.measureText(callout).width + 20 * invS;
+                const ch = 28 * invS;
                 ctx.beginPath();
-                ctx.roundRect(bx, by, cw, ch, 6);
+                ctx.roundRect(-cw / 2, -42 * invS, cw, ch, 6 * invS);
                 ctx.fillStyle = isInverted ? 'rgba(255,255,255,0.94)' : 'rgba(15,23,42,0.92)';
                 ctx.fill();
-                ctx.lineWidth = 2;
+                ctx.lineWidth = 2 * invS;
                 ctx.strokeStyle = isInverted ? '#dc2626' : '#38bdf8';
                 ctx.stroke();
                 ctx.fillStyle = isInverted ? '#991b1b' : '#f8fafc';
                 ctx.textAlign = 'center';
                 ctx.textBaseline = 'middle';
-                ctx.fillText(callout, bx + cw / 2, by + ch / 2 + 0.5);
+                ctx.fillText(callout, 0, (-42 + 14.5) * invS);
+                ctx.restore();
+            }
+
+            ctx.restore(); // End live-viewport transform
+
+            // 5. Active Equipment FOV overlay on print canvas
+            if (sensorFovState.enabled && scaleInfoNow) {
+                const { spanWKm, spanHKm } = computeSensorLunarSpanKm();
+                const isCircle = sensorFovState.shape === 'circle';
+                const fovColor = isInverted ? '#1d4ed8' : (sensorFovState.color || '#38bdf8');
+                const cx = clipX + clipW / 2;
+                const cy = clipY + clipH / 2;
+
+                if (canCropSensorFov) {
+                    ctx.save();
+                    if (isCircle) {
+                        const r = Math.min(clipW, clipH) * 0.5;
+                        ctx.strokeStyle = fovColor;
+                        ctx.lineWidth = 2.6;
+                        ctx.beginPath();
+                        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+                        ctx.stroke();
+                    } else {
+                        ctx.setLineDash([6, 7]);
+                        ctx.strokeStyle = fovColor;
+                        ctx.globalAlpha = 0.25;
+                        ctx.lineWidth = 1.2;
+                        ctx.beginPath();
+                        ctx.moveTo(clipX + clipW / 3, clipY); ctx.lineTo(clipX + clipW / 3, clipY + clipH);
+                        ctx.moveTo(clipX + (clipW * 2) / 3, clipY); ctx.lineTo(clipX + (clipW * 2) / 3, clipY + clipH);
+                        ctx.moveTo(clipX, clipY + clipH / 3); ctx.lineTo(clipX + clipW, clipY + clipH / 3);
+                        ctx.moveTo(clipX, clipY + (clipH * 2) / 3); ctx.lineTo(clipX + clipW, clipY + (clipH * 2) / 3);
+                        ctx.stroke();
+                        ctx.setLineDash([]);
+                    }
+                    ctx.globalAlpha = 0.7;
+                    ctx.lineWidth = 1.6;
+                    ctx.beginPath();
+                    ctx.moveTo(cx - 12, cy); ctx.lineTo(cx - 4, cy);
+                    ctx.moveTo(cx + 4, cy); ctx.lineTo(cx + 12, cy);
+                    ctx.moveTo(cx, cy - 12); ctx.lineTo(cx, cy - 4);
+                    ctx.moveTo(cx, cy + 4); ctx.lineTo(cx, cy + 12);
+                    ctx.stroke();
+                    ctx.restore();
+                } else if (isCircle) {
+                    const r = Math.max(2, (spanWKm * scaleInfoNow.pxPerKm * scale) * 0.5);
+                    ctx.save();
+                    ctx.translate(cx, cy);
+                    ctx.beginPath();
+                    ctx.arc(0, 0, r, 0, Math.PI * 2);
+                    ctx.fillStyle = isInverted ? 'rgba(29, 78, 216, 0.05)' : 'rgba(56, 189, 248, 0.06)';
+                    ctx.fill();
+                    ctx.strokeStyle = fovColor;
+                    ctx.lineWidth = 2.6;
+                    ctx.stroke();
+                    const labelText = `${sensorFovState.label} · TFOV ${formatFovSpanDeg(sensorFovState.widthDeg)}`;
+                    ctx.font = '700 16px Pretendard, "Noto Sans KR", sans-serif';
+                    ctx.textAlign = 'center';
+                    ctx.textBaseline = 'bottom';
+                    const ly = Math.max(-clipH / 2 + 28, -r - 12);
+                    ctx.lineWidth = 4.5;
+                    ctx.strokeStyle = isInverted ? 'rgba(255,255,255,0.95)' : 'rgba(2,6,23,0.94)';
+                    ctx.strokeText(labelText, 0, ly);
+                    ctx.fillStyle = fovColor;
+                    ctx.fillText(labelText, 0, ly);
+                    ctx.restore();
+                } else {
+                    const boxW = spanWKm * scaleInfoNow.pxPerKm * scale;
+                    const boxH = spanHKm * scaleInfoNow.pxPerKm * scale;
+                    const boxRotRad = ((Number(sensorFovState.rotationDeg) || 0) * Math.PI) / 180;
+                    ctx.save();
+                    ctx.translate(cx, cy);
+                    ctx.rotate(boxRotRad);
+                    const x = -boxW / 2;
+                    const y = -boxH / 2;
+                    ctx.fillStyle = isInverted ? 'rgba(29, 78, 216, 0.06)' : 'rgba(56, 189, 248, 0.08)';
+                    ctx.fillRect(x, y, Math.max(2, boxW), Math.max(2, boxH));
+                    ctx.strokeStyle = fovColor;
+                    ctx.lineWidth = 2.4;
+                    ctx.strokeRect(x, y, Math.max(2, boxW), Math.max(2, boxH));
+                    const labelText = `${sensorFovState.label} (${formatFovSpanDeg(sensorFovState.widthDeg)}×${formatFovSpanDeg(sensorFovState.heightDeg)})`;
+                    ctx.font = '700 16px Pretendard, "Noto Sans KR", sans-serif';
+                    ctx.textAlign = 'left';
+                    ctx.textBaseline = 'bottom';
+                    const lx = Math.max(-clipW / 2 + 16, x);
+                    const ly = Math.max(-clipH / 2 + 28, y - 10);
+                    ctx.lineWidth = 4.5;
+                    ctx.strokeStyle = isInverted ? 'rgba(255,255,255,0.95)' : 'rgba(2,6,23,0.94)';
+                    ctx.strokeText(labelText, lx, ly);
+                    ctx.fillStyle = fovColor;
+                    ctx.fillText(labelText, lx, ly);
+                    ctx.restore();
+                }
             }
 
             // Selenographic compass indicator (top-right inside map)
-            const compX = drawX + drawW - 44;
-            const compY = drawY + 44;
+            const compX = clipX + clipW - 44;
+            const compY = clipY + 44;
+            ctx.save();
+            ctx.translate(compX, compY);
+            if (canCropSensorFov && rotRad) ctx.rotate(-rotRad);
             ctx.strokeStyle = isInverted ? 'rgba(15,23,42,0.75)' : 'rgba(226,232,240,0.8)';
             ctx.fillStyle = isInverted ? '#0f172a' : '#e2e8f0';
             ctx.lineWidth = 1.6;
             ctx.beginPath();
-            ctx.moveTo(compX, compY - 18); ctx.lineTo(compX, compY + 18);
-            ctx.moveTo(compX - 18, compY); ctx.lineTo(compX + 18, compY);
+            ctx.moveTo(0, -18); ctx.lineTo(0, 18);
+            ctx.moveTo(-18, 0); ctx.lineTo(18, 0);
             ctx.stroke();
             ctx.font = '700 11px ui-monospace, sans-serif';
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
-            ctx.fillText('N', compX, compY - 26);
-            ctx.fillText('S', compX, compY + 26);
-            ctx.fillText('W', compX - 27, compY);
-            ctx.fillText('E', compX + 27, compY);
+            ctx.fillText('N', 0, -26);
+            ctx.fillText('S', 0, 26);
+            ctx.fillText('W', -27, 0);
+            ctx.fillText('E', 27, 0);
+            ctx.restore();
 
             ctx.restore();
 
@@ -1059,10 +1843,1455 @@
 
             return {
                 dataUrl: canvas.toDataURL('image/png'),
-                title: currentItem ? `루나 100 · L${currentItem.id} ${currentItem.name.split('(')[0].trim()}` : '루나 100 챌린지 달 화각 인쇄',
+                title: canCropSensorFov
+                    ? `루나 100 · 촬영센서 화각 인쇄 (${sensorFovState.label})`
+                    : currentItem
+                    ? `루나 100 · L${currentItem.id} ${currentItem.name.split('(')[0].trim()}`
+                    : '루나 100 챌린지 달 화각 인쇄',
                 mode: isInverted ? 'inverted' : 'as-is',
+                sensorFovOnly: canCropSensorFov,
+                sensorFovAvailable: Boolean(sensorFovState.enabled),
+                sensorLabel: sensorFovState.enabled ? sensorFovState.label : '',
                 filenameBase: currentItem ? `noxchart-luna100-L${currentItem.id}` : 'noxchart-luna100-map',
             };
+        }
+
+        // ============================================================
+        // 장비 조합 화각 (경통·바로우·카메라/아이피스 조합 + 성도 연동)
+        // ============================================================
+        const MOON_RADIUS_KM = 1737.4;
+        const KM_PER_DEG_LAT = (Math.PI * MOON_RADIUS_KM) / 180;
+        const FOV_BUILDER_STORAGE_KEY = 'noxchart_lunar_fov_builder_v1';
+
+        const FALLBACK_EQUIPMENT_PRESETS = [
+            { id: 'fb_tel_c8', category: 'telescope', brand: 'Celestron', name: 'Celestron C8 (203/2032 SCT)', apertureMm: 203, focalLengthMm: 2032 },
+            { id: 'fb_tel_mak127', category: 'telescope', brand: 'Sky-Watcher', name: 'Sky-Watcher Skymax 127 (127/1500 Mak)', apertureMm: 127, focalLengthMm: 1500 },
+            { id: 'fb_tel_n150', category: 'telescope', brand: 'Sky-Watcher', name: 'Sky-Watcher 150/750 뉴턴', apertureMm: 150, focalLengthMm: 750 },
+            { id: 'fb_tel_dob200', category: 'telescope', brand: 'GSO', name: '8인치 돕소니언 (200/1200)', apertureMm: 200, focalLengthMm: 1200 },
+            { id: 'fb_tel_ed80', category: 'telescope', brand: 'Sky-Watcher', name: 'Evostar 80ED (80/600 굴절)', apertureMm: 80, focalLengthMm: 600 },
+            { id: 'fb_tel_102ed', category: 'telescope', brand: 'Askar', name: '102mm F7 굴절 (102/714)', apertureMm: 102, focalLengthMm: 714 },
+            { id: 'fb_tel_s50', category: 'telescope', brand: 'ZWO', name: 'ZWO Seestar S50 (스마트)', apertureMm: 50, focalLengthMm: 250, sensorWidthMm: 3.16, sensorHeightMm: 5.62, pixelSizeUm: 2.9, isSmartTelescope: true },
+            { id: 'fb_tel_dwarf3', category: 'telescope', brand: 'DWARFLAB', name: 'DWARF 3 (스마트)', apertureMm: 35, focalLengthMm: 150, sensorWidthMm: 7.68, sensorHeightMm: 4.32, pixelSizeUm: 2.0, isSmartTelescope: true },
+            { id: 'fb_bar_063', category: 'barlow', brand: 'Celestron', name: 'f/6.3 리듀서 (0.63×)', factor: 0.63 },
+            { id: 'fb_bar_08', category: 'barlow', brand: 'Generic', name: '0.8× 리듀서/플래트너', factor: 0.8 },
+            { id: 'fb_bar_2x', category: 'barlow', brand: 'Tele Vue', name: '2× 바로우 렌즈', factor: 2.0 },
+            { id: 'fb_bar_25x', category: 'barlow', brand: 'Tele Vue', name: '2.5× 파워메이트', factor: 2.5 },
+            { id: 'fb_bar_3x', category: 'barlow', brand: 'Tele Vue', name: '3× 바로우 렌즈', factor: 3.0 },
+            { id: 'fb_bar_5x', category: 'barlow', brand: 'Tele Vue', name: '5× 파워메이트', factor: 5.0 },
+            { id: 'fb_cam_585', category: 'camera', brand: 'ZWO', name: 'ASI585MC (IMX585 · 11.1×6.3mm)', sensorWidthMm: 11.14, sensorHeightMm: 6.26, pixelSizeUm: 2.9 },
+            { id: 'fb_cam_533', category: 'camera', brand: 'ZWO', name: 'ASI533MC Pro (11.3×11.3mm)', sensorWidthMm: 11.31, sensorHeightMm: 11.31, pixelSizeUm: 3.76 },
+            { id: 'fb_cam_678', category: 'camera', brand: 'ZWO', name: 'ASI678MC (행성/달 · 7.7×4.3mm)', sensorWidthMm: 7.68, sensorHeightMm: 4.32, pixelSizeUm: 2.0 },
+            { id: 'fb_cam_290', category: 'camera', brand: 'ZWO', name: 'ASI290MM/MC (5.6×3.2mm)', sensorWidthMm: 5.6, sensorHeightMm: 3.2, pixelSizeUm: 2.9 },
+            { id: 'fb_cam_2600', category: 'camera', brand: 'ZWO', name: 'ASI2600MC / APS-C (23.5×15.7mm)', sensorWidthMm: 23.5, sensorHeightMm: 15.7, pixelSizeUm: 3.76 },
+            { id: 'fb_cam_ff', category: 'camera', brand: 'DSLR', name: '풀프레임 DSLR/미러리스 (36×24mm)', sensorWidthMm: 36.0, sensorHeightMm: 24.0, pixelSizeUm: 5.9 },
+            { id: 'fb_ep_32', category: 'eyepiece', brand: 'Plössl', name: '32mm Plössl (52°)', focalLengthMm: 32, afovDeg: 52 },
+            { id: 'fb_ep_24', category: 'eyepiece', brand: 'ES', name: '24mm 68° 광시야', focalLengthMm: 24, afovDeg: 68 },
+            { id: 'fb_ep_175', category: 'eyepiece', brand: 'Baader', name: 'Morpheus 17.5mm (76°)', focalLengthMm: 17.5, afovDeg: 76 },
+            { id: 'fb_ep_14', category: 'eyepiece', brand: 'ES', name: '14mm 82° 초광시야', focalLengthMm: 14, afovDeg: 82 },
+            { id: 'fb_ep_10', category: 'eyepiece', brand: 'Delos', name: '10mm 72° 행성/달', focalLengthMm: 10, afovDeg: 72 },
+            { id: 'fb_ep_67', category: 'eyepiece', brand: 'ES', name: '6.7mm 82° 고배율', focalLengthMm: 6.7, afovDeg: 82 },
+            { id: 'fb_ep_5', category: 'eyepiece', brand: 'Pentax', name: 'XW 5mm (70°)', focalLengthMm: 5, afovDeg: 70 },
+        ];
+
+        const equipmentCatalogState = {
+            lockerItems: [],
+            activeIds: {},
+            sensorActiveIds: {},
+            presets: FALLBACK_EQUIPMENT_PRESETS.slice(),
+            receivedFromParent: false,
+        };
+
+        const chartSyncedFovSnapshot = {
+            synced: false,
+            widthDeg: 0.73,
+            heightDeg: 1.29,
+            baseWidthDeg: 0.73,
+            baseHeightDeg: 1.29,
+            mosaicScaleW: 1,
+            mosaicScaleH: 1,
+            rotationDeg: 0,
+            color: '#38bdf8',
+            label: '성도 촬영센서 화각',
+        };
+
+        const fovBuilderState = {
+            panelOpen: false,
+            mode: 'camera',
+            telescopeId: 'fb_tel_c8',
+            telFlMm: 2032,
+            telApertureMm: 203,
+            telName: 'Celestron C8',
+            telIsSmart: false,
+            barlowId: 'none',
+            barlowFactor: 1.0,
+            barlowName: '',
+            cameraId: 'fb_cam_585',
+            camWidthMm: 11.14,
+            camHeightMm: 6.26,
+            camPixelUm: 2.9,
+            camName: 'ASI585MC',
+            eyepieceId: 'fb_ep_10',
+            epFlMm: 10,
+            epAfovDeg: 72,
+            epName: '10mm 72°',
+            eyepieceVignette: false,
+            rotationDeg: 0,
+            color: '#38bdf8',
+            userCustomized: false,
+        };
+
+        const sensorFovState = {
+            enabled: false,
+            userToggled: false,
+            synced: false,
+            shape: 'rect',
+            widthDeg: 0.73,
+            heightDeg: 1.29,
+            baseWidthDeg: 0.73,
+            baseHeightDeg: 1.29,
+            mosaicScaleW: 1,
+            mosaicScaleH: 1,
+            rotationDeg: 0,
+            color: '#38bdf8',
+            label: '장비 화각',
+            magnification: null,
+            exitPupilMm: null,
+            arcsecPerPx: null,
+            kmPerPx: null,
+            effectiveFlMm: null,
+            fRatio: null,
+            eyepieceVignette: false,
+            moonDistanceKm: 384400,
+            moonAngularDiamDeg: 2 * Math.atan(MOON_RADIUS_KM / 384400) * (180 / Math.PI),
+        };
+
+        function escapeHtml(str) {
+            return String(str || '').replace(/[&<>"']/g, (ch) => ({
+                '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+            })[ch] || ch);
+        }
+
+        function formatFovSpanDeg(deg) {
+            if (!Number.isFinite(deg)) return '—';
+            if (deg < 1) {
+                const arcmin = deg * 60;
+                return arcmin < 10 ? `${arcmin.toFixed(1)}′` : `${arcmin.toFixed(0)}′`;
+            }
+            return `${deg.toFixed(2)}°`;
+        }
+
+        function computeSensorLunarSpanKm() {
+            const distKm = Math.max(300000, Number(sensorFovState.moonDistanceKm) || 384400);
+            const wRad = (Math.max(0.005, sensorFovState.widthDeg) * Math.PI) / 180;
+            const hRad = (Math.max(0.005, sensorFovState.heightDeg) * Math.PI) / 180;
+            return {
+                spanWKm: 2 * distKm * Math.tan(wRad / 2),
+                spanHKm: 2 * distKm * Math.tan(hRad / 2),
+            };
+        }
+
+        function getCurrentLunarPxPerKm() {
+            const container = document.getElementById('map-container');
+            if (!container || !map) return null;
+            const cw = container.clientWidth;
+            const ch = container.clientHeight;
+            if (cw <= 0 || ch <= 0) return null;
+            const center = map.getCenter();
+            const lat0 = Math.max(-80, Math.min(80, center.lat));
+            const p0 = map.latLngToContainerPoint([lat0, center.lng]);
+            const p1 = map.latLngToContainerPoint([lat0 + 1, center.lng]);
+            const pxPerDeg = Math.abs(p1.y - p0.y);
+            if (!Number.isFinite(pxPerDeg) || pxPerDeg <= 0) return null;
+            return { pxPerKm: pxPerDeg / KM_PER_DEG_LAT, cw, ch };
+        }
+
+        function findEquipmentById(category, id) {
+            if (!id || id === 'custom' || id === 'none') return null;
+            const fromLocker = equipmentCatalogState.lockerItems.find((x) => x.category === category && x.id === id);
+            if (fromLocker) return fromLocker;
+            return equipmentCatalogState.presets.find((x) => x.category === category && x.id === id) || null;
+        }
+
+        function shortenEquipName(name, maxLen = 20) {
+            const s = String(name || '').replace(/\([^)]*\)/g, '').trim();
+            return s.length > maxLen ? `${s.slice(0, maxLen - 1)}…` : s;
+        }
+
+        function saveFovBuilderPrefs() {
+            try {
+                const payload = {
+                    mode: fovBuilderState.mode,
+                    telescopeId: fovBuilderState.telescopeId,
+                    telFlMm: fovBuilderState.telFlMm,
+                    telApertureMm: fovBuilderState.telApertureMm,
+                    telName: fovBuilderState.telName,
+                    telIsSmart: fovBuilderState.telIsSmart,
+                    barlowId: fovBuilderState.barlowId,
+                    barlowFactor: fovBuilderState.barlowFactor,
+                    barlowName: fovBuilderState.barlowName,
+                    cameraId: fovBuilderState.cameraId,
+                    camWidthMm: fovBuilderState.camWidthMm,
+                    camHeightMm: fovBuilderState.camHeightMm,
+                    camPixelUm: fovBuilderState.camPixelUm,
+                    camName: fovBuilderState.camName,
+                    eyepieceId: fovBuilderState.eyepieceId,
+                    epFlMm: fovBuilderState.epFlMm,
+                    epAfovDeg: fovBuilderState.epAfovDeg,
+                    epName: fovBuilderState.epName,
+                    eyepieceVignette: fovBuilderState.eyepieceVignette,
+                    rotationDeg: fovBuilderState.rotationDeg,
+                    color: fovBuilderState.color,
+                    userCustomized: fovBuilderState.userCustomized,
+                };
+                localStorage.setItem(FOV_BUILDER_STORAGE_KEY, JSON.stringify(payload));
+            } catch (_) {}
+        }
+
+        function loadFovBuilderPrefs() {
+            try {
+                const raw = localStorage.getItem(FOV_BUILDER_STORAGE_KEY);
+                if (!raw) return false;
+                const parsed = JSON.parse(raw);
+                if (!parsed || typeof parsed !== 'object') return false;
+                if (['camera', 'eyepiece', 'sync'].includes(parsed.mode)) fovBuilderState.mode = parsed.mode;
+                if (typeof parsed.telescopeId === 'string') fovBuilderState.telescopeId = parsed.telescopeId;
+                if (Number(parsed.telFlMm) > 0) fovBuilderState.telFlMm = Number(parsed.telFlMm);
+                if (Number(parsed.telApertureMm) > 0) fovBuilderState.telApertureMm = Number(parsed.telApertureMm);
+                if (typeof parsed.telName === 'string') fovBuilderState.telName = parsed.telName;
+                fovBuilderState.telIsSmart = Boolean(parsed.telIsSmart);
+                if (typeof parsed.barlowId === 'string') fovBuilderState.barlowId = parsed.barlowId;
+                if (Number(parsed.barlowFactor) > 0) fovBuilderState.barlowFactor = Number(parsed.barlowFactor);
+                if (typeof parsed.barlowName === 'string') fovBuilderState.barlowName = parsed.barlowName;
+                if (typeof parsed.cameraId === 'string') fovBuilderState.cameraId = parsed.cameraId;
+                if (Number(parsed.camWidthMm) > 0) fovBuilderState.camWidthMm = Number(parsed.camWidthMm);
+                if (Number(parsed.camHeightMm) > 0) fovBuilderState.camHeightMm = Number(parsed.camHeightMm);
+                if (Number(parsed.camPixelUm) >= 0) fovBuilderState.camPixelUm = Number(parsed.camPixelUm);
+                if (typeof parsed.camName === 'string') fovBuilderState.camName = parsed.camName;
+                if (typeof parsed.eyepieceId === 'string') fovBuilderState.eyepieceId = parsed.eyepieceId;
+                if (Number(parsed.epFlMm) > 0) fovBuilderState.epFlMm = Number(parsed.epFlMm);
+                if (Number(parsed.epAfovDeg) > 0) fovBuilderState.epAfovDeg = Number(parsed.epAfovDeg);
+                if (typeof parsed.epName === 'string') fovBuilderState.epName = parsed.epName;
+                fovBuilderState.eyepieceVignette = Boolean(parsed.eyepieceVignette);
+                if (Number.isFinite(Number(parsed.rotationDeg))) fovBuilderState.rotationDeg = Number(parsed.rotationDeg);
+                if (typeof parsed.color === 'string' && parsed.color) fovBuilderState.color = parsed.color;
+                fovBuilderState.userCustomized = Boolean(parsed.userCustomized);
+                return true;
+            } catch (_) {
+                return false;
+            }
+        }
+
+        function populateFovSelectOptions() {
+            const telSel = document.getElementById('fov-tel-select');
+            const barSel = document.getElementById('fov-barlow-select');
+            const camSel = document.getElementById('fov-cam-select');
+            const epSel = document.getElementById('fov-ep-select');
+            if (!telSel || !barSel || !camSel || !epSel) return;
+
+            const buildGroupedOptions = (sel, category, selectedId, includeNoneLabel) => {
+                sel.innerHTML = '';
+                if (includeNoneLabel) {
+                    const optNone = document.createElement('option');
+                    optNone.value = 'none';
+                    optNone.textContent = includeNoneLabel;
+                    sel.appendChild(optNone);
+                }
+
+                const lockerList = equipmentCatalogState.lockerItems.filter((x) => x.category === category);
+                if (lockerList.length > 0) {
+                    const og = document.createElement('optgroup');
+                    og.label = '★ 내 장비 (장비 보관함)';
+                    lockerList.forEach((it) => {
+                        const opt = document.createElement('option');
+                        opt.value = it.id;
+                        if (category === 'telescope') {
+                            const spec = it.focalLengthMm ? ` (${it.apertureMm ? `${it.apertureMm}/` : ''}${it.focalLengthMm}mm)` : '';
+                            opt.textContent = `★ ${it.name}${spec}`;
+                        } else if (category === 'barlow') {
+                            opt.textContent = `★ ${it.name} (${it.factor || 1}×)`;
+                        } else if (category === 'camera') {
+                            const spec = it.sensorWidthMm && it.sensorHeightMm ? ` (${it.sensorWidthMm}×${it.sensorHeightMm}mm)` : '';
+                            opt.textContent = `★ ${it.name}${spec}`;
+                        } else if (category === 'eyepiece') {
+                            const spec = it.focalLengthMm ? ` (${it.focalLengthMm}mm · ${it.afovDeg || 68}°)` : '';
+                            opt.textContent = `★ ${it.name}${spec}`;
+                        }
+                        og.appendChild(opt);
+                    });
+                    sel.appendChild(og);
+                }
+
+                const presetList = equipmentCatalogState.presets.filter((x) => x.category === category);
+                if (presetList.length > 0) {
+                    const ogP = document.createElement('optgroup');
+                    ogP.label = '대표 장비 프리셋';
+                    presetList.forEach((it) => {
+                        const opt = document.createElement('option');
+                        opt.value = it.id;
+                        if (category === 'telescope') {
+                            const spec = it.focalLengthMm ? ` (${it.apertureMm ? `${it.apertureMm}/` : ''}${it.focalLengthMm}mm)` : '';
+                            opt.textContent = `${it.name}${spec}`;
+                        } else if (category === 'barlow') {
+                            opt.textContent = `${it.name}${it.factor ? ` (${it.factor}×)` : ''}`;
+                        } else if (category === 'camera') {
+                            const spec = it.sensorWidthMm && it.sensorHeightMm ? ` (${it.sensorWidthMm}×${it.sensorHeightMm}mm)` : '';
+                            opt.textContent = `${it.name}${spec}`;
+                        } else if (category === 'eyepiece') {
+                            const spec = it.focalLengthMm ? ` (${it.focalLengthMm}mm · ${it.afovDeg || 68}°)` : '';
+                            opt.textContent = `${it.name}${spec}`;
+                        }
+                        ogP.appendChild(opt);
+                    });
+                    sel.appendChild(ogP);
+                }
+
+                const optCustom = document.createElement('option');
+                optCustom.value = 'custom';
+                optCustom.textContent = '✏️ 직접 입력';
+                sel.appendChild(optCustom);
+
+                const hasVal = Array.from(sel.options).some((o) => o.value === selectedId);
+                sel.value = hasVal ? selectedId : (includeNoneLabel ? 'none' : 'custom');
+            };
+
+            buildGroupedOptions(telSel, 'telescope', fovBuilderState.telescopeId, null);
+            buildGroupedOptions(barSel, 'barlow', fovBuilderState.barlowId, '없음 (1.0× 기본)');
+            buildGroupedOptions(camSel, 'camera', fovBuilderState.cameraId, null);
+            buildGroupedOptions(epSel, 'eyepiece', fovBuilderState.eyepieceId, null);
+        }
+
+        function applyEquipmentDefaultsFromLockerIfNeeded() {
+            if (fovBuilderState.userCustomized) return;
+            const activeTelId = equipmentCatalogState.sensorActiveIds?.telescope || equipmentCatalogState.activeIds?.telescope;
+            const activeBarId = equipmentCatalogState.sensorActiveIds?.barlow || equipmentCatalogState.activeIds?.barlow;
+            const activeCamId = equipmentCatalogState.activeIds?.camera;
+            const activeEpId = equipmentCatalogState.activeIds?.eyepiece;
+
+            const tel = findEquipmentById('telescope', activeTelId) || equipmentCatalogState.lockerItems.find((x) => x.category === 'telescope');
+            if (tel && Number(tel.focalLengthMm) > 0) {
+                fovBuilderState.telescopeId = tel.id;
+                fovBuilderState.telFlMm = Number(tel.focalLengthMm);
+                fovBuilderState.telApertureMm = Number(tel.apertureMm) || 100;
+                fovBuilderState.telName = tel.name;
+                fovBuilderState.telIsSmart = Boolean(tel.isSmartTelescope && tel.sensorWidthMm && tel.sensorHeightMm);
+                if (fovBuilderState.telIsSmart) {
+                    fovBuilderState.camWidthMm = Number(tel.sensorWidthMm);
+                    fovBuilderState.camHeightMm = Number(tel.sensorHeightMm);
+                    fovBuilderState.camPixelUm = Number(tel.pixelSizeUm) || 0;
+                    fovBuilderState.camName = tel.name;
+                    fovBuilderState.barlowId = 'none';
+                    fovBuilderState.barlowFactor = 1.0;
+                    fovBuilderState.barlowName = '';
+                }
+            }
+            if (!fovBuilderState.telIsSmart && activeBarId) {
+                const bar = findEquipmentById('barlow', activeBarId);
+                if (bar && Number(bar.factor) > 0) {
+                    fovBuilderState.barlowId = bar.id;
+                    fovBuilderState.barlowFactor = Number(bar.factor);
+                    fovBuilderState.barlowName = bar.name;
+                }
+            }
+            if (!fovBuilderState.telIsSmart) {
+                const cam = findEquipmentById('camera', activeCamId) || equipmentCatalogState.lockerItems.find((x) => x.category === 'camera');
+                if (cam && Number(cam.sensorWidthMm) > 0 && Number(cam.sensorHeightMm) > 0) {
+                    fovBuilderState.cameraId = cam.id;
+                    fovBuilderState.camWidthMm = Number(cam.sensorWidthMm);
+                    fovBuilderState.camHeightMm = Number(cam.sensorHeightMm);
+                    fovBuilderState.camPixelUm = Number(cam.pixelSizeUm) || 0;
+                    fovBuilderState.camName = cam.name;
+                }
+            }
+            const ep = findEquipmentById('eyepiece', activeEpId) || equipmentCatalogState.lockerItems.find((x) => x.category === 'eyepiece');
+            if (ep && Number(ep.focalLengthMm) > 0) {
+                fovBuilderState.eyepieceId = ep.id;
+                fovBuilderState.epFlMm = Number(ep.focalLengthMm);
+                fovBuilderState.epAfovDeg = Number(ep.afovDeg) || 68;
+                fovBuilderState.epName = ep.name;
+            }
+        }
+
+        function recomputeFovFromBuilder(triggerOverlay = true) {
+            const distKm = Math.max(300000, Number(sensorFovState.moonDistanceKm) || 384400);
+            const moonDiamDeg = sensorFovState.moonAngularDiamDeg || 0.518;
+
+            if (fovBuilderState.mode === 'sync') {
+                sensorFovState.shape = 'rect';
+                sensorFovState.widthDeg = chartSyncedFovSnapshot.widthDeg;
+                sensorFovState.heightDeg = chartSyncedFovSnapshot.heightDeg;
+                sensorFovState.baseWidthDeg = chartSyncedFovSnapshot.baseWidthDeg;
+                sensorFovState.baseHeightDeg = chartSyncedFovSnapshot.baseHeightDeg;
+                sensorFovState.mosaicScaleW = chartSyncedFovSnapshot.mosaicScaleW;
+                sensorFovState.mosaicScaleH = chartSyncedFovSnapshot.mosaicScaleH;
+                sensorFovState.rotationDeg = chartSyncedFovSnapshot.rotationDeg;
+                sensorFovState.color = chartSyncedFovSnapshot.color || fovBuilderState.color || '#38bdf8';
+                sensorFovState.label = chartSyncedFovSnapshot.label || '성도 촬영센서 화각';
+                sensorFovState.magnification = null;
+                sensorFovState.exitPupilMm = null;
+                sensorFovState.arcsecPerPx = null;
+                sensorFovState.kmPerPx = null;
+                sensorFovState.effectiveFlMm = null;
+                sensorFovState.fRatio = null;
+                sensorFovState.eyepieceVignette = false;
+            } else {
+                const telFl = Math.max(30, Number(fovBuilderState.telFlMm) || 1000);
+                const telAp = Math.max(10, Number(fovBuilderState.telApertureMm) || 100);
+                const isSmartCam = fovBuilderState.mode === 'camera' && fovBuilderState.telIsSmart;
+                const factor = isSmartCam ? 1.0 : Math.max(0.25, Math.min(8, Number(fovBuilderState.barlowFactor) || 1.0));
+                const effFl = telFl * factor;
+                const fRatio = effFl / telAp;
+                const factorTag = Math.abs(factor - 1.0) >= 0.02 ? ` ×${Number(factor.toFixed(2))}` : '';
+                const telShort = fovBuilderState.telescopeId === 'custom'
+                    ? `${Math.round(telAp)}/${Math.round(telFl)}mm`
+                    : shortenEquipName(fovBuilderState.telName, 18);
+
+                sensorFovState.mosaicScaleW = 1;
+                sensorFovState.mosaicScaleH = 1;
+                sensorFovState.color = fovBuilderState.color || '#38bdf8';
+                sensorFovState.effectiveFlMm = effFl;
+                sensorFovState.fRatio = fRatio;
+
+                if (fovBuilderState.mode === 'eyepiece') {
+                    const epFl = Math.max(1.5, Number(fovBuilderState.epFlMm) || 10);
+                    const afov = Math.max(25, Math.min(125, Number(fovBuilderState.epAfovDeg) || 68));
+                    const mag = effFl / epFl;
+                    const tfovDeg = Math.max(0.01, Math.min(12, afov / mag));
+                    const exitPupil = telAp / mag;
+                    const epShort = fovBuilderState.eyepieceId === 'custom'
+                        ? `${epFl}mm(${afov}°)`
+                        : shortenEquipName(fovBuilderState.epName, 16);
+
+                    sensorFovState.shape = 'circle';
+                    sensorFovState.widthDeg = tfovDeg;
+                    sensorFovState.heightDeg = tfovDeg;
+                    sensorFovState.baseWidthDeg = tfovDeg;
+                    sensorFovState.baseHeightDeg = tfovDeg;
+                    sensorFovState.rotationDeg = 0;
+                    sensorFovState.magnification = mag;
+                    sensorFovState.exitPupilMm = exitPupil;
+                    sensorFovState.arcsecPerPx = null;
+                    sensorFovState.kmPerPx = null;
+                    sensorFovState.eyepieceVignette = Boolean(fovBuilderState.eyepieceVignette);
+                    sensorFovState.label = `${telShort}${factorTag} + ${epShort} (${Math.round(mag)}×)`;
+                } else {
+                    const camW = Math.max(0.5, Number(fovBuilderState.camWidthMm) || 11.14);
+                    const camH = Math.max(0.5, Number(fovBuilderState.camHeightMm) || 6.26);
+                    const pxUm = Math.max(0, Number(fovBuilderState.camPixelUm) || 0);
+                    const wDeg = 2 * Math.atan(camW / (2 * effFl)) * (180 / Math.PI);
+                    const hDeg = 2 * Math.atan(camH / (2 * effFl)) * (180 / Math.PI);
+                    const arcsecPerPx = pxUm > 0 ? (pxUm / effFl) * 206.264806 : null;
+                    const kmPerPx = arcsecPerPx ? distKm * ((arcsecPerPx * Math.PI) / (180 * 3600)) : null;
+                    const camShort = fovBuilderState.cameraId === 'custom'
+                        ? `${camW.toFixed(1)}×${camH.toFixed(1)}mm`
+                        : shortenEquipName(fovBuilderState.camName, 16);
+
+                    sensorFovState.shape = 'rect';
+                    sensorFovState.widthDeg = wDeg;
+                    sensorFovState.heightDeg = hDeg;
+                    sensorFovState.baseWidthDeg = wDeg;
+                    sensorFovState.baseHeightDeg = hDeg;
+                    sensorFovState.rotationDeg = Number(fovBuilderState.rotationDeg) || 0;
+                    sensorFovState.magnification = null;
+                    sensorFovState.exitPupilMm = null;
+                    sensorFovState.arcsecPerPx = arcsecPerPx;
+                    sensorFovState.kmPerPx = kmPerPx;
+                    sensorFovState.eyepieceVignette = false;
+                    sensorFovState.label = isSmartCam ? telShort : `${telShort}${factorTag} + ${camShort}`;
+                }
+            }
+
+            syncFovBuilderUiValues(moonDiamDeg);
+            if (triggerOverlay) {
+                updateSensorFovOverlay();
+                scheduleLunarInsetRender();
+            }
+        }
+
+        function syncFovBuilderUiValues(moonDiamDeg) {
+            const mode = fovBuilderState.mode;
+            document.querySelectorAll('.fov-mode-tab').forEach((btn) => {
+                btn.classList.toggle('active', btn.getAttribute('data-fov-mode') === mode);
+            });
+
+            const comboFields = document.getElementById('fov-combo-fields');
+            const syncInfo = document.getElementById('fov-sync-info');
+            const camGroup = document.getElementById('fov-camera-group');
+            const epGroup = document.getElementById('fov-eyepiece-group');
+            const rotGroup = document.getElementById('fov-rot-group');
+            const barGroup = document.getElementById('fov-barlow-group');
+            const smartBadge = document.getElementById('fov-smart-badge');
+
+            if (comboFields) comboFields.style.display = mode === 'sync' ? 'none' : 'flex';
+            if (syncInfo) syncInfo.style.display = mode === 'sync' ? 'block' : 'none';
+            if (camGroup) camGroup.style.display = mode === 'camera' ? 'flex' : 'none';
+            if (epGroup) epGroup.style.display = mode === 'eyepiece' ? 'flex' : 'none';
+            if (rotGroup) rotGroup.style.display = mode === 'camera' ? 'flex' : 'none';
+
+            const isSmartCam = mode === 'camera' && fovBuilderState.telIsSmart;
+            if (smartBadge) smartBadge.style.display = isSmartCam ? 'inline' : 'none';
+            if (barGroup) barGroup.style.display = isSmartCam ? 'none' : 'flex';
+
+            const camSel = document.getElementById('fov-cam-select');
+            const camWIn = document.getElementById('fov-cam-w');
+            const camHIn = document.getElementById('fov-cam-h');
+            const camPxIn = document.getElementById('fov-cam-px');
+            if (camSel) camSel.disabled = isSmartCam;
+            if (camWIn) { camWIn.disabled = isSmartCam; if (document.activeElement !== camWIn) camWIn.value = Number(fovBuilderState.camWidthMm.toFixed(2)); }
+            if (camHIn) { camHIn.disabled = isSmartCam; if (document.activeElement !== camHIn) camHIn.value = Number(fovBuilderState.camHeightMm.toFixed(2)); }
+            if (camPxIn) { camPxIn.disabled = isSmartCam; if (document.activeElement !== camPxIn) camPxIn.value = Number((fovBuilderState.camPixelUm || 0).toFixed(2)); }
+
+            const telFlIn = document.getElementById('fov-tel-fl');
+            const telApIn = document.getElementById('fov-tel-ap');
+            const barFacIn = document.getElementById('fov-barlow-factor');
+            const epFlIn = document.getElementById('fov-ep-fl');
+            const epAfovIn = document.getElementById('fov-ep-afov');
+            const epVigIn = document.getElementById('fov-ep-vignette');
+            const rotSlider = document.getElementById('fov-rot-slider');
+            const rotVal = document.getElementById('fov-rot-val');
+
+            if (telFlIn && document.activeElement !== telFlIn) telFlIn.value = Math.round(fovBuilderState.telFlMm);
+            if (telApIn && document.activeElement !== telApIn) telApIn.value = Math.round(fovBuilderState.telApertureMm);
+            if (barFacIn && document.activeElement !== barFacIn) barFacIn.value = Number(fovBuilderState.barlowFactor.toFixed(2));
+            if (epFlIn && document.activeElement !== epFlIn) epFlIn.value = Number(fovBuilderState.epFlMm.toFixed(1));
+            if (epAfovIn && document.activeElement !== epAfovIn) epAfovIn.value = Math.round(fovBuilderState.epAfovDeg);
+            if (epVigIn) epVigIn.checked = Boolean(fovBuilderState.eyepieceVignette);
+            if (rotSlider) rotSlider.value = Math.round(fovBuilderState.rotationDeg);
+            if (rotVal) rotVal.textContent = `${Math.round(fovBuilderState.rotationDeg)}°`;
+
+            const syncPreview = document.getElementById('fov-sync-label-preview');
+            if (syncPreview) {
+                syncPreview.textContent = `${chartSyncedFovSnapshot.label} (${formatFovSpanDeg(chartSyncedFovSnapshot.widthDeg)} × ${formatFovSpanDeg(chartSyncedFovSnapshot.heightDeg)})`;
+            }
+
+            document.querySelectorAll('#fov-color-swatches .fov-swatch-btn').forEach((btn) => {
+                btn.classList.toggle('active', btn.getAttribute('data-color') === fovBuilderState.color);
+            });
+
+            const applyBtn = document.getElementById('btn-fov-apply-toggle');
+            if (applyBtn) {
+                applyBtn.classList.toggle('is-on', sensorFovState.enabled);
+                applyBtn.textContent = sensorFovState.enabled ? '✓ 화각 표시 중 (끄기)' : '화각 표시 켜기';
+            }
+
+            const summaryEl = document.getElementById('fov-calc-summary');
+            if (summaryEl) {
+                const { spanWKm, spanHKm } = computeSensorLunarSpanKm();
+                const pctW = Math.round((sensorFovState.widthDeg / (moonDiamDeg || 0.518)) * 100);
+                const pctH = Math.round((sensorFovState.heightDeg / (moonDiamDeg || 0.518)) * 100);
+                if (sensorFovState.shape === 'circle') {
+                    const magStr = sensorFovState.magnification ? `${Math.round(sensorFovState.magnification)}×` : '—';
+                    const epStr = sensorFovState.exitPupilMm ? `${sensorFovState.exitPupilMm.toFixed(2)} mm` : '—';
+                    const flStr = sensorFovState.effectiveFlMm ? `${Math.round(sensorFovState.effectiveFlMm).toLocaleString()}mm` : '—';
+                    summaryEl.innerHTML = `
+                        <div class="fov-summary-grid">
+                            <div class="fov-stat-item"><span class="fov-stat-k">배율 / 사출동공</span><span class="fov-stat-v" style="color:#7dd3fc;">${magStr} · ${epStr}</span></div>
+                            <div class="fov-stat-item"><span class="fov-stat-k">실시야각 (TFOV)</span><span class="fov-stat-v">${formatFovSpanDeg(sensorFovState.widthDeg)}</span></div>
+                            <div class="fov-stat-item"><span class="fov-stat-k">월면 시야 직경</span><span class="fov-stat-v">${Math.round(spanWKm).toLocaleString()} km (${pctW}%)</span></div>
+                            <div class="fov-stat-item"><span class="fov-stat-k">유효 초점거리</span><span class="fov-stat-v">${flStr}</span></div>
+                        </div>
+                    `;
+                } else {
+                    const flStr = sensorFovState.effectiveFlMm
+                        ? `${Math.round(sensorFovState.effectiveFlMm).toLocaleString()}mm (F/${sensorFovState.fRatio.toFixed(1)})`
+                        : '성도 연동';
+                    const resStr = sensorFovState.arcsecPerPx
+                        ? `${sensorFovState.arcsecPerPx.toFixed(2)}″/px (${sensorFovState.kmPerPx.toFixed(2)}km/px)`
+                        : '—';
+                    summaryEl.innerHTML = `
+                        <div class="fov-summary-grid">
+                            <div class="fov-stat-item"><span class="fov-stat-k">촬영 화각 (W × H)</span><span class="fov-stat-v" style="color:#7dd3fc;">${formatFovSpanDeg(sensorFovState.widthDeg)} × ${formatFovSpanDeg(sensorFovState.heightDeg)}</span></div>
+                            <div class="fov-stat-item"><span class="fov-stat-k">월면 커버리지</span><span class="fov-stat-v">${Math.round(spanWKm).toLocaleString()}×${Math.round(spanHKm).toLocaleString()} km</span></div>
+                            <div class="fov-stat-item"><span class="fov-stat-k">달 시직경 대비</span><span class="fov-stat-v">${pctW}% × ${pctH}%</span></div>
+                            <div class="fov-stat-item"><span class="fov-stat-k">${sensorFovState.arcsecPerPx ? '픽셀 해상도' : '유효 초점 / F수'}</span><span class="fov-stat-v">${sensorFovState.arcsecPerPx ? resStr : flStr}</span></div>
+                        </div>
+                    `;
+                }
+            }
+        }
+
+        function setFovBuilderOpen(open) {
+            fovBuilderState.panelOpen = Boolean(open);
+            const panel = document.getElementById('fov-builder-panel');
+            const gearBtn = document.getElementById('btn-fov-builder');
+            if (panel) panel.classList.toggle('open', fovBuilderState.panelOpen);
+            if (gearBtn) gearBtn.classList.toggle('open', fovBuilderState.panelOpen);
+        }
+
+        function enableLunarFovOverlay(enabled) {
+            sensorFovState.enabled = Boolean(enabled);
+            sensorFovState.userToggled = true;
+            const toggle = document.getElementById('sensor-fov-toggle');
+            if (toggle) toggle.checked = sensorFovState.enabled;
+            syncFovBuilderUiValues(sensorFovState.moonAngularDiamDeg || 0.518);
+            updateSensorFovOverlay();
+            scheduleLunarInsetRender();
+        }
+
+        function fitMapToSensorFov() {
+            const container = document.getElementById('map-container');
+            if (!container || !map) return;
+            const cw = container.clientWidth;
+            const ch = container.clientHeight;
+            if (cw <= 0 || ch <= 0) return;
+
+            const { spanWKm, spanHKm } = computeSensorLunarSpanKm();
+            const isCircle = sensorFovState.shape === 'circle';
+            const desiredPxPerKm = Math.min((cw * 0.62) / spanWKm, (ch * 0.62) / (isCircle ? spanWKm : spanHKm));
+            const scaleInfo = getCurrentLunarPxPerKm();
+            if (!scaleInfo || scaleInfo.pxPerKm <= 0) return;
+            const zoomDelta = Math.log2(desiredPxPerKm / scaleInfo.pxPerKm);
+            const targetZoom = Math.max(2, Math.min(8, map.getZoom() + zoomDelta));
+            map.flyTo(map.getCenter(), targetZoom, { duration: 0.7 });
+        }
+
+        function updateSensorFovOverlay() {
+            const overlay = document.getElementById('sensor-fov-overlay');
+            const hud = document.getElementById('sensor-fov-hud');
+            const svg = document.getElementById('sensor-fov-svg');
+            const labelWrap = document.getElementById('sensor-fov-label');
+            const controlGroup = document.getElementById('fov-control-group');
+            const mapContainer = document.getElementById('map-container');
+            if (!overlay || !hud || !svg) return;
+
+            if (labelWrap) labelWrap.classList.toggle('is-active', sensorFovState.enabled);
+            if (controlGroup) controlGroup.classList.toggle('is-active', sensorFovState.enabled);
+            if (mapContainer) mapContainer.classList.toggle('fov-hud-visible', sensorFovState.enabled);
+
+            if (!sensorFovState.enabled) {
+                overlay.classList.remove('visible');
+                hud.classList.remove('visible');
+                return;
+            }
+
+            overlay.classList.add('visible');
+            hud.classList.add('visible');
+
+            const scaleInfo = getCurrentLunarPxPerKm();
+            if (!scaleInfo) return;
+
+            const { pxPerKm, cw, ch } = scaleInfo;
+            const { spanWKm, spanHKm } = computeSensorLunarSpanKm();
+            const isCircle = sensorFovState.shape === 'circle';
+            const boxW = spanWKm * pxPerKm;
+            const boxH = isCircle ? boxW : spanHKm * pxPerKm;
+            const cx = cw / 2;
+            const cy = ch / 2;
+            const rot = isCircle ? 0 : (Number(sensorFovState.rotationDeg) || 0);
+            const color = sensorFovState.color || '#38bdf8';
+
+            const swatchEl = document.getElementById('sensor-hud-swatch');
+            const titleEl = document.getElementById('sensor-hud-title');
+            const subEl = document.getElementById('sensor-hud-sub');
+            if (swatchEl) {
+                swatchEl.style.backgroundColor = color;
+                swatchEl.style.color = color;
+                swatchEl.classList.toggle('is-circle', isCircle);
+            }
+            const mosaicSuffix = (!isCircle && (sensorFovState.mosaicScaleW > 1 || sensorFovState.mosaicScaleH > 1))
+                ? ` · 모자이크 ${sensorFovState.mosaicScaleW}×${sensorFovState.mosaicScaleH}`
+                : '';
+            const rotSuffix = (!isCircle && Math.abs(rot) >= 0.1) ? ` · 회전 ${rot.toFixed(0)}°` : '';
+            if (titleEl) titleEl.textContent = `${sensorFovState.label}${mosaicSuffix}`;
+
+            const moonDiamDeg = sensorFovState.moonAngularDiamDeg || 0.518;
+            const moonPctW = Math.round((sensorFovState.widthDeg / moonDiamDeg) * 100);
+            const moonPctH = Math.round((sensorFovState.heightDeg / moonDiamDeg) * 100);
+            const outsideHint = (boxW > cw * 1.15 && boxH > ch * 1.15) ? ' · (화면 밖 확대)' : '';
+
+            if (subEl) {
+                if (isCircle) {
+                    const epStr = sensorFovState.exitPupilMm ? ` · 사출동공 ${sensorFovState.exitPupilMm.toFixed(1)}mm` : '';
+                    subEl.textContent = `TFOV ${formatFovSpanDeg(sensorFovState.widthDeg)} · 월면 Ø${Math.round(spanWKm).toLocaleString()}km (달 시직경 ${moonPctW}%)${epStr}${outsideHint}`;
+                } else {
+                    const kmText = spanWKm >= 1000
+                        ? `${Math.round(spanWKm).toLocaleString()}×${Math.round(spanHKm).toLocaleString()}km`
+                        : `${Math.round(spanWKm)}×${Math.round(spanHKm)}km`;
+                    subEl.textContent = `${formatFovSpanDeg(sensorFovState.widthDeg)}×${formatFovSpanDeg(sensorFovState.heightDeg)} · 월면 ${kmText} (${moonPctW}%×${moonPctH}%)${rotSuffix}${outsideHint}`;
+                }
+            }
+
+            if (isCircle) {
+                const r = Math.max(1, boxW / 2);
+                const showCrosshair = r >= 16;
+                const showInnerRing = r >= 48;
+                const showTicks = r >= 26;
+                const showTinyRing = r < 9;
+                const safeLabel = escapeHtml(`${sensorFovState.label} · TFOV ${formatFovSpanDeg(sensorFovState.widthDeg)}`);
+                const vignetteHtml = sensorFovState.eyepieceVignette
+                    ? `<path d="M 0 0 H ${cw.toFixed(1)} V ${ch.toFixed(1)} H 0 Z M ${(cx + r).toFixed(1)} ${cy.toFixed(1)} A ${r.toFixed(1)} ${r.toFixed(1)} 0 1 0 ${(cx - r).toFixed(1)} ${cy.toFixed(1)} A ${r.toFixed(1)} ${r.toFixed(1)} 0 1 0 ${(cx + r).toFixed(1)} ${cy.toFixed(1)} Z" fill="rgba(2,6,23,0.72)" fill-rule="evenodd"/>`
+                    : '';
+                const innerRingHtml = showInnerRing
+                    ? `<circle cx="0" cy="0" r="${(r * 0.5).toFixed(1)}" fill="none" stroke="${color}" stroke-opacity="0.26" stroke-width="1" stroke-dasharray="4 5"/>`
+                    : '';
+                const ticksHtml = showTicks
+                    ? `<line x1="0" y1="${(-r).toFixed(1)}" x2="0" y2="${(-r + 8).toFixed(1)}" stroke="${color}" stroke-opacity="0.85" stroke-width="1.6"/>
+                       <line x1="0" y1="${r.toFixed(1)}" x2="0" y2="${(r - 8).toFixed(1)}" stroke="${color}" stroke-opacity="0.85" stroke-width="1.6"/>
+                       <line x1="${(-r).toFixed(1)}" y1="0" x2="${(-r + 8).toFixed(1)}" y2="0" stroke="${color}" stroke-opacity="0.85" stroke-width="1.6"/>
+                       <line x1="${r.toFixed(1)}" y1="0" x2="${(r - 8).toFixed(1)}" y2="0" stroke="${color}" stroke-opacity="0.85" stroke-width="1.6"/>`
+                    : '';
+                const crosshairHtml = showCrosshair
+                    ? `<line x1="-8" y1="0" x2="-2.5" y2="0" stroke="${color}" stroke-opacity="0.8" stroke-width="1.3"/>
+                       <line x1="2.5" y1="0" x2="8" y2="0" stroke="${color}" stroke-opacity="0.8" stroke-width="1.3"/>
+                       <line x1="0" y1="-8" x2="0" y2="-2.5" stroke="${color}" stroke-opacity="0.8" stroke-width="1.3"/>
+                       <line x1="0" y1="2.5" x2="0" y2="8" stroke="${color}" stroke-opacity="0.8" stroke-width="1.3"/>
+                       <circle cx="0" cy="0" r="1.4" fill="${color}" fill-opacity="0.9"/>`
+                    : '';
+                const tinyRingHtml = showTinyRing
+                    ? `<circle cx="0" cy="0" r="13" fill="none" stroke="${color}" stroke-opacity="0.65" stroke-width="1.2" stroke-dasharray="3 3"/>`
+                    : '';
+                const labelY = Math.max(-cy + 22, -r - 10);
+                svg.innerHTML = `
+                    ${vignetteHtml}
+                    <g transform="translate(${cx.toFixed(1)}, ${cy.toFixed(1)})">
+                        <circle cx="0" cy="0" r="${r.toFixed(1)}"
+                                fill="${color}" fill-opacity="${sensorFovState.eyepieceVignette ? '0.02' : '0.05'}"
+                                stroke="${color}" stroke-opacity="0.94" stroke-width="2"/>
+                        ${innerRingHtml}${ticksHtml}${crosshairHtml}${tinyRingHtml}
+                        <text x="0" y="${labelY.toFixed(1)}" text-anchor="middle"
+                              fill="${color}" font-size="11.5" font-weight="700"
+                              font-family="Pretendard, system-ui, sans-serif"
+                              style="paint-order: stroke; stroke: rgba(2,6,23,0.94); stroke-width: 3.5px; stroke-linejoin: round;">
+                            ${safeLabel}
+                        </text>
+                    </g>
+                `;
+                return;
+            }
+
+            const x = -boxW / 2;
+            const y = -boxH / 2;
+            const cornerLen = Math.max(6, Math.min(22, Math.min(boxW, boxH) * 0.18));
+            const showThirds = boxW >= 80 && boxH >= 80;
+            const showCrosshair = boxW >= 24 && boxH >= 24;
+            const showTinyRing = Math.max(boxW, boxH) < 16;
+            const safeLabel = escapeHtml(`${sensorFovState.label} (${formatFovSpanDeg(sensorFovState.widthDeg)}×${formatFovSpanDeg(sensorFovState.heightDeg)})`);
+
+            const thirdsHtml = showThirds
+                ? `<line x1="${(x + boxW / 3).toFixed(1)}" y1="${y.toFixed(1)}" x2="${(x + boxW / 3).toFixed(1)}" y2="${(y + boxH).toFixed(1)}" stroke="${color}" stroke-opacity="0.22" stroke-width="1" stroke-dasharray="3 4"/>
+                   <line x1="${(x + (boxW * 2) / 3).toFixed(1)}" y1="${y.toFixed(1)}" x2="${(x + (boxW * 2) / 3).toFixed(1)}" y2="${(y + boxH).toFixed(1)}" stroke="${color}" stroke-opacity="0.22" stroke-width="1" stroke-dasharray="3 4"/>
+                   <line x1="${x.toFixed(1)}" y1="${(y + boxH / 3).toFixed(1)}" x2="${(x + boxW).toFixed(1)}" y2="${(y + boxH / 3).toFixed(1)}" stroke="${color}" stroke-opacity="0.22" stroke-width="1" stroke-dasharray="3 4"/>
+                   <line x1="${x.toFixed(1)}" y1="${(y + (boxH * 2) / 3).toFixed(1)}" x2="${(x + boxW).toFixed(1)}" y2="${(y + (boxH * 2) / 3).toFixed(1)}" stroke="${color}" stroke-opacity="0.22" stroke-width="1" stroke-dasharray="3 4"/>`
+                : '';
+            const crosshairHtml = showCrosshair
+                ? `<line x1="-8" y1="0" x2="-2.5" y2="0" stroke="${color}" stroke-opacity="0.8" stroke-width="1.3"/>
+                   <line x1="2.5" y1="0" x2="8" y2="0" stroke="${color}" stroke-opacity="0.8" stroke-width="1.3"/>
+                   <line x1="0" y1="-8" x2="0" y2="-2.5" stroke="${color}" stroke-opacity="0.8" stroke-width="1.3"/>
+                   <line x1="0" y1="2.5" x2="0" y2="8" stroke="${color}" stroke-opacity="0.8" stroke-width="1.3"/>
+                   <circle cx="0" cy="0" r="1.4" fill="${color}" fill-opacity="0.9"/>`
+                : '';
+            const cornersHtml = (boxW >= 18 && boxH >= 18)
+                ? `<path d="M ${x.toFixed(1)} ${(y + cornerLen).toFixed(1)} L ${x.toFixed(1)} ${y.toFixed(1)} L ${(x + cornerLen).toFixed(1)} ${y.toFixed(1)}
+                            M ${(x + boxW - cornerLen).toFixed(1)} ${y.toFixed(1)} L ${(x + boxW).toFixed(1)} ${y.toFixed(1)} L ${(x + boxW).toFixed(1)} ${(y + cornerLen).toFixed(1)}
+                            M ${x.toFixed(1)} ${(y + boxH - cornerLen).toFixed(1)} L ${x.toFixed(1)} ${(y + boxH).toFixed(1)} L ${(x + cornerLen).toFixed(1)} ${(y + boxH).toFixed(1)}
+                            M ${(x + boxW - cornerLen).toFixed(1)} ${(y + boxH).toFixed(1)} L ${(x + boxW).toFixed(1)} ${(y + boxH).toFixed(1)} L ${(x + boxW).toFixed(1)} ${(y + boxH - cornerLen).toFixed(1)}"
+                         fill="none" stroke="${color}" stroke-width="2.6" stroke-linecap="square"/>`
+                : '';
+            const tinyRingHtml = showTinyRing
+                ? `<circle cx="0" cy="0" r="13" fill="none" stroke="${color}" stroke-opacity="0.65" stroke-width="1.2" stroke-dasharray="3 3"/>`
+                : '';
+            const labelY = Math.max(-cy + 22, y - 8);
+            const labelX = Math.max(-cx + 12, x);
+            svg.innerHTML = `
+                <g transform="translate(${cx.toFixed(1)}, ${cy.toFixed(1)}) rotate(${rot.toFixed(2)})">
+                    <rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${Math.max(1, boxW).toFixed(1)}" height="${Math.max(1, boxH).toFixed(1)}"
+                          fill="${color}" fill-opacity="0.06" stroke="${color}" stroke-opacity="0.92" stroke-width="1.6"/>
+                    ${thirdsHtml}${cornersHtml}${crosshairHtml}${tinyRingHtml}
+                    <text x="${labelX.toFixed(1)}" y="${labelY.toFixed(1)}"
+                          fill="${color}" font-size="11.5" font-weight="700"
+                          font-family="Pretendard, system-ui, sans-serif"
+                          style="paint-order: stroke; stroke: rgba(2,6,23,0.92); stroke-width: 3.5px; stroke-linejoin: round;">
+                        ${safeLabel}
+                    </text>
+                </g>
+            `;
+        }
+
+        function setupFovBuilder() {
+            loadFovBuilderPrefs();
+            populateFovSelectOptions();
+            recomputeFovFromBuilder(false);
+
+            const toggle = document.getElementById('sensor-fov-toggle');
+            const gearBtn = document.getElementById('btn-fov-builder');
+            const closeBtn = document.getElementById('btn-fov-builder-close');
+            const hudConfigBtn = document.getElementById('btn-sensor-fov-config');
+            const hudFitBtn = document.getElementById('btn-sensor-fov-fit');
+            const applyToggleBtn = document.getElementById('btn-fov-apply-toggle');
+            const builderFitBtn = document.getElementById('btn-fov-builder-fit');
+
+            if (toggle) {
+                toggle.addEventListener('change', () => {
+                    enableLunarFovOverlay(toggle.checked);
+                });
+            }
+            if (gearBtn) gearBtn.addEventListener('click', () => setFovBuilderOpen(!fovBuilderState.panelOpen));
+            if (closeBtn) closeBtn.addEventListener('click', () => setFovBuilderOpen(false));
+            if (hudConfigBtn) hudConfigBtn.addEventListener('click', () => setFovBuilderOpen(!fovBuilderState.panelOpen));
+            if (hudFitBtn) hudFitBtn.addEventListener('click', () => fitMapToSensorFov());
+            if (applyToggleBtn) applyToggleBtn.addEventListener('click', () => enableLunarFovOverlay(!sensorFovState.enabled));
+            if (builderFitBtn) {
+                builderFitBtn.addEventListener('click', () => {
+                    if (!sensorFovState.enabled) enableLunarFovOverlay(true);
+                    fitMapToSensorFov();
+                });
+            }
+
+            document.querySelectorAll('.fov-mode-tab').forEach((tab) => {
+                tab.addEventListener('click', () => {
+                    const nextMode = tab.getAttribute('data-fov-mode');
+                    if (!nextMode) return;
+                    fovBuilderState.mode = nextMode;
+                    fovBuilderState.userCustomized = true;
+                    saveFovBuilderPrefs();
+                    if (!sensorFovState.enabled) enableLunarFovOverlay(true);
+                    recomputeFovFromBuilder(true);
+                });
+            });
+
+            const onComboModified = () => {
+                fovBuilderState.userCustomized = true;
+                saveFovBuilderPrefs();
+                if (!sensorFovState.enabled) enableLunarFovOverlay(true);
+                recomputeFovFromBuilder(true);
+            };
+
+            const telSel = document.getElementById('fov-tel-select');
+            const barSel = document.getElementById('fov-barlow-select');
+            const camSel = document.getElementById('fov-cam-select');
+            const epSel = document.getElementById('fov-ep-select');
+
+            if (telSel) {
+                telSel.addEventListener('change', () => {
+                    const id = telSel.value;
+                    fovBuilderState.telescopeId = id;
+                    const item = findEquipmentById('telescope', id);
+                    if (item) {
+                        fovBuilderState.telFlMm = Number(item.focalLengthMm) || 1000;
+                        fovBuilderState.telApertureMm = Number(item.apertureMm) || 100;
+                        fovBuilderState.telName = item.name;
+                        fovBuilderState.telIsSmart = Boolean(item.isSmartTelescope && item.sensorWidthMm && item.sensorHeightMm);
+                        if (fovBuilderState.telIsSmart) {
+                            fovBuilderState.camWidthMm = Number(item.sensorWidthMm);
+                            fovBuilderState.camHeightMm = Number(item.sensorHeightMm);
+                            fovBuilderState.camPixelUm = Number(item.pixelSizeUm) || 0;
+                            fovBuilderState.camName = item.name;
+                        }
+                    } else {
+                        fovBuilderState.telIsSmart = false;
+                        fovBuilderState.telName = '직접 입력 경통';
+                    }
+                    onComboModified();
+                });
+            }
+            if (barSel) {
+                barSel.addEventListener('change', () => {
+                    const id = barSel.value;
+                    fovBuilderState.barlowId = id;
+                    if (id === 'none') {
+                        fovBuilderState.barlowFactor = 1.0;
+                        fovBuilderState.barlowName = '';
+                    } else {
+                        const item = findEquipmentById('barlow', id);
+                        if (item && Number(item.factor) > 0) {
+                            fovBuilderState.barlowFactor = Number(item.factor);
+                            fovBuilderState.barlowName = item.name;
+                        }
+                    }
+                    onComboModified();
+                });
+            }
+            if (camSel) {
+                camSel.addEventListener('change', () => {
+                    const id = camSel.value;
+                    fovBuilderState.cameraId = id;
+                    const item = findEquipmentById('camera', id);
+                    if (item) {
+                        fovBuilderState.camWidthMm = Number(item.sensorWidthMm) || 11.14;
+                        fovBuilderState.camHeightMm = Number(item.sensorHeightMm) || 6.26;
+                        fovBuilderState.camPixelUm = Number(item.pixelSizeUm) || 0;
+                        fovBuilderState.camName = item.name;
+                    } else {
+                        fovBuilderState.camName = '직접 입력 센서';
+                    }
+                    onComboModified();
+                });
+            }
+            if (epSel) {
+                epSel.addEventListener('change', () => {
+                    const id = epSel.value;
+                    fovBuilderState.eyepieceId = id;
+                    const item = findEquipmentById('eyepiece', id);
+                    if (item) {
+                        fovBuilderState.epFlMm = Number(item.focalLengthMm) || 10;
+                        fovBuilderState.epAfovDeg = Number(item.afovDeg) || 68;
+                        fovBuilderState.epName = item.name;
+                    } else {
+                        fovBuilderState.epName = '직접 입력 아이피스';
+                    }
+                    onComboModified();
+                });
+            }
+
+            const bindNum = (elId, handler) => {
+                const el = document.getElementById(elId);
+                if (!el) return;
+                el.addEventListener('input', () => {
+                    const v = parseFloat(el.value);
+                    if (!Number.isFinite(v)) return;
+                    handler(v);
+                    onComboModified();
+                });
+            };
+            bindNum('fov-tel-fl', (v) => { if (v < 30) return; fovBuilderState.telFlMm = v; fovBuilderState.telescopeId = 'custom'; fovBuilderState.telIsSmart = false; if (telSel) telSel.value = 'custom'; });
+            bindNum('fov-tel-ap', (v) => { if (v < 10) return; fovBuilderState.telApertureMm = v; fovBuilderState.telescopeId = 'custom'; if (telSel) telSel.value = 'custom'; });
+            bindNum('fov-barlow-factor', (v) => { if (v < 0.25) return; fovBuilderState.barlowFactor = v; fovBuilderState.barlowId = Math.abs(v - 1.0) < 0.01 ? 'none' : 'custom'; if (barSel) barSel.value = fovBuilderState.barlowId; });
+            bindNum('fov-cam-w', (v) => { if (v < 0.5) return; fovBuilderState.camWidthMm = v; fovBuilderState.cameraId = 'custom'; if (camSel) camSel.value = 'custom'; });
+            bindNum('fov-cam-h', (v) => { if (v < 0.5) return; fovBuilderState.camHeightMm = v; fovBuilderState.cameraId = 'custom'; if (camSel) camSel.value = 'custom'; });
+            bindNum('fov-cam-px', (v) => { if (v < 0) return; fovBuilderState.camPixelUm = v; });
+            bindNum('fov-ep-fl', (v) => { if (v < 1.5) return; fovBuilderState.epFlMm = v; fovBuilderState.eyepieceId = 'custom'; if (epSel) epSel.value = 'custom'; });
+            bindNum('fov-ep-afov', (v) => { if (v < 25) return; fovBuilderState.epAfovDeg = v; fovBuilderState.eyepieceId = 'custom'; if (epSel) epSel.value = 'custom'; });
+
+            const epVigIn = document.getElementById('fov-ep-vignette');
+            if (epVigIn) epVigIn.addEventListener('change', () => { fovBuilderState.eyepieceVignette = epVigIn.checked; onComboModified(); });
+
+            const rotSlider = document.getElementById('fov-rot-slider');
+            if (rotSlider) rotSlider.addEventListener('input', () => { fovBuilderState.rotationDeg = Number(rotSlider.value) || 0; onComboModified(); });
+            const rot90Btn = document.getElementById('btn-fov-rot-90');
+            if (rot90Btn) rot90Btn.addEventListener('click', () => {
+                let next = ((Number(fovBuilderState.rotationDeg) || 0) + 90) % 360;
+                if (next > 180) next -= 360;
+                fovBuilderState.rotationDeg = next;
+                onComboModified();
+            });
+            const rotResetBtn = document.getElementById('btn-fov-rot-reset');
+            if (rotResetBtn) rotResetBtn.addEventListener('click', () => { fovBuilderState.rotationDeg = 0; onComboModified(); });
+
+            document.querySelectorAll('#fov-color-swatches .fov-swatch-btn').forEach((btn) => {
+                btn.addEventListener('click', () => {
+                    const col = btn.getAttribute('data-color');
+                    if (!col) return;
+                    fovBuilderState.color = col;
+                    onComboModified();
+                });
+            });
+        }
+
+        // ============================================================
+        // 달 광시야 인셋 (Real NASA LRO Global Moon Photo + Viewport)
+        // ============================================================
+        const lunarInsetState = {
+            visible: false,
+            minimized: false,
+            dismissedByUser: false,
+            hemisphere: 'near',
+            rafPending: false,
+            dragging: false,
+            tilesRequested: false,
+            tilesLoaded: false,
+            nearGlobeCanvas: null,
+            farGlobeCanvas: null,
+        };
+
+        function wrapLonDeg(lon) {
+            let v = Number(lon) || 0;
+            while (v > 180) v -= 360;
+            while (v < -180) v += 360;
+            return v;
+        }
+
+        function bakeOrthographicMoonDisc(equiCanvas, lon0Deg) {
+            const size = 400;
+            const out = document.createElement('canvas');
+            out.width = size;
+            out.height = size;
+            const octx = out.getContext('2d');
+            if (!octx) return null;
+            const srcW = equiCanvas.width;
+            const srcH = equiCanvas.height;
+            const sctx = equiCanvas.getContext('2d');
+            if (!sctx) return null;
+            const srcData = sctx.getImageData(0, 0, srcW, srcH).data;
+            const dstImg = octx.createImageData(size, size);
+            const dst = dstImg.data;
+            const half = size * 0.5;
+            const R = half - 1.5;
+            const lon0Rad = (lon0Deg * Math.PI) / 180;
+
+            for (let py = 0; py < size; py++) {
+                const dy = (py + 0.5 - half) / R;
+                const dy2 = dy * dy;
+                for (let px = 0; px < size; px++) {
+                    const dx = (px + 0.5 - half) / R;
+                    const r2 = dx * dx + dy2;
+                    if (r2 > 1.0) continue;
+                    const nz = Math.sqrt(Math.max(0, 1.0 - r2));
+                    const latRad = Math.asin(Math.max(-1, Math.min(1, -dy)));
+                    let lonDeg = ((lon0Rad + Math.atan2(dx, nz)) * 180) / Math.PI;
+                    if (lonDeg > 180) lonDeg -= 360;
+                    if (lonDeg < -180) lonDeg += 360;
+
+                    const u = ((lonDeg + 180) / 360) * srcW - 0.5;
+                    const v = ((90 - (latRad * 180) / Math.PI) / 180) * srcH - 0.5;
+                    const x0 = ((Math.floor(u) % srcW) + srcW) % srcW;
+                    const x1 = (x0 + 1) % srcW;
+                    const y0 = Math.max(0, Math.min(srcH - 1, Math.floor(v)));
+                    const y1 = Math.max(0, Math.min(srcH - 1, y0 + 1));
+                    const fx = u - Math.floor(u);
+                    const fy = Math.max(0, Math.min(1, v - Math.floor(v)));
+
+                    const i00 = (y0 * srcW + x0) * 4;
+                    const i10 = (y0 * srcW + x1) * 4;
+                    const i01 = (y1 * srcW + x0) * 4;
+                    const i11 = (y1 * srcW + x1) * 4;
+
+                    const w00 = (1 - fx) * (1 - fy);
+                    const w10 = fx * (1 - fy);
+                    const w01 = (1 - fx) * fy;
+                    const w11 = fx * fy;
+
+                    const rRaw = srcData[i00] * w00 + srcData[i10] * w10 + srcData[i01] * w01 + srcData[i11] * w11;
+                    const gRaw = srcData[i00 + 1] * w00 + srcData[i10 + 1] * w10 + srcData[i01 + 1] * w01 + srcData[i11 + 1] * w11;
+                    const bRaw = srcData[i00 + 2] * w00 + srcData[i10 + 2] * w10 + srcData[i01 + 2] * w01 + srcData[i11 + 2] * w11;
+
+                    const lum = (rRaw * 0.299 + gRaw * 0.587 + bRaw * 0.114) / 255;
+                    const contrastLum = Math.max(0, Math.min(1, (lum - 0.44) * 1.24 + 0.49));
+                    const scaleVal = lum > 0.002 ? contrastLum / lum : 1;
+                    const limbShade = 0.72 + 0.30 * Math.pow(nz, 0.36);
+                    const gain = scaleVal * limbShade;
+
+                    const di = (py * size + px) * 4;
+                    dst[di] = Math.max(0, Math.min(255, Math.round(rRaw * gain * 1.03)));
+                    dst[di + 1] = Math.max(0, Math.min(255, Math.round(gRaw * gain * 1.02)));
+                    dst[di + 2] = Math.max(0, Math.min(255, Math.round(bRaw * gain * 0.99)));
+                    dst[di + 3] = r2 > 0.965 ? Math.max(0, Math.min(255, Math.round(((1 - r2) / 0.035) * 255))) : 255;
+                }
+            }
+            octx.putImageData(dstImg, 0, 0);
+            return out;
+        }
+
+        function loadLunarInsetTexturesOnce() {
+            if (lunarInsetState.tilesRequested) return;
+            lunarInsetState.tilesRequested = true;
+            const localImg = new Image();
+            localImg.onload = () => {
+                const equi = document.createElement('canvas');
+                equi.width = localImg.naturalWidth || 1024;
+                equi.height = localImg.naturalHeight || 512;
+                const ectx = equi.getContext('2d');
+                if (!ectx) return;
+                try {
+                    ectx.drawImage(localImg, 0, 0, equi.width, equi.height);
+                    lunarInsetState.nearGlobeCanvas = bakeOrthographicMoonDisc(equi, 0);
+                    lunarInsetState.farGlobeCanvas = bakeOrthographicMoonDisc(equi, 180);
+                    lunarInsetState.tilesLoaded = Boolean(lunarInsetState.nearGlobeCanvas);
+                    scheduleLunarInsetRender();
+                } catch (_) {}
+            };
+            localImg.src = './moon_lro_global.jpg';
+        }
+
+        function projectOrthoMoon(latDeg, lngDeg, lon0Deg, cx, cy, R) {
+            const latRad = (latDeg * Math.PI) / 180;
+            const dLonRad = (wrapLonDeg(lngDeg - lon0Deg) * Math.PI) / 180;
+            const cosC = Math.cos(latRad) * Math.cos(dLonRad);
+            return {
+                x: cx + R * Math.cos(latRad) * Math.sin(dLonRad),
+                y: cy - R * Math.sin(latRad),
+                visible: cosC >= -0.02,
+                cosC,
+            };
+        }
+
+        function drawFallbackProceduralMoon(ctx, cx, cy, R) {
+            const grad = ctx.createRadialGradient(cx - R * 0.16, cy - R * 0.16, R * 0.08, cx, cy, R);
+            grad.addColorStop(0, '#9aa5b6');
+            grad.addColorStop(0.65, '#6b7586');
+            grad.addColorStop(1, '#39414f');
+            ctx.beginPath();
+            ctx.arc(cx, cy, R, 0, Math.PI * 2);
+            ctx.fillStyle = grad;
+            ctx.fill();
+        }
+
+        function drawInsetLocalFootprint(ctx, centerLat, centerLng, spanWKm, spanHKm, rotDeg, isCircle, lon0Deg, cx, cy, R, strokeStyle, fillStyle, lineWidth) {
+            const dLatRad = (spanHKm / 2) / MOON_RADIUS_KM;
+            const dLonRad = (spanWKm / 2) / MOON_RADIUS_KM;
+            const lat0 = (centerLat * Math.PI) / 180;
+            const lon0 = (centerLng * Math.PI) / 180;
+            const cosLat0 = Math.max(0.12, Math.cos(lat0));
+            const rotRad = ((Number(rotDeg) || 0) * Math.PI) / 180;
+            const cosR = Math.cos(rotRad);
+            const sinR = Math.sin(rotRad);
+            const pts = [];
+            if (isCircle) {
+                const N = 40;
+                for (let i = 0; i <= N; i++) {
+                    const a = (i / N) * Math.PI * 2;
+                    const ux = Math.cos(a) * dLonRad;
+                    const uy = Math.sin(a) * dLatRad;
+                    const latD = ((lat0 + uy) * 180) / Math.PI;
+                    const lngD = ((lon0 + ux / cosLat0) * 180) / Math.PI;
+                    const p = projectOrthoMoon(Math.max(-89.5, Math.min(89.5, latD)), lngD, lon0Deg, cx, cy, R);
+                    if (p.visible) pts.push(p);
+                }
+            } else {
+                const corners = [[-dLonRad, dLatRad], [dLonRad, dLatRad], [dLonRad, -dLatRad], [-dLonRad, -dLatRad]];
+                const steps = 8;
+                for (let e = 0; e < 4; e++) {
+                    const c1 = corners[e];
+                    const c2 = corners[(e + 1) % 4];
+                    for (let s = 0; s < steps; s++) {
+                        const t = s / steps;
+                        const lx = c1[0] + (c2[0] - c1[0]) * t;
+                        const ly = c1[1] + (c2[1] - c1[1]) * t;
+                        const rx = lx * cosR + ly * sinR;
+                        const ry = -lx * sinR + ly * cosR;
+                        const latD = ((lat0 + ry) * 180) / Math.PI;
+                        const lngD = ((lon0 + rx / cosLat0) * 180) / Math.PI;
+                        const p = projectOrthoMoon(Math.max(-89.5, Math.min(89.5, latD)), lngD, lon0Deg, cx, cy, R);
+                        if (p.visible) pts.push(p);
+                    }
+                }
+            }
+            if (pts.length < 3) return false;
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(cx, cy, R, 0, Math.PI * 2);
+            ctx.clip();
+            ctx.beginPath();
+            pts.forEach((p, idx) => { if (idx === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y); });
+            ctx.closePath();
+            if (fillStyle) { ctx.fillStyle = fillStyle; ctx.fill(); }
+            ctx.strokeStyle = strokeStyle;
+            ctx.lineWidth = lineWidth;
+            ctx.stroke();
+            ctx.restore();
+            return true;
+        }
+
+        function scheduleLunarInsetRender() {
+            if (lunarInsetState.rafPending) return;
+            lunarInsetState.rafPending = true;
+            requestAnimationFrame(() => {
+                lunarInsetState.rafPending = false;
+                updateLunarWideInset();
+            });
+        }
+
+        function updateLunarWideInset() {
+            const box = document.getElementById('lunar-wide-inset');
+            const restoreBtn = document.getElementById('lunar-inset-restore-btn');
+            const canvas = document.getElementById('lunar-inset-canvas');
+            const hemiEl = document.getElementById('lunar-inset-hemi');
+            const coordEl = document.getElementById('lunar-inset-coord');
+            if (!box || !canvas || !map) return;
+
+            const center = map.getCenter();
+            const bounds = map.getBounds();
+            const zoom = map.getZoom();
+            const centerLat = Math.max(-90, Math.min(90, center.lat));
+            const centerLng = wrapLonDeg(center.lng);
+            const hasZoomedTarget = Boolean(currentItem && currentItem.id > 3);
+            const shouldShow = Boolean(hasZoomedTarget || zoom >= 3.5);
+
+            if (!shouldShow) {
+                lunarInsetState.visible = false;
+                box.classList.remove('visible');
+                if (restoreBtn) restoreBtn.classList.remove('visible');
+                return;
+            }
+
+            if (lunarInsetState.dismissedByUser) {
+                lunarInsetState.visible = false;
+                box.classList.remove('visible');
+                if (restoreBtn) restoreBtn.classList.add('visible');
+                return;
+            }
+
+            lunarInsetState.visible = true;
+            box.classList.add('visible');
+            if (restoreBtn) restoreBtn.classList.remove('visible');
+            loadLunarInsetTexturesOnce();
+
+            lunarInsetState.hemisphere = Math.abs(centerLng) > 92 ? 'far' : 'near';
+            const lon0Deg = lunarInsetState.hemisphere === 'far' ? 180 : 0;
+            if (hemiEl) hemiEl.textContent = lunarInsetState.hemisphere === 'far' ? '뒷면' : '앞면';
+            if (coordEl) {
+                if (hasZoomedTarget && currentItem) {
+                    const shortName = currentItem.name.split('(')[0].trim();
+                    coordEl.textContent = `L${currentItem.id} ${shortName} · ${formatLunarCoords(centerLat, centerLng)}`;
+                } else {
+                    coordEl.textContent = formatLunarCoords(centerLat, centerLng);
+                }
+            }
+
+            if (lunarInsetState.minimized) return;
+            const ctx = canvas.getContext('2d');
+            if (!ctx) return;
+            const W = canvas.width;
+            const H = canvas.height;
+            const cx = W * 0.5;
+            const cy = H * 0.5;
+            const R = W * 0.43;
+
+            ctx.clearRect(0, 0, W, H);
+
+            // 1. Real NASA LRO Moon photo disc
+            const globeImg = lunarInsetState.hemisphere === 'far'
+                ? lunarInsetState.farGlobeCanvas
+                : lunarInsetState.nearGlobeCanvas;
+            if (globeImg) {
+                ctx.drawImage(globeImg, cx - R, cy - R, R * 2, R * 2);
+            } else {
+                drawFallbackProceduralMoon(ctx, cx, cy, R);
+            }
+
+            // 2. Today's lunar terminator shadow when todayFilterToggle is active
+            const todayChecked = !!document.getElementById('todayFilterToggle')?.checked;
+            if (todayChecked && lunarInsetState.hemisphere === 'near') {
+                const phase = currentMoonAge / 29.53058867;
+                const isWaxing = phase < 0.5;
+                const termLon = isWaxing ? (90 - phase * 360) : (270 - phase * 360);
+                const termLonRad = (termLon * Math.PI) / 180;
+                ctx.save();
+                ctx.beginPath();
+                ctx.arc(cx, cy, R, 0, Math.PI * 2);
+                ctx.clip();
+                ctx.fillStyle = 'rgba(2, 6, 23, 0.62)';
+                ctx.beginPath();
+                if (isWaxing) {
+                    ctx.arc(cx, cy, R, Math.PI * 0.5, Math.PI * 1.5, false);
+                    for (let lat = 90; lat >= -90; lat -= 5) {
+                        const latRad = (lat * Math.PI) / 180;
+                        ctx.lineTo(cx + R * Math.cos(latRad) * Math.sin(termLonRad), cy - R * Math.sin(latRad));
+                    }
+                } else {
+                    ctx.arc(cx, cy, R, -Math.PI * 0.5, Math.PI * 0.5, false);
+                    for (let lat = -90; lat <= 90; lat += 5) {
+                        const latRad = (lat * Math.PI) / 180;
+                        ctx.lineTo(cx + R * Math.cos(latRad) * Math.sin(termLonRad), cy - R * Math.sin(latRad));
+                    }
+                }
+                ctx.closePath();
+                ctx.fill();
+                ctx.restore();
+            }
+
+            // 3. Limb ring + equator/prime meridian
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(cx, cy, R, 0, Math.PI * 2);
+            ctx.strokeStyle = 'rgba(148, 163, 184, 0.42)';
+            ctx.lineWidth = 1.6;
+            ctx.stroke();
+            ctx.setLineDash([4, 5]);
+            ctx.strokeStyle = 'rgba(148, 163, 184, 0.24)';
+            ctx.lineWidth = 1.1;
+            ctx.beginPath();
+            ctx.moveTo(cx - R, cy); ctx.lineTo(cx + R, cy);
+            ctx.moveTo(cx, cy - R); ctx.lineTo(cx, cy + R);
+            ctx.stroke();
+            ctx.restore();
+
+            // 4. Cardinal directions
+            ctx.save();
+            ctx.font = '700 18px ui-monospace, SFMono-Regular, Menlo, monospace';
+            ctx.fillStyle = 'rgba(148, 163, 184, 0.85)';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText('N', cx, cy - R - 14);
+            ctx.fillText('S', cx, cy + R + 15);
+            ctx.fillText(lunarInsetState.hemisphere === 'far' ? 'E' : 'W', cx - R - 15, cy);
+            ctx.fillText(lunarInsetState.hemisphere === 'far' ? 'W' : 'E', cx + R + 15, cy);
+            ctx.restore();
+
+            // 5. Current viewport footprint
+            const south = Math.max(-85, bounds.getSouth());
+            const north = Math.min(85, bounds.getNorth());
+            const west = Math.max(-180, bounds.getWest());
+            const east = Math.min(180, bounds.getEast());
+            const polyPts = [];
+            const segs = 12;
+            for (let i = 0; i <= segs; i++) { const p = projectOrthoMoon(north, west + ((east - west) * i) / segs, lon0Deg, cx, cy, R); if (p.visible) polyPts.push(p); }
+            for (let i = 1; i <= segs; i++) { const p = projectOrthoMoon(north + ((south - north) * i) / segs, east, lon0Deg, cx, cy, R); if (p.visible) polyPts.push(p); }
+            for (let i = 1; i <= segs; i++) { const p = projectOrthoMoon(south, east + ((west - east) * i) / segs, lon0Deg, cx, cy, R); if (p.visible) polyPts.push(p); }
+            for (let i = 1; i < segs; i++) { const p = projectOrthoMoon(south + ((north - south) * i) / segs, west, lon0Deg, cx, cy, R); if (p.visible) polyPts.push(p); }
+
+            let viewportDrawn = false;
+            if (polyPts.length >= 3) {
+                let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+                polyPts.forEach((p) => { if (p.x < minX) minX = p.x; if (p.x > maxX) maxX = p.x; if (p.y < minY) minY = p.y; if (p.y > maxY) maxY = p.y; });
+                if (Math.max(maxX - minX, maxY - minY) >= 10) {
+                    ctx.save();
+                    ctx.beginPath();
+                    ctx.arc(cx, cy, R, 0, Math.PI * 2);
+                    ctx.clip();
+                    ctx.beginPath();
+                    polyPts.forEach((p, idx) => { if (idx === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y); });
+                    ctx.closePath();
+                    ctx.fillStyle = 'rgba(34, 211, 238, 0.16)';
+                    ctx.fill();
+                    ctx.strokeStyle = '#22d3ee';
+                    ctx.lineWidth = 2.4;
+                    ctx.stroke();
+                    ctx.restore();
+                    viewportDrawn = true;
+                }
+            }
+
+            const centerProj = projectOrthoMoon(centerLat, centerLng, lon0Deg, cx, cy, R);
+            if (centerProj.visible) {
+                ctx.save();
+                ctx.strokeStyle = '#22d3ee';
+                ctx.lineWidth = 2.2;
+                if (!viewportDrawn) {
+                    ctx.fillStyle = 'rgba(34, 211, 238, 0.22)';
+                    ctx.fillRect(centerProj.x - 8, centerProj.y - 6, 16, 12);
+                    ctx.strokeRect(centerProj.x - 8, centerProj.y - 6, 16, 12);
+                }
+                ctx.beginPath();
+                ctx.moveTo(centerProj.x - 14, centerProj.y); ctx.lineTo(centerProj.x - 5, centerProj.y);
+                ctx.moveTo(centerProj.x + 5, centerProj.y); ctx.lineTo(centerProj.x + 14, centerProj.y);
+                ctx.moveTo(centerProj.x, centerProj.y - 14); ctx.lineTo(centerProj.x, centerProj.y - 5);
+                ctx.moveTo(centerProj.x, centerProj.y + 5); ctx.lineTo(centerProj.x, centerProj.y + 14);
+                ctx.stroke();
+                ctx.restore();
+            }
+
+            // 6. Active Equipment FOV Footprint
+            if (sensorFovState.enabled) {
+                const { spanWKm, spanHKm } = computeSensorLunarSpanKm();
+                const isCircle = sensorFovState.shape === 'circle';
+                drawInsetLocalFootprint(
+                    ctx, centerLat, centerLng,
+                    Math.min(MOON_RADIUS_KM * 2.2, spanWKm),
+                    Math.min(MOON_RADIUS_KM * 2.2, isCircle ? spanWKm : spanHKm),
+                    isCircle ? 0 : (Number(sensorFovState.rotationDeg) || 0),
+                    isCircle, lon0Deg, cx, cy, R,
+                    sensorFovState.color || '#38bdf8', 'rgba(56, 189, 248, 0.14)', 2.6
+                );
+            }
+
+            // 7. Selected Luna 100 target marker
+            if (hasZoomedTarget && currentItem) {
+                const tp = projectOrthoMoon(currentItem.lat, currentItem.lng, lon0Deg, cx, cy, R);
+                if (tp.visible) {
+                    ctx.save();
+                    ctx.beginPath();
+                    ctx.arc(tp.x, tp.y, 11, 0, Math.PI * 2);
+                    ctx.fillStyle = 'rgba(251, 191, 36, 0.22)';
+                    ctx.fill();
+                    ctx.strokeStyle = '#fbbf24';
+                    ctx.lineWidth = 2.4;
+                    ctx.stroke();
+
+                    ctx.beginPath();
+                    ctx.arc(tp.x, tp.y, 4, 0, Math.PI * 2);
+                    ctx.fillStyle = '#fef08a';
+                    ctx.fill();
+
+                    const shortName = `L${currentItem.id} ${currentItem.name.split('(')[0].trim()}`;
+                    ctx.font = '700 17px Pretendard, "Noto Sans KR", sans-serif';
+                    const tw = ctx.measureText(shortName).width;
+                    let lx = tp.x;
+                    let ly = tp.y - 22;
+                    if (ly < 24) ly = tp.y + 24;
+                    if (lx - tw / 2 < 10) lx = tw / 2 + 10;
+                    if (lx + tw / 2 > W - 10) lx = W - tw / 2 - 10;
+                    ctx.textAlign = 'center';
+                    ctx.textBaseline = 'middle';
+                    ctx.lineWidth = 5;
+                    ctx.strokeStyle = 'rgba(2, 6, 23, 0.92)';
+                    ctx.strokeText(shortName, lx, ly);
+                    ctx.fillStyle = '#fde68a';
+                    ctx.fillText(shortName, lx, ly);
+                    ctx.restore();
+                }
+            }
+        }
+
+        function panMainMapFromInsetEvent(ev) {
+            const canvas = document.getElementById('lunar-inset-canvas');
+            if (!canvas || !map) return;
+            const rect = canvas.getBoundingClientRect();
+            const px = ((ev.clientX - rect.left) / rect.width) * canvas.width;
+            const py = ((ev.clientY - rect.top) / rect.height) * canvas.height;
+            const cx = canvas.width * 0.5;
+            const cy = canvas.height * 0.5;
+            const R = canvas.width * 0.43;
+            let nx = (px - cx) / R;
+            let ny = -(py - cy) / R;
+            const dist = Math.hypot(nx, ny);
+            if (dist > 1.08 && !lunarInsetState.dragging) return;
+            if (dist > 0.992) { nx = (nx / dist) * 0.992; ny = (ny / dist) * 0.992; }
+            const nz = Math.sqrt(Math.max(0, 1 - nx * nx - ny * ny));
+            const latDeg = Math.max(-82, Math.min(82, (Math.asin(Math.max(-1, Math.min(1, ny))) * 180) / Math.PI));
+            const lon0Deg = lunarInsetState.hemisphere === 'far' ? 180 : 0;
+            const lngDeg = wrapLonDeg(lon0Deg + (Math.atan2(nx, nz) * 180) / Math.PI);
+            isFeatureSelected = false;
+            map.setView([latDeg, lngDeg], map.getZoom(), { animate: false });
+            updateSensorFovOverlay();
+            scheduleLunarInsetRender();
+        }
+
+        function initLunarWideInset() {
+            const box = document.getElementById('lunar-wide-inset');
+            const canvas = document.getElementById('lunar-inset-canvas');
+            const minBtn = document.getElementById('btn-lunar-inset-min');
+            const closeBtn = document.getElementById('btn-lunar-inset-close');
+            const restoreBtn = document.getElementById('lunar-inset-restore-btn');
+            const fullBtn = document.getElementById('btn-lunar-inset-full');
+
+            if (minBtn && box) {
+                minBtn.addEventListener('click', () => {
+                    lunarInsetState.minimized = !lunarInsetState.minimized;
+                    box.classList.toggle('minimized', lunarInsetState.minimized);
+                    minBtn.textContent = lunarInsetState.minimized ? '+' : '−';
+                    if (!lunarInsetState.minimized) scheduleLunarInsetRender();
+                });
+            }
+            if (closeBtn) {
+                closeBtn.addEventListener('click', () => {
+                    lunarInsetState.dismissedByUser = true;
+                    updateLunarWideInset();
+                });
+            }
+            if (restoreBtn) {
+                restoreBtn.addEventListener('click', () => {
+                    lunarInsetState.dismissedByUser = false;
+                    lunarInsetState.minimized = false;
+                    if (box) box.classList.remove('minimized');
+                    if (minBtn) minBtn.textContent = '−';
+                    updateLunarWideInset();
+                });
+            }
+            if (fullBtn) {
+                fullBtn.addEventListener('click', () => {
+                    isFeatureSelected = false;
+                    map.flyTo([0, 0], 3, { duration: 1.0 });
+                    scheduleLunarInsetRender();
+                });
+            }
+            if (canvas) {
+                canvas.addEventListener('pointerdown', (e) => {
+                    lunarInsetState.dragging = true;
+                    try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+                    panMainMapFromInsetEvent(e);
+                });
+                canvas.addEventListener('pointermove', (e) => {
+                    if (!lunarInsetState.dragging) return;
+                    panMainMapFromInsetEvent(e);
+                });
+                const endDrag = (e) => {
+                    if (!lunarInsetState.dragging) return;
+                    lunarInsetState.dragging = false;
+                    try { canvas.releasePointerCapture(e.pointerId); } catch (_) {}
+                };
+                canvas.addEventListener('pointerup', endDrag);
+                canvas.addEventListener('pointercancel', endDrag);
+            }
+            loadLunarInsetTexturesOnce();
         }
 
         window.addEventListener('message', (event) => {
@@ -1080,9 +3309,48 @@
                 if (document.getElementById('todayFilterToggle')?.checked) {
                     toggleTodayFilter({ target: document.getElementById('todayFilterToggle') });
                 }
+                scheduleLunarInsetRender();
+            } else if (data.type === 'NOX_LUNAR_SET_EQUIPMENT') {
+                equipmentCatalogState.lockerItems = Array.isArray(data.lockerItems) ? data.lockerItems : [];
+                equipmentCatalogState.activeIds = data.activeIds && typeof data.activeIds === 'object' ? data.activeIds : {};
+                equipmentCatalogState.sensorActiveIds = data.sensorActiveIds && typeof data.sensorActiveIds === 'object' ? data.sensorActiveIds : {};
+                if (Array.isArray(data.presets) && data.presets.length > 0) {
+                    equipmentCatalogState.presets = data.presets;
+                }
+                equipmentCatalogState.receivedFromParent = true;
+                applyEquipmentDefaultsFromLockerIfNeeded();
+                populateFovSelectOptions();
+                recomputeFovFromBuilder(true);
+            } else if (data.type === 'NOX_LUNAR_SET_SENSOR_FOV') {
+                sensorFovState.synced = true;
+                chartSyncedFovSnapshot.synced = true;
+                if (typeof data.widthDeg === 'number' && data.widthDeg > 0) chartSyncedFovSnapshot.widthDeg = data.widthDeg;
+                if (typeof data.heightDeg === 'number' && data.heightDeg > 0) chartSyncedFovSnapshot.heightDeg = data.heightDeg;
+                if (typeof data.baseWidthDeg === 'number' && data.baseWidthDeg > 0) chartSyncedFovSnapshot.baseWidthDeg = data.baseWidthDeg;
+                if (typeof data.baseHeightDeg === 'number' && data.baseHeightDeg > 0) chartSyncedFovSnapshot.baseHeightDeg = data.baseHeightDeg;
+                chartSyncedFovSnapshot.mosaicScaleW = Number(data.mosaicScaleW) || 1;
+                chartSyncedFovSnapshot.mosaicScaleH = Number(data.mosaicScaleH) || 1;
+                chartSyncedFovSnapshot.rotationDeg = Number(data.rotationDeg) || 0;
+                if (data.color) chartSyncedFovSnapshot.color = String(data.color);
+                if (data.label) chartSyncedFovSnapshot.label = String(data.label);
+                if (typeof data.moonDistanceKm === 'number' && data.moonDistanceKm > 0) {
+                    sensorFovState.moonDistanceKm = data.moonDistanceKm;
+                }
+                if (typeof data.moonAngularDiamDeg === 'number' && data.moonAngularDiamDeg > 0) {
+                    sensorFovState.moonAngularDiamDeg = data.moonAngularDiamDeg;
+                }
+                const toggle = document.getElementById('sensor-fov-toggle');
+                if (!sensorFovState.userToggled && data.activeOnChart && toggle) {
+                    if (!fovBuilderState.userCustomized) {
+                        fovBuilderState.mode = 'sync';
+                    }
+                    sensorFovState.enabled = true;
+                    toggle.checked = true;
+                }
+                recomputeFovFromBuilder(true);
             } else if (data.type === 'NOX_LUNAR_CAPTURE_PRINT') {
                 const requestId = data.requestId;
-                capturePrintableMoonSheet(data.mode || 'as-is', data.meta || {})
+                capturePrintableMoonSheet(data.mode || 'as-is', data.meta || {}, Boolean(data.sensorFovOnly))
                     .then((res) => {
                         if (window.parent && window.parent !== window) {
                             window.parent.postMessage({
@@ -1234,12 +3502,12 @@
                 if (miniMap) { miniMap.remove(); } // 이전 지도 인스턴스 완전히 제거 후 새로 생성
                 
                 if (isPolarOrLimb) {
-                    // 예외 지형: 왜곡이 적은 기존 OPM(Web Mercator) 타일맵 유지 (확대축소 및 이동 가능)
-                    miniMap = L.map('miniMap', { crs: L.CRS.EPSG3857, zoomControl: false, dragging: true, touchZoom: true, scrollWheelZoom: false, doubleClickZoom: true, attributionControl: false });
+                    // 예외 지형: OPM(Web Mercator) 타일맵 (상세창 썸네일 고정)
+                    miniMap = L.map('miniMap', { crs: L.CRS.EPSG3857, zoomControl: false, dragging: false, touchZoom: false, scrollWheelZoom: false, doubleClickZoom: false, boxZoom: false, keyboard: false, attributionControl: false });
                     L.tileLayer('https://cartocdn-gusc.global.ssl.fastly.net/opmbuilder/api/v1/map/named/opm-moon-basemap-v0-1/all/{z}/{x}/{y}.png', { maxNativeZoom: 7, maxZoom: 10 }).addTo(miniMap);
                 } else {
-                    // 일반 지형: NASA Moon Trek API 직접 연결 (고해상도 타일, 확대축소 및 이동 가능, 최대 약 20km 폭 뷰 제한)
-                    miniMap = L.map('miniMap', { crs: L.CRS.EPSG4326, zoomControl: false, dragging: true, touchZoom: true, scrollWheelZoom: false, doubleClickZoom: true, attributionControl: false });
+                    // 일반 지형: NASA Moon Trek 고해상도 타일 (상세창 썸네일 고정)
+                    miniMap = L.map('miniMap', { crs: L.CRS.EPSG4326, zoomControl: false, dragging: false, touchZoom: false, scrollWheelZoom: false, doubleClickZoom: false, boxZoom: false, keyboard: false, attributionControl: false });
                     L.tileLayer('https://trek.nasa.gov/tiles/Moon/EQ/LRO_WAC_Mosaic_Global_303ppd_v02/1.0.0/default/default028mm/{z}/{y}/{x}.jpg', { maxNativeZoom: 10, maxZoom: 12 }).addTo(miniMap);
                 }
                 
@@ -1303,6 +3571,8 @@
                     }
                 }
             }, 350); 
+            lunarInsetState.dismissedByUser = false;
+            scheduleLunarInsetRender();
         }
 
         function resetApp() {
@@ -1348,7 +3618,8 @@
             document.getElementById('detail-view').classList.remove('active'); currentItem = null; isFeatureSelected = false; 
             if (activeHighlight) { map.removeLayer(activeHighlight); activeHighlight = null; }
             Object.values(markers).forEach(m => m.setOpacity(1)); map.flyTo([0, 0], 3, { duration: 1.2 });
-            setTimeout(updateCenterCoords, 1200);
+            setTimeout(() => { updateCenterCoords(); scheduleLunarInsetRender(); }, 1200);
+            scheduleLunarInsetRender();
         }
 
         function filterList() {
@@ -1438,11 +3709,23 @@
         }
 
         map.on('dragstart', () => { isFeatureSelected = false; });
-        map.on('move', updateCenterCoords); map.on('zoom', updateCenterCoords);
+        map.on('move', () => { updateCenterCoords(); updateSensorFovOverlay(); scheduleLunarInsetRender(); });
+        map.on('zoom', () => { updateCenterCoords(); updateSensorFovOverlay(); scheduleLunarInsetRender(); });
+        map.on('moveend zoomend resize', () => { updateSensorFovOverlay(); scheduleLunarInsetRender(); });
+        window.addEventListener('resize', () => { updateSensorFovOverlay(); scheduleLunarInsetRender(); });
 
         function initApp() {
             changeLanguage('ko');
             loadIauMoonCatalog();
+            setupFovBuilder();
+            initLunarWideInset();
+            updateSensorFovOverlay();
+            scheduleLunarInsetRender();
+            try {
+                if (window.parent && window.parent !== window) {
+                    window.parent.postMessage({ type: 'NOX_LUNAR_LUNA100_READY' }, '*');
+                }
+            } catch (_) {}
         }
 
         window.onload = initApp;

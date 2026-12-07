@@ -21,6 +21,7 @@ import {
 import { formatUtTime } from '../utils/jupiterSatellites';
 import { checkPlanetEventObservability } from '../utils/planetEventVisibility';
 import { computeBodySkyTrack, queryFieldStars, starBvToHex } from '../utils/smallBodySim';
+import { usePlanetPhotoDisc } from '../utils/planetTextureRenderer';
 import { getUiTheme } from '../utils/themeClasses';
 import { OpticalOrientation } from './JupiterSimulatorPanel';
 import { SimulatorTargetHighlight, useEventTargetHighlight } from './SimulatorTargetHighlight';
@@ -157,6 +158,7 @@ export function IceGiantSimulatorPanel({
 
   const svgUid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const discGradId = `${svgUid}-ig-disc`;
+  const discClipId = `${svgUid}-ig-disc-clip`;
   const haloGradId = `${svgUid}-ig-halo`;
   const finderClipId = `${svgUid}-ig-finder`;
 
@@ -260,6 +262,19 @@ export function IceGiantSimulatorPanel({
 
   const isRed = theme === 'red';
   const isWhite = theme === 'white';
+  const planetPhotoUrl = usePlanetPhotoDisc({
+    planet: isUranus ? 'uranus' : 'neptune',
+    centerLonEDeg: isUranus ? 0 : 14,
+    subEarthLatDeg: system.subEarthLatDeg,
+    xSign: orientMeta.xSign,
+    ySign: orientMeta.ySign,
+    size: 160,
+    theme,
+    limbExp: 0.34,
+    limbMin: 0.62,
+    contrast: 1.08,
+    brightness: 1.05,
+  });
   const stageBg = isRed ? '#0A0101' : isWhite ? '#0F172A' : '#060B14';
   const stageBorder = isRed
     ? 'border-red-900/70'
@@ -620,6 +635,9 @@ export function IceGiantSimulatorPanel({
             aria-label={`${meta.koName} 고배율 원반 및 주요 위성 배치`}
           >
             <defs>
+              <clipPath id={discClipId}>
+                <circle cx={moonCx} cy={moonCy} r={discDisplayR} />
+              </clipPath>
               <radialGradient id={discGradId} cx="38%" cy="35%" r="65%">
                 <stop offset="0%" stopColor={isRed ? '#FECACA' : meta.discHighlight} />
                 <stop offset="55%" stopColor={isRed ? '#EF4444' : meta.discColor} />
@@ -641,13 +659,13 @@ export function IceGiantSimulatorPanel({
             </defs>
 
             {/* Compass directions */}
-            <text x={4} y={moonCy + 3} fill="#64748B" fontSize={7.5} fontFamily="IBM Plex Mono, monospace">
+            <text x={4} y={moonCy + 3} fill={isRed ? '#EF4444' : '#64748B'} fontSize={7.5} fontFamily="IBM Plex Mono, monospace">
               {orientMeta.leftDir}
             </text>
-            <text x={moonW - 4} y={moonCy + 3} textAnchor="end" fill="#64748B" fontSize={7.5} fontFamily="IBM Plex Mono, monospace">
+            <text x={moonW - 4} y={moonCy + 3} textAnchor="end" fill={isRed ? '#EF4444' : '#64748B'} fontSize={7.5} fontFamily="IBM Plex Mono, monospace">
               {orientMeta.rightDir}
             </text>
-            <text x={moonCx} y={9.5} textAnchor="middle" fill="#64748B" fontSize={7.5} fontFamily="IBM Plex Mono, monospace">
+            <text x={moonCx} y={9.5} textAnchor="middle" fill={isRed ? '#DC2626' : '#64748B'} fontSize={7.5} fontFamily="IBM Plex Mono, monospace">
               {orientMeta.topDir}
             </text>
 
@@ -695,9 +713,21 @@ export function IceGiantSimulatorPanel({
               />
             )}
 
-            {/* Planet halo + disc */}
+            {/* Planet halo + real NASA photo disc */}
             <circle cx={moonCx} cy={moonCy} r={discDisplayR * 1.8} fill={`url(#${haloGradId})`} />
-            <circle cx={moonCx} cy={moonCy} r={discDisplayR} fill={`url(#${discGradId})`} />
+            {planetPhotoUrl ? (
+              <image
+                href={planetPhotoUrl}
+                x={moonCx - discDisplayR}
+                y={moonCy - discDisplayR}
+                width={discDisplayR * 2}
+                height={discDisplayR * 2}
+                clipPath={`url(#${discClipId})`}
+                preserveAspectRatio="none"
+              />
+            ) : (
+              <circle cx={moonCx} cy={moonCy} r={discDisplayR} fill={`url(#${discGradId})`} />
+            )}
 
             {/* Moons */}
             {system.moons.map((m) => {
@@ -731,11 +761,11 @@ export function IceGiantSimulatorPanel({
             {/* Bottom comparison bar: Planet Disc vs Point Star at 250x */}
             <g transform={`translate(6, ${moonH - 16})`}>
               <circle cx={5} cy={5} r={isUranus ? 3.5 : 2.3} fill={isRed ? '#EF4444' : meta.discColor} />
-              <text x={12} y={7.5} fill="#CBD5E1" fontSize={7.0} fontFamily="Pretendard, sans-serif">
+              <text x={12} y={7.5} fill={isRed ? '#FCA5A5' : '#CBD5E1'} fontSize={7.0} fontFamily="Pretendard, sans-serif">
                 {meta.discTintKo} {system.apparentDiameterArcsec.toFixed(1)}″
               </text>
-              <circle cx={moonW - 44} cy={5} r={1.1} fill="#FFFFFF" />
-              <text x={moonW - 39} y={7.5} fill="#94A3B8" fontSize={7.0} fontFamily="Pretendard, sans-serif">
+              <circle cx={moonW - 44} cy={5} r={1.1} fill={isRed ? '#FECACA' : '#FFFFFF'} />
+              <text x={moonW - 39} y={7.5} fill={isRed ? '#DC2626' : '#94A3B8'} fontSize={7.0} fontFamily="Pretendard, sans-serif">
                 항성(점)
               </text>
             </g>
@@ -930,7 +960,7 @@ export function IceGiantSimulatorPanel({
             <text
               x={6}
               y={findH - 4}
-              fill="#94A3B8"
+              fill={isRed ? '#DC2626' : '#94A3B8'}
               fontSize={6.8}
               fontFamily="IBM Plex Mono, monospace"
             >

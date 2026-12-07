@@ -745,11 +745,18 @@ export const SolarWeatherPanel: React.FC<SolarWeatherPanelProps> = ({
                   {arMarkers.map(({ reg, xPct, yPct, liveLocation, labelX, labelY, labelW, labelH, ringR }) => {
                     const isFocused = selectedAr === reg.region;
                     const hasHighFlare = (reg.mFlareProb ?? 0) >= 25 || (reg.xFlareProb ?? 0) >= 5;
-                    const strokeColor = isFocused
-                      ? '#38BDF8'
-                      : hasHighFlare
-                      ? '#FB7185'
-                      : '#FACC15';
+                    const strokeColor =
+                      theme === 'red'
+                        ? isFocused
+                          ? '#FCA5A5'
+                          : hasHighFlare
+                          ? '#EF4444'
+                          : '#DC2626'
+                        : isFocused
+                        ? '#38BDF8'
+                        : hasHighFlare
+                        ? '#FB7185'
+                        : '#FACC15';
                     const vx = labelX - xPct;
                     const vy = labelY - yPct;
                     const len = Math.hypot(vx, vy);
@@ -811,11 +818,18 @@ export const SolarWeatherPanel: React.FC<SolarWeatherPanelProps> = ({
                     .map(({ reg, liveLocation, labelX, labelY, labelW, labelH }) => {
                       const isFocused = selectedAr === reg.region;
                       const hasHighFlare = (reg.mFlareProb ?? 0) >= 25 || (reg.xFlareProb ?? 0) >= 5;
-                      const strokeColor = isFocused
-                        ? '#38BDF8'
-                        : hasHighFlare
-                        ? '#FB7185'
-                        : '#FACC15';
+                      const strokeColor =
+                        theme === 'red'
+                          ? isFocused
+                            ? '#FCA5A5'
+                            : hasHighFlare
+                            ? '#EF4444'
+                            : '#DC2626'
+                          : isFocused
+                          ? '#38BDF8'
+                          : hasHighFlare
+                          ? '#FB7185'
+                          : '#FACC15';
                       return (
                         <g
                           key={`label-${reg.region}`}
@@ -831,7 +845,7 @@ export const SolarWeatherPanel: React.FC<SolarWeatherPanelProps> = ({
                             width={labelW}
                             height={labelH}
                             rx={0.75}
-                            fill="rgba(2, 6, 23, 0.84)"
+                            fill={theme === 'red' ? 'rgba(20, 3, 4, 0.9)' : 'rgba(2, 6, 23, 0.84)'}
                             stroke={strokeColor}
                             strokeWidth={isFocused ? 0.42 : 0.28}
                           />

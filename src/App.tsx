@@ -47,6 +47,11 @@ import { NewAsterismModal } from './components/NewAsterismModal';
 import { ObjectInspector } from './components/ObjectInspector';
 import { ObservingSiteMapModal } from './components/ObservingSiteMapModal';
 import { QuickExploreModal } from './components/QuickExploreModal';
+import {
+  PlanetSimulatorToolId,
+  SolarExplorerModal,
+  SolarExploreToolId,
+} from './components/SolarExplorerModal';
 import { SolarWeatherModal, SolarWeatherTab } from './components/SolarWeatherPanel';
 import { StarChartCanvas, StarChartCanvasHandle } from './components/StarChartCanvas';
 import { TimeControlBar } from './components/TimeControlBar';
@@ -1611,6 +1616,25 @@ export default function App() {
     open: boolean;
     tab: SolarWeatherTab;
   }>({ open: false, tab: 'sun' });
+  const [solarSimModal, setSolarSimModal] = useState<PlanetSimulatorToolId | null>(null);
+
+  const handleOpenSolarExploreTool = useCallback((tool: SolarExploreToolId) => {
+    if (tool === 'sun') {
+      setLunarToolMode(null);
+      setSolarSimModal(null);
+      setSolarWeatherModal({ open: true, tab: 'sun' });
+      return;
+    }
+    if (tool === 'luna100' || tool === 'lunarexplorer') {
+      setSolarWeatherModal((prev) => ({ ...prev, open: false }));
+      setSolarSimModal(null);
+      setLunarToolMode(tool);
+      return;
+    }
+    setLunarToolMode(null);
+    setSolarWeatherModal((prev) => ({ ...prev, open: false }));
+    setSolarSimModal(tool);
+  }, []);
   const [headerToolbarVisibility, setHeaderToolbarVisibility] = useState<HeaderToolbarVisibility>(
     () => loadHeaderToolbarVisibility()
   );
@@ -9762,6 +9786,7 @@ export default function App() {
                 }));
                 setLeftOpen(true);
               }}
+              onOpenSolarExploreTool={handleOpenSolarExploreTool}
             />
             <LunarToolModal
               ref={lunarToolModalRef}
@@ -9779,6 +9804,37 @@ export default function App() {
               open={solarWeatherModal.open}
               initialTab={solarWeatherModal.tab}
               onClose={() => setSolarWeatherModal((prev) => ({ ...prev, open: false }))}
+              theme={theme}
+            />
+            <SolarExplorerModal
+              tool={solarSimModal}
+              onClose={() => setSolarSimModal(null)}
+              onJumpToPlanetId={(planetId) => {
+                const body = getSolarSystemBodies(observer.timestampMs).find(
+                  (b) => b.id === planetId
+                );
+                if (!body) return;
+                handleUnlockCenter();
+                setLayers((p) => (p.showSolarSystem ? p : { ...p, showSolarSystem: true }));
+                handleChangeView((p) => ({
+                  ...p,
+                  ra: ((body.ra / 15) % 24 + 24) % 24,
+                  dec: body.dec,
+                  fsz: planetId === 'Uranus' || planetId === 'Neptune' ? 4 : 18,
+                }));
+                handleSelect({ kind: 'planet', data: body }, { forceOpenDetail: true });
+              }}
+              onScrubTime={(nextTimestampMs) => {
+                slewingToCenterRef.current = false;
+                handleChangeObserver((prev) => ({
+                  ...prev,
+                  timestampMs: nextTimestampMs,
+                  useLiveTime: false,
+                  isPlaying: false,
+                }));
+              }}
+              observer={observer}
+              catalogs={catalogs}
               theme={theme}
             />
             {selected && detailWindowOpen && !tourState.active && (
@@ -10035,6 +10091,7 @@ export default function App() {
             onLogout={handleGoogleLogout}
             onManualSync={handleManualCloudSync}
             onDismissAuthError={handleDismissAuthSyncError}
+            onOpenSolarExploreTool={handleOpenSolarExploreTool}
             requestedTab={requestedSidebarTab}
           />
         </div>
@@ -10556,6 +10613,23 @@ export default function App() {
         onResolve={handleResolveConfirm}
       />
     </div>
+      {/* Hidden SVG filter mapping full-color photos/iframes (Moon map, SDO Sun, Aurora, Avatars) into pure scotopic red channel */}
+      <svg
+        width="0"
+        height="0"
+        aria-hidden="true"
+        className="no-print pointer-events-none fixed opacity-0"
+        style={{ position: 'absolute', width: 0, height: 0 }}
+      >
+        <defs>
+          <filter id="nox-scotopic-red-media" colorInterpolationFilters="sRGB">
+            <feColorMatrix
+              type="matrix"
+              values="0.38 0.54 0.14 0 0  0.04 0.06 0.02 0 0  0.01 0.02 0.01 0 0  0 0 0 1 0"
+            />
+          </filter>
+        </defs>
+      </svg>
       {theme === 'red' && redOverlayAlpha > 0 && (
         <div
           aria-hidden="true"

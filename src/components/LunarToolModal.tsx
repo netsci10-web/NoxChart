@@ -1,5 +1,5 @@
 import React, { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
-import { Loader2, Map as MapIcon, Maximize2, Minimize2, Moon, Printer, Trophy, X } from 'lucide-react';
+import { Loader2, Map as MapIcon, Moon, Printer, Trophy, X } from 'lucide-react';
 import { EQUIPMENT_PRESETS } from '../data/equipmentCatalog';
 import { EquipmentLockerState, ObserverConfig, OpticsSettings, ThemeMode } from '../types/astronomy';
 import { equatorialToHorizontal, getLSTDeg } from '../utils/astronomy';
@@ -59,7 +59,7 @@ let cachedLunarBundlePromise: Promise<LunarDatasetBundle | null> | null = null;
 
 function fetchLunarBundleOnce(): Promise<LunarDatasetBundle | null> {
   if (!cachedLunarBundlePromise) {
-    cachedLunarBundlePromise = fetch('/api/lunar/bundle', { cache: 'no-cache' })
+    cachedLunarBundlePromise = fetch('/api/lunar/bundle?v=20261207v2', { cache: 'no-cache' })
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (
@@ -171,7 +171,6 @@ export const LunarToolModal = forwardRef<LunarToolModalHandle, LunarToolModalPro
   sensorEquipmentLabel,
 }, ref) => {
   const ui = getUiTheme(theme);
-  const [expanded, setExpanded] = useState(false);
   const [loading, setLoading] = useState(true);
   const [printing, setPrinting] = useState(false);
   const [todayFilterChecked, setTodayFilterChecked] = useState(false);
@@ -375,7 +374,10 @@ export const LunarToolModal = forwardRef<LunarToolModalHandle, LunarToolModalPro
             resolver(null);
           }
         }
-      } else if (data.type === 'NOX_LUNAR_EXPLORER_READY' && mode === 'lunarexplorer') {
+      } else if (
+        (data.type === 'NOX_LUNAR_EXPLORER_READY' && mode === 'lunarexplorer') ||
+        (data.type === 'NOX_LUNAR_LUNA100_READY' && mode === 'luna100')
+      ) {
         try {
           iframeRef.current?.contentWindow?.postMessage(
             {
@@ -395,7 +397,9 @@ export const LunarToolModal = forwardRef<LunarToolModalHandle, LunarToolModalPro
         } catch {
           // Ignore postMessage failure
         }
-        postLunarBundleToIframe();
+        if (mode === 'lunarexplorer') {
+          postLunarBundleToIframe();
+        }
       }
     };
     window.addEventListener('message', onMessage);
@@ -475,9 +479,9 @@ export const LunarToolModal = forwardRef<LunarToolModalHandle, LunarToolModalPro
     }
   }, [mode, loading, dayKey, observer.lat, observer.lon, observer.timestampMs]);
 
-  // Push NoxChart camera sensor FOV config into lunarexplorer iframe when it changes
+  // Push NoxChart camera sensor FOV config into active lunar iframe when it changes
   useEffect(() => {
-    if (mode !== 'lunarexplorer' || loading) return;
+    if (!mode || loading) return;
     try {
       iframeRef.current?.contentWindow?.postMessage(sensorFovPayload, '*');
     } catch {
@@ -485,9 +489,9 @@ export const LunarToolModal = forwardRef<LunarToolModalHandle, LunarToolModalPro
     }
   }, [mode, loading, sensorFovPayload]);
 
-  // Push NoxChart equipment locker & presets into lunarexplorer iframe when it changes
+  // Push NoxChart equipment locker & presets into active lunar iframe when it changes
   useEffect(() => {
-    if (mode !== 'lunarexplorer' || loading) return;
+    if (!mode || loading) return;
     try {
       iframeRef.current?.contentWindow?.postMessage(equipmentCatalogPayload, '*');
     } catch {
@@ -517,8 +521,8 @@ export const LunarToolModal = forwardRef<LunarToolModalHandle, LunarToolModalPro
   const isLuna100 = mode === 'luna100';
   const baseUrl = import.meta.env.BASE_URL.replace(/\/?$/, '/');
   const iframeSrc = isLuna100
-    ? `${baseUrl}lunar/luna100.html?v=20261206v5`
-    : `${baseUrl}lunar/lunarexplorer.html?v=20261207v1`;
+    ? `${baseUrl}lunar/luna100.html?v=20261207v1`
+    : `${baseUrl}lunar/lunarexplorer.html?v=20261207v11`;
   const title = isLuna100 ? '루나 100 챌린지 (Lunar 100 Challenge)' : '달 지형 탐색 (Lunar Explorer)';
 
   const handleToggleTodayFilter = (checked: boolean) => {
@@ -535,20 +539,13 @@ export const LunarToolModal = forwardRef<LunarToolModalHandle, LunarToolModalPro
 
   return (
     <div
-      className="no-print absolute inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/50 backdrop-blur-[2px]"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+      className="no-print absolute inset-0 z-50 flex items-stretch justify-stretch p-0 bg-[var(--ui-bg-main)]"
     >
       <div
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className={`flex flex-col rounded-xl border shadow-2xl overflow-hidden bg-[var(--ui-bg-main)] border-[var(--ui-border)] text-[var(--ui-text-primary)] transition-[width,height] duration-150 ${
-          expanded
-            ? 'w-full h-full'
-            : 'w-[min(1160px,95%)] h-[min(790px,91%)]'
-        }`}
+        className="flex flex-col w-full h-full overflow-hidden bg-[var(--ui-bg-main)] text-[var(--ui-text-primary)]"
       >
         {/* Main Modal Header: Left Title | Center Moon Date/Rise-Set/Age Pill | Right Mode Tabs & Controls */}
         <div
@@ -590,7 +587,9 @@ export const LunarToolModal = forwardRef<LunarToolModalHandle, LunarToolModalPro
               </span>
               <span className="opacity-35">|</span>
               <span className="flex items-center gap-1 whitespace-nowrap">
-                <span className="text-[13px] leading-none">{moonBanner.icon}</span>
+                <span className={theme === 'red' ? 'text-[13px] leading-none inline-block nox-red-media-filter' : 'text-[13px] leading-none'}>
+                  {moonBanner.icon}
+                </span>
                 <span className={theme === 'white' ? 'text-amber-700 font-extrabold' : theme === 'red' ? 'text-[#ffb3b3] font-extrabold' : 'text-amber-300 font-extrabold'}>
                   {moonBanner.ageStr}
                 </span>
@@ -600,7 +599,7 @@ export const LunarToolModal = forwardRef<LunarToolModalHandle, LunarToolModalPro
                 checked={todayFilterChecked}
                 onChange={(e) => handleToggleTodayFilter(e.target.checked)}
                 aria-label="오늘 관측 가능한 대상만 필터링"
-                className="w-3.5 h-3.5 ml-0.5 accent-amber-500 cursor-pointer rounded-sm"
+                className={`w-3.5 h-3.5 ml-0.5 cursor-pointer rounded-sm ${theme === 'red' ? 'accent-red-600' : 'accent-amber-500'}`}
               />
             </label>
           </div>
@@ -661,20 +660,6 @@ export const LunarToolModal = forwardRef<LunarToolModalHandle, LunarToolModalPro
 
             <button
               type="button"
-              onClick={() => setExpanded((v) => !v)}
-              title={expanded ? '기본 크기로 축소' : '성도 영역 전체로 확대'}
-              aria-label={expanded ? '창 축소' : '창 확대'}
-              className={`w-7 h-7 rounded-md border flex items-center justify-center transition-colors cursor-pointer ${ui.buttonIdle}`}
-            >
-              {expanded ? (
-                <Minimize2 className="w-3.5 h-3.5" />
-              ) : (
-                <Maximize2 className="w-3.5 h-3.5" />
-              )}
-            </button>
-
-            <button
-              type="button"
               onClick={onClose}
               title="닫기 (Esc)"
               aria-label="창 닫기"
@@ -688,8 +673,14 @@ export const LunarToolModal = forwardRef<LunarToolModalHandle, LunarToolModalPro
         {/* Embedded Lunar App Frame */}
         <div className="relative flex-1 min-h-0 bg-black">
           {loading && (
-            <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 bg-slate-950/90 text-slate-200 text-xs">
-              <Loader2 className="w-6 h-6 animate-spin text-sky-400" />
+            <div
+              className={`absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 text-xs ${
+                theme === 'red'
+                  ? 'bg-[#120203]/95 text-[#fca5a5]'
+                  : 'bg-slate-950/90 text-slate-200'
+              }`}
+            >
+              <Loader2 className={`w-6 h-6 animate-spin ${theme === 'red' ? 'text-red-500' : 'text-sky-400'}`} />
               <span>{isLuna100 ? '루나 100 챌린지 불러오는 중...' : '달 지형 지도 불러오는 중...'}</span>
             </div>
           )}
@@ -722,16 +713,16 @@ export const LunarToolModal = forwardRef<LunarToolModalHandle, LunarToolModalPro
                     '*'
                   );
                 }
+                iframeRef.current?.contentWindow?.postMessage(sensorFovPayload, '*');
+                iframeRef.current?.contentWindow?.postMessage(equipmentCatalogPayload, '*');
                 if (!isLuna100) {
-                  iframeRef.current?.contentWindow?.postMessage(sensorFovPayload, '*');
-                  iframeRef.current?.contentWindow?.postMessage(equipmentCatalogPayload, '*');
                   postLunarBundleToIframe();
                 }
               } catch {
                 // Ignore if cross-origin
               }
             }}
-            className="w-full h-full border-0 block"
+            className={`w-full h-full border-0 block ${theme === 'red' ? 'nox-red-media-filter' : ''}`}
             allow="fullscreen"
           />
         </div>

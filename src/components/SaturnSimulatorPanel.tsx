@@ -24,6 +24,7 @@ import {
   SaturnMoonId,
 } from '../utils/saturnSystem';
 import { checkPlanetEventObservability } from '../utils/planetEventVisibility';
+import { usePlanetPhotoDisc } from '../utils/planetTextureRenderer';
 import { getUiTheme } from '../utils/themeClasses';
 import { OpticalOrientation } from './JupiterSimulatorPanel';
 import { SimulatorTargetHighlight, useEventTargetHighlight } from './SimulatorTargetHighlight';
@@ -218,6 +219,19 @@ export function SaturnSimulatorPanel({
 
   const isRed = theme === 'red';
   const isWhite = theme === 'white';
+  const saturnPhotoUrl = usePlanetPhotoDisc({
+    planet: 'saturn',
+    centerLonEDeg: ((simTimeMs / 3600000) * (360 / 10.656)) % 360,
+    subEarthLatDeg: snapshot.ringTiltDeg,
+    xSign: orientMeta.xSign,
+    ySign: orientMeta.ySign,
+    size: expanded ? 220 : 180,
+    theme,
+    limbExp: 0.38,
+    limbMin: 0.56,
+    contrast: 1.08,
+    brightness: 1.04,
+  });
   const stageBg = isRed ? '#0A0101' : isWhite ? '#0F172A' : '#070B14';
   const stageBorder = isRed
     ? 'border-red-900/70'
@@ -915,43 +929,56 @@ export function SaturnSimulatorPanel({
             );
           })}
 
-          {/* Z-Layer 3: Oblate Saturn Globe */}
+          {/* Z-Layer 3: Oblate Saturn Globe (Real NASA Cassini Photo) */}
           <g clipPath={`url(#${globeClipId})`}>
-            <ellipse
-              cx={viewCx}
-              cy={viewCy}
-              rx={satRx}
-              ry={satRy}
-              fill={`url(#${bandsGradId})`}
-            />
-            <rect
-              x={viewCx - satRx}
-              y={viewCy - satRy * 0.14}
-              width={satRx * 2}
-              height={satRy * 0.28}
-              fill={isRed ? 'rgba(252,165,165,0.16)' : 'rgba(255,248,225,0.22)'}
-            />
-            <rect
-              x={viewCx - satRx}
-              y={viewCy - satRy * 0.42}
-              width={satRx * 2}
-              height={satRy * 0.12}
-              fill={isRed ? 'rgba(127,29,29,0.28)' : 'rgba(150,124,84,0.22)'}
-            />
-            <rect
-              x={viewCx - satRx}
-              y={viewCy + satRy * 0.3}
-              width={satRx * 2}
-              height={satRy * 0.12}
-              fill={isRed ? 'rgba(127,29,29,0.28)' : 'rgba(150,124,84,0.22)'}
-            />
-            <ellipse
-              cx={viewCx}
-              cy={viewCy}
-              rx={satRx}
-              ry={satRy}
-              fill={`url(#${limbShadeId})`}
-            />
+            {saturnPhotoUrl ? (
+              <image
+                href={saturnPhotoUrl}
+                x={viewCx - satRx}
+                y={viewCy - satRy}
+                width={satRx * 2}
+                height={satRy * 2}
+                preserveAspectRatio="none"
+              />
+            ) : (
+              <>
+                <ellipse
+                  cx={viewCx}
+                  cy={viewCy}
+                  rx={satRx}
+                  ry={satRy}
+                  fill={`url(#${bandsGradId})`}
+                />
+                <rect
+                  x={viewCx - satRx}
+                  y={viewCy - satRy * 0.14}
+                  width={satRx * 2}
+                  height={satRy * 0.28}
+                  fill={isRed ? 'rgba(252,165,165,0.16)' : 'rgba(255,248,225,0.22)'}
+                />
+                <rect
+                  x={viewCx - satRx}
+                  y={viewCy - satRy * 0.42}
+                  width={satRx * 2}
+                  height={satRy * 0.12}
+                  fill={isRed ? 'rgba(127,29,29,0.28)' : 'rgba(150,124,84,0.22)'}
+                />
+                <rect
+                  x={viewCx - satRx}
+                  y={viewCy + satRy * 0.3}
+                  width={satRx * 2}
+                  height={satRy * 0.12}
+                  fill={isRed ? 'rgba(127,29,29,0.28)' : 'rgba(150,124,84,0.22)'}
+                />
+                <ellipse
+                  cx={viewCx}
+                  cy={viewCy}
+                  rx={satRx}
+                  ry={satRy}
+                  fill={`url(#${limbShadeId})`}
+                />
+              </>
+            )}
             {activeShadows.map(({ moon, shadowPx, shadowPy }) => (
               <circle
                 key={`sh_${moon.id}`}
