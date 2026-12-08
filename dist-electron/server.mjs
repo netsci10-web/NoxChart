@@ -7,16 +7,1717 @@ import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 import zlib from "zlib";
+
+// server/dwarfClient.ts
+import crypto from "crypto";
+import { EventEmitter } from "events";
+import net from "net";
+import WebSocket from "ws";
+
+// server/dwarfProtocol.ts
+var MODULE_ID = {
+  NONE: 0,
+  CAMERA_TELE: 1,
+  CAMERA_WIDE: 2,
+  ASTRO: 3,
+  SYSTEM: 4,
+  RGB_POWER: 5,
+  MOTOR: 6,
+  TRACK: 7,
+  FOCUS: 8,
+  NOTIFY: 9,
+  PANORAMA: 10,
+  SHOOTING_SCHEDULE: 13,
+  DEVICE_CONFIG: 14,
+  CAMERA_PARAMS: 15
+};
+var MESSAGE_TYPE = {
+  REQUEST: 0,
+  REQUEST_RESPONSE: 1,
+  NOTIFICATION: 2,
+  NOTIFICATION_RESPONSE: 3
+};
+var DWARF_CMD = {
+  ASTRO_START_CALIBRATION: 11e3,
+  ASTRO_STOP_CALIBRATION: 11001,
+  ASTRO_START_GOTO_DSO: 11002,
+  ASTRO_START_GOTO_SOLAR_SYSTEM: 11003,
+  ASTRO_STOP_GOTO: 11004,
+  ASTRO_START_CAPTURE_RAW_LIVE_STACKING: 11005,
+  ASTRO_STOP_CAPTURE_RAW_LIVE_STACKING: 11006,
+  ASTRO_GO_LIVE: 11010,
+  ASTRO_START_TRACK_SPECIAL_TARGET: 11011,
+  ASTRO_STOP_TRACK_SPECIAL_TARGET: 11012,
+  ASTRO_START_ONE_CLICK_GOTO_DSO: 11013,
+  ASTRO_START_ONE_CLICK_GOTO_SOLAR_SYSTEM: 11014,
+  ASTRO_STOP_ONE_CLICK_GOTO: 11015,
+  ASTRO_START_CAPTURE_RAW_DARK_WITH_PARAM: 11021,
+  ASTRO_STOP_CAPTURE_RAW_DARK_WITH_PARAM: 11022,
+  ASTRO_GET_DARK_FRAME_LIST: 11023,
+  ASTRO_START_CAPTURE_WIDE_RAW_DARK_WITH_PARAM: 11025,
+  ASTRO_STOP_CAPTURE_WIDE_RAW_DARK_WITH_PARAM: 11026,
+  ASTRO_GET_WIDE_DARK_FRAME_LIST: 11027,
+  SYSTEM_SET_TIME: 13e3,
+  SYSTEM_SET_TIME_ZONE: 13001,
+  SYSTEM_SET_LOCATION: 13010,
+  RGB_POWER_OPEN_RGB: 13500,
+  RGB_POWER_CLOSE_RGB: 13501,
+  RGB_POWER_POWER_DOWN: 13502,
+  RGB_POWER_POWERIND_ON: 13503,
+  RGB_POWER_POWERIND_OFF: 13504,
+  RGB_POWER_REBOOT: 13505,
+  STEP_MOTOR_RUN: 14e3,
+  STEP_MOTOR_RUN_TO: 14001,
+  STEP_MOTOR_STOP: 14002,
+  STEP_MOTOR_RESET: 14003,
+  STEP_MOTOR_SERVICE_JOYSTICK: 14006,
+  STEP_MOTOR_SERVICE_JOYSTICK_FIXED_ANGLE: 14007,
+  STEP_MOTOR_SERVICE_JOYSTICK_STOP: 14008,
+  STEP_MOTOR_GET_POSITION: 14011,
+  FOCUS_AUTO_FOCUS: 15e3,
+  FOCUS_MANUAL_SINGLE_STEP_FOCUS: 15001,
+  FOCUS_START_ASTRO_AUTO_FOCUS: 15004,
+  FOCUS_STOP_ASTRO_AUTO_FOCUS: 15005,
+  NOTIFY_ELE: 15201,
+  NOTIFY_CHARGE: 15202,
+  NOTIFY_SDCARD_INFO: 15203,
+  NOTIFY_STATE_CAPTURE_RAW_DARK: 15206,
+  NOTIFY_PROGRESS_CAPTURE_RAW_DARK: 15207,
+  NOTIFY_STATE_CAPTURE_RAW_LIVE_STACKING: 15208,
+  NOTIFY_PROGRESS_CAPTURE_RAW_LIVE_STACKING: 15209,
+  NOTIFY_STATE_ASTRO_CALIBRATION: 15210,
+  NOTIFY_STATE_ASTRO_GOTO: 15211,
+  NOTIFY_STATE_ASTRO_TRACKING: 15212,
+  NOTIFY_RGB_STATE: 15221,
+  NOTIFY_POWER_IND_STATE: 15222,
+  NOTIFY_STATE_ASTRO_TRACKING_SPECIAL: 15228,
+  NOTIFY_POWER_OFF: 15229,
+  NOTIFY_STATE_ASTRO_ONE_CLICK_GOTO: 15233,
+  NOTIFY_TEMPERATURE: 15243,
+  NOTIFY_CALIBRATION_RESULT: 15256,
+  NOTIFY_FOCUS_POSITION: 15257,
+  NOTIFY_BODY_STATUS: 15262,
+  NOTIFY_SWITCH_SHOOTING_MODE: 15267,
+  NOTIFY_ASTRO_AUTO_FOCUS_STATE: 15278,
+  NOTIFY_ASTRO_AUTO_FOCUS_FAST_STATE: 15280,
+  NOTIFY_CMOS_TEMPERATURE: 15292,
+  DEVICE_CONFIG_SWITCH_SHOOTING_MODE: 16402,
+  DEVICE_CONFIG_SWITCH_SHOOTING_TECH: 16403,
+  DEVICE_CONFIG_ENTER_CAMERA: 16404,
+  DEVICE_CONFIG_GET_STATE_INFO: 16405,
+  PARAM_SET_EXPOSURE: 16700,
+  PARAM_SET_GAIN: 16701,
+  PARAM_SET_GENERAL_INT_PARAM: 16703
+};
+var PARAM_ID = {
+  ASTRO_EXPOSURE: 0x0201000000000001n,
+  ASTRO_GAIN: 0x0201000000000002n,
+  ASTRO_IR_FILTER_TELE: 0x020100000000000dn,
+  ASTRO_STACK_COUNT_TELE: 0x0202000000000010n,
+  ASTRO_STACK_BINNING: 0x020100000000001en,
+  ASTRO_STACK_FORMAT: 0x0202f0000000000fn
+};
+var SOLAR_SYSTEM_TARGET = {
+  Mercury: 1,
+  Venus: 2,
+  Mars: 3,
+  Jupiter: 4,
+  Saturn: 5,
+  Uranus: 6,
+  Neptune: 7,
+  Moon: 8,
+  Sun: 9
+};
+var BASE_EXPOSURES_D2 = [
+  { index: 0, name: "1/10000", seconds: 1e-4 },
+  { index: 30, name: "1/1000", seconds: 1e-3 },
+  { index: 60, name: "1/100", seconds: 0.01 },
+  { index: 75, name: "1/30", seconds: 1 / 30 },
+  { index: 90, name: "1/10", seconds: 0.1 },
+  { index: 105, name: "1/3", seconds: 1 / 3 },
+  { index: 111, name: "0.5", seconds: 0.5 },
+  { index: 120, name: "1", seconds: 1 },
+  { index: 123, name: "1.3", seconds: 1.3 },
+  { index: 126, name: "1.6", seconds: 1.6 },
+  { index: 129, name: "2", seconds: 2 },
+  { index: 132, name: "2.5", seconds: 2.5 },
+  { index: 135, name: "3.2", seconds: 3.2 },
+  { index: 138, name: "4", seconds: 4 },
+  { index: 141, name: "5", seconds: 5 },
+  { index: 144, name: "6", seconds: 6 },
+  { index: 147, name: "8", seconds: 8 },
+  { index: 150, name: "10", seconds: 10 },
+  { index: 153, name: "13", seconds: 13 },
+  { index: 156, name: "15", seconds: 15 }
+];
+var BASE_EXPOSURES_D3 = [
+  ...BASE_EXPOSURES_D2,
+  { index: 159, name: "30", seconds: 30 },
+  { index: 160, name: "45", seconds: 45 },
+  { index: 162, name: "60", seconds: 60 },
+  { index: 163, name: "90", seconds: 90 },
+  { index: 165, name: "120", seconds: 120 }
+];
+var BASE_EXPOSURES_MINI = [
+  ...BASE_EXPOSURES_D3,
+  { index: 168, name: "180", seconds: 180 }
+];
+var GAINS_D2 = Array.from(
+  { length: 25 },
+  (_, i) => ({ index: i * 3, name: String(i * 10), value: i * 10 })
+);
+var GAINS_D3_MINI = [
+  { index: 0, name: "0", value: 0 },
+  { index: 1, name: "2", value: 2 },
+  { index: 2, name: "5", value: 5 },
+  ...Array.from({ length: 24 }, (_, i) => ({
+    index: (i + 1) * 3,
+    name: String((i + 1) * 10),
+    value: (i + 1) * 10
+  }))
+];
+var DWARF_MODELS = {
+  dwarfmini: {
+    key: "dwarfmini",
+    name: "DWARF mini",
+    deviceId: 4,
+    libraryType: "5",
+    header: { majorVersion: 1, minorVersion: 20, deviceId: 4 },
+    filters: [
+      { key: "astro", label: "Astro \uD544\uD130 (IR-Pass)", index: 1 },
+      { key: "duo", label: "Duo-Band (\uB4C0\uC624\uBC34\uB4DC)", index: 2 }
+    ],
+    namePrefix: "DWARF_mini_",
+    pitchZenith: null,
+    pitchClosed: null,
+    rotationCenter: null,
+    wideAstro: true,
+    exposures: BASE_EXPOSURES_MINI,
+    gains: GAINS_D3_MINI
+  },
+  dwarf3: {
+    key: "dwarf3",
+    name: "DWARF 3",
+    deviceId: 2,
+    libraryType: "3",
+    header: { majorVersion: 1, minorVersion: 7, deviceId: 2 },
+    filters: [
+      { key: "vis", label: "VIS \uD544\uD130", index: 0 },
+      { key: "astro", label: "Astro \uD544\uD130", index: 1 },
+      { key: "duo", label: "Duo-Band \uD544\uD130", index: 2 }
+    ],
+    namePrefix: "DWARF3_",
+    pitchZenith: 172.5,
+    pitchClosed: 0,
+    rotationCenter: 158,
+    wideAstro: true,
+    exposures: BASE_EXPOSURES_D3,
+    gains: GAINS_D3_MINI
+  },
+  dwarf2: {
+    key: "dwarf2",
+    name: "DWARF II",
+    deviceId: 1,
+    libraryType: "2",
+    header: { majorVersion: 1, minorVersion: 20, deviceId: 4 },
+    filters: [
+      { key: "vis", label: "IR-Cut (VIS)", index: 0 },
+      { key: "astro", label: "IR-Pass (Astro)", index: 1 }
+    ],
+    namePrefix: "DWARF_",
+    pitchZenith: null,
+    pitchClosed: null,
+    rotationCenter: null,
+    wideAstro: false,
+    exposures: BASE_EXPOSURES_D2,
+    gains: GAINS_D2
+  }
+};
+function resolveModelFromDeviceInfo(info) {
+  if (!info) return DWARF_MODELS.dwarfmini;
+  const deviceId = typeof info.deviceId === "number" ? info.deviceId : Number(info.deviceId);
+  for (const model of Object.values(DWARF_MODELS)) {
+    if (deviceId === model.deviceId) return model;
+  }
+  const name = typeof info.deviceName === "string" ? info.deviceName : "";
+  const ordered = Object.values(DWARF_MODELS).sort(
+    (a, b) => b.namePrefix.length - a.namePrefix.length
+  );
+  for (const model of ordered) {
+    if (name.startsWith(model.namePrefix)) return model;
+  }
+  return DWARF_MODELS.dwarfmini;
+}
+function translateDwarfError(code) {
+  switch (code) {
+    case 0:
+      return "\uC815\uC0C1 \uC644\uB8CC";
+    case -1:
+      return "\uD504\uB85C\uD1A0\uCF5C \uD328\uD0B7 \uD574\uC11D \uC624\uB958 (-1)";
+    case -2:
+      return "SD \uCE74\uB4DC\uAC00 \uC7A5\uCC29\uB418\uC5B4 \uC788\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4 (-2)";
+    case -3:
+      return "\uC798\uBABB\uB41C \uD30C\uB77C\uBBF8\uD130\uAC00 \uC804\uB2EC\uB418\uC5C8\uC2B5\uB2C8\uB2E4 (-3)";
+    case -4:
+      return "SD \uCE74\uB4DC \uC4F0\uAE30 \uC624\uB958 (-4)";
+    case -5:
+      return "\uC7A5\uCE58\uAC00 \uC544\uC9C1 \uD65C\uC131\uD654\uB418\uC9C0 \uC54A\uC558\uC2B5\uB2C8\uB2E4 (-5)";
+    case -6:
+      return "SD \uCE74\uB4DC \uC800\uC7A5 \uACF5\uAC04\uC774 \uAC00\uB4DD \uCC3C\uC2B5\uB2C8\uB2E4 (-6)";
+    case -10501:
+      return "\uB9DD\uC6D0 \uCE74\uBA54\uB77C\uAC00 \uAEBC\uC838 \uC788\uC2B5\uB2C8\uB2E4 (-10501)";
+    case -10507:
+    case -11501:
+      return "\uB9DD\uC6D0\uACBD\uC774 \uB2E4\uB978 \uC791\uC5C5\uC744 \uC218\uD589 \uC911\uC785\uB2C8\uB2E4. \uC7A0\uC2DC \uD6C4 \uB2E4\uC2DC \uC2DC\uB3C4\uD574 \uC8FC\uC138\uC694.";
+    case -11500:
+      return "\uD50C\uB808\uC774\uD2B8 \uC194\uBE59(\uBCC4 \uC778\uC2DD)\uC5D0 \uC2E4\uD328\uD588\uC2B5\uB2C8\uB2E4 (-11500)";
+    case -11502:
+      return "\uB2E4\uD06C\uD504\uB808\uC784 \uAC8C\uC778 \uD5C8\uC6A9 \uBC94\uC704(30~150)\uB97C \uBC97\uC5B4\uB0AC\uC2B5\uB2C8\uB2E4 (-11502)";
+    case -11503:
+      return "\uD604\uC7AC \uB178\uCD9C\xB7\uAC8C\uC778\uC5D0 \uB9DE\uB294 \uB2E4\uD06C\uD504\uB808\uC784\uC774 \uC5C6\uC2B5\uB2C8\uB2E4 (-11503)";
+    case -11504:
+      return "\uCC9C\uBB38 \uCE98\uB9AC\uBE0C\uB808\uC774\uC158\uC5D0 \uC2E4\uD328\uD588\uC2B5\uB2C8\uB2E4 (-11504)";
+    case -11505:
+      return "GoTo \uB300\uC0C1 \uB3C4\uC785\uC5D0 \uC2E4\uD328\uD588\uC2B5\uB2C8\uB2E4 (-11505)";
+    case -11511:
+      return "\uBA3C\uC800 \uCE98\uB9AC\uBE0C\uB808\uC774\uC158(Calibration)\uC744 \uC644\uB8CC\uD574\uC57C \uD569\uB2C8\uB2E4 (-11511)";
+    case -11512:
+      return "GoTo \uC900\uBE44(\uBAA8\uD130 \uC704\uCE58 \uD655\uC778 \uBC0F \uD50C\uB808\uC774\uD2B8 \uC194\uBE59)\uC5D0 \uC2E4\uD328\uD588\uC2B5\uB2C8\uB2E4 (-11512)";
+    case -11513:
+      return "\uBA3C\uC800 \uB300\uC0C1\uC5D0 GoTo\uB85C \uB3C4\uC785\xB7\uCD94\uC801\uD55C \uB4A4 \uCD2C\uC601\uC744 \uC2DC\uC791\uD558\uC138\uC694 (-11513)";
+    case -11515:
+      return "\uCE98\uB9AC\uBE0C\uB808\uC774\uC158 \uC911 \uBCC4 \uC778\uC2DD\uC774 \uC5F0\uC18D \uC2E4\uD328\uD588\uC2B5\uB2C8\uB2E4 (-11515)";
+    case -11526:
+      return "\uACFC\uB2E4 \uB178\uCD9C \uACBD\uACE0\uAC00 \uAC10\uC9C0\uB418\uC5C8\uC2B5\uB2C8\uB2E4 (-11526)";
+    case -11528:
+      return "\uC801\uB3C4\uC758(EQ) \uBAA8\uB4DC\uAC00 \uD544\uC694\uD569\uB2C8\uB2E4 (-11528)";
+    case -11529:
+      return "\uC2DC\uC57C\uC5D0 \uAC10\uC9C0\uB41C \uBCC4\uC758 \uC218\uAC00 \uB108\uBB34 \uC801\uC2B5\uB2C8\uB2E4 (-11529)";
+    case -11530:
+      return "\uB2E4\uD06C\uD504\uB808\uC784 \uC628\uB3C4\uC640 \uD604\uC7AC \uC13C\uC11C \uC628\uB3C4\uAC00 \uB2E4\uB985\uB2C8\uB2E4 (-11530)";
+    case -11531:
+      return "\uD0DC\uC591 \uB610\uB294 \uB2EC\uC744 \uC778\uC2DD\uD558\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4 (-11531)";
+    case -14511:
+      return "\uC801\uB3C4\uC758(EQ) \uBAA8\uB4DC\uC5D0\uC11C\uB294 \uD68C\uC804\uCD95 \uB9AC\uC14B\uC774 \uC7A0\uACA8 \uC788\uC2B5\uB2C8\uB2E4 (-14511)";
+    case -14518:
+    case -14519:
+      return `\uBAA8\uD130 \uD68C\uC804 \uD55C\uACC4 \uAC01\uB3C4\uC5D0 \uB3C4\uB2EC\uD588\uC2B5\uB2C8\uB2E4 (${code})`;
+    case -14520:
+      return "\uBAA8\uD130 \uC6D0\uC810 \uB9AC\uC14B\uC774 \uD544\uC694\uD569\uB2C8\uB2E4 (-14520)";
+    case -15100:
+      return "\uCC9C\uBB38 \uC790\uB3D9 \uCD08\uC810(Slow) \uC2E4\uD328 \u2014 \uAD6C\uB984\uC774 \uC788\uAC70\uB098 \uBCC4\uC774 \uBD80\uC871\uD569\uB2C8\uB2E4 (-15100)";
+    case -15101:
+      return "\uBE60\uB978 \uC790\uB3D9 \uCD08\uC810 \uC2E4\uD328 \u2014 \uBA3C\uC800 \uC815\uBC00(Slow) \uC790\uB3D9 \uCD08\uC810\uC744 1\uD68C \uC2E4\uD589\uD574 \uC8FC\uC138\uC694 (-15101)";
+    case -16602:
+      return "\uD604\uC7AC \uC0C1\uD0DC\uC5D0\uC11C\uB294 \uCD2C\uC601 \uBAA8\uB4DC \uC804\uD658\uC774 \uAC70\uC808\uB418\uC5C8\uC2B5\uB2C8\uB2E4 (-16602)";
+    default:
+      return `DWARF \uC751\uB2F5 \uC624\uB958 (\uCF54\uB4DC ${code})`;
+  }
+}
+function encodeVarint(val) {
+  let n = typeof val === "bigint" ? BigInt.asUintN(64, val) : BigInt.asUintN(64, BigInt(Math.trunc(val)));
+  const bytes = [];
+  while (n >= 0x80n) {
+    bytes.push(Number(n & 0x7fn) | 128);
+    n >>= 7n;
+  }
+  bytes.push(Number(n));
+  return Buffer.from(bytes);
+}
+function fieldVarint(field, val, includeZero = false) {
+  if (val === void 0) return Buffer.alloc(0);
+  const bigVal = typeof val === "boolean" ? val ? 1n : 0n : typeof val === "bigint" ? val : BigInt(Math.trunc(val));
+  if (!includeZero && bigVal === 0n) return Buffer.alloc(0);
+  return Buffer.concat([encodeVarint(field << 3 | 0), encodeVarint(bigVal)]);
+}
+function fieldDouble(field, val, includeZero = false) {
+  if (val === void 0 || !Number.isFinite(val)) return Buffer.alloc(0);
+  if (!includeZero && val === 0) return Buffer.alloc(0);
+  const buf = Buffer.alloc(8);
+  buf.writeDoubleLE(val, 0);
+  return Buffer.concat([encodeVarint(field << 3 | 1), buf]);
+}
+function fieldBytes(field, data) {
+  if (!data || data.length === 0) return Buffer.alloc(0);
+  return Buffer.concat([encodeVarint(field << 3 | 2), encodeVarint(data.length), data]);
+}
+function fieldString(field, text) {
+  if (!text) return Buffer.alloc(0);
+  return fieldBytes(field, Buffer.from(text, "utf-8"));
+}
+function decodeWireFields(buf) {
+  const out = [];
+  let i = 0;
+  const readVarint = () => {
+    let shift = 0n;
+    let value = 0n;
+    while (i < buf.length) {
+      const b = buf[i++];
+      value |= BigInt(b & 127) << shift;
+      shift += 7n;
+      if ((b & 128) === 0) {
+        return value;
+      }
+      if (shift > 70n) {
+        throw new Error("Malformed varint in DWARF packet");
+      }
+    }
+    throw new Error("Truncated varint in DWARF packet");
+  };
+  while (i < buf.length) {
+    const key = Number(readVarint());
+    const field = key >>> 3;
+    const wireType = key & 7;
+    if (wireType === 0) {
+      const raw = readVarint();
+      const signed = raw >= 1n << 63n ? raw - (1n << 64n) : raw;
+      out.push({ field, wireType, value: signed });
+    } else if (wireType === 1) {
+      if (i + 8 > buf.length) throw new Error("Truncated fixed64");
+      const val = buf.readDoubleLE(i);
+      i += 8;
+      out.push({ field, wireType, value: val });
+    } else if (wireType === 2) {
+      const size = Number(readVarint());
+      if (size < 0 || i + size > buf.length) throw new Error("Truncated length-delimited bytes");
+      const slice = buf.subarray(i, i + size);
+      i += size;
+      out.push({ field, wireType, value: slice });
+    } else if (wireType === 5) {
+      if (i + 4 > buf.length) throw new Error("Truncated fixed32");
+      const val = buf.readFloatLE(i);
+      i += 4;
+      out.push({ field, wireType, value: val });
+    } else {
+      throw new Error(`Unsupported wire type ${wireType}`);
+    }
+  }
+  return out;
+}
+function toInt(val, fallback = 0) {
+  if (typeof val === "bigint") return Number(val);
+  if (typeof val === "number") return Math.trunc(val);
+  return fallback;
+}
+function toNumber(val, fallback = 0) {
+  if (typeof val === "number") return val;
+  if (typeof val === "bigint") return Number(val);
+  return fallback;
+}
+function toStr(val) {
+  if (Buffer.isBuffer(val)) return val.toString("utf-8");
+  return "";
+}
+function toBuf(val) {
+  return Buffer.isBuffer(val) ? val : null;
+}
+function fieldMap(fields) {
+  const map = /* @__PURE__ */ new Map();
+  for (const f of fields) {
+    map.set(f.field, f.value);
+  }
+  return map;
+}
+function encodeWsPacket(opts) {
+  return Buffer.concat([
+    fieldVarint(1, opts.majorVersion),
+    fieldVarint(2, opts.minorVersion),
+    fieldVarint(3, opts.deviceId),
+    fieldVarint(4, opts.moduleId),
+    fieldVarint(5, opts.cmd),
+    fieldVarint(6, opts.type ?? MESSAGE_TYPE.REQUEST),
+    fieldBytes(7, opts.data),
+    fieldString(8, opts.clientId)
+  ]);
+}
+function decodeWsPacket(buf) {
+  const map = fieldMap(decodeWireFields(buf));
+  return {
+    majorVersion: toInt(map.get(1), 0),
+    minorVersion: toInt(map.get(2), 0),
+    deviceId: toInt(map.get(3), 0),
+    moduleId: toInt(map.get(4), 0),
+    cmd: toInt(map.get(5), 0),
+    type: toInt(map.get(6), 0),
+    data: toBuf(map.get(7)) ?? Buffer.alloc(0),
+    clientId: toStr(map.get(8))
+  };
+}
+function encodeReqSetTime(timestampSec, timezoneOffsetHours) {
+  return Buffer.concat([
+    fieldVarint(1, Math.trunc(timestampSec)),
+    fieldDouble(2, timezoneOffsetHours)
+  ]);
+}
+function encodeReqSetTimezone(timezone) {
+  return fieldString(1, timezone);
+}
+function encodeReqSetLocation(latitude, longitude, altitude = 0) {
+  return Buffer.concat([
+    fieldDouble(1, latitude),
+    fieldDouble(2, longitude),
+    fieldDouble(3, altitude)
+  ]);
+}
+function encodeReqSwitchShootingMode(mode) {
+  return fieldVarint(1, mode);
+}
+function encodeReqEnterCamera(encodeType = 1) {
+  const clientParams = fieldVarint(1, encodeType);
+  return fieldBytes(3, clientParams);
+}
+function encodeReqSwitchShootingTech(tech) {
+  return fieldVarint(1, tech);
+}
+function encodeReqAstroAutoFocus(mode) {
+  return fieldVarint(1, mode);
+}
+function encodeReqGotoDso(raHours, decDeg, targetName, gotoOnly = false) {
+  return Buffer.concat([
+    fieldDouble(1, raHours),
+    fieldDouble(2, decDeg),
+    fieldString(3, targetName),
+    fieldVarint(4, gotoOnly)
+  ]);
+}
+function encodeReqGotoSolarSystem(index, lon, lat, targetName, forceStart = false) {
+  return Buffer.concat([
+    fieldVarint(1, index),
+    fieldDouble(2, lon),
+    fieldDouble(3, lat),
+    fieldString(4, targetName),
+    fieldVarint(5, forceStart)
+  ]);
+}
+function encodeReqSetExposureOrGain(paramId, value, mode = 1) {
+  return Buffer.concat([
+    fieldVarint(1, paramId),
+    fieldVarint(2, mode),
+    fieldVarint(3, value)
+  ]);
+}
+function encodeReqSetGeneralIntParam(paramId, value) {
+  return Buffer.concat([
+    fieldVarint(1, paramId),
+    fieldVarint(2, value)
+  ]);
+}
+function encodeReqCaptureRawLiveStacking(irIndex, forceStart = true) {
+  return Buffer.concat([
+    fieldVarint(1, irIndex),
+    fieldVarint(2, forceStart)
+  ]);
+}
+function encodeReqCaptureDarkFrameWithParam(expIndex, gainIndex, binIndex, capSize) {
+  return Buffer.concat([
+    fieldVarint(1, expIndex),
+    fieldVarint(2, gainIndex),
+    fieldVarint(3, binIndex),
+    fieldVarint(4, capSize)
+  ]);
+}
+function encodeReqMotorGetPosition(motorId) {
+  return fieldVarint(1, motorId);
+}
+function encodeReqMotorReset(motorId, direction = false) {
+  return Buffer.concat([
+    fieldVarint(1, motorId),
+    fieldVarint(2, direction)
+  ]);
+}
+function encodeReqMotorRunTo(motorId, endPosition, speed = 30, speedRamping = 500, resolutionLevel = 0) {
+  return Buffer.concat([
+    fieldVarint(1, motorId),
+    fieldDouble(2, endPosition),
+    fieldDouble(3, speed),
+    fieldVarint(4, speedRamping),
+    fieldVarint(5, resolutionLevel)
+  ]);
+}
+function encodeReqMotorStop(motorId) {
+  return fieldVarint(1, motorId);
+}
+function encodeReqMotorServiceJoystick(angleDeg, length) {
+  return Buffer.concat([
+    fieldDouble(1, angleDeg),
+    fieldDouble(2, length)
+  ]);
+}
+
+// server/dwarfClient.ts
+var DwarfValidationError = class extends Error {
+  constructor(message, statusCode = 400) {
+    super(message);
+    this.statusCode = statusCode;
+  }
+};
+var DwarfCommandError = class extends Error {
+  constructor(message, code, statusCode = 502) {
+    super(message);
+    this.code = code;
+    this.statusCode = statusCode;
+  }
+};
+function isPrivateOrLoopbackIpv4(ip) {
+  const parts = ip.split(".").map(Number);
+  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+    return false;
+  }
+  const [a, b] = parts;
+  if (a === 0 || ip === "169.254.169.254") return false;
+  if (a === 127) return true;
+  if (a === 10) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 169 && b === 254) return true;
+  return false;
+}
+function validateDwarfHost(rawHost) {
+  if (typeof rawHost !== "string") {
+    throw new DwarfValidationError("\uB9DD\uC6D0\uACBD IP \uB610\uB294 \uD638\uC2A4\uD2B8 \uC8FC\uC18C\uB97C \uC785\uB825\uD574 \uC8FC\uC138\uC694.");
+  }
+  const host = rawHost.trim();
+  if (!host || host.length > 128) {
+    throw new DwarfValidationError("\uC62C\uBC14\uB978 \uB9DD\uC6D0\uACBD IP \uC8FC\uC18C(\uC608: 192.168.88.1)\uB97C \uC785\uB825\uD574 \uC8FC\uC138\uC694.");
+  }
+  if (/[:/?#@\s\\]/.test(host)) {
+    throw new DwarfValidationError("\uD3EC\uD2B8\uB098 \uACBD\uB85C \uC5C6\uC774 \uC21C\uC218 IP \uC8FC\uC18C \uB610\uB294 .local \uD638\uC2A4\uD2B8\uBA85\uB9CC \uC785\uB825\uD574 \uC8FC\uC138\uC694.");
+  }
+  if (host.toLowerCase() === "localhost") {
+    return "localhost";
+  }
+  if (net.isIPv4(host)) {
+    if (!isPrivateOrLoopbackIpv4(host)) {
+      throw new DwarfValidationError(
+        "\uBCF4\uC548\uC0C1 \uB85C\uCEEC \uB124\uD2B8\uC6CC\uD06C(192.168.x.x, 10.x.x.x, 172.16-31.x.x) \uB610\uB294 \uB85C\uCEEC \uD14C\uC2A4\uD2B8 \uC8FC\uC18C\uB9CC \uC5F0\uACB0\uD560 \uC218 \uC788\uC2B5\uB2C8\uB2E4."
+      );
+    }
+    return host;
+  }
+  if (/^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.local$/i.test(host)) {
+    return host;
+  }
+  throw new DwarfValidationError(
+    "\uC720\uD6A8\uD55C \uB85C\uCEEC IPv4 \uC8FC\uC18C(\uC608: 192.168.88.1) \uB610\uB294 .local \uD638\uC2A4\uD2B8\uBA85\uC744 \uC785\uB825\uD574 \uC8FC\uC138\uC694."
+  );
+}
+var API_PORT = 8082;
+var WS_PORT = 9900;
+var CLOSE_DEVICE_OCCUPIED = 4409;
+var MAX_LOGS = 60;
+var DwarfScopeManager = class extends EventEmitter {
+  constructor() {
+    super(...arguments);
+    this.ws = null;
+    this.pingTimer = null;
+    this.joystickTimer = null;
+    this.clientId = crypto.randomUUID();
+    this.model = DWARF_MODELS.dwarfmini;
+    this.waiters = /* @__PURE__ */ new Set();
+    this.logSeq = 1;
+    this.state = this.createInitialSnapshot();
+  }
+  createInitialSnapshot() {
+    const def = DWARF_MODELS.dwarfmini;
+    return {
+      connectionState: "disconnected",
+      host: null,
+      deviceName: null,
+      deviceId: null,
+      modelKey: null,
+      modelName: null,
+      filters: def.filters,
+      exposures: def.exposures,
+      gains: def.gains,
+      wideAstro: def.wideAstro,
+      batteryPct: null,
+      chargingState: null,
+      temperatureC: null,
+      cmosTempTeleC: null,
+      cmosTempWideC: null,
+      sdAvailableMb: null,
+      sdTotalMb: null,
+      bodyMode: "unknown",
+      shootingMode: null,
+      rotationDeg: null,
+      pitchDeg: null,
+      rotationLocked: false,
+      focusPosition: null,
+      calibrationState: 0,
+      calibrationAzi: null,
+      calibrationAlt: null,
+      autofocusState: 0,
+      gotoState: 0,
+      trackingState: 0,
+      captureState: 0,
+      darkCaptureState: 0,
+      darkProgressPct: null,
+      darkRemainingSec: null,
+      activeTargetName: null,
+      stackedCount: 0,
+      currentFrameCount: 0,
+      totalFrameCount: 0,
+      lastCaptureParams: null,
+      darkFramesTele: [],
+      darkFramesWide: [],
+      preparedAt: null,
+      lastPacketAt: null,
+      lastError: null,
+      logs: []
+    };
+  }
+  getSnapshot() {
+    return {
+      ...this.state,
+      logs: [...this.state.logs],
+      darkFramesTele: [...this.state.darkFramesTele],
+      darkFramesWide: [...this.state.darkFramesWide]
+    };
+  }
+  pushLog(level, message) {
+    const entry = {
+      id: this.logSeq++,
+      ts: Date.now(),
+      level,
+      message
+    };
+    this.state.logs = [entry, ...this.state.logs].slice(0, MAX_LOGS);
+    this.emitStatus();
+  }
+  emitStatus() {
+    this.emit("status", this.getSnapshot());
+  }
+  async fetchDeviceInfo(host) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4500);
+    try {
+      const resp = await fetch(`http://${host}:${API_PORT}/deviceInfo`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+        signal: controller.signal
+      });
+      if (!resp.ok) return null;
+      const json = await resp.json();
+      return json?.data ?? null;
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  async connect(rawHost, modelOverride) {
+    const host = validateDwarfHost(rawHost);
+    await this.disconnect(false);
+    this.state = {
+      ...this.createInitialSnapshot(),
+      connectionState: "connecting",
+      host,
+      lastError: null
+    };
+    this.clientId = crypto.randomUUID();
+    this.pushLog("info", `${host} \uB9DD\uC6D0\uACBD \uD0D0\uC0C9 \uBC0F \uC5F0\uACB0 \uC911...`);
+    const info = await this.fetchDeviceInfo(host);
+    if (modelOverride && DWARF_MODELS[modelOverride]) {
+      this.model = DWARF_MODELS[modelOverride];
+    } else if (info) {
+      this.model = resolveModelFromDeviceInfo(info);
+    } else {
+      this.model = DWARF_MODELS.dwarfmini;
+    }
+    this.state.deviceName = typeof info?.deviceName === "string" && info.deviceName ? info.deviceName : this.model.name;
+    this.state.deviceId = typeof info?.deviceId === "number" ? info.deviceId : this.model.deviceId;
+    this.state.modelKey = this.model.key;
+    this.state.modelName = this.model.name;
+    this.state.filters = this.model.filters;
+    this.state.exposures = this.model.exposures;
+    this.state.gains = this.model.gains;
+    this.state.wideAstro = this.model.wideAstro;
+    if (info) {
+      this.pushLog("info", `\uBAA8\uB378 \uD655\uC778: ${this.model.name} (${this.state.deviceName})`);
+    } else {
+      this.pushLog(
+        "warn",
+        `HTTP :8082 /deviceInfo \uC751\uB2F5 \uC5C6\uC74C \u2014 ${this.model.name} \uD504\uB85C\uD30C\uC77C\uB85C WebSocket \uC5F0\uACB0 \uC2DC\uB3C4`
+      );
+    }
+    await new Promise((resolve, reject) => {
+      const ws = new WebSocket(`ws://${host}:${WS_PORT}/`, {
+        handshakeTimeout: 5e3,
+        perMessageDeflate: false
+      });
+      let settled = false;
+      const failConnect = (msg, connState = "error") => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(connectTimer);
+        this.cleanupSocketOnly();
+        this.state.connectionState = connState;
+        this.state.lastError = msg;
+        this.pushLog("error", msg);
+        reject(new DwarfCommandError(msg, connState === "occupied" ? CLOSE_DEVICE_OCCUPIED : void 0, 502));
+      };
+      const connectTimer = setTimeout(() => {
+        try {
+          ws.terminate();
+        } catch {
+        }
+        failConnect(
+          `${host}:${WS_PORT} WebSocket \uC5F0\uACB0 \uC2DC\uAC04\uC774 \uCD08\uACFC\uB418\uC5C8\uC2B5\uB2C8\uB2E4. \uAC19\uC740 Wi-Fi \uB124\uD2B8\uC6CC\uD06C\uC640 \uB9DD\uC6D0\uACBD \uC804\uC6D0\uC744 \uD655\uC778\uD574 \uC8FC\uC138\uC694.`
+        );
+      }, 6e3);
+      ws.on("open", () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(connectTimer);
+        this.ws = ws;
+        this.state.connectionState = "connected";
+        this.state.lastError = null;
+        this.state.lastPacketAt = Date.now();
+        this.startPingLoop();
+        this.pushLog("ok", `${this.model.name} WebSocket \uC81C\uC5B4 \uC5F0\uACB0 \uC644\uB8CC (${host})`);
+        resolve();
+        void this.refreshInitialTelemetry();
+      });
+      ws.on("message", (data, isBinary) => {
+        if (!isBinary) return;
+        const buf = Buffer.isBuffer(data) ? data : Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data);
+        this.handleIncomingPacket(buf);
+      });
+      ws.on("close", (code) => {
+        const wasConnected = this.state.connectionState === "connected";
+        this.cleanupSocketOnly();
+        if (!settled) {
+          if (code === CLOSE_DEVICE_OCCUPIED) {
+            failConnect(
+              "DWARFLAB \uBAA8\uBC14\uC77C \uC571 \uB4F1 \uB2E4\uB978 \uAE30\uAE30\uAC00 \uC774\uBBF8 \uB9DD\uC6D0\uACBD \uC81C\uC5B4\uAD8C\uC744 \uC810\uC720 \uC911\uC785\uB2C8\uB2E4 (4409). \uC571\uC744 \uB2EB\uACE0 \uB2E4\uC2DC \uC5F0\uACB0\uD574 \uC8FC\uC138\uC694.",
+              "occupied"
+            );
+          } else {
+            failConnect(`\uB9DD\uC6D0\uACBD \uC5F0\uACB0\uC774 \uAC70\uBD80\uB418\uAC70\uB098 \uC885\uB8CC\uB418\uC5C8\uC2B5\uB2C8\uB2E4 (\uCF54\uB4DC ${code}).`);
+          }
+          return;
+        }
+        if (code === CLOSE_DEVICE_OCCUPIED) {
+          const msg = "\uB2E4\uB978 \uD074\uB77C\uC774\uC5B8\uD2B8(DWARFLAB \uC571 \uB4F1)\uAC00 \uC81C\uC5B4\uAD8C\uC744 \uAC00\uC838\uAC00 \uC5F0\uACB0\uC774 \uD574\uC81C\uB418\uC5C8\uC2B5\uB2C8\uB2E4 (4409).";
+          this.state.connectionState = "occupied";
+          this.state.lastError = msg;
+          this.pushLog("error", msg);
+        } else if (wasConnected) {
+          const msg = `\uB9DD\uC6D0\uACBD\uACFC WebSocket \uC5F0\uACB0\uC774 \uC885\uB8CC\uB418\uC5C8\uC2B5\uB2C8\uB2E4 (\uCF54\uB4DC ${code}).`;
+          this.state.connectionState = "disconnected";
+          this.state.lastError = msg;
+          this.pushLog("warn", msg);
+        }
+      });
+      ws.on("error", (err) => {
+        if (!settled) {
+          const msg = err.message.includes("ECONNREFUSED") ? `${host}:${WS_PORT} \uC5F0\uACB0\uC774 \uAC70\uBD80\uB418\uC5C8\uC2B5\uB2C8\uB2E4. \uB9DD\uC6D0\uACBD \uC804\uC6D0\xB7Wi-Fi \uB610\uB294 \uC2DC\uBBAC\uB808\uC774\uD130\uB97C \uD655\uC778\uD574 \uC8FC\uC138\uC694.` : err.message.includes("EHOSTUNREACH") || err.message.includes("ENETUNREACH") ? `${host} \uB124\uD2B8\uC6CC\uD06C \uACBD\uB85C\uC5D0 \uB3C4\uB2EC\uD560 \uC218 \uC5C6\uC2B5\uB2C8\uB2E4. PC/\uB2E8\uB9D0\uC774 \uB9DD\uC6D0\uACBD\uACFC \uAC19\uC740 Wi-Fi\uC5D0 \uC5F0\uACB0\uB418\uC5B4 \uC788\uB294\uC9C0 \uD655\uC778\uD574 \uC8FC\uC138\uC694.` : `\uB9DD\uC6D0\uACBD \uC5F0\uACB0 \uC2E4\uD328: ${err.message}`;
+          failConnect(msg);
+          return;
+        }
+        this.state.lastError = err.message;
+        this.pushLog("error", `WebSocket \uC624\uB958: ${err.message}`);
+      });
+    });
+    return this.getSnapshot();
+  }
+  async disconnect(logAction = true) {
+    this.stopJoystickTimer();
+    const hadSocket = Boolean(this.ws);
+    this.cleanupSocketOnly();
+    this.state.connectionState = "disconnected";
+    this.state.lastError = null;
+    if (logAction && hadSocket) {
+      this.pushLog("info", "\uB9DD\uC6D0\uACBD \uC5F0\uACB0\uC744 \uD574\uC81C\uD588\uC2B5\uB2C8\uB2E4.");
+    } else {
+      this.emitStatus();
+    }
+    return this.getSnapshot();
+  }
+  cleanupSocketOnly() {
+    if (this.pingTimer) {
+      clearInterval(this.pingTimer);
+      this.pingTimer = null;
+    }
+    this.stopJoystickTimer();
+    for (const waiter of this.waiters) {
+      clearTimeout(waiter.timer);
+      waiter.reject(new DwarfCommandError("\uC5F0\uACB0\uC774 \uC885\uB8CC\uB418\uC5B4 \uC751\uB2F5\uC744 \uAE30\uB2E4\uB9B4 \uC218 \uC5C6\uC2B5\uB2C8\uB2E4.", void 0, 502));
+    }
+    this.waiters.clear();
+    if (this.ws) {
+      try {
+        this.ws.removeAllListeners();
+        this.ws.close();
+      } catch {
+      }
+      this.ws = null;
+    }
+  }
+  startPingLoop() {
+    if (this.pingTimer) clearInterval(this.pingTimer);
+    this.pingTimer = setInterval(() => {
+      if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+        try {
+          this.ws.ping();
+        } catch {
+        }
+      }
+    }, 5e3);
+  }
+  ensureConnected() {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+      throw new DwarfCommandError("\uBA3C\uC800 DWARF \uB9DD\uC6D0\uACBD\uC5D0 \uC5F0\uACB0\uD574 \uC8FC\uC138\uC694.", void 0, 409);
+    }
+    return this.ws;
+  }
+  sendRaw(moduleId, cmd, data = Buffer.alloc(0)) {
+    const ws = this.ensureConnected();
+    const packet = encodeWsPacket({
+      majorVersion: this.model.header.majorVersion,
+      minorVersion: this.model.header.minorVersion,
+      deviceId: this.model.header.deviceId,
+      moduleId,
+      cmd,
+      type: MESSAGE_TYPE.REQUEST,
+      data,
+      clientId: this.clientId
+    });
+    ws.send(packet, { binary: true });
+  }
+  waitForPacket(cmd, timeoutMs = 15e3) {
+    return new Promise((resolve, reject) => {
+      const waiter = {
+        cmd,
+        resolve: (pkt) => {
+          clearTimeout(waiter.timer);
+          this.waiters.delete(waiter);
+          resolve(pkt);
+        },
+        reject: (err) => {
+          clearTimeout(waiter.timer);
+          this.waiters.delete(waiter);
+          reject(err);
+        },
+        timer: setTimeout(() => {
+          this.waiters.delete(waiter);
+          reject(
+            new DwarfCommandError(
+              `\uB9DD\uC6D0\uACBD \uBA85\uB839(${cmd}) \uC751\uB2F5 \uC2DC\uAC04\uC774 \uCD08\uACFC\uB418\uC5C8\uC2B5\uB2C8\uB2E4 (${Math.round(timeoutMs / 1e3)}\uCD08).`,
+              void 0,
+              504
+            )
+          );
+        }, timeoutMs)
+      };
+      this.waiters.add(waiter);
+    });
+  }
+  async callCommand(moduleId, cmd, data = Buffer.alloc(0), timeoutMs = 15e3) {
+    const pending = this.waitForPacket(cmd, timeoutMs);
+    this.sendRaw(moduleId, cmd, data);
+    const pkt = await pending;
+    const fields = decodeWireFields(pkt.data);
+    return fieldMap(fields);
+  }
+  assertReplyOk(actionLabel, fields, codeField = 1, allowedNonZeroCodes = []) {
+    const code = toInt(fields.get(codeField), 0);
+    if (code !== 0 && !allowedNonZeroCodes.includes(code)) {
+      const msg = `${actionLabel}: ${translateDwarfError(code)}`;
+      this.pushLog("error", msg);
+      throw new DwarfCommandError(msg, code, 502);
+    }
+    return code;
+  }
+  async refreshInitialTelemetry() {
+    try {
+      await this.callCommand(
+        MODULE_ID.DEVICE_CONFIG,
+        DWARF_CMD.DEVICE_CONFIG_GET_STATE_INFO,
+        Buffer.alloc(0),
+        6e3
+      );
+    } catch {
+    }
+    await this.queryMotorPositions().catch(() => void 0);
+  }
+  async queryMotorPositions() {
+    try {
+      const rot = await this.callCommand(
+        MODULE_ID.MOTOR,
+        DWARF_CMD.STEP_MOTOR_GET_POSITION,
+        encodeReqMotorGetPosition(1),
+        6e3
+      );
+      if (toInt(rot.get(2), 0) === 0 && rot.has(3)) {
+        this.state.rotationDeg = toNumber(rot.get(3), 0);
+      }
+    } catch {
+    }
+    try {
+      const pitch = await this.callCommand(
+        MODULE_ID.MOTOR,
+        DWARF_CMD.STEP_MOTOR_GET_POSITION,
+        encodeReqMotorGetPosition(2),
+        6e3
+      );
+      if (toInt(pitch.get(2), 0) === 0 && pitch.has(3)) {
+        this.state.pitchDeg = toNumber(pitch.get(3), 0);
+      }
+    } catch {
+    }
+    this.emitStatus();
+    return {
+      rotationDeg: this.state.rotationDeg,
+      pitchDeg: this.state.pitchDeg
+    };
+  }
+  handleIncomingPacket(buf) {
+    let pkt;
+    try {
+      pkt = decodeWsPacket(buf);
+    } catch {
+      return;
+    }
+    this.state.lastPacketAt = Date.now();
+    if (pkt.type !== MESSAGE_TYPE.REQUEST) {
+      for (const waiter of [...this.waiters]) {
+        if (waiter.cmd === pkt.cmd) {
+          waiter.resolve(pkt);
+        }
+      }
+    }
+    this.applyNotificationOrReply(pkt);
+  }
+  applyNotificationOrReply(pkt) {
+    let map;
+    try {
+      map = fieldMap(decodeWireFields(pkt.data));
+    } catch {
+      return;
+    }
+    switch (pkt.cmd) {
+      case DWARF_CMD.NOTIFY_ELE: {
+        if (map.has(1)) this.state.batteryPct = toInt(map.get(1), 0);
+        this.emitStatus();
+        break;
+      }
+      case DWARF_CMD.NOTIFY_CHARGE: {
+        if (map.has(1)) this.state.chargingState = toInt(map.get(1), 0);
+        this.emitStatus();
+        break;
+      }
+      case DWARF_CMD.NOTIFY_SDCARD_INFO: {
+        if (map.has(1)) this.state.sdAvailableMb = toInt(map.get(1), 0);
+        if (map.has(2)) this.state.sdTotalMb = toInt(map.get(2), 0);
+        this.emitStatus();
+        break;
+      }
+      case DWARF_CMD.NOTIFY_TEMPERATURE: {
+        if (map.has(2)) this.state.temperatureC = toInt(map.get(2), 0);
+        this.emitStatus();
+        break;
+      }
+      case DWARF_CMD.NOTIFY_CMOS_TEMPERATURE: {
+        const temp = map.has(1) ? toInt(map.get(1), 0) : null;
+        const camType = toInt(map.get(2), 0);
+        if (temp !== null) {
+          if (camType === 1) this.state.cmosTempWideC = temp;
+          else this.state.cmosTempTeleC = temp;
+        }
+        this.emitStatus();
+        break;
+      }
+      case DWARF_CMD.NOTIFY_BODY_STATUS: {
+        const v = toInt(map.get(1), 0);
+        this.state.bodyMode = v === 1 ? "eq" : v === 2 ? "azi" : "unknown";
+        this.emitStatus();
+        break;
+      }
+      case DWARF_CMD.NOTIFY_STATE_ASTRO_CALIBRATION: {
+        const st = toInt(map.get(1), 0);
+        const prev = this.state.calibrationState;
+        this.state.calibrationState = st;
+        if (st !== prev) {
+          const text = st === 1 ? "\uCE98\uB9AC\uBE0C\uB808\uC774\uC158 \uC9C4\uD589 \uC911..." : st === 4 ? "\uCE98\uB9AC\uBE0C\uB808\uC774\uC158 \uD50C\uB808\uC774\uD2B8 \uC194\uBE59(\uBCC4 \uC778\uC2DD) \uC911..." : st === 0 ? "\uCE98\uB9AC\uBE0C\uB808\uC774\uC158 \uB300\uAE30" : `\uCE98\uB9AC\uBE0C\uB808\uC774\uC158 \uC0C1\uD0DC(${st})`;
+          this.pushLog("info", text);
+        } else {
+          this.emitStatus();
+        }
+        break;
+      }
+      case DWARF_CMD.NOTIFY_CALIBRATION_RESULT: {
+        if (map.has(1)) this.state.calibrationAzi = toNumber(map.get(1), 0);
+        if (map.has(2)) this.state.calibrationAlt = toNumber(map.get(2), 0);
+        this.state.calibrationState = 0;
+        this.pushLog("ok", "\uCC9C\uBB38 \uCE98\uB9AC\uBE0C\uB808\uC774\uC158(\uBCC4 \uC815\uB82C) \uC644\uB8CC");
+        break;
+      }
+      case DWARF_CMD.NOTIFY_STATE_ASTRO_GOTO: {
+        const st = toInt(map.get(1), 0);
+        const name = toStr(map.get(2));
+        if (name) this.state.activeTargetName = name;
+        const prev = this.state.gotoState;
+        this.state.gotoState = st;
+        if (st !== prev) {
+          if (st === 1) this.pushLog("info", `${this.state.activeTargetName || "\uB300\uC0C1"} GoTo \uC774\uB3D9 \uC911...`);
+          else if (st === 4) this.pushLog("info", "GoTo \uC815\uBC00 \uBCF4\uC815(\uD50C\uB808\uC774\uD2B8 \uC194\uBE59) \uC911...");
+          else if (st === 0 || st === 3) this.pushLog("info", "GoTo \uC774\uB3D9 \uC885\uB8CC");
+        } else {
+          this.emitStatus();
+        }
+        break;
+      }
+      case DWARF_CMD.NOTIFY_STATE_ASTRO_TRACKING:
+      case DWARF_CMD.NOTIFY_STATE_ASTRO_TRACKING_SPECIAL: {
+        const st = toInt(map.get(1), 0);
+        const name = toStr(map.get(2));
+        if (name) this.state.activeTargetName = name;
+        const prev = this.state.trackingState;
+        this.state.trackingState = st;
+        if (st === 1) {
+          this.state.gotoState = 0;
+        }
+        if (st !== prev) {
+          if (st === 1) {
+            this.pushLog("ok", `${this.state.activeTargetName || "\uB300\uC0C1"} \uC790\uB3D9 \uCD94\uC801 \uC911`);
+          } else if (st === 0 || st === 3) {
+            this.pushLog("info", "\uB300\uC0C1 \uCD94\uC801 \uC815\uC9C0\uB428");
+          }
+        } else {
+          this.emitStatus();
+        }
+        break;
+      }
+      case DWARF_CMD.NOTIFY_STATE_CAPTURE_RAW_LIVE_STACKING: {
+        const st = toInt(map.get(1), 0);
+        const prev = this.state.captureState;
+        this.state.captureState = st;
+        if (st !== prev) {
+          this.pushLog(
+            st === 1 ? "ok" : "info",
+            st === 1 ? "\uB77C\uC774\uBE0C \uC2A4\uD0DC\uD0B9 \uCD2C\uC601 \uC2DC\uC791\uB428" : "\uB77C\uC774\uBE0C \uC2A4\uD0DC\uD0B9 \uCD2C\uC601 \uC885\uB8CC\uB428"
+          );
+        } else {
+          this.emitStatus();
+        }
+        break;
+      }
+      case DWARF_CMD.NOTIFY_PROGRESS_CAPTURE_RAW_LIVE_STACKING: {
+        this.state.totalFrameCount = toInt(map.get(1), this.state.totalFrameCount);
+        this.state.currentFrameCount = toInt(map.get(3), this.state.currentFrameCount);
+        this.state.stackedCount = toInt(map.get(4), this.state.stackedCount);
+        const tName = toStr(map.get(7));
+        if (tName) this.state.activeTargetName = tName;
+        this.emitStatus();
+        break;
+      }
+      case DWARF_CMD.NOTIFY_STATE_CAPTURE_RAW_DARK: {
+        this.state.darkCaptureState = toInt(map.get(1), 0);
+        if (this.state.darkCaptureState === 0) {
+          this.state.darkProgressPct = null;
+          this.state.darkRemainingSec = null;
+        }
+        this.emitStatus();
+        break;
+      }
+      case DWARF_CMD.NOTIFY_PROGRESS_CAPTURE_RAW_DARK: {
+        this.state.darkProgressPct = toInt(map.get(1), 0);
+        this.state.darkRemainingSec = toInt(map.get(2), 0);
+        this.emitStatus();
+        break;
+      }
+      case DWARF_CMD.NOTIFY_FOCUS_POSITION: {
+        if (map.has(1)) this.state.focusPosition = toInt(map.get(1), 0);
+        this.emitStatus();
+        break;
+      }
+      case DWARF_CMD.NOTIFY_ASTRO_AUTO_FOCUS_STATE:
+      case DWARF_CMD.NOTIFY_ASTRO_AUTO_FOCUS_FAST_STATE: {
+        const st = toInt(map.get(1), 0);
+        const prev = this.state.autofocusState;
+        this.state.autofocusState = st;
+        if (st !== prev) {
+          this.pushLog(
+            st === 1 ? "info" : "ok",
+            st === 1 ? "\uCC9C\uBB38 \uC790\uB3D9 \uCD08\uC810(AF) \uC9C4\uD589 \uC911..." : "\uCC9C\uBB38 \uC790\uB3D9 \uCD08\uC810(AF) \uC885\uB8CC"
+          );
+        } else {
+          this.emitStatus();
+        }
+        break;
+      }
+      case DWARF_CMD.NOTIFY_SWITCH_SHOOTING_MODE: {
+        if (map.has(3)) this.state.shootingMode = toInt(map.get(3), 0);
+        this.emitStatus();
+        break;
+      }
+      case DWARF_CMD.STEP_MOTOR_GET_POSITION: {
+        const id = toInt(map.get(1), 0);
+        const code = toInt(map.get(2), 0);
+        if (code === 0 && map.has(3)) {
+          const pos = toNumber(map.get(3), 0);
+          if (id === 1) this.state.rotationDeg = pos;
+          if (id === 2) this.state.pitchDeg = pos;
+          this.emitStatus();
+        }
+        break;
+      }
+      case DWARF_CMD.DEVICE_CONFIG_GET_STATE_INFO: {
+        if (map.has(1)) this.state.shootingMode = toInt(map.get(1), 0);
+        const devBuf = toBuf(map.get(6));
+        if (devBuf) {
+          try {
+            const devMap = fieldMap(decodeWireFields(devBuf));
+            const storageBuf = toBuf(devMap.get(4));
+            if (storageBuf) {
+              const sMap = fieldMap(decodeWireFields(storageBuf));
+              this.state.sdAvailableMb = toInt(sMap.get(1), 0);
+              this.state.sdTotalMb = toInt(sMap.get(2), 0);
+            }
+            const tempBuf = toBuf(devMap.get(7));
+            if (tempBuf) {
+              const tMap = fieldMap(decodeWireFields(tempBuf));
+              if (tMap.has(2)) this.state.temperatureC = toInt(tMap.get(2), 0);
+            }
+            const bodyBuf = toBuf(devMap.get(8));
+            if (bodyBuf) {
+              const bMap = fieldMap(decodeWireFields(bodyBuf));
+              const bm = toInt(bMap.get(1), 0);
+              this.state.bodyMode = bm === 1 ? "eq" : bm === 2 ? "azi" : "unknown";
+            }
+            const batBuf = toBuf(devMap.get(9));
+            if (batBuf) {
+              const batMap = fieldMap(decodeWireFields(batBuf));
+              if (batMap.has(1)) this.state.batteryPct = toInt(batMap.get(1), 0);
+            }
+          } catch {
+          }
+        }
+        this.emitStatus();
+        break;
+      }
+      default:
+        break;
+    }
+  }
+  // ==========================================================================
+  // High-Level Telescope Control Commands
+  // ==========================================================================
+  async prepare(lat, lon, timezone) {
+    if (!Number.isFinite(lat) || lat < -90 || lat > 90) {
+      throw new DwarfValidationError("\uAD00\uCE21\uC9C0 \uC704\uB3C4(-90 ~ 90)\uAC00 \uC62C\uBC14\uB974\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.");
+    }
+    if (!Number.isFinite(lon) || lon < -180 || lon > 180) {
+      throw new DwarfValidationError("\uAD00\uCE21\uC9C0 \uACBD\uB3C4(-180 ~ 180)\uAC00 \uC62C\uBC14\uB974\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.");
+    }
+    const tz = timezone?.trim() || Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+    const utcOffsetHours = -(/* @__PURE__ */ new Date()).getTimezoneOffset() / 60;
+    const timestampSec = Math.floor(Date.now() / 1e3);
+    this.ensureConnected();
+    this.pushLog("info", `\uC2DC\uAC04\xB7\uC704\uCE58(${lat.toFixed(2)}\xB0, ${lon.toFixed(2)}\xB0) \uBC0F \uCC9C\uBB38 \uBAA8\uB4DC \uCD08\uAE30\uD654 \uC911...`);
+    const rTime = await this.callCommand(
+      MODULE_ID.SYSTEM,
+      DWARF_CMD.SYSTEM_SET_TIME,
+      encodeReqSetTime(timestampSec, utcOffsetHours)
+    );
+    this.assertReplyOk("\uC2DC\uAC04 \uB3D9\uAE30\uD654", rTime);
+    const rTz = await this.callCommand(
+      MODULE_ID.SYSTEM,
+      DWARF_CMD.SYSTEM_SET_TIME_ZONE,
+      encodeReqSetTimezone(tz)
+    );
+    this.assertReplyOk("\uC2DC\uAC04\uB300 \uC124\uC815", rTz);
+    const rLoc = await this.callCommand(
+      MODULE_ID.SYSTEM,
+      DWARF_CMD.SYSTEM_SET_LOCATION,
+      encodeReqSetLocation(lat, lon)
+    );
+    this.assertReplyOk("GPS \uC88C\uD45C \uC124\uC815", rLoc);
+    await this.callCommand(MODULE_ID.ASTRO, DWARF_CMD.ASTRO_GO_LIVE, Buffer.alloc(0), 8e3).catch(
+      () => void 0
+    );
+    const rMode = await this.callCommand(
+      MODULE_ID.DEVICE_CONFIG,
+      DWARF_CMD.DEVICE_CONFIG_SWITCH_SHOOTING_MODE,
+      encodeReqSwitchShootingMode(2)
+    );
+    this.assertReplyOk("\uCC9C\uBB38 \uCD2C\uC601 \uBAA8\uB4DC \uC804\uD658", rMode, 1, [-16602]);
+    const rEnter = await this.callCommand(
+      MODULE_ID.DEVICE_CONFIG,
+      DWARF_CMD.DEVICE_CONFIG_ENTER_CAMERA,
+      encodeReqEnterCamera(1)
+    );
+    this.assertReplyOk("\uB9DD\uC6D0 \uCE74\uBA54\uB77C \uC9C4\uC785", rEnter, 1, [-16602]);
+    const rTech = await this.callCommand(
+      MODULE_ID.DEVICE_CONFIG,
+      DWARF_CMD.DEVICE_CONFIG_SWITCH_SHOOTING_TECH,
+      encodeReqSwitchShootingTech(2)
+    );
+    this.assertReplyOk("\uB525\uC2A4\uCE74\uC774 \uCD2C\uC601 \uAE30\uBC95 \uC120\uD0DD", rTech, 1, [-16602]);
+    this.state.preparedAt = Date.now();
+    this.state.shootingMode = 2;
+    this.pushLog("ok", "\uAD00\uCE21\uC9C0\xB7\uC2DC\uAC04 \uB3D9\uAE30\uD654 \uBC0F \uCC9C\uBB38 \uBAA8\uB4DC \uC900\uBE44 \uC644\uB8CC");
+    return this.getSnapshot();
+  }
+  async startCalibration() {
+    this.ensureConnected();
+    this.state.calibrationState = 1;
+    this.pushLog("info", "\uCC9C\uBB38 \uCE98\uB9AC\uBE0C\uB808\uC774\uC158(\uBCC4 \uC815\uB82C) \uC694\uCCAD \uC804\uC1A1");
+    this.sendRaw(MODULE_ID.ASTRO, DWARF_CMD.ASTRO_START_CALIBRATION, Buffer.alloc(0));
+    try {
+      const pkt = await this.waitForPacket(DWARF_CMD.ASTRO_START_CALIBRATION, 2e3);
+      const map = fieldMap(decodeWireFields(pkt.data));
+      const code = toInt(map.get(1), 0);
+      if (code !== 0) {
+        this.state.calibrationState = 0;
+        const msg = `\uCE98\uB9AC\uBE0C\uB808\uC774\uC158 \uC2DC\uC791 \uC2E4\uD328: ${translateDwarfError(code)}`;
+        this.pushLog("error", msg);
+        throw new DwarfCommandError(msg, code, 502);
+      }
+      this.state.calibrationState = 0;
+      this.pushLog("ok", "\uCE98\uB9AC\uBE0C\uB808\uC774\uC158 \uC644\uB8CC");
+    } catch (err) {
+      if (err instanceof DwarfCommandError && err.statusCode === 504) {
+      } else {
+        throw err;
+      }
+    }
+    return this.getSnapshot();
+  }
+  async stopCalibration() {
+    this.ensureConnected();
+    this.sendRaw(MODULE_ID.ASTRO, DWARF_CMD.ASTRO_STOP_CALIBRATION, Buffer.alloc(0));
+    this.state.calibrationState = 0;
+    this.pushLog("info", "\uCE98\uB9AC\uBE0C\uB808\uC774\uC158 \uC911\uB2E8 \uC694\uCCAD");
+    return this.getSnapshot();
+  }
+  async autofocus(fast) {
+    this.ensureConnected();
+    this.state.autofocusState = 1;
+    this.pushLog("info", fast ? "\uBE60\uB978 \uBB34\uD55C\uB300 \uC790\uB3D9 \uCD08\uC810(Fast AF) \uC2DC\uC791" : "\uC815\uBC00 \uCC9C\uBB38 \uC790\uB3D9 \uCD08\uC810(Slow AF) \uC2DC\uC791");
+    this.sendRaw(
+      MODULE_ID.FOCUS,
+      DWARF_CMD.FOCUS_START_ASTRO_AUTO_FOCUS,
+      encodeReqAstroAutoFocus(fast ? 1 : 0)
+    );
+    try {
+      const pkt = await this.waitForPacket(DWARF_CMD.FOCUS_START_ASTRO_AUTO_FOCUS, 2500);
+      const map = fieldMap(decodeWireFields(pkt.data));
+      const code = toInt(map.get(1), 0);
+      this.state.autofocusState = 0;
+      if (code !== 0) {
+        const msg = `\uC790\uB3D9 \uCD08\uC810 \uC2E4\uD328: ${translateDwarfError(code)}`;
+        this.pushLog("error", msg);
+        throw new DwarfCommandError(msg, code, 502);
+      }
+      this.pushLog("ok", "\uC790\uB3D9 \uCD08\uC810 \uC644\uB8CC");
+    } catch (err) {
+      if (err instanceof DwarfCommandError && err.statusCode === 504) {
+      } else {
+        throw err;
+      }
+    }
+    return this.getSnapshot();
+  }
+  async stopAutofocus() {
+    this.ensureConnected();
+    this.sendRaw(MODULE_ID.FOCUS, DWARF_CMD.FOCUS_STOP_ASTRO_AUTO_FOCUS, Buffer.alloc(0));
+    this.state.autofocusState = 0;
+    this.pushLog("info", "\uC790\uB3D9 \uCD08\uC810 \uC911\uB2E8 \uC694\uCCAD");
+    return this.getSnapshot();
+  }
+  async gotoTarget(params) {
+    this.ensureConnected();
+    const cleanName = String(params.name || "Target").trim().slice(0, 80) || "Target";
+    const solarIndex = params.solarSystemId ? SOLAR_SYSTEM_TARGET[params.solarSystemId] : void 0;
+    if (solarIndex !== void 0) {
+      const lat = params.lat ?? 37.5665;
+      const lon = params.lon ?? 126.978;
+      if (!Number.isFinite(lat) || lat < -90 || lat > 90 || !Number.isFinite(lon) || lon < -180 || lon > 180) {
+        throw new DwarfValidationError("\uAD00\uCE21\uC9C0 \uC704\uB3C4/\uACBD\uB3C4 \uAC12\uC774 \uC62C\uBC14\uB974\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.");
+      }
+      this.state.activeTargetName = cleanName;
+      this.state.gotoState = 1;
+      this.pushLog("info", `\uD0DC\uC591\uACC4 \uCC9C\uCCB4 GoTo \uC804\uC1A1: ${cleanName}`);
+      this.sendRaw(
+        MODULE_ID.ASTRO,
+        DWARF_CMD.ASTRO_START_GOTO_SOLAR_SYSTEM,
+        encodeReqGotoSolarSystem(solarIndex, lon, lat, cleanName, true)
+      );
+      try {
+        const pkt = await this.waitForPacket(DWARF_CMD.ASTRO_START_GOTO_SOLAR_SYSTEM, 2500);
+        const map = fieldMap(decodeWireFields(pkt.data));
+        const code = toInt(map.get(1), 0);
+        if (code !== 0) {
+          this.state.gotoState = 0;
+          const msg = `\uD0DC\uC591\uACC4 GoTo \uC2E4\uD328: ${translateDwarfError(code)}`;
+          this.pushLog("error", msg);
+          throw new DwarfCommandError(msg, code, 502);
+        }
+      } catch (err) {
+        if (!(err instanceof DwarfCommandError && err.statusCode === 504)) throw err;
+      }
+      return this.getSnapshot();
+    }
+    const { raHours, decDeg } = params;
+    if (!Number.isFinite(raHours) || raHours < 0 || raHours >= 24.0001) {
+      throw new DwarfValidationError("\uC801\uACBD(RA)\uC740 0~24\uC2DC\uAC04 \uBC94\uC704\uC5EC\uC57C \uD569\uB2C8\uB2E4.");
+    }
+    if (!Number.isFinite(decDeg) || decDeg < -90 || decDeg > 90) {
+      throw new DwarfValidationError("\uC801\uC704(Dec)\uB294 -90\xB0 ~ +90\xB0 \uBC94\uC704\uC5EC\uC57C \uD569\uB2C8\uB2E4.");
+    }
+    this.state.activeTargetName = cleanName;
+    this.state.gotoState = 1;
+    this.pushLog(
+      "info",
+      `GoTo \uC2DC\uC791: ${cleanName} (RA ${raHours.toFixed(4)}h, Dec ${decDeg >= 0 ? "+" : ""}${decDeg.toFixed(3)}\xB0)`
+    );
+    this.sendRaw(
+      MODULE_ID.ASTRO,
+      DWARF_CMD.ASTRO_START_GOTO_DSO,
+      encodeReqGotoDso(raHours, decDeg, cleanName, Boolean(params.gotoOnly))
+    );
+    try {
+      const pkt = await this.waitForPacket(DWARF_CMD.ASTRO_START_GOTO_DSO, 2500);
+      const map = fieldMap(decodeWireFields(pkt.data));
+      const code = toInt(map.get(1), 0);
+      if (code !== 0) {
+        this.state.gotoState = 0;
+        const msg = `GoTo \uAC70\uC808: ${translateDwarfError(code)}`;
+        this.pushLog("error", msg);
+        throw new DwarfCommandError(msg, code, 502);
+      }
+    } catch (err) {
+      if (!(err instanceof DwarfCommandError && err.statusCode === 504)) throw err;
+    }
+    return this.getSnapshot();
+  }
+  async stopGoto() {
+    this.ensureConnected();
+    this.sendRaw(MODULE_ID.ASTRO, DWARF_CMD.ASTRO_STOP_GOTO, Buffer.alloc(0));
+    this.state.gotoState = 0;
+    this.pushLog("info", "GoTo \uC815\uC9C0 \uC694\uCCAD \uC804\uC1A1");
+    return this.getSnapshot();
+  }
+  async setCaptureParams(params) {
+    this.ensureConnected();
+    const expOption = this.model.exposures.find((e) => e.name === String(params.exposure).trim());
+    if (!expOption) {
+      throw new DwarfValidationError(
+        `${this.model.name}\uC5D0\uC11C \uC9C0\uC6D0\uD558\uC9C0 \uC54A\uB294 \uB178\uCD9C \uC2DC\uAC04(${params.exposure})\uC785\uB2C8\uB2E4.`
+      );
+    }
+    const gainOption = this.model.gains.find((g) => g.value === Number(params.gain));
+    if (!gainOption) {
+      throw new DwarfValidationError(
+        `${this.model.name}\uC5D0\uC11C \uC9C0\uC6D0\uD558\uC9C0 \uC54A\uB294 \uAC8C\uC778(${params.gain})\uC785\uB2C8\uB2E4.`
+      );
+    }
+    const filterOption = this.model.filters.find((f) => f.key === params.filterKey);
+    if (!filterOption) {
+      throw new DwarfValidationError(
+        `${this.model.name}\uC5D0\uC11C \uC9C0\uC6D0\uD558\uC9C0 \uC54A\uB294 \uD544\uD130(${params.filterKey})\uC785\uB2C8\uB2E4.`
+      );
+    }
+    const rExp = await this.callCommand(
+      MODULE_ID.CAMERA_PARAMS,
+      DWARF_CMD.PARAM_SET_EXPOSURE,
+      encodeReqSetExposureOrGain(PARAM_ID.ASTRO_EXPOSURE, expOption.index, 1)
+    );
+    this.assertReplyOk("\uB178\uCD9C \uC124\uC815", rExp);
+    const rGain = await this.callCommand(
+      MODULE_ID.CAMERA_PARAMS,
+      DWARF_CMD.PARAM_SET_GAIN,
+      encodeReqSetExposureOrGain(PARAM_ID.ASTRO_GAIN, gainOption.value, 1)
+    );
+    this.assertReplyOk("\uAC8C\uC778 \uC124\uC815", rGain);
+    const rFilter = await this.callCommand(
+      MODULE_ID.CAMERA_PARAMS,
+      DWARF_CMD.PARAM_SET_GENERAL_INT_PARAM,
+      encodeReqSetGeneralIntParam(PARAM_ID.ASTRO_IR_FILTER_TELE, filterOption.index)
+    );
+    this.assertReplyOk("\uD544\uD130 \uC124\uC815", rFilter);
+    let stackCount = this.state.lastCaptureParams?.stackCount ?? 100;
+    if (params.stackCount !== void 0) {
+      const sc = Math.trunc(Number(params.stackCount));
+      if (!Number.isInteger(sc) || sc < 1 || sc > 999) {
+        throw new DwarfValidationError("\uC2A4\uD0DC\uD0B9 \uB9E4\uC218\uB294 1~999 \uC0AC\uC774\uC5EC\uC57C \uD569\uB2C8\uB2E4.");
+      }
+      const rCount = await this.callCommand(
+        MODULE_ID.CAMERA_PARAMS,
+        DWARF_CMD.PARAM_SET_GENERAL_INT_PARAM,
+        encodeReqSetGeneralIntParam(PARAM_ID.ASTRO_STACK_COUNT_TELE, sc)
+      );
+      this.assertReplyOk("\uBAA9\uD45C \uB9E4\uC218 \uC124\uC815", rCount);
+      stackCount = sc;
+    }
+    this.state.lastCaptureParams = {
+      exposureName: expOption.name,
+      gain: gainOption.value,
+      filterKey: filterOption.key,
+      stackCount
+    };
+    this.pushLog(
+      "ok",
+      `\uCD2C\uC601 \uD30C\uB77C\uBBF8\uD130 \uC801\uC6A9: \uB178\uCD9C ${expOption.name}s \xB7 \uAC8C\uC778 ${gainOption.value} \xB7 ${filterOption.label} \xB7 ${stackCount}\uC7A5`
+    );
+    return this.getSnapshot();
+  }
+  async startCapture(filterKey) {
+    this.ensureConnected();
+    const chosenKey = filterKey || this.state.lastCaptureParams?.filterKey || this.model.filters[0].key;
+    const filterOption = this.model.filters.find((f) => f.key === chosenKey);
+    if (!filterOption) {
+      throw new DwarfValidationError(`${this.model.name}\uC5D0\uC11C \uC9C0\uC6D0\uD558\uC9C0 \uC54A\uB294 \uD544\uD130\uC785\uB2C8\uB2E4.`);
+    }
+    this.state.captureState = 1;
+    this.state.stackedCount = 0;
+    this.state.currentFrameCount = 0;
+    this.pushLog("info", `\uB77C\uC774\uBE0C \uC2A4\uD0DC\uD0B9 \uCD2C\uC601 \uC2DC\uC791 \uC694\uCCAD (${filterOption.label})`);
+    this.sendRaw(
+      MODULE_ID.ASTRO,
+      DWARF_CMD.ASTRO_START_CAPTURE_RAW_LIVE_STACKING,
+      encodeReqCaptureRawLiveStacking(filterOption.index, true)
+    );
+    try {
+      const pkt = await this.waitForPacket(DWARF_CMD.ASTRO_START_CAPTURE_RAW_LIVE_STACKING, 2500);
+      const map = fieldMap(decodeWireFields(pkt.data));
+      const code = toInt(map.get(1), 0);
+      if (code !== 0) {
+        this.state.captureState = 0;
+        const msg = `\uCD2C\uC601 \uC2DC\uC791 \uAC70\uC808: ${translateDwarfError(code)}`;
+        this.pushLog("error", msg);
+        throw new DwarfCommandError(msg, code, 502);
+      }
+    } catch (err) {
+      if (!(err instanceof DwarfCommandError && err.statusCode === 504)) throw err;
+    }
+    return this.getSnapshot();
+  }
+  async stopCapture() {
+    this.ensureConnected();
+    this.sendRaw(
+      MODULE_ID.ASTRO,
+      DWARF_CMD.ASTRO_STOP_CAPTURE_RAW_LIVE_STACKING,
+      Buffer.alloc(0)
+    );
+    this.state.captureState = 0;
+    this.pushLog("info", "\uB77C\uC774\uBE0C \uC2A4\uD0DC\uD0B9 \uCD2C\uC601 \uC911\uC9C0 \uC694\uCCAD \uC804\uC1A1");
+    return this.getSnapshot();
+  }
+  async fetchDarkFrames(wide = false) {
+    this.ensureConnected();
+    const cmd = wide ? DWARF_CMD.ASTRO_GET_WIDE_DARK_FRAME_LIST : DWARF_CMD.ASTRO_GET_DARK_FRAME_LIST;
+    const pending = this.waitForPacket(cmd, 1e4);
+    this.sendRaw(MODULE_ID.ASTRO, cmd, Buffer.alloc(0));
+    const pkt = await pending;
+    const topFields = decodeWireFields(pkt.data);
+    const rows = [];
+    for (const f of topFields) {
+      if (f.field === 2 && Buffer.isBuffer(f.value)) {
+        const sub = fieldMap(decodeWireFields(f.value));
+        rows.push({
+          exp: toStr(sub.get(4)),
+          gain: toStr(sub.get(5)),
+          bin: toStr(sub.get(6)),
+          tempC: sub.has(7) ? toInt(sub.get(7), 0) : null
+        });
+      }
+    }
+    if (wide) this.state.darkFramesWide = rows;
+    else this.state.darkFramesTele = rows;
+    this.pushLog("info", `${wide ? "\uAD11\uAC01" : "\uB9DD\uC6D0"} \uB2E4\uD06C\uD504\uB808\uC784 ${rows.length}\uAC74 \uC870\uD68C`);
+    return rows;
+  }
+  async startDarkCapture(params) {
+    this.ensureConnected();
+    const expOption = this.model.exposures.find((e) => e.name === String(params.exposure).trim());
+    if (!expOption) {
+      throw new DwarfValidationError(`\uC9C0\uC6D0\uD558\uC9C0 \uC54A\uB294 \uB2E4\uD06C\uD504\uB808\uC784 \uB178\uCD9C(${params.exposure})\uC785\uB2C8\uB2E4.`);
+    }
+    const gainOption = this.model.gains.find((g) => g.value === Number(params.gain));
+    if (!gainOption) {
+      throw new DwarfValidationError(`\uC9C0\uC6D0\uD558\uC9C0 \uC54A\uB294 \uB2E4\uD06C\uD504\uB808\uC784 \uAC8C\uC778(${params.gain})\uC785\uB2C8\uB2E4.`);
+    }
+    const frames = Math.trunc(Number(params.frames));
+    if (!Number.isInteger(frames) || frames < 1 || frames > 50) {
+      throw new DwarfValidationError("\uB2E4\uD06C\uD504\uB808\uC784 \uB9E4\uC218\uB294 1~50\uC7A5 \uC0AC\uC774\uC5EC\uC57C \uD569\uB2C8\uB2E4.");
+    }
+    const cmd = params.wide ? DWARF_CMD.ASTRO_START_CAPTURE_WIDE_RAW_DARK_WITH_PARAM : DWARF_CMD.ASTRO_START_CAPTURE_RAW_DARK_WITH_PARAM;
+    this.state.darkCaptureState = 1;
+    this.state.darkProgressPct = 0;
+    this.sendRaw(
+      MODULE_ID.ASTRO,
+      cmd,
+      encodeReqCaptureDarkFrameWithParam(expOption.index, gainOption.index, 0, frames)
+    );
+    this.pushLog(
+      "info",
+      `${params.wide ? "\uAD11\uAC01" : "\uB9DD\uC6D0"} \uB2E4\uD06C\uD504\uB808\uC784 \uCD2C\uC601 \uC2DC\uC791 (${expOption.name}s \xB7 \uAC8C\uC778 ${gainOption.value} \xB7 ${frames}\uC7A5)`
+    );
+    return this.getSnapshot();
+  }
+  async motorReset() {
+    this.ensureConnected();
+    this.pushLog("info", "\uBAA8\uD130 \uC6D0\uC810 \uB9AC\uC14B(\uD68C\uC804\uCD95/\uACE0\uB3C4\uCD95) \uC2DC\uC791...");
+    const rot = await this.callCommand(
+      MODULE_ID.MOTOR,
+      DWARF_CMD.STEP_MOTOR_RESET,
+      encodeReqMotorReset(1, false),
+      9e4
+    );
+    const rotCode = toInt(rot.get(2), 0);
+    if (rotCode === -14511) {
+      this.state.rotationLocked = true;
+      this.pushLog("warn", "\uC801\uB3C4\uC758(EQ) \uBAA8\uB4DC\uC5D0\uC11C\uB294 \uD68C\uC804\uCD95 \uB9AC\uC14B\uC774 \uC7A0\uACA8 \uC788\uC5B4 \uAC74\uB108\uB701\uB2C8\uB2E4.");
+    } else {
+      this.state.rotationLocked = false;
+      this.assertReplyOk("\uD68C\uC804\uCD95 \uB9AC\uC14B", rot, 2);
+    }
+    const pitch = await this.callCommand(
+      MODULE_ID.MOTOR,
+      DWARF_CMD.STEP_MOTOR_RESET,
+      encodeReqMotorReset(2, true),
+      9e4
+    );
+    this.assertReplyOk("\uACE0\uB3C4\uCD95(Pitch) \uB9AC\uC14B", pitch, 2);
+    await this.queryMotorPositions();
+    this.pushLog("ok", "\uBAA8\uD130 \uC6D0\uC810 \uB9AC\uC14B \uC644\uB8CC");
+    return this.getSnapshot();
+  }
+  async motorMoveTo(motorId, positionDeg) {
+    this.ensureConnected();
+    if (!Number.isFinite(positionDeg) || positionDeg < -360 || positionDeg > 360) {
+      throw new DwarfValidationError("\uC774\uB3D9 \uBAA9\uD45C \uAC01\uB3C4\uB294 -360\xB0 ~ +360\xB0 \uBC94\uC704\uC5EC\uC57C \uD569\uB2C8\uB2E4.");
+    }
+    const res = await this.callCommand(
+      MODULE_ID.MOTOR,
+      DWARF_CMD.STEP_MOTOR_RUN_TO,
+      encodeReqMotorRunTo(motorId, positionDeg, 30, 500, 0),
+      45e3
+    );
+    this.assertReplyOk(motorId === 1 ? "\uBC29\uC704/\uD68C\uC804\uCD95 \uC774\uB3D9" : "\uACE0\uB3C4\uCD95 \uC774\uB3D9", res, 2);
+    await this.queryMotorPositions();
+    return this.getSnapshot();
+  }
+  async motorPointZenith() {
+    this.ensureConnected();
+    if (this.model.pitchZenith === null) {
+      throw new DwarfValidationError(
+        `${this.model.name} \uBAA8\uB378\uC758 \uCC9C\uC815(Zenith) \uAE30\uC900 \uBAA8\uD130 \uAC01\uB3C4\uB294 \uC544\uC9C1 \uACE0\uC815\uAC12\uC774 \uC5C6\uC5B4 \uC218\uB3D9 \uC870\uC774\uC2A4\uD2F1\uC774\uB098 \uCE98\uB9AC\uBE0C\uB808\uC774\uC158\uC73C\uB85C \uC870\uC815\uD574\uC57C \uD569\uB2C8\uB2E4.`
+      );
+    }
+    if (!this.state.rotationLocked && this.model.rotationCenter !== null) {
+      await this.motorMoveTo(1, this.model.rotationCenter);
+    }
+    await this.motorMoveTo(2, this.model.pitchZenith);
+    this.pushLog("ok", "\uACBD\uD1B5 \uCC9C\uC815(\uD558\uB298 \uBC29\uD5A5) \uC815\uB82C \uC644\uB8CC");
+    return this.getSnapshot();
+  }
+  async motorCloseBarrel() {
+    this.ensureConnected();
+    if (this.model.pitchClosed === null) {
+      throw new DwarfValidationError(
+        `${this.model.name} \uBAA8\uB378\uC758 \uACBD\uD1B5 \uB2EB\uAE30 \uAC01\uB3C4\uB294 \uC544\uC9C1 \uACE0\uC815\uAC12\uC774 \uC5C6\uC5B4 \uC9C0\uC6D0\uB418\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.`
+      );
+    }
+    const res = await this.callCommand(
+      MODULE_ID.MOTOR,
+      DWARF_CMD.STEP_MOTOR_RUN_TO,
+      encodeReqMotorRunTo(2, this.model.pitchClosed, 30, 500, 2),
+      45e3
+    );
+    this.assertReplyOk("\uACBD\uD1B5 \uB2EB\uAE30", res, 2);
+    await this.queryMotorPositions();
+    this.pushLog("ok", "\uACBD\uD1B5 \uB2EB\uAE30 \uC644\uB8CC");
+    return this.getSnapshot();
+  }
+  async motorJoystick(angleDeg, length, durationMs = 450) {
+    this.ensureConnected();
+    if (!Number.isFinite(angleDeg) || angleDeg < 0 || angleDeg > 360) {
+      throw new DwarfValidationError("\uC870\uC774\uC2A4\uD2F1 \uAC01\uB3C4\uB294 0~360\xB0 \uBC94\uC704\uC5EC\uC57C \uD569\uB2C8\uB2E4.");
+    }
+    if (!Number.isFinite(length) || length <= 0 || length > 1) {
+      throw new DwarfValidationError("\uC870\uC774\uC2A4\uD2F1 \uAC15\uB3C4\uB294 0 \uCD08\uACFC ~ 1.0 \uC774\uD558 \uBC94\uC704\uC5EC\uC57C \uD569\uB2C8\uB2E4.");
+    }
+    const clampedMs = Math.max(100, Math.min(3e3, Math.trunc(durationMs)));
+    this.stopJoystickTimer();
+    const payload = encodeReqMotorServiceJoystick(angleDeg, length);
+    this.sendRaw(MODULE_ID.MOTOR, DWARF_CMD.STEP_MOTOR_SERVICE_JOYSTICK, payload);
+    await new Promise((resolve) => {
+      const started = Date.now();
+      this.joystickTimer = setInterval(() => {
+        if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+          this.stopJoystickTimer();
+          resolve();
+          return;
+        }
+        if (Date.now() - started >= clampedMs) {
+          this.stopJoystickTimer();
+          try {
+            this.sendRaw(MODULE_ID.MOTOR, DWARF_CMD.STEP_MOTOR_SERVICE_JOYSTICK_STOP, Buffer.alloc(0));
+          } catch {
+          }
+          resolve();
+          return;
+        }
+        try {
+          this.sendRaw(MODULE_ID.MOTOR, DWARF_CMD.STEP_MOTOR_SERVICE_JOYSTICK, payload);
+        } catch {
+          this.stopJoystickTimer();
+          resolve();
+        }
+      }, 60);
+    });
+    await this.queryMotorPositions().catch(() => void 0);
+    return this.getSnapshot();
+  }
+  async motorStopAll() {
+    this.ensureConnected();
+    this.stopJoystickTimer();
+    this.sendRaw(MODULE_ID.MOTOR, DWARF_CMD.STEP_MOTOR_SERVICE_JOYSTICK_STOP, Buffer.alloc(0));
+    this.sendRaw(MODULE_ID.MOTOR, DWARF_CMD.STEP_MOTOR_STOP, encodeReqMotorStop(1));
+    this.sendRaw(MODULE_ID.MOTOR, DWARF_CMD.STEP_MOTOR_STOP, encodeReqMotorStop(2));
+    this.pushLog("info", "\uBAA8\uD130 \uC815\uC9C0 \uBA85\uB839 \uC804\uC1A1");
+    await this.queryMotorPositions().catch(() => void 0);
+    return this.getSnapshot();
+  }
+  stopJoystickTimer() {
+    if (this.joystickTimer) {
+      clearInterval(this.joystickTimer);
+      this.joystickTimer = null;
+    }
+  }
+};
+var dwarfScopeManager = new DwarfScopeManager();
+
+// server.ts
 var __filename = fileURLToPath(import.meta.url);
 var __dirname = path.dirname(__filename);
-var PORT = Number(process.env.PORT) || 3e3;
-var HOST = process.env.NOXCHART_HOST || "0.0.0.0";
+function parseCliArg(flag) {
+  const idx = process.argv.indexOf(flag);
+  if (idx >= 0 && process.argv[idx + 1] && !process.argv[idx + 1].startsWith("-")) {
+    return process.argv[idx + 1];
+  }
+  const prefix = `${flag}=`;
+  const eqArg = process.argv.find((a) => a.startsWith(prefix));
+  return eqArg ? eqArg.slice(prefix.length) : void 0;
+}
+var cliPort = Number(parseCliArg("--port"));
+var envPort = Number(process.env.PORT);
+var nginxPort = Number(process.env.NGINX_PORT);
+var defaultAppPort = Number(process.env.DEFAULT_APP_PORT) || 3e3;
+var PORT = Number.isFinite(cliPort) && cliPort > 0 ? cliPort : Number.isFinite(envPort) && envPort > 0 && envPort !== nginxPort ? envPort : defaultAppPort;
+var HOST = parseCliArg("--host") || process.env.NOXCHART_HOST || process.env.HOST || "0.0.0.0";
 var IS_PROD = process.env.NODE_ENV === "production";
 var PUBLIC_DATA_DIR = process.env.NOXCHART_PUBLIC_DATA_DIR ? path.resolve(process.env.NOXCHART_PUBLIC_DATA_DIR) : path.resolve(__dirname, "public", "data");
 var DOWNLOADS_ROOT_DIR = process.env.NOXCHART_DOWNLOADS_DIR ? path.resolve(process.env.NOXCHART_DOWNLOADS_DIR) : path.resolve(PUBLIC_DATA_DIR, "downloads");
 var DOWNLOADS_STARS_DIR = path.join(DOWNLOADS_ROOT_DIR, "stars");
 var DOWNLOADS_ASTEROIDS_DIR = path.join(DOWNLOADS_ROOT_DIR, "asteroids");
 var DOWNLOADS_COMETS_DIR = path.join(DOWNLOADS_ROOT_DIR, "comets");
+var DOWNLOADS_LUNA_DIR = path.join(DOWNLOADS_ROOT_DIR, "luna");
 var ASTEROIDS_DISK_PATH = path.join(DOWNLOADS_ASTEROIDS_DIR, "mpc-bright-asteroids.json");
 var COMETS_DISK_PATH = path.join(DOWNLOADS_COMETS_DIR, "mpc-comets.json");
 var STAR_PACK_FILENAME_RE = /^noxchart_stars_tier[1-6]\.noxstars$/;
@@ -25,6 +1726,7 @@ function ensureDownloadDirs() {
     fs.mkdirSync(DOWNLOADS_STARS_DIR, { recursive: true });
     fs.mkdirSync(DOWNLOADS_ASTEROIDS_DIR, { recursive: true });
     fs.mkdirSync(DOWNLOADS_COMETS_DIR, { recursive: true });
+    fs.mkdirSync(DOWNLOADS_LUNA_DIR, { recursive: true });
   } catch {
   }
 }
@@ -118,7 +1820,7 @@ function getHipIndex() {
   for (const r of readArr("stars-bright.json")) {
     const hip = Number(r[0]);
     if (!Number.isFinite(hip)) continue;
-    byHip.set(hip, [
+    const tuple = [
       hip,
       Number(r[1]),
       Number(r[2]),
@@ -128,26 +1830,49 @@ function getHipIndex() {
       String(r[6] ?? ""),
       String(r[7] ?? ""),
       String(r[8] ?? "")
-    ]);
+    ];
+    if (r[9]) tuple.push(String(r[9]));
+    byHip.set(hip, tuple);
   }
-  const addCompact = (rows) => {
+  const addCompact = (rows, hasExtendedMeta = false) => {
     for (const r of rows) {
       const hip = Number(r[0]);
       if (!Number.isFinite(hip) || byHip.has(hip)) continue;
-      byHip.set(hip, [
-        hip,
-        Number(r[1]),
-        Number(r[2]),
-        Number(r[3]),
-        Number(r[4]),
-        "",
-        "",
-        "",
-        ""
-      ]);
+      if (hasExtendedMeta && r.length > 5) {
+        const flam = String(r[5] ?? "");
+        const con = String(r[6] ?? "");
+        const bayer = String(r[7] ?? "") || flam;
+        const name = String(r[8] ?? "");
+        const koName = String(r[9] ?? "");
+        const tuple = [
+          hip,
+          Number(r[1]),
+          Number(r[2]),
+          Number(r[3]),
+          Number(r[4]),
+          name,
+          koName,
+          bayer,
+          con
+        ];
+        if (flam && flam !== bayer) tuple.push(flam);
+        byHip.set(hip, tuple);
+      } else {
+        byHip.set(hip, [
+          hip,
+          Number(r[1]),
+          Number(r[2]),
+          Number(r[3]),
+          Number(r[4]),
+          "",
+          "",
+          "",
+          ""
+        ]);
+      }
     }
   };
-  addCompact(readArr("stars-deep.json"));
+  addCompact(readArr("stars-deep.json"), true);
   const ultraDir = path.join(PUBLIC_DATA_DIR, "stars-ultra");
   if (fs.existsSync(ultraDir)) {
     for (const file of fs.readdirSync(ultraDir)) {
@@ -1214,6 +2939,60 @@ async function startNoxChartServer(options = {}) {
     }
     sendJsonAsset(req, res, asset);
   });
+  let lunarBundleCache = null;
+  app.get("/api/lunar/bundle", (req, res) => {
+    try {
+      if (!lunarBundleCache) {
+        const readFirstExisting = (candidates) => {
+          for (const p of candidates) {
+            try {
+              if (fs.existsSync(p) && fs.statSync(p).isFile()) {
+                return JSON.parse(fs.readFileSync(p, "utf-8"));
+              }
+            } catch {
+            }
+          }
+          return null;
+        };
+        const publicLunarDir = path.resolve(__dirname, "public", "lunar");
+        const distLunarDir = path.resolve(effectiveDistDir, "lunar");
+        const distLunaDownloadsDir = path.resolve(effectiveDistDir, "data", "downloads", "luna");
+        const moonPayload = readFirstExisting([
+          path.join(publicLunarDir, "moon_features.json"),
+          path.join(distLunarDir, "moon_features.json")
+        ]);
+        const curatedPayload = readFirstExisting([
+          path.join(publicLunarDir, "lunar_atlas_curated.json"),
+          path.join(distLunarDir, "lunar_atlas_curated.json")
+        ]);
+        const vmaPayload = readFirstExisting([
+          path.join(DOWNLOADS_LUNA_DIR, "vma_elger_ko.json"),
+          path.resolve(__dirname, "public", "data", "downloads", "luna", "vma_elger_ko.json"),
+          path.join(distLunaDownloadsDir, "vma_elger_ko.json")
+        ]);
+        const bundleJson = JSON.stringify({
+          moonFeatures: Array.isArray(moonPayload?.features) ? moonPayload.features : [],
+          curatedAtlas: Array.isArray(curatedPayload?.features) ? curatedPayload.features : [],
+          vmaElgerKo: Array.isArray(vmaPayload?.features) ? vmaPayload.features : []
+        });
+        const raw = Buffer.from(bundleJson, "utf-8");
+        const gzip = zlib.gzipSync(raw, { level: 6 });
+        lunarBundleCache = { raw, gzip };
+      }
+      res.setHeader("Content-Type", "application/json; charset=utf-8");
+      res.setHeader("Cache-Control", "no-cache");
+      const acceptEncoding = String(req.headers["accept-encoding"] || "");
+      if (acceptEncoding.includes("gzip")) {
+        res.setHeader("Content-Encoding", "gzip");
+        res.setHeader("Vary", "Accept-Encoding");
+        res.end(lunarBundleCache.gzip);
+      } else {
+        res.end(lunarBundleCache.raw);
+      }
+    } catch {
+      res.status(500).json({ error: "Lunar dataset bundle unavailable" });
+    }
+  });
   app.get("/api/catalogs/hip", (req, res) => {
     const rawQ = String(req.query.q || "").trim();
     const digits = rawQ.replace(/^hip\s*/i, "").replace(/\s+/g, "");
@@ -1642,7 +3421,8 @@ async function startNoxChartServer(options = {}) {
       rootDir: downloadsRootLabel,
       stars: { dir: `${downloadsRootLabel}/stars`, files: listDirFiles(DOWNLOADS_STARS_DIR) },
       asteroids: { dir: `${downloadsRootLabel}/asteroids`, files: listDirFiles(DOWNLOADS_ASTEROIDS_DIR) },
-      comets: { dir: `${downloadsRootLabel}/comets`, files: listDirFiles(DOWNLOADS_COMETS_DIR) }
+      comets: { dir: `${downloadsRootLabel}/comets`, files: listDirFiles(DOWNLOADS_COMETS_DIR) },
+      luna: { dir: `${downloadsRootLabel}/luna`, files: listDirFiles(DOWNLOADS_LUNA_DIR) }
     });
   });
   app.get("/api/local-data/stars", (_req, res) => {
@@ -1734,10 +3514,1528 @@ async function startNoxChartServer(options = {}) {
       res.status(500).json({ error: "Failed to delete star pack file" });
     }
   });
+  const ALLOWED_GITHUB_HOSTS = /* @__PURE__ */ new Set([
+    "github.com",
+    "raw.githubusercontent.com",
+    "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com",
+    "cdn.jsdelivr.net"
+  ]);
+  const isAllowedGitHubHost = (hostname) => {
+    const h = hostname.toLowerCase();
+    return ALLOWED_GITHUB_HOSTS.has(h) || /^[a-z0-9-]+\.github\.io$/.test(h);
+  };
+  app.get("/api/star-packs/github-proxy", async (req, res) => {
+    const rawUrl = String(req.query.url || "").trim();
+    if (!rawUrl || rawUrl.length > 1024) {
+      res.status(400).json({ error: "Missing or invalid GitHub URL" });
+      return;
+    }
+    let currentUrl;
+    try {
+      currentUrl = new URL(rawUrl);
+    } catch {
+      res.status(400).json({ error: "Malformed URL" });
+      return;
+    }
+    if (currentUrl.protocol !== "https:" || !isAllowedGitHubHost(currentUrl.hostname) || !/\/noxchart_stars_tier[1-6]\.noxstars$/i.test(currentUrl.pathname)) {
+      res.status(403).json({ error: "Only HTTPS GitHub URLs targeting noxchart_stars_tier1~6.noxstars are allowed" });
+      return;
+    }
+    const MAX_PACK_BYTES = 80 * 1024 * 1024;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 12e4);
+    req.on("close", () => controller.abort());
+    try {
+      let upstream = null;
+      for (let hop = 0; hop < 4; hop++) {
+        const resp = await fetch(currentUrl.toString(), {
+          method: "GET",
+          redirect: "manual",
+          signal: controller.signal,
+          headers: { "User-Agent": "NoxChart-StarPackMirror/1.0" }
+        });
+        if (resp.status >= 300 && resp.status < 400) {
+          const loc = resp.headers.get("location");
+          if (!loc) break;
+          const nextUrl = new URL(loc, currentUrl);
+          if (nextUrl.protocol !== "https:" || !isAllowedGitHubHost(nextUrl.hostname)) {
+            clearTimeout(timeout);
+            res.status(403).json({ error: "Blocked redirect to non-GitHub host" });
+            return;
+          }
+          currentUrl = nextUrl;
+          continue;
+        }
+        upstream = resp;
+        break;
+      }
+      if (!upstream || !upstream.ok || !upstream.body) {
+        clearTimeout(timeout);
+        res.status(upstream?.status === 404 ? 404 : 502).json({
+          error: upstream?.status === 404 ? "Star pack not found on GitHub" : "Failed to fetch star pack from GitHub"
+        });
+        return;
+      }
+      const contentLen = Number(upstream.headers.get("content-length") || 0);
+      if (contentLen > MAX_PACK_BYTES) {
+        clearTimeout(timeout);
+        res.status(413).json({ error: "Star pack exceeds 80 MB limit" });
+        return;
+      }
+      const reader = upstream.body.getReader();
+      let headerChecked = false;
+      let totalSent = 0;
+      const magicBuf = [];
+      const pendingChunks = [];
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value || value.byteLength === 0) continue;
+        totalSent += value.byteLength;
+        if (totalSent > MAX_PACK_BYTES) {
+          await reader.cancel().catch(() => void 0);
+          if (!res.headersSent) {
+            res.status(413).json({ error: "Star pack exceeds 80 MB limit" });
+          } else {
+            res.end();
+          }
+          clearTimeout(timeout);
+          return;
+        }
+        if (!headerChecked) {
+          pendingChunks.push(value);
+          for (let i = 0; i < value.byteLength && magicBuf.length < 4; i++) {
+            magicBuf.push(value[i]);
+          }
+          if (magicBuf.length < 4) continue;
+          const isNxst = magicBuf[0] === 78 && magicBuf[1] === 88 && magicBuf[2] === 83 && magicBuf[3] === 84;
+          if (!isNxst) {
+            await reader.cancel().catch(() => void 0);
+            clearTimeout(timeout);
+            res.status(422).json({ error: "Remote file is not a valid .noxstars binary pack" });
+            return;
+          }
+          headerChecked = true;
+          res.setHeader("Content-Type", "application/octet-stream");
+          if (contentLen > 0) {
+            res.setHeader("Content-Length", String(contentLen));
+          }
+          res.setHeader("Cache-Control", "public, max-age=3600");
+          for (const chunk of pendingChunks) {
+            res.write(Buffer.from(chunk));
+          }
+          pendingChunks.length = 0;
+        } else {
+          res.write(Buffer.from(value));
+        }
+      }
+      clearTimeout(timeout);
+      if (!headerChecked && !res.headersSent) {
+        res.status(422).json({ error: "Empty or invalid .noxstars file" });
+        return;
+      }
+      res.end();
+    } catch {
+      clearTimeout(timeout);
+      if (!res.headersSent) {
+        res.status(502).json({ error: "GitHub mirror download failed or timed out" });
+      } else {
+        res.end();
+      }
+    }
+  });
+  const COBS_COMET_CACHE = /* @__PURE__ */ new Map();
+  const COBS_CACHE_TTL_MS = 1e3 * 60 * 30;
+  const COBS_MAX_CACHE = 120;
+  function normalizeCometDesForCobs(raw) {
+    const cleaned = raw.trim().replace(/\s*\([^)]*\)\s*/g, " ").replace(/\s+/g, " ").trim();
+    const periodic = cleaned.match(/^(\d+[PD])(?:\/|\s|$)/i);
+    if (periodic) return periodic[1].toUpperCase();
+    const provisional = cleaned.match(/^([CPDAXI]\/\d{4}\s+[A-Z]{1,2}\d*(?:-[A-Z0-9]+)?)/i);
+    if (provisional) return provisional[1].toUpperCase();
+    const compact = cleaned.match(/^([CPDAXI]\/\d{4})([A-Z]{1,2}\d*)/i);
+    if (compact) return `${compact[1].toUpperCase()} ${compact[2].toUpperCase()}`;
+    return cleaned.slice(0, 36);
+  }
+  function parseNumericOrNull(v) {
+    if (v === null || v === void 0 || v === "") return null;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : null;
+  }
+  app.get("/api/cobs/comet", async (req, res) => {
+    const rawDes = String(req.query.des || "").trim();
+    if (!rawDes || rawDes.length > 80) {
+      res.status(400).json({ error: "Missing comet designation" });
+      return;
+    }
+    const des = normalizeCometDesForCobs(rawDes);
+    if (!des || !/^[A-Za-z0-9][A-Za-z0-9/\-\s]{0,38}$/.test(des)) {
+      res.status(400).json({ error: "Invalid comet designation format" });
+      return;
+    }
+    const cacheKey = des.toUpperCase();
+    const cached = COBS_COMET_CACHE.get(cacheKey);
+    if (cached && Date.now() - cached.at < COBS_CACHE_TTL_MS) {
+      res.setHeader("Cache-Control", "public, max-age=1800");
+      res.json(cached.payload);
+      return;
+    }
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 12e3);
+    try {
+      const cometParams = new URLSearchParams({
+        des,
+        "alt-des": "true",
+        orbit: "true",
+        "phys-par": "true"
+      });
+      const cometResp = await fetch(`https://cobs.si/api/comet.api?${cometParams.toString()}`, {
+        signal: controller.signal,
+        headers: { Accept: "application/json", "User-Agent": "NoxChart/1.0" }
+      });
+      if (!cometResp.ok) {
+        clearTimeout(timeout);
+        res.status(cometResp.status === 404 ? 404 : 502).json({
+          found: false,
+          des,
+          error: "Comet not found in COBS"
+        });
+        return;
+      }
+      const cometJson = await cometResp.json();
+      if (!cometJson.object) {
+        clearTimeout(timeout);
+        res.status(404).json({ found: false, des, error: "Comet record unavailable in COBS" });
+        return;
+      }
+      const queryDes = cometJson.object.mpc_name || cometJson.object.name || des;
+      const fromDate = new Date(Date.now() - 1e3 * 60 * 60 * 24 * 540).toISOString().slice(0, 10);
+      let obsObjects = [];
+      let totalObsCount = 0;
+      const fetchObsList = async (withFromDate) => {
+        const obsParams = new URLSearchParams({
+          format: "json",
+          des: queryDes,
+          page: "1"
+        });
+        if (withFromDate) obsParams.set("from-date", fromDate);
+        const r = await fetch(`https://cobs.si/api/obs_list.api?${obsParams.toString()}`, {
+          signal: controller.signal,
+          headers: { Accept: "application/json", "User-Agent": "NoxChart/1.0" }
+        });
+        if (!r.ok) return null;
+        return await r.json();
+      };
+      try {
+        let obsJson = await fetchObsList(true);
+        if (!obsJson || !Array.isArray(obsJson.objects) || obsJson.objects.length === 0) {
+          obsJson = await fetchObsList(false);
+        }
+        if (obsJson && Array.isArray(obsJson.objects)) {
+          obsObjects = obsJson.objects;
+          totalObsCount = Number(obsJson.info?.recordsTotal ?? obsObjects.length) || obsObjects.length;
+        }
+      } catch {
+      }
+      clearTimeout(timeout);
+      const recentObservations = obsObjects.slice(0, 12).map((o) => {
+        const observerObj = o.observer || null;
+        const obsMethodObj = o.obs_method || null;
+        const instTypeObj = o.instrument_type || null;
+        const firstName = String(observerObj?.first_name ?? "").trim();
+        const lastName = String(observerObj?.last_name ?? "").trim();
+        const observerName = [firstName, lastName].filter(Boolean).join(" ") || String(observerObj?.icq_name ?? "").trim() || "Observer";
+        const tailLen = parseNumericOrNull(o.tail_length);
+        const tailUnit = o.tail_length_unit ? String(o.tail_length_unit) : null;
+        return {
+          obsDate: String(o.obs_date ?? ""),
+          type: String(o.type ?? ""),
+          // 'V' visual, 'C' CCD/CMOS
+          magnitude: parseNumericOrNull(o.magnitude),
+          comaArcmin: parseNumericOrNull(o.coma_diameter),
+          dc: o.coma_dc !== null && o.coma_dc !== void 0 && String(o.coma_dc).trim() !== "" ? String(o.coma_dc).trim() : null,
+          tailLength: tailLen,
+          tailUnit,
+          tailPa: parseNumericOrNull(o.tail_pa),
+          methodKey: obsMethodObj?.key ? String(obsMethodObj.key) : null,
+          methodName: obsMethodObj?.name ? String(obsMethodObj.name) : null,
+          instrumentApertureCm: parseNumericOrNull(o.instrument_aperture),
+          instrumentType: instTypeObj?.name ? String(instTypeObj.name) : null,
+          observer: observerName,
+          country: observerObj?.country ? String(observerObj.country) : null,
+          location: o.location ? String(o.location) : null
+        };
+      });
+      const validMags = recentObservations.map((r) => r.magnitude).filter((m) => m !== null);
+      const visualObs = recentObservations.find((r) => r.type === "V" && r.magnitude !== null) ?? null;
+      const ccdObs = recentObservations.find((r) => r.type !== "V" && r.magnitude !== null) ?? null;
+      const latestComaObs = recentObservations.find((r) => r.comaArcmin !== null) ?? null;
+      const latestDcObs = recentObservations.find((r) => r.dc !== null) ?? null;
+      const latestTailObs = recentObservations.find((r) => r.tailLength !== null) ?? null;
+      let medianRecentMag = null;
+      if (validMags.length > 0) {
+        const sorted = [...validMags].sort((a, b) => a - b);
+        const mid = Math.floor(sorted.length / 2);
+        medianRecentMag = sorted.length % 2 === 1 ? sorted[mid] : Number(((sorted[mid - 1] + sorted[mid]) / 2).toFixed(2));
+      }
+      const rawLightcurve = [];
+      for (let i = 0; i < obsObjects.length; i++) {
+        const o = obsObjects[i];
+        const mag = parseNumericOrNull(o.magnitude);
+        if (mag === null || mag < -5 || mag > 26) continue;
+        const dateStr = String(o.obs_date ?? "").trim();
+        if (!dateStr) continue;
+        const iso = dateStr.includes("T") ? dateStr : `${dateStr.replace(" ", "T")}Z`;
+        const t = Date.parse(iso);
+        if (!Number.isFinite(t)) continue;
+        const obsType = String(o.type ?? "").toUpperCase() === "V" ? "V" : "C";
+        rawLightcurve.push({ t, m: Number(mag.toFixed(2)), type: obsType });
+      }
+      rawLightcurve.sort((a, b) => a.t - b.t);
+      const MAX_LIGHTCURVE_POINTS = 140;
+      let lightcurve = rawLightcurve;
+      if (rawLightcurve.length > MAX_LIGHTCURVE_POINTS) {
+        const sampled = [];
+        const step = (rawLightcurve.length - 1) / (MAX_LIGHTCURVE_POINTS - 1);
+        for (let k = 0; k < MAX_LIGHTCURVE_POINTS; k++) {
+          sampled.push(rawLightcurve[Math.round(k * step)]);
+        }
+        lightcurve = sampled;
+      }
+      const obj = cometJson.object;
+      const orb = cometJson.orbit;
+      const phys = cometJson["phys-par"];
+      const payload = {
+        found: true,
+        des: queryDes,
+        object: {
+          id: obj.id ?? null,
+          type: obj.type ?? null,
+          name: obj.name ?? queryDes,
+          fullname: obj.fullname ?? queryDes,
+          mpcName: obj.mpc_name ?? queryDes,
+          currentMag: parseNumericOrNull(obj.current_mag),
+          perihelionDate: obj.perihelion_date ?? null,
+          perihelionMag: parseNumericOrNull(obj.perihelion_mag),
+          peakMag: parseNumericOrNull(obj.peak_mag),
+          peakMagDate: obj.peak_mag_date ?? null,
+          isObserved: Boolean(obj.is_observed),
+          isActive: Boolean(obj.is_active),
+          aliases: Array.isArray(obj.alias) ? obj.alias.slice(0, 6) : []
+        },
+        orbit: orb ? {
+          e: parseNumericOrNull(orb.e),
+          a: parseNumericOrNull(orb.a),
+          q: parseNumericOrNull(orb.q),
+          ad: parseNumericOrNull(orb.ad),
+          i: parseNumericOrNull(orb.i),
+          om: parseNumericOrNull(orb.om),
+          w: parseNumericOrNull(orb.w),
+          tpCd: orb.tp_cd ?? null,
+          periodYears: parseNumericOrNull(orb.per),
+          epoch: orb.epoch ?? null,
+          reference: orb.reference ?? null
+        } : null,
+        physPar: phys ? {
+          H0: parseNumericOrNull(phys.H0),
+          n: parseNumericOrNull(phys.n),
+          source: phys.source ?? null
+        } : null,
+        summary: {
+          totalObservations: totalObsCount,
+          latestObsDate: recentObservations[0]?.obsDate ?? null,
+          medianRecentMag,
+          latestVisualMag: visualObs?.magnitude ?? null,
+          latestVisualDate: visualObs?.obsDate ?? null,
+          latestCcdMag: ccdObs?.magnitude ?? null,
+          latestCcdDate: ccdObs?.obsDate ?? null,
+          latestComaArcmin: latestComaObs?.comaArcmin ?? null,
+          latestDc: latestDcObs?.dc ?? null,
+          latestTailLength: latestTailObs?.tailLength ?? null,
+          latestTailUnit: latestTailObs?.tailUnit ?? null,
+          latestTailPa: latestTailObs?.tailPa ?? null
+        },
+        lightcurve,
+        recentObservations,
+        cobsUrl: obj.id ? `https://cobs.si/comet/${obj.id}/` : `https://cobs.si/`,
+        fetchedAt: Date.now()
+      };
+      if (COBS_COMET_CACHE.size >= COBS_MAX_CACHE) {
+        const oldest = COBS_COMET_CACHE.keys().next().value;
+        if (oldest) COBS_COMET_CACHE.delete(oldest);
+      }
+      COBS_COMET_CACHE.set(cacheKey, { at: Date.now(), payload });
+      res.setHeader("Cache-Control", "public, max-age=1800");
+      res.json(payload);
+    } catch {
+      clearTimeout(timeout);
+      res.status(502).json({ found: false, des, error: "Failed to contact COBS database" });
+    }
+  });
+  const SUPERNOVAE_CACHE_TTL_MS = 30 * 60 * 1e3;
+  const SUPERNOVAE_FORCE_COOLDOWN_MS = 30 * 1e3;
+  const SUPERNOVAE_UPSTREAM_URLS = [
+    "https://www.rochesterastronomy.org/supernova.html",
+    "https://www.physics.purdue.edu/brightsupernovae/supernova.html"
+  ];
+  let supernovaeCache = null;
+  function decodeHtmlEntitiesPlain(input) {
+    return input.replace(/<[^>]*>/g, " ").replace(/<[^>\n]*$/g, " ").replace(/&deg;/gi, "\xB0").replace(/&amp;/gi, "&").replace(/&quot;/gi, '"').replace(/&#39;|&apos;/gi, "'").replace(/&nbsp;/gi, " ").replace(/&lt;/gi, "<").replace(/&gt;/gi, ">").replace(/&#(\d+);/g, (_m, num) => {
+      const code = Number(num);
+      return Number.isFinite(code) && code >= 32 && code <= 1114111 ? String.fromCodePoint(code) : "";
+    }).replace(/\s+/g, " ").trim();
+  }
+  function formatSupernovaDisplayName(rawLabel, snId) {
+    const cleaned = decodeHtmlEntitiesPlain(rawLabel).slice(0, 40);
+    if (!cleaned) return `SN ${snId}`;
+    if (/^(SN|AT|PSN|PNV|TCP)\b/i.test(cleaned) || /^AT\d/i.test(cleaned)) {
+      return cleaned;
+    }
+    if (/^\d{4}[a-z]{1,6}$/i.test(cleaned)) {
+      return `SN ${cleaned}`;
+    }
+    return cleaned;
+  }
+  function parseRochesterSupernovaeHtml(html) {
+    const byId = /* @__PURE__ */ new Map();
+    const summaryTableStart = html.search(/All active supernova over mag/i);
+    if (summaryTableStart >= 0) {
+      const tableEnd = html.indexOf("</table>", summaryTableStart);
+      if (tableEnd > summaryTableStart) {
+        const tableHtml = html.slice(summaryTableStart, tableEnd);
+        const rowRe = /<tr>\s*<td><a href="#([0-9]{4}[A-Za-z0-9_-]{1,16})"[^>]*>([^<]+)<\/a><\/td>\s*<td>([^<]+)<\/td>\s*<td>([^<]+)<\/td>\s*<td>(?:<a[^>]*ra=([0-9.\-]+)&(?:amp;)?de=([0-9.\-+]+)[^>]*>)?([^<]*)(?:<\/a>)?<\/td>\s*<\/tr>/gi;
+        let m;
+        while ((m = rowRe.exec(tableHtml)) !== null) {
+          const snId = m[1].trim();
+          const rawLabel = m[2].trim();
+          const rawMagStr = m[3].trim();
+          const isStaleOverMonth = rawMagStr.includes("*");
+          const mag = Number.parseFloat(rawMagStr.replace(/[^0-9.\-+]/g, ""));
+          const snType = decodeHtmlEntitiesPlain(m[4]).slice(0, 24) || "unk";
+          const raHours = Number.parseFloat(m[5]);
+          const decDeg = Number.parseFloat(m[6]);
+          const hostGalaxy = decodeHtmlEntitiesPlain(m[7]).slice(0, 64) || "none";
+          if (!snId || !Number.isFinite(mag) || !Number.isFinite(raHours) || !Number.isFinite(decDeg) || decDeg < -90 || decDeg > 90) {
+            continue;
+          }
+          const raDeg = (raHours * 15 % 360 + 360) % 360;
+          byId.set(snId.toLowerCase(), {
+            snId,
+            displayName: formatSupernovaDisplayName(rawLabel, snId),
+            mag,
+            snType,
+            raDeg,
+            decDeg,
+            hostGalaxy,
+            isActiveBright: true,
+            isStaleOverMonth,
+            tnsUrl: `https://www.wis-tns.org/object/${encodeURIComponent(snId)}`,
+            rochesterUrl: `https://www.rochesterastronomy.org/supernova.html#${encodeURIComponent(snId)}`
+          });
+        }
+      }
+    }
+    const activeBrightCount = byId.size;
+    const enrichFromBlock = (snId, rawLabel, blockHtml, inheritedDiscoverer) => {
+      const key = snId.toLowerCase();
+      const existing = byId.get(key);
+      const coordMatch = blockHtml.match(
+        /wikisky\.org\/\?ra=([0-9.\-]+)&(?:amp;)?de=([0-9.\-+]+)/i
+      );
+      let raDeg = existing?.raDeg;
+      let decDeg = existing?.decDeg;
+      if (coordMatch) {
+        const rh = Number.parseFloat(coordMatch[1]);
+        const dd = Number.parseFloat(coordMatch[2]);
+        if (Number.isFinite(rh) && Number.isFinite(dd) && dd >= -90 && dd <= 90) {
+          raDeg = (rh * 15 % 360 + 360) % 360;
+          decDeg = dd;
+        }
+      }
+      if (raDeg === void 0 || decDeg === void 0) return;
+      const magMatch = blockHtml.match(/Mag\s+([0-9]+(?:\.[0-9]+)?)(?::([0-9]{1,2}\/[0-9]{1,2}(?:\/[0-9]{2,4})?))?/i);
+      const parsedMag = magMatch ? Number.parseFloat(magMatch[1]) : NaN;
+      const mag = existing ? existing.mag : parsedMag;
+      if (!Number.isFinite(mag)) return;
+      if (!existing && mag > 18) return;
+      const lastObsDate = magMatch?.[2]?.trim().slice(0, 16);
+      const typeMatch = blockHtml.match(/Type\s+([A-Za-z0-9+\-?./ ]{1,24}?)(?:\s*\(|\s*<|\s*,|\s*$)/i);
+      const parsedType = typeMatch ? decodeHtmlEntitiesPlain(typeMatch[1]).slice(0, 24) : "";
+      const snType = existing && existing.snType && existing.snType !== "unk" ? existing.snType : parsedType && parsedType.toLowerCase() !== "unknown" ? parsedType : existing?.snType || "unk";
+      const discDateMatch = blockHtml.match(/discovered\s+(\d{4}\/\d{1,2}\/\d{1,2}(?:\.\d+)?)/i);
+      const discoveryDate = discDateMatch ? discDateMatch[1].slice(0, 10) : existing?.discoveryDate;
+      let discoverer = existing?.discoverer;
+      const plainBlock = decodeHtmlEntitiesPlain(blockHtml);
+      const byMatch = plainBlock.match(
+        /discovered\s+\d{4}\/\d{1,2}\/\d{1,2}(?:\.\d+)?\s+by\s+(.{2,100}?)(?:\s+at\s+R\.?A\.?|\s+Found\s+in|\s+Mag\s+|\s+Located\s+|\s*\(|$)/i
+      );
+      if (byMatch) {
+        const cleanDisc = byMatch[1].replace(/[.,;:]+$/, "").trim();
+        if (cleanDisc) discoverer = cleanDisc.slice(0, 64);
+      } else if (!discoverer && inheritedDiscoverer) {
+        discoverer = inheritedDiscoverer.slice(0, 64);
+      }
+      let hostGalaxy = existing?.hostGalaxy || "none";
+      const foundInMatch = blockHtml.match(/Found in\s+(?:<a[^>]*>)?([^<]+)(?:<\/a>)?/i);
+      const hostParenMatch = blockHtml.match(/\(host\s+(?:<a[^>]*>)?([^<)]+)(?:<\/a>)?\s*\)/i);
+      const candidateHost = decodeHtmlEntitiesPlain(
+        foundInMatch?.[1] || hostParenMatch?.[1] || ""
+      ).slice(0, 64);
+      if (candidateHost && (hostGalaxy === "none" || hostGalaxy === "anonymous" || !existing)) {
+        hostGalaxy = candidateHost;
+      }
+      let offsetText = existing?.offsetText;
+      const offsetMatch = blockHtml.match(
+        /Located\s+([^<(\n]{4,90}?)\s+of the center/i
+      );
+      if (offsetMatch) {
+        offsetText = decodeHtmlEntitiesPlain(offsetMatch[1]).slice(0, 80);
+      }
+      let redshift = existing?.redshift;
+      const zMatch = blockHtml.match(/z(?:host)?\s*=\s*([0-9.]+)/i);
+      if (zMatch) {
+        redshift = zMatch[1].slice(0, 16);
+      }
+      const aliases = [];
+      const aliasRe = /\(=\s*([^()<>]{2,40})\)/g;
+      let am;
+      while ((am = aliasRe.exec(blockHtml.slice(0, 420))) !== null) {
+        const a = decodeHtmlEntitiesPlain(am[1]).slice(0, 40);
+        if (a && !aliases.includes(a)) aliases.push(a);
+        if (aliases.length >= 6) break;
+      }
+      let subPageUrl = existing?.subPageUrl;
+      const subMatch = blockHtml.match(/href="(sn\d{4}\/[A-Za-z0-9_.\-]+\.html)"/i);
+      if (subMatch) {
+        subPageUrl = `https://www.rochesterastronomy.org/${subMatch[1]}`;
+      }
+      byId.set(key, {
+        snId,
+        displayName: existing?.displayName || formatSupernovaDisplayName(rawLabel, snId),
+        mag,
+        snType,
+        raDeg,
+        decDeg,
+        hostGalaxy,
+        discoveryDate,
+        lastObsDate: lastObsDate || existing?.lastObsDate,
+        discoverer,
+        offsetText,
+        redshift,
+        aliases: aliases.length > 0 ? aliases : existing?.aliases,
+        isActiveBright: existing?.isActiveBright ?? false,
+        isStaleOverMonth: existing?.isStaleOverMonth ?? false,
+        tnsUrl: `https://www.wis-tns.org/object/${encodeURIComponent(snId)}`,
+        rochesterUrl: `https://www.rochesterastronomy.org/supernova.html#${encodeURIComponent(snId)}`,
+        subPageUrl
+      });
+    };
+    const featuredRe = /<a id="([0-9]{4}[A-Za-z0-9]{1,12})">([^<]+)<\/a>/g;
+    let fm;
+    while ((fm = featuredRe.exec(html)) !== null) {
+      const snId = fm[1].trim();
+      const rawLabel = fm[2].trim();
+      const startIdx = fm.index;
+      const endTable = html.indexOf("</table>", startIdx);
+      const endBr = html.indexOf('<br clear="all"', startIdx);
+      let endIdx = startIdx + 2200;
+      if (endTable > startIdx && endTable < endIdx) endIdx = endTable;
+      if (endBr > startIdx && endBr < endIdx) endIdx = endBr;
+      enrichFromBlock(snId, rawLabel, html.slice(startIdx, endIdx));
+    }
+    const ulRe = /<label>([\s\S]{0,600}?)<\/label>([\s\S]*?)<\/ul>/gi;
+    let um;
+    while ((um = ulRe.exec(html)) !== null) {
+      const labelClean = decodeHtmlEntitiesPlain(um[1]);
+      const discByMatch = labelClean.match(/discovered by\s+(.+)$/i);
+      const groupDiscoverer = discByMatch ? discByMatch[1].trim().slice(0, 64) : void 0;
+      const listHtml = um[2];
+      const liRe = /<li id="([0-9]{4}[A-Za-z0-9]{1,12})">([\s\S]*?)<\/li>/gi;
+      let lm;
+      while ((lm = liRe.exec(listHtml)) !== null) {
+        const snId = lm[1].trim();
+        const body = lm[2];
+        const rawLabelMatch = body.match(/^([A-Za-z0-9+\-_]+)/);
+        const rawLabel = rawLabelMatch ? rawLabelMatch[1] : snId;
+        enrichFromBlock(snId, rawLabel, body, groupDiscoverer);
+      }
+    }
+    const sorted = Array.from(byId.values()).sort((a, b) => {
+      if (a.isActiveBright !== b.isActiveBright) return a.isActiveBright ? -1 : 1;
+      if (a.isStaleOverMonth !== b.isStaleOverMonth) return a.isStaleOverMonth ? 1 : -1;
+      return a.mag - b.mag || a.snId.localeCompare(b.snId);
+    }).slice(0, 120);
+    return {
+      activeBrightCount,
+      supernovae: sorted
+    };
+  }
+  app.get("/api/supernovae/latest", async (req, res) => {
+    const forceRefresh = req.query.refresh === "1";
+    const now = Date.now();
+    if (supernovaeCache) {
+      const cacheFresh = now - supernovaeCache.at < SUPERNOVAE_CACHE_TTL_MS;
+      const withinForceCooldown = forceRefresh && now - supernovaeCache.lastUpstreamFetchAt < SUPERNOVAE_FORCE_COOLDOWN_MS;
+      if (!forceRefresh && cacheFresh || withinForceCooldown) {
+        res.setHeader("Cache-Control", "public, max-age=600");
+        res.json(supernovaeCache.payload);
+        return;
+      }
+    }
+    let html = null;
+    let usedUrl = SUPERNOVAE_UPSTREAM_URLS[0];
+    for (const url of SUPERNOVAE_UPSTREAM_URLS) {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 16e3);
+      try {
+        const resp = await fetch(url, {
+          signal: controller.signal,
+          headers: {
+            "User-Agent": "NoxChart/1.0 (Astronomy Sky Atlas)",
+            Accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8"
+          }
+        });
+        clearTimeout(timeout);
+        if (!resp.ok) continue;
+        const buf = await resp.arrayBuffer();
+        html = new TextDecoder("latin1").decode(buf);
+        usedUrl = url;
+        if (html.length > 5e3) break;
+      } catch {
+        clearTimeout(timeout);
+      }
+    }
+    if (!html) {
+      if (supernovaeCache) {
+        res.setHeader("Cache-Control", "public, max-age=300");
+        res.json(supernovaeCache.payload);
+        return;
+      }
+      res.status(502).json({
+        error: "Rochester Astronomy \uCD08\uC2E0\uC131 \uBAA9\uB85D \uC11C\uBC84\uC5D0 \uC5F0\uACB0\uD558\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4."
+      });
+      return;
+    }
+    const parsed = parseRochesterSupernovaeHtml(html);
+    const payload = {
+      source: "Latest Supernovae (Rochester Astronomy)",
+      sourceUrl: usedUrl,
+      fetchedAt: now,
+      activeBrightCount: parsed.activeBrightCount,
+      totalCount: parsed.supernovae.length,
+      supernovae: parsed.supernovae
+    };
+    supernovaeCache = {
+      at: now,
+      lastUpstreamFetchAt: now,
+      payload
+    };
+    res.setHeader("Cache-Control", "public, max-age=600");
+    res.json(payload);
+  });
+  const SUPERNOVA_DETAIL_CACHE = /* @__PURE__ */ new Map();
+  const SUPERNOVA_DETAIL_TTL_MS = 30 * 60 * 1e3;
+  const SUPERNOVA_DETAIL_COOLDOWN_MS = 20 * 1e3;
+  const SN_ID_RE = /^[0-9]{4}[A-Za-z0-9_-]{1,16}$/;
+  const SN_SUBPAGE_RE = /^sn(\d{4})\/[A-Za-z0-9_.\-]{1,64}\.html$/;
+  function sanitizeExternalHttpUrl(raw, baseDirUrl) {
+    const trimmed = raw.trim();
+    if (!trimmed || /^javascript:/i.test(trimmed) || /^data:/i.test(trimmed) || trimmed.startsWith("/cdn-cgi/")) {
+      return void 0;
+    }
+    try {
+      const resolved = baseDirUrl ? new URL(trimmed, baseDirUrl) : new URL(trimmed);
+      if (resolved.protocol !== "https:" && resolved.protocol !== "http:") return void 0;
+      const host = resolved.hostname.toLowerCase();
+      if (host === "localhost" || host === "127.0.0.1" || host === "::1" || host.startsWith("10.") || host.startsWith("192.168.") || host.startsWith("169.254.")) {
+        return void 0;
+      }
+      return resolved.toString();
+    } catch {
+      return void 0;
+    }
+  }
+  function parseRochesterObsTimestamp(dateStr) {
+    const m = dateStr.trim().match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})(?:\.(\d+))?/);
+    if (!m) return NaN;
+    const year = Number(m[1]);
+    const month = Number(m[2]) - 1;
+    const day = Number(m[3]);
+    const frac = m[4] ? Number(`0.${m[4]}`) : 0;
+    const ms = Date.UTC(year, month, day) + Math.round(frac * 86400 * 1e3);
+    return Number.isFinite(ms) ? ms : NaN;
+  }
+  function parseRochesterSupernovaDetailHtml(snId, subPageRel, html) {
+    const dirMatch = subPageRel.match(/^(sn\d{4})\/.+$/);
+    const subDir = dirMatch ? dirMatch[1] : `sn${snId.slice(0, 4)}`;
+    const baseDirUrl = `https://www.rochesterastronomy.org/${subDir}/`;
+    const subPageUrl = `https://www.rochesterastronomy.org/${subPageRel}`;
+    const titleMatch = html.match(/<title>([\s\S]*?)<\/title>/i);
+    const title = titleMatch ? decodeHtmlEntitiesPlain(titleMatch[1]).slice(0, 120) : void 0;
+    let thumbnailUrl;
+    const imgMatch = html.match(/<img[^>]+src="([A-Za-z0-9_.\-]+\.(?:jpg|jpeg|png|gif|webp))"/i);
+    if (imgMatch) {
+      thumbnailUrl = `https://www.rochesterastronomy.org/${subDir}/${imgMatch[1]}`;
+    }
+    let summaryText;
+    const pRe = /<p\b[^>]*>([\s\S]*?)<\/p>/gi;
+    let pm;
+    while ((pm = pRe.exec(html)) !== null) {
+      const text = decodeHtmlEntitiesPlain(pm[1]);
+      if (/Discovered by|Type\s+[A-Za-z0-9]|Constellation/i.test(text) && text.length > 20) {
+        summaryText = text.slice(0, 480);
+        break;
+      }
+    }
+    const references = [];
+    const spectraLinks = [];
+    const ulRe = /<ul\b[^>]*>([\s\S]*?)<\/ul>/gi;
+    let um;
+    while ((um = ulRe.exec(html)) !== null) {
+      const ulStart = um.index;
+      const beforeContext = html.slice(Math.max(0, ulStart - 120), ulStart);
+      const ulBody = um[1];
+      const isSpectraList = /Light curves and Spectra/i.test(beforeContext) || /Light curves and Spectra/i.test(ulBody);
+      const isRefList = /Web pages dedicated/i.test(ulBody) || /Web pages dedicated/i.test(beforeContext);
+      if (!isSpectraList && !isRefList) continue;
+      const liParts = ulBody.split(/<li\b[^>]*>/i).slice(1);
+      for (const liRaw of liParts) {
+        const cleanChunk = liRaw.split(/<\/li>/i)[0] || liRaw;
+        const aMatch = cleanChunk.match(/<a\b[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/i);
+        if (!aMatch) continue;
+        const safeUrl = sanitizeExternalHttpUrl(aMatch[1], baseDirUrl);
+        if (!safeUrl) continue;
+        const linkText = decodeHtmlEntitiesPlain(aMatch[2]).slice(0, 80);
+        const prefixText = decodeHtmlEntitiesPlain(cleanChunk.slice(0, aMatch.index)).slice(0, 48);
+        const suffixText = decodeHtmlEntitiesPlain(
+          cleanChunk.slice((aMatch.index ?? 0) + aMatch[0].length)
+        ).slice(0, 48);
+        const fullLabel = [prefixText, linkText, suffixText].filter(Boolean).join(" ").slice(0, 110);
+        if (!fullLabel) continue;
+        if (isSpectraList) {
+          if (spectraLinks.length < 12) {
+            spectraLinks.push({ label: fullLabel, url: safeUrl });
+          }
+        } else if (references.length < 12) {
+          references.push({
+            source: prefixText || void 0,
+            label: linkText || fullLabel,
+            url: safeUrl
+          });
+        }
+      }
+    }
+    const observations = [];
+    const tableRe = /<table\b[^>]*>([\s\S]*?)<\/table>/gi;
+    let tm;
+    while ((tm = tableRe.exec(html)) !== null) {
+      const tableBody = tm[1];
+      if (!/Image Credit|<th>Date<\/th>/i.test(tableBody)) continue;
+      const rowRe = /<tr\b[^>]*>([\s\S]*?)<\/tr>/gi;
+      let rm;
+      while ((rm = rowRe.exec(tableBody)) !== null) {
+        const rowHtml = rm[1];
+        if (/<th\b/i.test(rowHtml)) continue;
+        const tdRe = /<td\b[^>]*>([\s\S]*?)<\/td>/gi;
+        const cells = [];
+        let cm;
+        while ((cm = tdRe.exec(rowHtml)) !== null) {
+          cells.push(cm[1]);
+        }
+        if (cells.length < 2) continue;
+        const creditCell = cells[0] || "";
+        const dateText = decodeHtmlEntitiesPlain(cells[1] || "").slice(0, 24);
+        const magText = decodeHtmlEntitiesPlain(cells[2] || "").slice(0, 24);
+        const filterText = decodeHtmlEntitiesPlain(cells[3] || "").slice(0, 20);
+        const commentsText = decodeHtmlEntitiesPlain(cells[4] || "").slice(0, 160);
+        const timestampMs = parseRochesterObsTimestamp(dateText);
+        if (!Number.isFinite(timestampMs)) continue;
+        const observer = decodeHtmlEntitiesPlain(creditCell).slice(0, 64) || "Observer";
+        const imgLinkMatch = creditCell.match(/<a\b[^>]*href="([^"]+)"/i);
+        const imageUrl = imgLinkMatch ? sanitizeExternalHttpUrl(imgLinkMatch[1], baseDirUrl) : void 0;
+        const magNumMatch = magText.match(/([0-9]+(?:\.[0-9]+)?)/);
+        const parsedMag = magNumMatch ? Number.parseFloat(magNumMatch[1]) : NaN;
+        const mag = Number.isFinite(parsedMag) && parsedMag >= 0 && parsedMag <= 25 ? parsedMag : null;
+        observations.push({
+          observer,
+          date: dateText,
+          timestampMs,
+          mag,
+          filter: filterText,
+          comments: commentsText,
+          imageUrl
+        });
+      }
+      if (observations.length > 0) break;
+    }
+    observations.sort((a, b) => a.timestampMs - b.timestampMs);
+    const photoObs = observations.filter((o) => o.mag !== null);
+    let peakMag = null;
+    let peakDate = null;
+    for (const o of photoObs) {
+      if (o.mag !== null && (peakMag === null || o.mag < peakMag)) {
+        peakMag = o.mag;
+        peakDate = o.date;
+      }
+    }
+    const latestPhoto = photoObs.length > 0 ? photoObs[photoObs.length - 1] : null;
+    const firstObsDate = observations.length > 0 ? observations[0].date : null;
+    const lastObsDate = observations.length > 0 ? observations[observations.length - 1].date : null;
+    const lightcurve = photoObs.map((o) => {
+      const fUp = (o.filter || "").trim().toUpperCase();
+      const isBand = fUp === "V" || fUp === "VIS" || fUp === "VISUAL" || fUp === "B" || fUp === "R" || fUp === "I" || fUp === "G" || fUp === "TG" || fUp === "CV" || fUp === "VR";
+      return {
+        t: o.timestampMs,
+        m: o.mag,
+        type: isBand ? "V" : "C",
+        filter: o.filter || (isBand ? "V" : "C")
+      };
+    });
+    const recentObservations = [...observations].reverse().slice(0, 120);
+    return {
+      snId,
+      hasSubPage: true,
+      subPageUrl,
+      fetchedAt: Date.now(),
+      title,
+      summaryText,
+      thumbnailUrl,
+      summary: {
+        totalObservations: observations.length,
+        photometryCount: photoObs.length,
+        peakMag,
+        peakDate,
+        latestMag: latestPhoto?.mag ?? null,
+        latestDate: latestPhoto?.date ?? null,
+        latestFilter: latestPhoto?.filter || null,
+        firstObsDate,
+        lastObsDate
+      },
+      lightcurve,
+      recentObservations,
+      references,
+      spectraLinks
+    };
+  }
+  app.get("/api/supernovae/detail", async (req, res) => {
+    const rawSnId = typeof req.query.snId === "string" ? req.query.snId.trim() : "";
+    const rawSubPage = typeof req.query.subPage === "string" ? req.query.subPage.trim() : "";
+    const forceRefresh = req.query.refresh === "1";
+    if (!SN_ID_RE.test(rawSnId)) {
+      res.status(400).json({ error: "\uC720\uD6A8\uD558\uC9C0 \uC54A\uC740 \uCD08\uC2E0\uC131 \uC2DD\uBCC4\uC790\uC785\uB2C8\uB2E4." });
+      return;
+    }
+    const year = rawSnId.slice(0, 4);
+    const subPageRel = SN_SUBPAGE_RE.test(rawSubPage) ? rawSubPage : `sn${year}/sn${rawSnId.toLowerCase()}.html`;
+    const cacheKey = `${rawSnId.toLowerCase()}|${subPageRel}`;
+    const now = Date.now();
+    const cached = SUPERNOVA_DETAIL_CACHE.get(cacheKey);
+    if (cached) {
+      const fresh = now - cached.at < SUPERNOVA_DETAIL_TTL_MS;
+      const inCooldown = forceRefresh && now - cached.lastFetchAt < SUPERNOVA_DETAIL_COOLDOWN_MS;
+      if (!forceRefresh && fresh || inCooldown) {
+        res.setHeader("Cache-Control", "public, max-age=600");
+        res.json(cached.payload);
+        return;
+      }
+    }
+    const candidateUrls = [
+      `https://www.rochesterastronomy.org/${subPageRel}`,
+      `https://www.physics.purdue.edu/brightsupernovae/${subPageRel}`
+    ];
+    let html = null;
+    let got404 = false;
+    for (const url of candidateUrls) {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 12e3);
+      try {
+        const resp = await fetch(url, {
+          signal: controller.signal,
+          headers: {
+            "User-Agent": "NoxChart/1.0 (Astronomy Sky Atlas)",
+            Accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8"
+          }
+        });
+        clearTimeout(timeout);
+        if (resp.status === 404) {
+          got404 = true;
+          continue;
+        }
+        if (!resp.ok) continue;
+        const buf = await resp.arrayBuffer();
+        html = new TextDecoder("latin1").decode(buf);
+        if (html.length > 300) break;
+      } catch {
+        clearTimeout(timeout);
+      }
+    }
+    let payload;
+    if (html) {
+      payload = parseRochesterSupernovaDetailHtml(rawSnId, subPageRel, html);
+    } else if (got404) {
+      payload = {
+        snId: rawSnId,
+        hasSubPage: false,
+        fetchedAt: now,
+        summary: {
+          totalObservations: 0,
+          photometryCount: 0,
+          peakMag: null,
+          peakDate: null,
+          latestMag: null,
+          latestDate: null,
+          latestFilter: null,
+          firstObsDate: null,
+          lastObsDate: null
+        },
+        lightcurve: [],
+        recentObservations: [],
+        references: [],
+        spectraLinks: []
+      };
+    } else {
+      if (cached) {
+        res.setHeader("Cache-Control", "public, max-age=300");
+        res.json(cached.payload);
+        return;
+      }
+      res.status(502).json({ error: "Rochester Astronomy \uCD08\uC2E0\uC131 \uC0C1\uC138 \uD398\uC774\uC9C0\uB97C \uBD88\uB7EC\uC624\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4." });
+      return;
+    }
+    if (SUPERNOVA_DETAIL_CACHE.size >= 120) {
+      const oldestKey = SUPERNOVA_DETAIL_CACHE.keys().next().value;
+      if (oldestKey) SUPERNOVA_DETAIL_CACHE.delete(oldestKey);
+    }
+    SUPERNOVA_DETAIL_CACHE.set(cacheKey, {
+      at: now,
+      lastFetchAt: now,
+      payload
+    });
+    res.setHeader("Cache-Control", "public, max-age=600");
+    res.json(payload);
+  });
+  const ALLOWED_TRANSLATE_LANGS = /* @__PURE__ */ new Set(["en", "ja", "zh-CN", "zh-TW", "es", "fr", "de"]);
+  const TRANSLATION_CACHE = /* @__PURE__ */ new Map();
+  const TRANSLATION_CACHE_MAX = 5e3;
+  const SERVER_HANGUL_RE = /[가-힣]/;
+  async function translateSingleKoText(text, targetLang) {
+    const cacheKey = `${targetLang}|${text}`;
+    const hit = TRANSLATION_CACHE.get(cacheKey);
+    if (hit !== void 0) return hit;
+    const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(
+      text
+    )}&langpair=${encodeURIComponent(`ko|${targetLang}`)}`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8e3);
+    try {
+      const resp = await fetch(url, {
+        signal: controller.signal,
+        headers: {
+          "User-Agent": "NoxChart/1.0 (Astronomy Sky Atlas)",
+          Accept: "application/json"
+        }
+      });
+      clearTimeout(timer);
+      if (!resp.ok) return text;
+      const json = await resp.json();
+      const rawTranslated = json?.responseStatus === 200 && typeof json.responseData?.translatedText === "string" ? decodeHtmlEntitiesPlain(json.responseData.translatedText).slice(0, 320) : "";
+      if (!rawTranslated || /MYMEMORY WARNING/i.test(rawTranslated)) {
+        return text;
+      }
+      if (rawTranslated !== text && !SERVER_HANGUL_RE.test(rawTranslated)) {
+        if (TRANSLATION_CACHE.size >= TRANSLATION_CACHE_MAX) {
+          const oldestKey = TRANSLATION_CACHE.keys().next().value;
+          if (oldestKey) TRANSLATION_CACHE.delete(oldestKey);
+        }
+        TRANSLATION_CACHE.set(cacheKey, rawTranslated);
+      }
+      return rawTranslated;
+    } catch {
+      clearTimeout(timer);
+      return text;
+    }
+  }
+  app.post("/api/translate", express.json({ limit: "64kb" }), async (req, res) => {
+    const body = req.body;
+    const targetLang = typeof body?.targetLang === "string" ? body.targetLang.trim() : "";
+    if (!ALLOWED_TRANSLATE_LANGS.has(targetLang)) {
+      res.status(400).json({ error: "\uC9C0\uC6D0\uD558\uC9C0 \uC54A\uB294 \uBC88\uC5ED \uC5B8\uC5B4\uC785\uB2C8\uB2E4." });
+      return;
+    }
+    if (!Array.isArray(body?.texts)) {
+      res.status(400).json({ error: "\uBC88\uC5ED\uD560 \uD14D\uC2A4\uD2B8 \uBC30\uC5F4\uC774 \uD544\uC694\uD569\uB2C8\uB2E4." });
+      return;
+    }
+    const uniqueTexts = [];
+    const seen = /* @__PURE__ */ new Set();
+    for (const item of body.texts) {
+      if (typeof item !== "string") continue;
+      const clean = item.trim().slice(0, 240);
+      if (!clean || seen.has(clean)) continue;
+      seen.add(clean);
+      uniqueTexts.push(clean);
+      if (uniqueTexts.length >= 45) break;
+    }
+    const translations = {};
+    const toFetch = [];
+    for (const t of uniqueTexts) {
+      const hit = TRANSLATION_CACHE.get(`${targetLang}|${t}`);
+      if (hit !== void 0) {
+        translations[t] = hit;
+      } else {
+        toFetch.push(t);
+      }
+    }
+    let cursor = 0;
+    const workerCount = Math.min(6, toFetch.length);
+    await Promise.all(
+      Array.from({ length: workerCount }, async () => {
+        while (cursor < toFetch.length) {
+          const idx = cursor++;
+          const src = toFetch[idx];
+          translations[src] = await translateSingleKoText(src, targetLang);
+        }
+      })
+    );
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ targetLang, translations });
+  });
+  let spaceWeatherCache = null;
+  const SPACE_WEATHER_TTL_MS = 5 * 60 * 1e3;
+  async function fetchNoaaJson(url, timeoutMs = 8e3) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const resp = await fetch(url, {
+        signal: controller.signal,
+        headers: { "User-Agent": "NoxChart/1.0 (+spaceweather)" }
+      });
+      if (!resp.ok) return null;
+      return await resp.json();
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  async function fetchNoaaText(url, timeoutMs = 8e3) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const resp = await fetch(url, {
+        signal: controller.signal,
+        headers: { "User-Agent": "NoxChart/1.0 (+spaceweather)" }
+      });
+      if (!resp.ok) return null;
+      return await resp.text();
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  function parseHelioLocation(loc) {
+    if (!loc || typeof loc !== "string") return { lat: null, lon: null };
+    const m = /^([NS])(\d{1,2})([EW])(\d{1,3})$/i.exec(loc.trim());
+    if (!m) return { lat: null, lon: null };
+    const lat = (m[1].toUpperCase() === "S" ? -1 : 1) * Number(m[2]);
+    const lon = (m[3].toUpperCase() === "W" ? 1 : -1) * Number(m[4]);
+    return { lat, lon };
+  }
+  app.get("/api/spaceweather/summary", async (req, res) => {
+    const forceRefresh = req.query.refresh === "1";
+    if (!forceRefresh && spaceWeatherCache && Date.now() - spaceWeatherCache.fetchedAt < SPACE_WEATHER_TTL_MS) {
+      res.setHeader("Cache-Control", "public, max-age=120");
+      res.json(spaceWeatherCache.payload);
+      return;
+    }
+    const [regionsRaw, windSpeedRaw, magFieldRaw, kpRaw, kpForecastRaw, hpiText] = await Promise.all([
+      fetchNoaaJson("https://services.swpc.noaa.gov/json/solar_regions.json"),
+      fetchNoaaJson("https://services.swpc.noaa.gov/products/summary/solar-wind-speed.json"),
+      fetchNoaaJson("https://services.swpc.noaa.gov/products/summary/solar-wind-mag-field.json"),
+      fetchNoaaJson("https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json"),
+      fetchNoaaJson("https://services.swpc.noaa.gov/products/noaa-planetary-k-index-forecast.json"),
+      fetchNoaaText("https://services.swpc.noaa.gov/text/aurora-nowcast-hemi-power.txt")
+    ]);
+    let regionsDate = null;
+    const regions = [];
+    if (Array.isArray(regionsRaw) && regionsRaw.length > 0) {
+      let latestDate = "";
+      for (const row of regionsRaw) {
+        if (row && typeof row === "object" && typeof row.observed_date === "string") {
+          const d = row.observed_date;
+          if (d > latestDate) latestDate = d;
+        }
+      }
+      regionsDate = latestDate || null;
+      const seenRegion = /* @__PURE__ */ new Set();
+      for (const row of regionsRaw) {
+        if (!row || typeof row !== "object") continue;
+        const rec = row;
+        if (latestDate && rec.observed_date !== latestDate) continue;
+        const regNum = Number(rec.region);
+        if (!Number.isFinite(regNum) || regNum <= 0 || seenRegion.has(regNum)) continue;
+        seenRegion.add(regNum);
+        const locStr = typeof rec.location === "string" ? rec.location.trim() : "";
+        const parsedLoc = parseHelioLocation(locStr);
+        const latNum = Number.isFinite(Number(rec.latitude)) ? Number(rec.latitude) : parsedLoc.lat;
+        const lonNum = parsedLoc.lon !== null ? parsedLoc.lon : Number.isFinite(Number(rec.longitude)) ? Number(rec.longitude) : null;
+        const numOrNull = (v) => {
+          if (v === null || v === void 0 || v === "") return null;
+          const n = Number(v);
+          return Number.isFinite(n) ? n : null;
+        };
+        regions.push({
+          region: regNum,
+          location: locStr || "\u2014",
+          latitude: latNum,
+          longitude: lonNum,
+          area: numOrNull(rec.area),
+          spotCount: numOrNull(rec.number_spots),
+          magClass: typeof rec.mag_class === "string" && rec.mag_class.trim() ? rec.mag_class.trim() : null,
+          spotClass: typeof rec.spot_class === "string" && rec.spot_class.trim() ? rec.spot_class.trim() : null,
+          cFlareProb: numOrNull(rec.c_flare_probability),
+          mFlareProb: numOrNull(rec.m_flare_probability),
+          xFlareProb: numOrNull(rec.x_flare_probability),
+          protonProb: numOrNull(rec.proton_probability)
+        });
+      }
+      regions.sort((a, b) => (b.area ?? 0) - (a.area ?? 0));
+    }
+    let solarWindSpeedKms = null;
+    let solarWindSpeedTime = null;
+    const windObj = Array.isArray(windSpeedRaw) ? windSpeedRaw[windSpeedRaw.length - 1] : windSpeedRaw && typeof windSpeedRaw === "object" ? windSpeedRaw : void 0;
+    if (windObj && typeof windObj === "object") {
+      const val = Number(windObj.proton_speed ?? windObj.WindSpeed ?? windObj.speed);
+      if (Number.isFinite(val)) solarWindSpeedKms = val;
+      const ts = windObj.time_tag ?? windObj.TimeStamp;
+      if (typeof ts === "string") solarWindSpeedTime = ts;
+    }
+    let bzNt = null;
+    let btNt = null;
+    let magFieldTime = null;
+    const magObj = Array.isArray(magFieldRaw) ? magFieldRaw[magFieldRaw.length - 1] : magFieldRaw && typeof magFieldRaw === "object" ? magFieldRaw : void 0;
+    if (magObj && typeof magObj === "object") {
+      const bz = Number(magObj.bz_gsm ?? magObj.Bz ?? magObj.bz);
+      const bt = Number(magObj.bt ?? magObj.Bt);
+      if (Number.isFinite(bz)) bzNt = bz;
+      if (Number.isFinite(bt)) btNt = bt;
+      const ts = magObj.time_tag ?? magObj.TimeStamp;
+      if (typeof ts === "string") magFieldTime = ts;
+    }
+    let kpIndex = null;
+    let kpTime = null;
+    const kpSeries = [];
+    if (Array.isArray(kpRaw) && kpRaw.length > 0) {
+      const isLegacyTable = Array.isArray(kpRaw[0]);
+      const rows = isLegacyTable ? kpRaw.slice(1) : kpRaw;
+      for (const row of rows.slice(-8)) {
+        if (Array.isArray(row) && row.length >= 2) {
+          const t = String(row[0] ?? "");
+          const kp = Number(row[1]);
+          if (Number.isFinite(kp)) kpSeries.push({ time: t, kp });
+        } else if (row && typeof row === "object") {
+          const rec = row;
+          const t = String(rec.time_tag ?? "");
+          const kp = Number(rec.Kp ?? rec.kp);
+          if (Number.isFinite(kp)) kpSeries.push({ time: t, kp });
+        }
+      }
+      if (kpSeries.length > 0) {
+        const last = kpSeries[kpSeries.length - 1];
+        kpIndex = last.kp;
+        kpTime = last.time;
+      }
+    }
+    const kpForecastSeries = [];
+    let kpForecastMax = null;
+    if (Array.isArray(kpForecastRaw) && kpForecastRaw.length > 0) {
+      const isLegacy = Array.isArray(kpForecastRaw[0]);
+      const rows = isLegacy ? kpForecastRaw.slice(1) : kpForecastRaw;
+      const upcoming = [];
+      for (const row of rows) {
+        let t = "";
+        let kp = NaN;
+        let obs = "";
+        if (Array.isArray(row) && row.length >= 3) {
+          t = String(row[0] ?? "");
+          kp = Number(row[1]);
+          obs = String(row[2] ?? "");
+        } else if (row && typeof row === "object") {
+          const rec = row;
+          t = String(rec.time_tag ?? "");
+          kp = Number(rec.kp ?? rec.Kp);
+          obs = String(rec.observed ?? "");
+        }
+        if (Number.isFinite(kp) && obs !== "observed") {
+          upcoming.push({ time: t, kp, observed: obs });
+        }
+      }
+      for (const item of upcoming) {
+        if (kpForecastMax === null || item.kp > kpForecastMax) {
+          kpForecastMax = item.kp;
+        }
+      }
+      kpForecastSeries.push(...upcoming.slice(0, 8));
+    }
+    let hpiNorthGw = null;
+    let hpiSouthGw = null;
+    let hpiForecastTime = null;
+    if (typeof hpiText === "string" && hpiText.trim()) {
+      const lines = hpiText.split(/\r?\n/);
+      for (let i = lines.length - 1; i >= 0; i--) {
+        const line = lines[i].trim();
+        if (!line || line.startsWith("#")) continue;
+        const parts = line.split(/\s+/);
+        if (parts.length >= 4) {
+          const nGw = Number(parts[2]);
+          const sGw = Number(parts[3]);
+          if (Number.isFinite(nGw) && Number.isFinite(sGw)) {
+            hpiForecastTime = parts[1].replace("_", " ");
+            hpiNorthGw = nGw;
+            hpiSouthGw = sGw;
+            break;
+          }
+        }
+      }
+    }
+    const payload = {
+      fetchedAt: (/* @__PURE__ */ new Date()).toISOString(),
+      regionsDate,
+      regions,
+      solarWindSpeedKms,
+      solarWindSpeedTime,
+      bzNt,
+      btNt,
+      magFieldTime,
+      kpIndex,
+      kpTime,
+      kpSeries,
+      kpForecastSeries,
+      kpForecastMax,
+      hpiNorthGw,
+      hpiSouthGw,
+      hpiForecastTime
+    };
+    spaceWeatherCache = { fetchedAt: Date.now(), payload };
+    res.setHeader("Cache-Control", "public, max-age=120");
+    res.json(payload);
+  });
+  const ALLOWED_SPACEWEATHER_IMAGES = {
+    hmiic_512: "https://sdo.gsfc.nasa.gov/assets/img/latest/latest_512_HMIIC.jpg",
+    hmiic_1024: "https://sdo.gsfc.nasa.gov/assets/img/latest/latest_1024_HMIIC.jpg",
+    hmii_512: "https://sdo.gsfc.nasa.gov/assets/img/latest/latest_512_HMII.jpg",
+    hmii_1024: "https://sdo.gsfc.nasa.gov/assets/img/latest/latest_1024_HMII.jpg",
+    aia304_512: "https://sdo.gsfc.nasa.gov/assets/img/latest/latest_512_0304.jpg",
+    aia304_1024: "https://sdo.gsfc.nasa.gov/assets/img/latest/latest_1024_0304.jpg",
+    aurora_north: "https://services.swpc.noaa.gov/images/animations/ovation/north/latest.jpg",
+    aurora_south: "https://services.swpc.noaa.gov/images/animations/ovation/south/latest.jpg"
+  };
+  app.get("/api/spaceweather/image", async (req, res) => {
+    const key = typeof req.query.key === "string" ? req.query.key.trim() : "";
+    const upstreamUrl = ALLOWED_SPACEWEATHER_IMAGES[key];
+    if (!upstreamUrl) {
+      res.status(400).json({ error: "\uC9C0\uC6D0\uD558\uC9C0 \uC54A\uB294 \uD0DC\uC591\xB7\uC624\uB85C\uB77C \uC774\uBBF8\uC9C0 \uD0A4\uC785\uB2C8\uB2E4." });
+      return;
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 12e3);
+    try {
+      const bucket = Math.floor(Date.now() / 9e5);
+      const resp = await fetch(`${upstreamUrl}?t=${bucket}`, {
+        signal: controller.signal,
+        headers: { "User-Agent": "NoxChart/1.0 (+spaceweather-img)" }
+      });
+      if (!resp.ok) {
+        res.status(502).json({ error: "\uC6D0\uCC9C \uC774\uBBF8\uC9C0 \uC11C\uBC84 \uC751\uB2F5 \uC624\uB958" });
+        return;
+      }
+      const contentType = resp.headers.get("content-type") || "image/jpeg";
+      const arrBuf = await resp.arrayBuffer();
+      res.setHeader("Content-Type", contentType);
+      res.setHeader("Cache-Control", "public, max-age=600");
+      res.send(Buffer.from(arrBuf));
+    } catch {
+      res.status(504).json({ error: "\uC774\uBBF8\uC9C0 \uBD88\uB7EC\uC624\uAE30 \uC2DC\uAC04 \uCD08\uACFC" });
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+  const dwarfJson = express.json({ limit: "32kb" });
+  const handleDwarfRouteError = (res, err) => {
+    if (err instanceof DwarfValidationError) {
+      res.status(err.statusCode).json({ error: err.message, status: dwarfScopeManager.getSnapshot() });
+      return;
+    }
+    if (err instanceof DwarfCommandError) {
+      res.status(err.statusCode).json({
+        error: err.message,
+        code: err.code ?? null,
+        status: dwarfScopeManager.getSnapshot()
+      });
+      return;
+    }
+    res.status(500).json({
+      error: "\uB9DD\uC6D0\uACBD \uC81C\uC5B4 \uC694\uCCAD \uCC98\uB9AC \uC911 \uC624\uB958\uAC00 \uBC1C\uC0DD\uD588\uC2B5\uB2C8\uB2E4.",
+      status: dwarfScopeManager.getSnapshot()
+    });
+  };
+  app.get("/api/dwarf/status", (_req, res) => {
+    res.json({ ok: true, status: dwarfScopeManager.getSnapshot() });
+  });
+  app.get("/api/dwarf/events", (req, res) => {
+    res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+    res.setHeader("Cache-Control", "no-cache, no-transform");
+    res.setHeader("Connection", "keep-alive");
+    res.flushHeaders?.();
+    const sendSnapshot = (snap) => {
+      try {
+        res.write(`event: status
+data: ${JSON.stringify(snap)}
+
+`);
+      } catch {
+      }
+    };
+    sendSnapshot(dwarfScopeManager.getSnapshot());
+    const onStatus = (snap) => {
+      sendSnapshot(snap);
+    };
+    dwarfScopeManager.on("status", onStatus);
+    const heartbeat = setInterval(() => {
+      try {
+        res.write(": keepalive\n\n");
+      } catch {
+      }
+    }, 15e3);
+    req.on("close", () => {
+      clearInterval(heartbeat);
+      dwarfScopeManager.off("status", onStatus);
+    });
+  });
+  app.post("/api/dwarf/connect", dwarfJson, async (req, res) => {
+    try {
+      const body = req.body ?? {};
+      const validModels = ["dwarfmini", "dwarf3", "dwarf2"];
+      const modelOverride = typeof body.modelOverride === "string" && validModels.includes(body.modelOverride) ? body.modelOverride : void 0;
+      const status = await dwarfScopeManager.connect(String(body.host ?? ""), modelOverride);
+      res.json({ ok: true, status });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+  app.post("/api/dwarf/disconnect", async (_req, res) => {
+    try {
+      const status = await dwarfScopeManager.disconnect(true);
+      res.json({ ok: true, status });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+  app.post("/api/dwarf/prepare", dwarfJson, async (req, res) => {
+    try {
+      const body = req.body ?? {};
+      const status = await dwarfScopeManager.prepare(
+        Number(body.lat),
+        Number(body.lon),
+        typeof body.timezone === "string" ? body.timezone : ""
+      );
+      res.json({ ok: true, status });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+  app.post("/api/dwarf/calibrate/start", async (_req, res) => {
+    try {
+      const status = await dwarfScopeManager.startCalibration();
+      res.json({ ok: true, status });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+  app.post("/api/dwarf/calibrate/stop", async (_req, res) => {
+    try {
+      const status = await dwarfScopeManager.stopCalibration();
+      res.json({ ok: true, status });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+  app.post("/api/dwarf/autofocus", dwarfJson, async (req, res) => {
+    try {
+      const body = req.body ?? {};
+      const status = await dwarfScopeManager.autofocus(Boolean(body.fast));
+      res.json({ ok: true, status });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+  app.post("/api/dwarf/autofocus/stop", async (_req, res) => {
+    try {
+      const status = await dwarfScopeManager.stopAutofocus();
+      res.json({ ok: true, status });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+  app.post("/api/dwarf/goto", dwarfJson, async (req, res) => {
+    try {
+      const body = req.body ?? {};
+      const status = await dwarfScopeManager.gotoTarget({
+        name: typeof body.name === "string" ? body.name : "Target",
+        raHours: Number(body.raHours),
+        decDeg: Number(body.decDeg),
+        solarSystemId: typeof body.solarSystemId === "string" ? body.solarSystemId : void 0,
+        lat: body.lat !== void 0 ? Number(body.lat) : void 0,
+        lon: body.lon !== void 0 ? Number(body.lon) : void 0,
+        gotoOnly: Boolean(body.gotoOnly)
+      });
+      res.json({ ok: true, status });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+  app.post("/api/dwarf/goto/stop", async (_req, res) => {
+    try {
+      const status = await dwarfScopeManager.stopGoto();
+      res.json({ ok: true, status });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+  app.post("/api/dwarf/capture/params", dwarfJson, async (req, res) => {
+    try {
+      const body = req.body ?? {};
+      const status = await dwarfScopeManager.setCaptureParams({
+        exposure: String(body.exposure ?? ""),
+        gain: Number(body.gain),
+        filterKey: String(body.filterKey ?? ""),
+        stackCount: body.stackCount !== void 0 ? Number(body.stackCount) : void 0
+      });
+      res.json({ ok: true, status });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+  app.post("/api/dwarf/capture/start", dwarfJson, async (req, res) => {
+    try {
+      const body = req.body ?? {};
+      const status = await dwarfScopeManager.startCapture(
+        typeof body.filterKey === "string" ? body.filterKey : void 0
+      );
+      res.json({ ok: true, status });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+  app.post("/api/dwarf/capture/stop", async (_req, res) => {
+    try {
+      const status = await dwarfScopeManager.stopCapture();
+      res.json({ ok: true, status });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+  app.get("/api/dwarf/dark/list", async (req, res) => {
+    try {
+      const wide = req.query.wide === "1" || req.query.wide === "true";
+      const darks = await dwarfScopeManager.fetchDarkFrames(wide);
+      res.json({ ok: true, darks, status: dwarfScopeManager.getSnapshot() });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+  app.post("/api/dwarf/dark/start", dwarfJson, async (req, res) => {
+    try {
+      const body = req.body ?? {};
+      const status = await dwarfScopeManager.startDarkCapture({
+        exposure: String(body.exposure ?? ""),
+        gain: Number(body.gain),
+        frames: Number(body.frames),
+        wide: Boolean(body.wide)
+      });
+      res.json({ ok: true, status });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+  app.post("/api/dwarf/motor/position", async (_req, res) => {
+    try {
+      const positions = await dwarfScopeManager.queryMotorPositions();
+      res.json({ ok: true, positions, status: dwarfScopeManager.getSnapshot() });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+  app.post("/api/dwarf/motor/reset", async (_req, res) => {
+    try {
+      const status = await dwarfScopeManager.motorReset();
+      res.json({ ok: true, status });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+  app.post("/api/dwarf/motor/zenith", async (_req, res) => {
+    try {
+      const status = await dwarfScopeManager.motorPointZenith();
+      res.json({ ok: true, status });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+  app.post("/api/dwarf/motor/close", async (_req, res) => {
+    try {
+      const status = await dwarfScopeManager.motorCloseBarrel();
+      res.json({ ok: true, status });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+  app.post("/api/dwarf/motor/move", dwarfJson, async (req, res) => {
+    try {
+      const body = req.body ?? {};
+      const motorId = Number(body.motorId);
+      if (motorId !== 1 && motorId !== 2) {
+        throw new DwarfValidationError("\uBAA8\uD130 \uCD95 ID\uB294 1(\uD68C\uC804) \uB610\uB294 2(\uACE0\uB3C4)\uC5EC\uC57C \uD569\uB2C8\uB2E4.");
+      }
+      const status = await dwarfScopeManager.motorMoveTo(motorId, Number(body.positionDeg));
+      res.json({ ok: true, status });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+  app.post("/api/dwarf/motor/joystick", dwarfJson, async (req, res) => {
+    try {
+      const body = req.body ?? {};
+      const status = await dwarfScopeManager.motorJoystick(
+        Number(body.angleDeg),
+        Number(body.length ?? 0.6),
+        body.durationMs !== void 0 ? Number(body.durationMs) : 450
+      );
+      res.json({ ok: true, status });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+  app.post("/api/dwarf/motor/stop", async (_req, res) => {
+    try {
+      const status = await dwarfScopeManager.motorStopAll();
+      res.json({ ok: true, status });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
   if (!effectiveIsProd) {
     const { createServer: createViteServer } = await import("vite");
+    const disableHmr = process.env.DISABLE_HMR === "true";
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: !disableHmr,
+        ws: disableHmr ? false : void 0,
+        watch: disableHmr ? null : void 0
+      },
       appType: "spa"
     });
     app.use(vite.middlewares);
