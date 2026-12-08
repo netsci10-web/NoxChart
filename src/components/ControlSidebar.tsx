@@ -14,6 +14,7 @@ import {
   Eye,
   FlipHorizontal2,
   FlipVertical2,
+  Focus,
   FolderOpen,
   HardDrive,
   Image,
@@ -25,8 +26,10 @@ import {
   LogOut,
   Map as MapIcon,
   MapPin,
+  Maximize2,
   Minus,
   Pin,
+  Play,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -34,10 +37,14 @@ import {
   Settings,
   SlidersHorizontal,
   Sparkles,
+  Square,
   Target,
+  Telescope,
   Trash2,
   Type,
   Upload,
+  Wifi,
+  WifiOff,
   X,
 } from 'lucide-react';
 import {
@@ -168,6 +175,7 @@ import {
   MpcAutoRefreshConfig,
   MpcAutoRefreshInterval,
   MpcCometSyncMeta,
+  resolveSelectedCenterCoords,
   setMpcAutoRefreshSetting,
   subscribeMpcAsteroids,
   subscribeMpcComets,
@@ -187,6 +195,7 @@ import {
   SupernovaSyncMeta,
   syncSupernovae,
 } from '../utils/supernovae';
+import type { DwarfControllerHandle, DwarfModelKey } from '../hooks/useDwarfController';
 import { getUiTheme, UI_THEME_PRESETS } from '../utils/themeClasses';
 import { ColorCirclePopover } from './ColorCirclePopover';
 import { EquipmentLockerPanel } from './EquipmentLockerPanel';
@@ -259,6 +268,10 @@ interface ControlSidebarProps {
   onDismissAuthError: () => void;
   onOpenSolarExploreTool?: (tool: SolarExploreToolId) => void;
   requestedTab?: { tab: SidebarTab; seq: number } | null;
+  dwarf?: DwarfControllerHandle;
+  dwarfHudOpen?: boolean;
+  onToggleDwarfHud?: () => void;
+  onOpenDwarfModal?: () => void;
 }
 
 const SITE_PRESETS = [
@@ -364,6 +377,10 @@ export function ControlSidebar({
   onDismissAuthError,
   onOpenSolarExploreTool,
   requestedTab,
+  dwarf,
+  dwarfHudOpen = false,
+  onToggleDwarfHud,
+  onOpenDwarfModal,
 }: ControlSidebarProps) {
   const [tab, setTab] = useState<SidebarTab>('explore');
   useEffect(() => {
@@ -6769,6 +6786,451 @@ export function ControlSidebar({
                           </div>
                         )}
                       </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
+            {/* DWARF Smart Telescope Connection & Quick Control Module */}
+            {dwarf && (() => {
+              const isDwarfOpen = openSections.optics_dwarf_control ?? true;
+              const { status, prefs, setPrefs, busyAction, actionNotice, setActionNotice } = dwarf;
+              const isConnected = status.connectionState === 'connected';
+              const isConnecting = status.connectionState === 'connecting' || busyAction === 'connect';
+              const stateText =
+                status.connectionState === 'connected'
+                  ? `연결됨${status.batteryPct !== null ? ` · ${status.batteryPct}%` : ''}`
+                  : status.connectionState === 'connecting'
+                  ? '연결 중'
+                  : status.connectionState === 'occupied'
+                  ? '점유 충돌'
+                  : status.connectionState === 'error'
+                  ? '오류'
+                  : '미연결';
+
+              const selectedGotoPayload = (() => {
+                if (!selected) return null;
+                const coords = resolveSelectedCenterCoords(selected, observer.timestampMs);
+                const raHours = ((coords.ra / 15) % 24 + 24) % 24;
+                const label =
+                  selected.kind === 'dso'
+                    ? selected.data.koName
+                      ? `${selected.data.id} (${selected.data.koName})`
+                      : selected.data.id
+                    : selected.kind === 'planet'
+                    ? selected.data.koName || selected.data.name || selected.data.id
+                    : selected.kind === 'double'
+                    ? selected.data.koName || selected.data.name || selected.data.disc
+                    : selected.data.koName || selected.data.name || selected.data.id;
+                const solarIds = new Set([
+                  'Mercury',
+                  'Venus',
+                  'Mars',
+                  'Jupiter',
+                  'Saturn',
+                  'Uranus',
+                  'Neptune',
+                  'Moon',
+                  'Sun',
+                ]);
+                const solarSystemId =
+                  selected.kind === 'planet' && solarIds.has(selected.data.id)
+                    ? selected.data.id
+                    : undefined;
+                return {
+                  name: label,
+                  raHours,
+                  decDeg: coords.dec,
+                  solarSystemId,
+                  lat: observer.lat,
+                  lon: observer.lon,
+                };
+              })();
+
+              return (
+                <div className={`pt-2 border-t ${ui.divider} space-y-1.5`}>
+                  <div
+                    className={`flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-md border transition-colors ${sectionHeaderCls(
+                      isDwarfOpen
+                    )}`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setOpenSections((prev) => ({
+                          ...prev,
+                          optics_dwarf_control: !(prev.optics_dwarf_control ?? true),
+                        }))
+                      }
+                      aria-expanded={isDwarfOpen}
+                      className={`flex-1 flex items-center gap-1 min-w-0 text-left font-semibold whitespace-nowrap tracking-[-0.05em] cursor-pointer ${ui.textPrimary}`}
+                    >
+                      <ChevronDown
+                        className={`w-3.5 h-3.5 shrink-0 transition-transform duration-150 ${sectionChevronCls(
+                          isDwarfOpen
+                        )} ${isDwarfOpen ? '' : '-rotate-90'}`}
+                      />
+                      <Telescope className={`w-3.5 h-3.5 shrink-0 ${ui.accentText}`} />
+                      <span className="truncate">망원경 연결 · 제어 (DWARF)</span>
+                    </button>
+                    <span
+                      className={`font-mono text-[9.5px] tabular-nums shrink-0 ${
+                        isConnected ? ui.accentText : ui.textMuted
+                      }`}
+                    >
+                      {stateText}
+                    </span>
+                  </div>
+
+                  {isDwarfOpen && (
+                    <div className={`space-y-2 ${sectionBodyCls}`}>
+                      {/* Host & Model Connection Row */}
+                      <div className="space-y-1.5">
+                        <div className="flex items-center gap-1">
+                          <input
+                            type="text"
+                            value={prefs.host}
+                            disabled={isConnected || isConnecting}
+                            onChange={(e) =>
+                              setPrefs((prev) => ({ ...prev, host: e.target.value }))
+                            }
+                            placeholder="192.168.88.1"
+                            aria-label="DWARF 망원경 IP 주소"
+                            className={`flex-1 min-w-0 px-2 py-1 border font-mono text-[10.5px] rounded ${ui.input}`}
+                          />
+                          <select
+                            value={prefs.modelOverride}
+                            disabled={isConnected || isConnecting}
+                            onChange={(e) =>
+                              setPrefs((prev) => ({
+                                ...prev,
+                                modelOverride: e.target.value as 'auto' | DwarfModelKey,
+                              }))
+                            }
+                            aria-label="DWARF 모델 선택"
+                            className={`w-[78px] px-1 py-1 border text-[10px] rounded ${ui.input}`}
+                          >
+                            <option value="auto">자동</option>
+                            <option value="dwarfmini">mini</option>
+                            <option value="dwarf3">DWARF 3</option>
+                            <option value="dwarf2">DWARF II</option>
+                          </select>
+                          {(() => {
+                            const isSaved = prefs.savedHosts.some(
+                              (h) => h.host.toLowerCase() === prefs.host.trim().toLowerCase()
+                            );
+                            return (
+                              <button
+                                type="button"
+                                disabled={!prefs.host.trim()}
+                                onClick={() => dwarf.saveHost(prefs.host, undefined, prefs.modelOverride)}
+                                title={isSaved ? '이미 저장된 IP (설정 업데이트)' : '현재 IP 주소 저장'}
+                                aria-label="현재 망원경 IP 저장"
+                                className={`p-1.5 border rounded cursor-pointer disabled:opacity-45 shrink-0 ${
+                                  isSaved ? ui.buttonIdle : ui.buttonSave
+                                }`}
+                              >
+                                {isSaved ? (
+                                  <Check className="w-3 h-3" />
+                                ) : (
+                                  <BookmarkPlus className="w-3 h-3" />
+                                )}
+                              </button>
+                            );
+                          })()}
+                        </div>
+
+                        {prefs.savedHosts.length > 0 && (
+                          <div className="space-y-1">
+                            <div className={`text-[9px] font-medium ${ui.textMuted}`}>
+                              저장된 연결 IP ({prefs.savedHosts.length})
+                            </div>
+                            <div className="flex flex-wrap gap-1">
+                              {prefs.savedHosts.map((entry) => {
+                                const active =
+                                  prefs.host.trim().toLowerCase() === entry.host.toLowerCase();
+                                return (
+                                  <div
+                                    key={entry.id}
+                                    className={`inline-flex items-center border rounded overflow-hidden text-[9.5px] max-w-full ${
+                                      active ? ui.buttonActive : ui.buttonIdle
+                                    }`}
+                                  >
+                                    <button
+                                      type="button"
+                                      disabled={isConnected || isConnecting}
+                                      onClick={() => dwarf.selectSavedHost(entry)}
+                                      title={
+                                        entry.label
+                                          ? `${entry.label} (${entry.host})`
+                                          : entry.host
+                                      }
+                                      className="px-1.5 py-0.5 font-mono truncate max-w-[155px] cursor-pointer disabled:cursor-default"
+                                    >
+                                      {entry.label ? `${entry.label} · ${entry.host}` : entry.host}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => dwarf.removeSavedHost(entry.id)}
+                                      aria-label={`${entry.host} 삭제`}
+                                      title="삭제"
+                                      className="px-1 py-0.5 border-l border-current/20 opacity-70 hover:opacity-100 cursor-pointer shrink-0"
+                                    >
+                                      <Trash2 className="w-2.5 h-2.5" />
+                                    </button>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+
+                        {!isConnected && (
+                          <div className="flex items-center gap-1 text-[9.5px]">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPrefs((prev) => ({ ...prev, host: '192.168.88.1' }))
+                              }
+                              className={`px-1.5 py-0.5 border font-mono rounded cursor-pointer ${ui.buttonIdle}`}
+                            >
+                              192.168.88.1
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPrefs((prev) => ({ ...prev, host: '127.0.0.1' }))
+                              }
+                              className={`px-1.5 py-0.5 border font-mono rounded cursor-pointer ${ui.buttonIdle}`}
+                            >
+                              127.0.0.1
+                            </button>
+                            <span className={`ml-auto truncate ${ui.textMuted}`}>
+                              DWARF mini · 3 · II
+                            </span>
+                          </div>
+                        )}
+
+                        <div className="flex items-center gap-1.5">
+                          {!isConnected ? (
+                            <button
+                              type="button"
+                              disabled={isConnecting || !prefs.host.trim()}
+                              onClick={() => void dwarf.connect()}
+                              className={`flex-1 py-1.5 px-2 border rounded text-[10.5px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45 ${ui.buttonActive}`}
+                            >
+                              {isConnecting ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <Wifi className="w-3.5 h-3.5" />
+                              )}
+                              <span>{isConnecting ? '망원경 연결 중...' : '망원경 연결'}</span>
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={Boolean(busyAction)}
+                              onClick={() => void dwarf.disconnect()}
+                              className={`flex-1 py-1.5 px-2 border rounded text-[10.5px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45 ${ui.buttonIdle}`}
+                            >
+                              <WifiOff className="w-3.5 h-3.5" />
+                              <span>연결 해제</span>
+                            </button>
+                          )}
+
+                          {onOpenDwarfModal && (
+                            <button
+                              type="button"
+                              onClick={onOpenDwarfModal}
+                              title="상세 제어 콘솔 창 열기"
+                              className={`py-1.5 px-2 border rounded text-[10.5px] font-medium flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 ${ui.buttonIdle}`}
+                            >
+                              <Maximize2 className="w-3 h-3" />
+                              <span>콘솔</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Notice / Error */}
+                      {(actionNotice || status.lastError) && (
+                        <div
+                          className={`px-2 py-1 border rounded flex items-center justify-between gap-1.5 text-[9.5px] leading-snug ${
+                            actionNotice?.type === 'ok'
+                              ? `${ui.border} ${ui.panelMuted} ${ui.accentText}`
+                              : theme === 'white'
+                              ? 'border-rose-300 bg-rose-50 text-rose-800'
+                              : 'border-rose-500/50 bg-rose-950/35 text-rose-200'
+                          }`}
+                        >
+                          <span className="truncate">
+                            {actionNotice?.text || status.lastError}
+                          </span>
+                          {actionNotice && (
+                            <button
+                              type="button"
+                              onClick={() => setActionNotice(null)}
+                              className="shrink-0 opacity-75 hover:opacity-100 cursor-pointer"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          )}
+                        </div>
+                      )}
+
+                      {/* Connected Telemetry + Quick Controls */}
+                      {isConnected && (
+                        <div className="space-y-1.5">
+                          <div
+                            className={`px-2 py-1.5 border rounded grid grid-cols-2 gap-x-2 gap-y-0.5 font-mono text-[9.5px] tabular-nums ${cardIdleCls}`}
+                          >
+                            <span className={ui.textMuted}>
+                              모델:{' '}
+                              <strong className={ui.textPrimary}>
+                                {status.modelName || 'DWARF'}
+                              </strong>
+                            </span>
+                            <span className={ui.textMuted}>
+                              배터리/온도:{' '}
+                              <strong className={ui.textPrimary}>
+                                {status.batteryPct !== null ? `${status.batteryPct}%` : '—'}/
+                                {status.temperatureC !== null ? `${status.temperatureC}°` : '—'}
+                              </strong>
+                            </span>
+                            <span className={ui.textMuted}>
+                              방위/고도:{' '}
+                              <strong className={ui.textPrimary}>
+                                {status.rotationDeg !== null
+                                  ? `${status.rotationDeg.toFixed(0)}°`
+                                  : '—'}
+                                /
+                                {status.pitchDeg !== null
+                                  ? `${status.pitchDeg.toFixed(0)}°`
+                                  : '—'}
+                              </strong>
+                            </span>
+                            <span className={ui.textMuted}>
+                              스택:{' '}
+                              <strong
+                                className={
+                                  status.captureState === 1 ? ui.accentText : ui.textPrimary
+                                }
+                              >
+                                {status.captureState === 1
+                                  ? `${status.stackedCount}/${status.totalFrameCount || '?'}`
+                                  : status.trackingState === 1
+                                  ? '추적 중'
+                                  : '대기'}
+                              </strong>
+                            </span>
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-1">
+                            <button
+                              type="button"
+                              disabled={Boolean(busyAction)}
+                              onClick={() => void dwarf.prepare(observer.lat, observer.lon)}
+                              className={`py-1 px-1.5 border rounded text-[10px] font-medium cursor-pointer disabled:opacity-45 truncate ${
+                                status.preparedAt ? ui.buttonActive : ui.buttonIdle
+                              }`}
+                            >
+                              1. 위치·천문 준비
+                            </button>
+                            <button
+                              type="button"
+                              disabled={Boolean(busyAction)}
+                              onClick={() =>
+                                status.calibrationState === 1 || status.calibrationState === 4
+                                  ? void dwarf.stopCalibration()
+                                  : void dwarf.startCalibration()
+                              }
+                              className={`py-1 px-1.5 border rounded text-[10px] font-medium flex items-center justify-center gap-1 cursor-pointer disabled:opacity-45 truncate ${
+                                status.calibrationState === 1 || status.calibrationState === 4
+                                  ? ui.buttonActive
+                                  : ui.buttonIdle
+                              }`}
+                            >
+                              <RefreshCw className="w-2.5 h-2.5 shrink-0" />
+                              <span>
+                                {status.calibrationState === 1 || status.calibrationState === 4
+                                  ? '정렬 중단'
+                                  : '2. 별 정렬'}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={Boolean(busyAction)}
+                              onClick={() =>
+                                status.autofocusState === 1
+                                  ? void dwarf.stopAutofocus()
+                                  : void dwarf.runAutofocus(true)
+                              }
+                              className={`py-1 px-1.5 border rounded text-[10px] font-medium flex items-center justify-center gap-1 cursor-pointer disabled:opacity-45 truncate ${
+                                status.autofocusState === 1 ? ui.buttonActive : ui.buttonIdle
+                              }`}
+                            >
+                              <Focus className="w-2.5 h-2.5 shrink-0" />
+                              <span>
+                                {status.autofocusState === 1 ? 'AF 중단' : '빠른 AF'}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={Boolean(busyAction)}
+                              onClick={() =>
+                                status.captureState === 1
+                                  ? void dwarf.stopCapture()
+                                  : void dwarf.startCapture()
+                              }
+                              className={`py-1 px-1.5 border rounded text-[10px] font-medium flex items-center justify-center gap-1 cursor-pointer disabled:opacity-45 truncate ${
+                                status.captureState === 1 ? ui.buttonActive : ui.buttonIdle
+                              }`}
+                            >
+                              {status.captureState === 1 ? (
+                                <>
+                                  <Square className="w-2.5 h-2.5 shrink-0" />
+                                  <span>촬영 중지</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Play className="w-2.5 h-2.5 shrink-0" />
+                                  <span>스태킹 시작</span>
+                                </>
+                              )}
+                            </button>
+                          </div>
+
+                          {selectedGotoPayload && (
+                            <button
+                              type="button"
+                              disabled={Boolean(busyAction)}
+                              onClick={() => void dwarf.gotoTarget(selectedGotoPayload)}
+                              className={`w-full py-1 px-2 border rounded text-[10px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45 ${ui.buttonIdle}`}
+                            >
+                              <Crosshair className="w-3 h-3 shrink-0" />
+                              <span className="truncate">
+                                GoTo → {selectedGotoPayload.name}
+                              </span>
+                            </button>
+                          )}
+
+                          {onToggleDwarfHud && (
+                            <button
+                              type="button"
+                              onClick={onToggleDwarfHud}
+                              className={`w-full py-1 px-2 border rounded text-[10px] font-medium flex items-center justify-center gap-1.5 cursor-pointer ${
+                                dwarfHudOpen ? ui.buttonActive : ui.buttonIdle
+                              }`}
+                            >
+                              <Telescope className="w-3 h-3 shrink-0" />
+                              <span>
+                                {dwarfHudOpen ? '화면 제어창 숨기기' : '화면 제어창 띄우기'}
+                              </span>
+                            </button>
+                          )}
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>

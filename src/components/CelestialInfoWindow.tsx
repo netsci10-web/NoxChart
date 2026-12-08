@@ -28,6 +28,7 @@ import {
   Star,
   Sun,
   Target,
+  Telescope,
   Trash2,
   Trophy,
   Wrench,
@@ -255,6 +256,9 @@ export interface CelestialInfoWindowProps {
   onOpenSolarWeather?: (tab?: SolarWeatherTab) => void;
   onScrubTime?: (nextTimestampMs: number) => void;
   onJumpToNow?: () => void;
+  dwarfConnected?: boolean;
+  onSendToDwarf?: (item: SelectedItem) => void;
+  onOpenDwarfModal?: () => void;
 }
 
 export function CelestialInfoWindow({
@@ -297,6 +301,9 @@ export function CelestialInfoWindow({
   onOpenSolarWeather,
   onScrubTime,
   onJumpToNow,
+  dwarfConnected = false,
+  onSendToDwarf,
+  onOpenDwarfModal,
 }: CelestialInfoWindowProps) {
   const ui = getUiTheme(theme);
   const [detailTargetListId, setDetailTargetListId] = useState<string>('__tonight__');
@@ -1669,6 +1676,50 @@ export function CelestialInfoWindow({
             <span>공유</span>
           </button>
         </div>
+
+        {/* DWARF Smart Telescope GoTo / Console Action */}
+        {(onSendToDwarf || onOpenDwarfModal) && (
+          <div className="flex items-center gap-1">
+            {dwarfConnected && onSendToDwarf ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => onSendToDwarf(selected)}
+                  title="연결된 DWARF 망원경으로 현재 천체 GoTo 전송"
+                  className={`flex-1 py-1.5 px-2 border text-[10.5px] tracking-[-0.04em] font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer ${ui.buttonActive}`}
+                  style={{ borderRadius: '5px' }}
+                >
+                  <Telescope className="w-3.5 h-3.5 shrink-0" />
+                  <span>DWARF GoTo 전송</span>
+                </button>
+                {onOpenDwarfModal && (
+                  <button
+                    type="button"
+                    onClick={onOpenDwarfModal}
+                    title="DWARF 제어 콘솔 열기"
+                    className={`py-1.5 px-2 border text-[10.5px] tracking-[-0.04em] font-medium whitespace-nowrap shrink-0 cursor-pointer ${ui.buttonIdle}`}
+                    style={{ borderRadius: '5px' }}
+                  >
+                    콘솔
+                  </button>
+                )}
+              </>
+            ) : (
+              onOpenDwarfModal && (
+                <button
+                  type="button"
+                  onClick={onOpenDwarfModal}
+                  title="DWARF mini / DWARF 3 스마트 망원경 연결 및 제어"
+                  className={`w-full py-1 px-2 border text-[10.5px] tracking-[-0.04em] font-medium flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer ${ui.buttonIdle}`}
+                  style={{ borderRadius: '5px' }}
+                >
+                  <Telescope className="w-3.5 h-3.5 shrink-0" />
+                  <span>DWARF 망원경 제어 · GoTo</span>
+                </button>
+              )
+            )}
+          </div>
+        )}
 
         {/* Target Observing List Category Selector (Tonight vs Managed Lists) */}
         {observingLists.length > 0 && (

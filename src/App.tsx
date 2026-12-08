@@ -28,6 +28,7 @@ import {
   Star,
   Sun,
   Target,
+  Telescope,
   Trophy,
   Waypoints,
   X,
@@ -42,6 +43,8 @@ import {
 import { auth, signInWithGoogle, signOutUser } from './firebase';
 import { CelestialInfoWindow } from './components/CelestialInfoWindow';
 import { ControlSidebar } from './components/ControlSidebar';
+import { DwarfControlModal } from './components/DwarfControlModal';
+import { DwarfFloatingWindow } from './components/DwarfFloatingWindow';
 import { LunarToolModal, LunarToolModalHandle, LunarToolMode } from './components/LunarToolModal';
 import { NewAsterismModal } from './components/NewAsterismModal';
 import { ObjectInspector } from './components/ObjectInspector';
@@ -56,6 +59,7 @@ import { SolarWeatherModal, SolarWeatherTab } from './components/SolarWeatherPan
 import { StarChartCanvas, StarChartCanvasHandle } from './components/StarChartCanvas';
 import { TimeControlBar } from './components/TimeControlBar';
 import { TourGuideOverlay } from './components/TourGuideOverlay';
+import { useDwarfController } from './hooks/useDwarfController';
 import {
   HeaderToolbarVisibility,
   loadHeaderToolbarVisibility,
@@ -1617,6 +1621,103 @@ export default function App() {
     tab: SolarWeatherTab;
   }>({ open: false, tab: 'sun' });
   const [solarSimModal, setSolarSimModal] = useState<PlanetSimulatorToolId | null>(null);
+  const [dwarfModalOpen, setDwarfModalOpen] = useState(false);
+  const [dwarfHudOpen, setDwarfHudOpen] = useState(false);
+  const dwarf = useDwarfController(dwarfModalOpen || dwarfHudOpen || leftOpen);
+
+  const prevDwarfConnStateRef = useRef(dwarf.status.connectionState);
+  useEffect(() => {
+    const prev = prevDwarfConnStateRef.current;
+    const curr = dwarf.status.connectionState;
+    prevDwarfConnStateRef.current = curr;
+    if (prev !== 'connected' && curr === 'connected') {
+      setDwarfHudOpen(true);
+    }
+  }, [dwarf.status.connectionState]);
+
+  const handleOpenDwarfControl = useCallback(() => {
+    if (dwarf.status.connectionState === 'connected') {
+      setDwarfHudOpen(true);
+    } else {
+      setDwarfModalOpen(true);
+    }
+  }, [dwarf.status.connectionState]);
+
+  const handleDwarfGotoPoint = useCallback(
+    (payload: {
+      name: string;
+      raHours: number;
+      decDeg: number;
+      target?: SelectedItem | null;
+    }) => {
+      const solarIds = new Set([
+        'Mercury',
+        'Venus',
+        'Mars',
+        'Jupiter',
+        'Saturn',
+        'Uranus',
+        'Neptune',
+        'Moon',
+        'Sun',
+      ]);
+      const solarSystemId =
+        payload.target?.kind === 'planet' && solarIds.has(payload.target.data.id)
+          ? payload.target.data.id
+          : undefined;
+      setDwarfHudOpen(true);
+      void dwarf.gotoTarget({
+        name: payload.name,
+        raHours: payload.raHours,
+        decDeg: payload.decDeg,
+        solarSystemId,
+        lat: observer.lat,
+        lon: observer.lon,
+      });
+    },
+    [dwarf, observer.lat, observer.lon]
+  );
+
+  const handleSendSelectedToDwarf = useCallback(
+    (item: SelectedItem) => {
+      const obsTimeMs = observer.useLiveTime ? Date.now() : observer.timestampMs;
+      const center = resolveSelectedCenterCoords(item, obsTimeMs);
+      const raHours = ((center.ra / 15) % 24 + 24) % 24;
+      const name =
+        item.kind === 'dso'
+          ? item.data.koName
+            ? `${item.data.id} (${item.data.koName})`
+            : item.data.id
+          : item.kind === 'planet'
+          ? item.data.koName || item.data.name || item.data.id
+          : item.kind === 'double'
+          ? item.data.koName || item.data.name || item.data.bayer || item.data.disc
+          : item.data.koName || item.data.name || item.data.bayer || item.data.id;
+      const solarIds = new Set([
+        'Mercury',
+        'Venus',
+        'Mars',
+        'Jupiter',
+        'Saturn',
+        'Uranus',
+        'Neptune',
+        'Moon',
+        'Sun',
+      ]);
+      const solarSystemId =
+        item.kind === 'planet' && solarIds.has(item.data.id) ? item.data.id : undefined;
+      setDwarfHudOpen(true);
+      void dwarf.gotoTarget({
+        name,
+        raHours,
+        decDeg: center.dec,
+        solarSystemId,
+        lat: observer.lat,
+        lon: observer.lon,
+      });
+    },
+    [dwarf, observer.lat, observer.lon, observer.timestampMs, observer.useLiveTime]
+  );
 
   const handleOpenSolarExploreTool = useCallback((tool: SolarExploreToolId) => {
     if (tool === 'sun') {
@@ -9167,6 +9268,37 @@ export default function App() {
           </button>
           )}
 
+          {headerToolbarVisibility.dwarfControl && (
+          <button
+            type="button"
+            onClick={() => {
+              if (dwarf.status.connectionState === 'connected') {
+                setDwarfHudOpen((o) => !o);
+              } else {
+                setDwarfModalOpen(true);
+              }
+            }}
+            title={
+              dwarf.status.connectionState === 'connected'
+                ? `DWARF 연결됨 (${dwarf.status.modelName || 'DWARF'} · ${dwarf.status.host}) — 클릭하여 화면 제어창 토글`
+                : 'DWARF mini / DWARF 3 스마트 망원경 직접 제어 콘솔 열기'
+            }
+            aria-label="DWARF 스마트 망원경 제어"
+            aria-pressed={
+              dwarfModalOpen || dwarfHudOpen || dwarf.status.connectionState === 'connected'
+            }
+            className={`h-7 px-1.5 sm:px-2 border flex items-center justify-center gap-1 text-[10.5px] font-semibold transition-colors shrink-0 cursor-pointer ${
+              dwarf.status.connectionState === 'connected' || dwarfModalOpen || dwarfHudOpen
+                ? ui.buttonActive
+                : ui.buttonIdle
+            }`}
+            style={{ borderRadius: '4px' }}
+          >
+            <Telescope className="w-3.5 h-3.5 shrink-0" />
+            <span className="hidden md:inline font-mono tracking-tight">DWARF</span>
+          </button>
+          )}
+
           {/* Grouped Rectangular Box: 관측목록 · 챌린지 · 그리기 */}
           {headerToolbarVisibility.rightTools && (
           <div
@@ -9686,6 +9818,9 @@ export default function App() {
               }
               onToggleSessionItem={handleToggleSessionItem}
               onJumpCardinal={handleJumpCardinal}
+              dwarfConnected={dwarf.status.connectionState === 'connected'}
+              onOpenDwarfControl={handleOpenDwarfControl}
+              onDwarfGotoPoint={handleDwarfGotoPoint}
               asterismMode={asterismMode}
               asterismStore={tourAwareAsterismStore}
               asterismTool={asterismTool}
@@ -9918,8 +10053,53 @@ export default function App() {
                     timestampMs: now,
                   }));
                 }}
+                dwarfConnected={dwarf.status.connectionState === 'connected'}
+                onSendToDwarf={handleSendSelectedToDwarf}
+                onOpenDwarfModal={() => setDwarfModalOpen(true)}
               />
             )}
+            <DwarfFloatingWindow
+              open={dwarfHudOpen}
+              onClose={() => setDwarfHudOpen(false)}
+              onOpenFullModal={() => setDwarfModalOpen(true)}
+              theme={theme}
+              observer={observer}
+              selected={selected}
+              dwarf={dwarf}
+              leftDrawerOpen={leftOpen}
+              rightDrawerOpen={rightOpen}
+            />
+            <DwarfControlModal
+              open={dwarfModalOpen}
+              onClose={() => setDwarfModalOpen(false)}
+              theme={theme}
+              observer={observer}
+              selected={selected}
+              status={dwarf.status}
+              prefs={dwarf.prefs}
+              onChangePrefs={dwarf.setPrefs}
+              busyAction={dwarf.busyAction}
+              actionNotice={dwarf.actionNotice}
+              onClearNotice={() => dwarf.setActionNotice(null)}
+              onConnect={dwarf.connect}
+              onDisconnect={dwarf.disconnect}
+              onPrepare={dwarf.prepare}
+              onStartCalibration={dwarf.startCalibration}
+              onStopCalibration={dwarf.stopCalibration}
+              onRunAutofocus={dwarf.runAutofocus}
+              onStopAutofocus={dwarf.stopAutofocus}
+              onGotoTarget={dwarf.gotoTarget}
+              onStopGoto={dwarf.stopGoto}
+              onApplyCaptureParams={() => dwarf.applyCaptureParams()}
+              onStartCapture={() => dwarf.startCapture()}
+              onStopCapture={dwarf.stopCapture}
+              onListDarks={dwarf.listDarks}
+              onStartDark={dwarf.startDark}
+              onMotorAction={dwarf.motorAction}
+              onSaveHost={dwarf.saveHost}
+              onSelectSavedHost={dwarf.selectSavedHost}
+              onRemoveSavedHost={dwarf.removeSavedHost}
+            />
 
             {/* Bottom Edge Pull-Handle Tab (hidden until cursor approaches bottom center; clicking opens TimeControlBar) */}
             {!timeBarOpen && (
@@ -10093,6 +10273,10 @@ export default function App() {
             onDismissAuthError={handleDismissAuthSyncError}
             onOpenSolarExploreTool={handleOpenSolarExploreTool}
             requestedTab={requestedSidebarTab}
+            dwarf={dwarf}
+            dwarfHudOpen={dwarfHudOpen}
+            onToggleDwarfHud={() => setDwarfHudOpen((o) => !o)}
+            onOpenDwarfModal={() => setDwarfModalOpen(true)}
           />
         </div>
 

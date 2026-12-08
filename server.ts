@@ -4,6 +4,12 @@ import type http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import zlib from 'zlib';
+import {
+  DwarfCommandError,
+  DwarfValidationError,
+  dwarfScopeManager,
+} from './server/dwarfClient.js';
+import type { DwarfModelKey } from './server/dwarfProtocol.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -4158,6 +4164,325 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
       res.status(504).json({ error: '이미지 불러오기 시간 초과' });
     } finally {
       clearTimeout(timer);
+    }
+  });
+
+  // ============================================================================
+  // DWARF Smart Telescope Control Routes (DWARF mini / DWARF 3 / DWARF II)
+  // ============================================================================
+  const dwarfJson = express.json({ limit: '32kb' });
+  const handleDwarfRouteError = (res: express.Response, err: unknown) => {
+    if (err instanceof DwarfValidationError) {
+      res.status(err.statusCode).json({ error: err.message, status: dwarfScopeManager.getSnapshot() });
+      return;
+    }
+    if (err instanceof DwarfCommandError) {
+      res.status(err.statusCode).json({
+        error: err.message,
+        code: err.code ?? null,
+        status: dwarfScopeManager.getSnapshot(),
+      });
+      return;
+    }
+    res.status(500).json({
+      error: '망원경 제어 요청 처리 중 오류가 발생했습니다.',
+      status: dwarfScopeManager.getSnapshot(),
+    });
+  };
+
+  app.get('/api/dwarf/status', (_req, res) => {
+    res.json({ ok: true, status: dwarfScopeManager.getSnapshot() });
+  });
+
+  app.get('/api/dwarf/events', (req, res) => {
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.flushHeaders?.();
+
+    const sendSnapshot = (snap: ReturnType<typeof dwarfScopeManager.getSnapshot>) => {
+      try {
+        res.write(`event: status\ndata: ${JSON.stringify(snap)}\n\n`);
+      } catch {
+        // ignore closed response
+      }
+    };
+
+    sendSnapshot(dwarfScopeManager.getSnapshot());
+    const onStatus = (snap: ReturnType<typeof dwarfScopeManager.getSnapshot>) => {
+      sendSnapshot(snap);
+    };
+    dwarfScopeManager.on('status', onStatus);
+
+    const heartbeat = setInterval(() => {
+      try {
+        res.write(': keepalive\n\n');
+      } catch {
+        // ignore
+      }
+    }, 15000);
+
+    req.on('close', () => {
+      clearInterval(heartbeat);
+      dwarfScopeManager.off('status', onStatus);
+    });
+  });
+
+  app.post('/api/dwarf/connect', dwarfJson, async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as { host?: unknown; modelOverride?: unknown };
+      const validModels: DwarfModelKey[] = ['dwarfmini', 'dwarf3', 'dwarf2'];
+      const modelOverride =
+        typeof body.modelOverride === 'string' && validModels.includes(body.modelOverride as DwarfModelKey)
+          ? (body.modelOverride as DwarfModelKey)
+          : undefined;
+      const status = await dwarfScopeManager.connect(String(body.host ?? ''), modelOverride);
+      res.json({ ok: true, status });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+
+  app.post('/api/dwarf/disconnect', async (_req, res) => {
+    try {
+      const status = await dwarfScopeManager.disconnect(true);
+      res.json({ ok: true, status });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+
+  app.post('/api/dwarf/prepare', dwarfJson, async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as { lat?: unknown; lon?: unknown; timezone?: unknown };
+      const status = await dwarfScopeManager.prepare(
+        Number(body.lat),
+        Number(body.lon),
+        typeof body.timezone === 'string' ? body.timezone : ''
+      );
+      res.json({ ok: true, status });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+
+  app.post('/api/dwarf/calibrate/start', async (_req, res) => {
+    try {
+      const status = await dwarfScopeManager.startCalibration();
+      res.json({ ok: true, status });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+
+  app.post('/api/dwarf/calibrate/stop', async (_req, res) => {
+    try {
+      const status = await dwarfScopeManager.stopCalibration();
+      res.json({ ok: true, status });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+
+  app.post('/api/dwarf/autofocus', dwarfJson, async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as { fast?: unknown };
+      const status = await dwarfScopeManager.autofocus(Boolean(body.fast));
+      res.json({ ok: true, status });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+
+  app.post('/api/dwarf/autofocus/stop', async (_req, res) => {
+    try {
+      const status = await dwarfScopeManager.stopAutofocus();
+      res.json({ ok: true, status });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+
+  app.post('/api/dwarf/goto', dwarfJson, async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as {
+        name?: unknown;
+        raHours?: unknown;
+        decDeg?: unknown;
+        solarSystemId?: unknown;
+        lat?: unknown;
+        lon?: unknown;
+        gotoOnly?: unknown;
+      };
+      const status = await dwarfScopeManager.gotoTarget({
+        name: typeof body.name === 'string' ? body.name : 'Target',
+        raHours: Number(body.raHours),
+        decDeg: Number(body.decDeg),
+        solarSystemId: typeof body.solarSystemId === 'string' ? body.solarSystemId : undefined,
+        lat: body.lat !== undefined ? Number(body.lat) : undefined,
+        lon: body.lon !== undefined ? Number(body.lon) : undefined,
+        gotoOnly: Boolean(body.gotoOnly),
+      });
+      res.json({ ok: true, status });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+
+  app.post('/api/dwarf/goto/stop', async (_req, res) => {
+    try {
+      const status = await dwarfScopeManager.stopGoto();
+      res.json({ ok: true, status });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+
+  app.post('/api/dwarf/capture/params', dwarfJson, async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as {
+        exposure?: unknown;
+        gain?: unknown;
+        filterKey?: unknown;
+        stackCount?: unknown;
+      };
+      const status = await dwarfScopeManager.setCaptureParams({
+        exposure: String(body.exposure ?? ''),
+        gain: Number(body.gain),
+        filterKey: String(body.filterKey ?? ''),
+        stackCount: body.stackCount !== undefined ? Number(body.stackCount) : undefined,
+      });
+      res.json({ ok: true, status });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+
+  app.post('/api/dwarf/capture/start', dwarfJson, async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as { filterKey?: unknown };
+      const status = await dwarfScopeManager.startCapture(
+        typeof body.filterKey === 'string' ? body.filterKey : undefined
+      );
+      res.json({ ok: true, status });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+
+  app.post('/api/dwarf/capture/stop', async (_req, res) => {
+    try {
+      const status = await dwarfScopeManager.stopCapture();
+      res.json({ ok: true, status });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+
+  app.get('/api/dwarf/dark/list', async (req, res) => {
+    try {
+      const wide = req.query.wide === '1' || req.query.wide === 'true';
+      const darks = await dwarfScopeManager.fetchDarkFrames(wide);
+      res.json({ ok: true, darks, status: dwarfScopeManager.getSnapshot() });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+
+  app.post('/api/dwarf/dark/start', dwarfJson, async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as {
+        exposure?: unknown;
+        gain?: unknown;
+        frames?: unknown;
+        wide?: unknown;
+      };
+      const status = await dwarfScopeManager.startDarkCapture({
+        exposure: String(body.exposure ?? ''),
+        gain: Number(body.gain),
+        frames: Number(body.frames),
+        wide: Boolean(body.wide),
+      });
+      res.json({ ok: true, status });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+
+  app.post('/api/dwarf/motor/position', async (_req, res) => {
+    try {
+      const positions = await dwarfScopeManager.queryMotorPositions();
+      res.json({ ok: true, positions, status: dwarfScopeManager.getSnapshot() });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+
+  app.post('/api/dwarf/motor/reset', async (_req, res) => {
+    try {
+      const status = await dwarfScopeManager.motorReset();
+      res.json({ ok: true, status });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+
+  app.post('/api/dwarf/motor/zenith', async (_req, res) => {
+    try {
+      const status = await dwarfScopeManager.motorPointZenith();
+      res.json({ ok: true, status });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+
+  app.post('/api/dwarf/motor/close', async (_req, res) => {
+    try {
+      const status = await dwarfScopeManager.motorCloseBarrel();
+      res.json({ ok: true, status });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+
+  app.post('/api/dwarf/motor/move', dwarfJson, async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as { motorId?: unknown; positionDeg?: unknown };
+      const motorId = Number(body.motorId);
+      if (motorId !== 1 && motorId !== 2) {
+        throw new DwarfValidationError('모터 축 ID는 1(회전) 또는 2(고도)여야 합니다.');
+      }
+      const status = await dwarfScopeManager.motorMoveTo(motorId, Number(body.positionDeg));
+      res.json({ ok: true, status });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+
+  app.post('/api/dwarf/motor/joystick', dwarfJson, async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as {
+        angleDeg?: unknown;
+        length?: unknown;
+        durationMs?: unknown;
+      };
+      const status = await dwarfScopeManager.motorJoystick(
+        Number(body.angleDeg),
+        Number(body.length ?? 0.6),
+        body.durationMs !== undefined ? Number(body.durationMs) : 450
+      );
+      res.json({ ok: true, status });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+
+  app.post('/api/dwarf/motor/stop', async (_req, res) => {
+    try {
+      const status = await dwarfScopeManager.motorStopAll();
+      res.json({ ok: true, status });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
     }
   });
 
