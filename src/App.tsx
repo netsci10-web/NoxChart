@@ -102,6 +102,7 @@ import {
   CoordSystem,
   DEFAULT_SENSOR_EXPORT_CAPTION,
   DeepSkyObject,
+  DwarfChartOverlayState,
   EquipmentCategory,
   EquipmentItem,
   EquipmentLockerState,
@@ -1623,17 +1624,197 @@ export default function App() {
   const [solarSimModal, setSolarSimModal] = useState<PlanetSimulatorToolId | null>(null);
   const [dwarfModalOpen, setDwarfModalOpen] = useState(false);
   const [dwarfHudOpen, setDwarfHudOpen] = useState(false);
-  const dwarf = useDwarfController(dwarfModalOpen || dwarfHudOpen || leftOpen);
+  const dwarf = useDwarfController(dwarfModalOpen || dwarfHudOpen || leftOpen, {
+    lat: observer.lat,
+    lon: observer.lon,
+    fallbackRaHours: view.ra,
+    fallbackDecDeg: view.dec,
+  });
 
   const prevDwarfConnStateRef = useRef(dwarf.status.connectionState);
+  const prevOpticsBeforeDwarfRef = useRef<OpticsSettings | null>(null);
+  const prevViewBeforeDwarfRef = useRef<{ ra: number; dec: number; fsz: number } | null>(null);
+  const prevDwarfGotoKeyRef = useRef<string>('');
+
   useEffect(() => {
     const prev = prevDwarfConnStateRef.current;
     const curr = dwarf.status.connectionState;
     prevDwarfConnStateRef.current = curr;
+
     if (prev !== 'connected' && curr === 'connected') {
       setDwarfHudOpen(true);
+      if (!prevOpticsBeforeDwarfRef.current) {
+        prevOpticsBeforeDwarfRef.current = { ...opticsRef.current };
+      }
+      if (!prevViewBeforeDwarfRef.current) {
+        prevViewBeforeDwarfRef.current = {
+          ra: viewRef.current.ra,
+          dec: viewRef.current.dec,
+          fsz: viewRef.current.fsz,
+        };
+      }
+      const fovW = dwarf.status.fovWidthDeg ?? 2.15;
+      const fovH = dwarf.status.fovHeightDeg ?? 1.21;
+      const modelKey = dwarf.status.modelKey;
+      setOptics((p) => ({
+        ...p,
+        showSensorBox: false,
+        sensorWidthDeg: fovW,
+        sensorHeightDeg: fovH,
+        sensorEquipmentLabel: dwarf.status.modelName || 'DWARF',
+        sensorRotationLocked: modelKey === 'dwarfmini',
+        sensorMosaicSupported: modelKey !== 'dwarf2',
+        sensorMosaicMaxScale: modelKey === 'dwarfmini' || modelKey === 'dwarf3' ? 2.0 : 1.0,
+        sensorMosaicScaleW: 1.0,
+        sensorMosaicScaleH: 1.0,
+      }));
+      if (
+        dwarf.status.pointingRaHours !== null &&
+        dwarf.status.pointingDecDeg !== null &&
+        canvasHandleRef.current
+      ) {
+        if (centerLockedRef.current) {
+          centerLockedRef.current = false;
+          setCenterLocked(false);
+        }
+        const targetRaDeg = ((dwarf.status.pointingRaHours * 15) % 360 + 360) % 360;
+        const curFsz = viewRef.current.fsz;
+        const nextFsz = curFsz > 42 ? 16 : curFsz < 4 ? 10 : curFsz;
+        canvasHandleRef.current.smoothCenterOn(targetRaDeg, dwarf.status.pointingDecDeg, {
+          targetFsz: nextFsz,
+          durationMs: 650,
+        });
+      }
+    } else if (prev === 'connected' && curr !== 'connected') {
+      prevDwarfGotoKeyRef.current = '';
+      if (prevOpticsBeforeDwarfRef.current) {
+        setOptics(prevOpticsBeforeDwarfRef.current);
+        prevOpticsBeforeDwarfRef.current = null;
+      }
+      if (prevViewBeforeDwarfRef.current && canvasHandleRef.current) {
+        const savedV = prevViewBeforeDwarfRef.current;
+        prevViewBeforeDwarfRef.current = null;
+        canvasHandleRef.current.smoothCenterOn(savedV.ra * 15, savedV.dec, {
+          targetFsz: savedV.fsz,
+          durationMs: 650,
+        });
+      }
     }
-  }, [dwarf.status.connectionState]);
+  }, [
+    dwarf.status.connectionState,
+    dwarf.status.fovWidthDeg,
+    dwarf.status.fovHeightDeg,
+    dwarf.status.modelKey,
+    dwarf.status.modelName,
+    dwarf.status.pointingRaHours,
+    dwarf.status.pointingDecDeg,
+  ]);
+
+  // Smoothly frame DWARF's slew path whenever GoTo starts
+  useEffect(() => {
+    const s = dwarf.status;
+    if (
+      s.connectionState !== 'connected' ||
+      s.gotoState !== 1 ||
+      s.gotoTargetRaHours === null ||
+      s.gotoTargetDecDeg === null
+    ) {
+      if (s.gotoState === 0) {
+        prevDwarfGotoKeyRef.current = '';
+      }
+      return;
+    }
+    const gotoKey = `${s.gotoTargetRaHours.toFixed(4)}_${s.gotoTargetDecDeg.toFixed(4)}`;
+    if (prevDwarfGotoKeyRef.current === gotoKey) return;
+    prevDwarfGotoKeyRef.current = gotoKey;
+
+    if (!canvasHandleRef.current) return;
+    if (centerLockedRef.current) {
+      centerLockedRef.current = false;
+      setCenterLocked(false);
+    }
+
+    const tRaDeg = ((s.gotoTargetRaHours * 15) % 360 + 360) % 360;
+    const tDecDeg = s.gotoTargetDecDeg;
+    const startRaHours = s.gotoStartRaHours ?? s.pointingRaHours;
+    const startDecDeg = s.gotoStartDecDeg ?? s.pointingDecDeg;
+
+    if (startRaHours !== null && startDecDeg !== null) {
+      const sRaDeg = ((startRaHours * 15) % 360 + 360) % 360;
+      const distDeg = angularDistanceDeg(sRaDeg, startDecDeg, tRaDeg, tDecDeg);
+      if (distDeg > 1.5) {
+        const sRaRad = sRaDeg * DEG2RAD;
+        const sDecRad = startDecDeg * DEG2RAD;
+        const tRaRad = tRaDeg * DEG2RAD;
+        const tDecRad = tDecDeg * DEG2RAD;
+        const sx = Math.cos(sDecRad) * Math.cos(sRaRad);
+        const sy = Math.cos(sDecRad) * Math.sin(sRaRad);
+        const sz = Math.sin(sDecRad);
+        const tx = Math.cos(tDecRad) * Math.cos(tRaRad);
+        const ty = Math.cos(tDecRad) * Math.sin(tRaRad);
+        const tz = Math.sin(tDecRad);
+        const mx = sx + tx;
+        const my = sy + ty;
+        const mz = sz + tz;
+        const mag = Math.hypot(mx, my, mz);
+        const midRaDeg = mag > 1e-5 ? (((Math.atan2(my, mx) * RAD2DEG) % 360) + 360) % 360 : tRaDeg;
+        const midDecDeg =
+          mag > 1e-5 ? Math.asin(Math.max(-1, Math.min(1, mz / mag))) * RAD2DEG : tDecDeg;
+        const desiredFsz = Math.min(130, Math.max(12, Math.min(viewRef.current.fsz, 18), distDeg * 1.48));
+        canvasHandleRef.current.smoothCenterOn(midRaDeg, midDecDeg, {
+          targetFsz: desiredFsz,
+          durationMs: 650,
+        });
+        return;
+      }
+    }
+
+    const desiredFsz = Math.min(viewRef.current.fsz, 14);
+    canvasHandleRef.current.smoothCenterOn(tRaDeg, tDecDeg, {
+      targetFsz: desiredFsz < 4 ? 10 : desiredFsz,
+      durationMs: 650,
+    });
+  }, [
+    dwarf.status.connectionState,
+    dwarf.status.gotoState,
+    dwarf.status.gotoStartRaHours,
+    dwarf.status.gotoStartDecDeg,
+    dwarf.status.gotoTargetRaHours,
+    dwarf.status.gotoTargetDecDeg,
+    dwarf.status.pointingRaHours,
+    dwarf.status.pointingDecDeg,
+  ]);
+
+  const dwarfOverlay = useMemo<DwarfChartOverlayState | null>(() => {
+    const s = dwarf.status;
+    if (
+      s.connectionState !== 'connected' ||
+      s.pointingRaHours === null ||
+      s.pointingDecDeg === null
+    ) {
+      return null;
+    }
+    return {
+      connected: true,
+      isSimulated: s.isSimulated,
+      modelName: s.modelName || 'DWARF',
+      fovWidthDeg: s.fovWidthDeg ?? 2.15,
+      fovHeightDeg: s.fovHeightDeg ?? 1.21,
+      pointingRaDeg: ((s.pointingRaHours * 15) % 360 + 360) % 360,
+      pointingDecDeg: s.pointingDecDeg,
+      gotoState: s.gotoState,
+      trackingState: s.trackingState,
+      captureState: s.captureState,
+      activeTargetName: s.activeTargetName,
+      gotoStartRaDeg:
+        s.gotoStartRaHours !== null ? ((s.gotoStartRaHours * 15) % 360 + 360) % 360 : null,
+      gotoStartDecDeg: s.gotoStartDecDeg,
+      gotoTargetRaDeg:
+        s.gotoTargetRaHours !== null ? ((s.gotoTargetRaHours * 15) % 360 + 360) % 360 : null,
+      gotoTargetDecDeg: s.gotoTargetDecDeg,
+      gotoProgress: s.gotoProgress,
+    };
+  }, [dwarf.status]);
 
   const handleOpenDwarfControl = useCallback(() => {
     if (dwarf.status.connectionState === 'connected') {
@@ -9818,8 +9999,20 @@ export default function App() {
               }
               onToggleSessionItem={handleToggleSessionItem}
               onJumpCardinal={handleJumpCardinal}
+              dwarfOverlay={dwarfOverlay}
               dwarfConnected={dwarf.status.connectionState === 'connected'}
+              dwarfCalibrating={
+                dwarf.status.calibrationState === 1 || dwarf.status.calibrationState === 4
+              }
               onOpenDwarfControl={handleOpenDwarfControl}
+              onDwarfStartCalibration={() => {
+                setDwarfHudOpen(true);
+                void dwarf.startCalibration();
+              }}
+              onDwarfStopCalibration={() => {
+                setDwarfHudOpen(true);
+                void dwarf.stopCalibration();
+              }}
               onDwarfGotoPoint={handleDwarfGotoPoint}
               asterismMode={asterismMode}
               asterismStore={tourAwareAsterismStore}
@@ -10082,6 +10275,7 @@ export default function App() {
               actionNotice={dwarf.actionNotice}
               onClearNotice={() => dwarf.setActionNotice(null)}
               onConnect={dwarf.connect}
+              onConnectSimulator={dwarf.connectSimulator}
               onDisconnect={dwarf.disconnect}
               onPrepare={dwarf.prepare}
               onStartCalibration={dwarf.startCalibration}
@@ -10096,9 +10290,22 @@ export default function App() {
               onListDarks={dwarf.listDarks}
               onStartDark={dwarf.startDark}
               onMotorAction={dwarf.motorAction}
+              onStartJoystick={dwarf.startJoystick}
+              onStopJoystick={dwarf.stopJoystick}
               onSaveHost={dwarf.saveHost}
               onSelectSavedHost={dwarf.selectSavedHost}
               onRemoveSavedHost={dwarf.removeSavedHost}
+              photoSaveDir={dwarf.photoSaveDir}
+              defaultPhotoSaveDir={dwarf.defaultPhotoSaveDir}
+              savedPhotos={dwarf.savedPhotos}
+              albumItems={dwarf.albumItems}
+              onUpdatePhotoSaveDir={dwarf.updatePhotoSaveDir}
+              onPickPhotoSaveDir={dwarf.pickPhotoSaveDir}
+              onFetchAlbum={dwarf.fetchDwarfAlbum}
+              onSaveAlbumPhoto={dwarf.saveDwarfAlbumPhoto}
+              onOpenCameraStream={dwarf.openCameraStream}
+              onSaveLiveSnapshot={dwarf.saveLiveSnapshot}
+              canPickNativeDirectory={dwarf.canPickNativeDirectory}
             />
 
             {/* Bottom Edge Pull-Handle Tab (hidden until cursor approaches bottom center; clicking opens TimeControlBar) */}

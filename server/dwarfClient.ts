@@ -63,8 +63,21 @@ export interface DwarfDarkFrameItem {
   tempC: number | null;
 }
 
+export interface DwarfAlbumItem {
+  id: string;
+  fileName: string;
+  title: string;
+  mediaType: 'image' | 'fits';
+  thumbnailUrl?: string;
+  downloadUrl?: string;
+  sizeBytes?: number;
+  capturedAt?: number;
+  simulated?: boolean;
+}
+
 export interface DwarfTelemetrySnapshot {
   connectionState: DwarfConnectionState;
+  isSimulated: boolean;
   host: string | null;
   deviceName: string | null;
   deviceId: number | null;
@@ -74,6 +87,8 @@ export interface DwarfTelemetrySnapshot {
   exposures: Array<{ index: number; name: string; seconds: number }>;
   gains: Array<{ index: number; name: string; value: number }>;
   wideAstro: boolean;
+  fovWidthDeg: number;
+  fovHeightDeg: number;
 
   batteryPct: number | null;
   chargingState: number | null;
@@ -82,13 +97,25 @@ export interface DwarfTelemetrySnapshot {
   cmosTempWideC: number | null;
   sdAvailableMb: number | null;
   sdTotalMb: number | null;
+  storageSource: 'emmc' | 'sdcard' | 'deviceInfo' | 'sim' | 'unknown';
   bodyMode: 'eq' | 'azi' | 'unknown';
   shootingMode: number | null;
 
   rotationDeg: number | null;
   pitchDeg: number | null;
   rotationLocked: boolean;
+  rotationErrorCode: number | null;
+  pitchErrorCode: number | null;
   focusPosition: number | null;
+
+  pointingRaHours: number | null;
+  pointingDecDeg: number | null;
+  pointingSource: 'sim' | 'goto' | 'motor' | 'fallback' | 'unknown';
+  gotoStartRaHours: number | null;
+  gotoStartDecDeg: number | null;
+  gotoTargetRaHours: number | null;
+  gotoTargetDecDeg: number | null;
+  gotoProgress: number | null;
 
   calibrationState: number; // 0 idle, 1 running, 2 stopping, 3 stopped, 4 plate solving
   calibrationAzi: number | null;
@@ -194,13 +221,129 @@ interface PendingWaiter {
 
 const API_PORT = 8082;
 const WS_PORT = 9900;
+const STREAM_PORT = 8092;
 const CLOSE_DEVICE_OCCUPIED = 4409;
 const MAX_LOGS = 60;
+const DEG2RAD = Math.PI / 180;
+const RAD2DEG = 180 / Math.PI;
+
+function getLstDeg(timestampMs: number, lonDeg: number): number {
+  const jd = timestampMs / 86400000 + 2440587.5;
+  const d = jd - 2451545.0;
+  const gmst = 280.46061837 + 360.98564736629 * d;
+  return (((gmst + lonDeg) % 360) + 360) % 360;
+}
+
+function horizontalToEquatorialHours(
+  altDeg: number,
+  azDeg: number,
+  lstDeg: number,
+  latDeg: number
+): { raHours: number; decDeg: number } {
+  const altRad = altDeg * DEG2RAD;
+  const azRad = azDeg * DEG2RAD;
+  const latRad = latDeg * DEG2RAD;
+  const sinDec =
+    Math.sin(altRad) * Math.sin(latRad) +
+    Math.cos(altRad) * Math.cos(latRad) * Math.cos(azRad);
+  const decRad = Math.asin(Math.max(-1, Math.min(1, sinDec)));
+  const y = -Math.sin(azRad) * Math.cos(altRad);
+  const x =
+    Math.sin(altRad) * Math.cos(latRad) -
+    Math.cos(altRad) * Math.sin(latRad) * Math.cos(azRad);
+  const haDeg = Math.atan2(y, x) * RAD2DEG;
+  const raDeg = (((lstDeg - haDeg) % 360) + 360) % 360;
+  return {
+    raHours: raDeg / 15,
+    decDeg: decRad * RAD2DEG,
+  };
+}
+
+function equatorialHoursToHorizontal(
+  raHours: number,
+  decDeg: number,
+  lstDeg: number,
+  latDeg: number
+): { altDeg: number; azDeg: number } {
+  const raDeg = raHours * 15;
+  const haRad = (lstDeg - raDeg) * DEG2RAD;
+  const decRad = decDeg * DEG2RAD;
+  const latRad = latDeg * DEG2RAD;
+  const sinAlt =
+    Math.sin(decRad) * Math.sin(latRad) +
+    Math.cos(decRad) * Math.cos(latRad) * Math.cos(haRad);
+  const altRad = Math.asin(Math.max(-1, Math.min(1, sinAlt)));
+  const y = -Math.sin(haRad) * Math.cos(decRad);
+  const x =
+    Math.sin(decRad) * Math.cos(latRad) -
+    Math.cos(decRad) * Math.sin(latRad) * Math.cos(haRad);
+  return {
+    altDeg: altRad * RAD2DEG,
+    azDeg: ((Math.atan2(y, x) * RAD2DEG) + 360) % 360,
+  };
+}
+
+function slerpEquatorialHours(
+  ra1Hours: number,
+  dec1Deg: number,
+  ra2Hours: number,
+  dec2Deg: number,
+  t: number
+): { raHours: number; decDeg: number } {
+  const clamped = Math.max(0, Math.min(1, t));
+  const a1 = ra1Hours * 15 * DEG2RAD;
+  const d1 = dec1Deg * DEG2RAD;
+  const a2 = ra2Hours * 15 * DEG2RAD;
+  const d2 = dec2Deg * DEG2RAD;
+  const v1 = [Math.cos(d1) * Math.cos(a1), Math.cos(d1) * Math.sin(a1), Math.sin(d1)];
+  const v2 = [Math.cos(d2) * Math.cos(a2), Math.cos(d2) * Math.sin(a2), Math.sin(d2)];
+  const dot = Math.max(-1, Math.min(1, v1[0] * v2[0] + v1[1] * v2[1] + v1[2] * v2[2]));
+  const omega = Math.acos(dot);
+  let x: number;
+  let y: number;
+  let z: number;
+  if (omega > 1e-4) {
+    const sinO = Math.sin(omega);
+    const w1 = Math.sin((1 - clamped) * omega) / sinO;
+    const w2 = Math.sin(clamped * omega) / sinO;
+    x = w1 * v1[0] + w2 * v2[0];
+    y = w1 * v1[1] + w2 * v2[1];
+    z = w1 * v1[2] + w2 * v2[2];
+  } else {
+    x = v1[0] * (1 - clamped) + v2[0] * clamped;
+    y = v1[1] * (1 - clamped) + v2[1] * clamped;
+    z = v1[2] * (1 - clamped) + v2[2] * clamped;
+  }
+  const len = Math.hypot(x, y, z) || 1;
+  const raDeg = ((Math.atan2(y / len, x / len) * RAD2DEG) + 360) % 360;
+  const decDeg = Math.asin(Math.max(-1, Math.min(1, z / len))) * RAD2DEG;
+  return { raHours: raDeg / 15, decDeg };
+}
+
+function pitchToAltitudeDeg(pitchDeg: number): number {
+  // Clamp mechanical pitch into usable sky altitude [-5, 89.5]
+  if (pitchDeg <= 90) return Math.max(-5, Math.min(89.5, pitchDeg));
+  if (pitchDeg <= 180) return Math.max(-5, Math.min(89.5, 180 - pitchDeg));
+  return 45;
+}
 
 export class DwarfScopeManager extends EventEmitter {
   private ws: WebSocket | null = null;
   private pingTimer: NodeJS.Timeout | null = null;
   private joystickTimer: NodeJS.Timeout | null = null;
+  private joystickStreamTimer: NodeJS.Timeout | null = null;
+  private activeJoystickVector: { angleDeg: number; length: number; updatedAt: number } | null = null;
+  private simMode = false;
+  private simTelemetryTimer: NodeJS.Timeout | null = null;
+  private simTimers: Set<NodeJS.Timeout> = new Set();
+  private simCaptureTimer: NodeJS.Timeout | null = null;
+  private simDarkTimer: NodeJS.Timeout | null = null;
+  private simGotoTimer: NodeJS.Timeout | null = null;
+  private realGotoTimer: NodeJS.Timeout | null = null;
+  private realGotoStartedAt = 0;
+  private realMotorPollCounter = 0;
+  private observerLat = 37.5665;
+  private observerLon = 126.978;
   private clientId = crypto.randomUUID();
   private model: DwarfModelProfile = DWARF_MODELS.dwarfmini;
   private waiters: Set<PendingWaiter> = new Set();
@@ -212,6 +355,7 @@ export class DwarfScopeManager extends EventEmitter {
     const def = DWARF_MODELS.dwarfmini;
     return {
       connectionState: 'disconnected',
+      isSimulated: false,
       host: null,
       deviceName: null,
       deviceId: null,
@@ -221,6 +365,8 @@ export class DwarfScopeManager extends EventEmitter {
       exposures: def.exposures,
       gains: def.gains,
       wideAstro: def.wideAstro,
+      fovWidthDeg: def.fovWidthDeg,
+      fovHeightDeg: def.fovHeightDeg,
       batteryPct: null,
       chargingState: null,
       temperatureC: null,
@@ -228,12 +374,23 @@ export class DwarfScopeManager extends EventEmitter {
       cmosTempWideC: null,
       sdAvailableMb: null,
       sdTotalMb: null,
+      storageSource: 'unknown',
       bodyMode: 'unknown',
       shootingMode: null,
       rotationDeg: null,
       pitchDeg: null,
       rotationLocked: false,
+      rotationErrorCode: null,
+      pitchErrorCode: null,
       focusPosition: null,
+      pointingRaHours: null,
+      pointingDecDeg: null,
+      pointingSource: 'unknown',
+      gotoStartRaHours: null,
+      gotoStartDecDeg: null,
+      gotoTargetRaHours: null,
+      gotoTargetDecDeg: null,
+      gotoProgress: null,
       calibrationState: 0,
       calibrationAzi: null,
       calibrationAlt: null,
@@ -282,6 +439,74 @@ export class DwarfScopeManager extends EventEmitter {
     this.emit('status', this.getSnapshot());
   }
 
+  private normalizeStorageMb(raw: unknown, keyHint = ''): number | null {
+    const num = typeof raw === 'number' ? raw : typeof raw === 'string' ? Number(raw) : NaN;
+    if (!Number.isFinite(num) || num <= 0) return null;
+    if (num > 5_000_000_000) return Math.round(num / (1024 * 1024)); // bytes -> MB
+    if (num > 500_000) return Math.round(num / 1024); // KB -> MB
+    if (/gb/i.test(keyHint) && num <= 2048) return Math.round(num * 1024);
+    return Math.round(num);
+  }
+
+  private applyStorageFromInfoObject(info: Record<string, unknown> | null): boolean {
+    if (!info) return false;
+    const flatCandidates: Record<string, unknown> = { ...info };
+    for (const nestedKey of ['sdCardInfo', 'sdcardInfo', 'storage', 'storageInfo', 'emmcInfo']) {
+      const nested = info[nestedKey];
+      if (nested && typeof nested === 'object') {
+        Object.assign(flatCandidates, nested as Record<string, unknown>);
+      }
+    }
+    const availKeys = [
+      'sdAvailableMb',
+      'availableSize',
+      'availableSpace',
+      'sdAvailableSize',
+      'sdAvailable',
+      'freeSize',
+      'freeSpace',
+      'emmcAvailable',
+      'emmcFree',
+      'availSize',
+    ];
+    const totalKeys = [
+      'sdTotalMb',
+      'totalSize',
+      'totalSpace',
+      'sdTotalSize',
+      'sdTotal',
+      'capacity',
+      'emmcTotal',
+    ];
+    let availMb: number | null = null;
+    let totalMb: number | null = null;
+    for (const k of availKeys) {
+      if (k in flatCandidates) {
+        const v = this.normalizeStorageMb(flatCandidates[k], k);
+        if (v !== null) {
+          availMb = v;
+          break;
+        }
+      }
+    }
+    for (const k of totalKeys) {
+      if (k in flatCandidates) {
+        const v = this.normalizeStorageMb(flatCandidates[k], k);
+        if (v !== null) {
+          totalMb = v;
+          break;
+        }
+      }
+    }
+    if (totalMb !== null && totalMb > 0) {
+      this.state.sdTotalMb = totalMb;
+      this.state.sdAvailableMb = availMb ?? this.state.sdAvailableMb;
+      this.state.storageSource = 'deviceInfo';
+      return true;
+    }
+    return false;
+  }
+
   private async fetchDeviceInfo(host: string): Promise<Record<string, unknown> | null> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 4500);
@@ -302,13 +527,191 @@ export class DwarfScopeManager extends EventEmitter {
     }
   }
 
-  public async connect(rawHost: string, modelOverride?: DwarfModelKey): Promise<DwarfTelemetrySnapshot> {
+  private async fetchSdCardHttpInfo(host: string): Promise<void> {
+    for (const endpoint of ['/sdCardInfo', '/getSdCardInfo', '/getStorageInfo']) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 2200);
+      try {
+        const resp = await fetch(`http://${host}:${API_PORT}${endpoint}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: '{}',
+          signal: controller.signal,
+        });
+        if (!resp.ok) continue;
+        const json = (await resp.json()) as { data?: Record<string, unknown> } & Record<string, unknown>;
+        const candidate = (json?.data && typeof json.data === 'object' ? json.data : json) as Record<
+          string,
+          unknown
+        >;
+        if (this.applyStorageFromInfoObject(candidate)) {
+          this.emitStatus();
+          return;
+        }
+      } catch {
+        // optional endpoint
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+  }
+
+  private scheduleSimTimer(fn: () => void, delayMs: number): NodeJS.Timeout {
+    const t = setTimeout(() => {
+      this.simTimers.delete(t);
+      if (this.simMode && this.state.connectionState === 'connected') {
+        fn();
+      }
+    }, delayMs);
+    this.simTimers.add(t);
+    return t;
+  }
+
+  private clearSimTimers(): void {
+    if (this.simTelemetryTimer) {
+      clearInterval(this.simTelemetryTimer);
+      this.simTelemetryTimer = null;
+    }
+    if (this.simCaptureTimer) {
+      clearInterval(this.simCaptureTimer);
+      this.simCaptureTimer = null;
+    }
+    if (this.simDarkTimer) {
+      clearInterval(this.simDarkTimer);
+      this.simDarkTimer = null;
+    }
+    if (this.simGotoTimer) {
+      clearInterval(this.simGotoTimer);
+      this.simGotoTimer = null;
+    }
+    if (this.realGotoTimer) {
+      clearInterval(this.realGotoTimer);
+      this.realGotoTimer = null;
+    }
+    for (const t of this.simTimers) {
+      clearTimeout(t);
+    }
+    this.simTimers.clear();
+  }
+
+  private stopGotoTimers(): void {
+    if (this.simGotoTimer) {
+      clearInterval(this.simGotoTimer);
+      this.simGotoTimer = null;
+    }
+    if (this.realGotoTimer) {
+      clearInterval(this.realGotoTimer);
+      this.realGotoTimer = null;
+    }
+  }
+
+  private syncPointingFromMotorOrFallback(sourceHint?: 'sim' | 'motor' | 'fallback'): void {
+    if (this.state.gotoState === 1 || this.state.gotoState === 4) return;
+    if (this.state.rotationDeg !== null && this.state.pitchDeg !== null) {
+      const lst = getLstDeg(Date.now(), this.observerLon);
+      const alt = pitchToAltitudeDeg(this.state.pitchDeg);
+      const eq = horizontalToEquatorialHours(alt, this.state.rotationDeg, lst, this.observerLat);
+      this.state.pointingRaHours = Number(eq.raHours.toFixed(5));
+      this.state.pointingDecDeg = Number(eq.decDeg.toFixed(4));
+      this.state.pointingSource = sourceHint ?? (this.simMode ? 'sim' : 'motor');
+    } else if (this.state.pointingRaHours === null || this.state.pointingDecDeg === null) {
+      const lst = getLstDeg(Date.now(), this.observerLon);
+      const alt = this.state.pitchDeg !== null ? pitchToAltitudeDeg(this.state.pitchDeg) : 45;
+      const eq = horizontalToEquatorialHours(alt, 180, lst, this.observerLat);
+      this.state.pointingRaHours = Number(eq.raHours.toFixed(5));
+      this.state.pointingDecDeg = Number(eq.decDeg.toFixed(4));
+      this.state.pointingSource = 'fallback';
+    }
+  }
+
+  public async connect(
+    rawHost: string,
+    modelOverride?: DwarfModelKey,
+    options?: {
+      simulate?: boolean;
+      lat?: number;
+      lon?: number;
+      fallbackRaHours?: number;
+      fallbackDecDeg?: number;
+    }
+  ): Promise<DwarfTelemetrySnapshot> {
+    if (typeof options?.lat === 'number' && Number.isFinite(options.lat)) {
+      this.observerLat = Math.max(-90, Math.min(90, options.lat));
+    }
+    if (typeof options?.lon === 'number' && Number.isFinite(options.lon)) {
+      this.observerLon = Math.max(-180, Math.min(180, options.lon));
+    }
+    const trimmedRaw = typeof rawHost === 'string' ? rawHost.trim() : '';
+    const wantsSim =
+      Boolean(options?.simulate) ||
+      trimmedRaw.toLowerCase() === 'sim' ||
+      trimmedRaw.toLowerCase() === '__sim__';
+
+    if (wantsSim) {
+      await this.disconnect(false);
+      this.simMode = true;
+      this.model = DWARF_MODELS[modelOverride ?? 'dwarfmini'];
+      const simHost = `SIM-${this.model.key.toUpperCase()}`;
+      const initRot = 180.0;
+      const initPitch = 45.0;
+      const lst = getLstDeg(Date.now(), this.observerLon);
+      const initEq = horizontalToEquatorialHours(initPitch, initRot, lst, this.observerLat);
+      this.state = {
+        ...this.createInitialSnapshot(),
+        connectionState: 'connected',
+        isSimulated: true,
+        host: simHost,
+        deviceName: `${this.model.name} (시뮬레이션)`,
+        deviceId: this.model.deviceId,
+        modelKey: this.model.key,
+        modelName: this.model.name,
+        filters: this.model.filters,
+        exposures: this.model.exposures,
+        gains: this.model.gains,
+        wideAstro: this.model.wideAstro,
+        fovWidthDeg: this.model.fovWidthDeg,
+        fovHeightDeg: this.model.fovHeightDeg,
+        batteryPct: 88,
+        chargingState: 0,
+        temperatureC: 24,
+        cmosTempTeleC: 25,
+        cmosTempWideC: 23,
+        sdAvailableMb: 48200,
+        sdTotalMb: 59400,
+        storageSource: 'sim',
+        bodyMode: 'azi',
+        shootingMode: 0,
+        rotationDeg: initRot,
+        pitchDeg: initPitch,
+        rotationLocked: false,
+        focusPosition: 625,
+        pointingRaHours: Number(initEq.raHours.toFixed(5)),
+        pointingDecDeg: Number(initEq.decDeg.toFixed(4)),
+        pointingSource: 'sim',
+        darkFramesTele: [
+          { exp: '15', gain: '60', bin: '1x1', tempC: 24 },
+          { exp: '30', gain: '80', bin: '1x1', tempC: 24 },
+          { exp: '60', gain: '80', bin: '1x1', tempC: 25 },
+        ],
+        lastPacketAt: Date.now(),
+      };
+      this.simTelemetryTimer = setInterval(() => {
+        if (!this.simMode || this.state.connectionState !== 'connected') return;
+        this.state.lastPacketAt = Date.now();
+        this.emitStatus();
+      }, 4000);
+      this.pushLog('ok', `${this.model.name} 시뮬레이션 모드 연결 완료 — 모든 제어 기능을 가상으로 테스트할 수 있습니다.`);
+      return this.getSnapshot();
+    }
+
     const host = validateDwarfHost(rawHost);
     await this.disconnect(false);
+    this.simMode = false;
 
     this.state = {
       ...this.createInitialSnapshot(),
       connectionState: 'connecting',
+      isSimulated: false,
       host,
       lastError: null,
     };
@@ -334,6 +737,23 @@ export class DwarfScopeManager extends EventEmitter {
     this.state.exposures = this.model.exposures;
     this.state.gains = this.model.gains;
     this.state.wideAstro = this.model.wideAstro;
+    this.state.fovWidthDeg = this.model.fovWidthDeg;
+    this.state.fovHeightDeg = this.model.fovHeightDeg;
+    if (
+      typeof options?.fallbackRaHours === 'number' &&
+      Number.isFinite(options.fallbackRaHours) &&
+      typeof options?.fallbackDecDeg === 'number' &&
+      Number.isFinite(options.fallbackDecDeg)
+    ) {
+      this.state.pointingRaHours = ((options.fallbackRaHours % 24) + 24) % 24;
+      this.state.pointingDecDeg = Math.max(-89.9, Math.min(89.9, options.fallbackDecDeg));
+      this.state.pointingSource = 'fallback';
+    } else {
+      this.syncPointingFromMotorOrFallback('fallback');
+    }
+    if (info) {
+      this.applyStorageFromInfoObject(info);
+    }
 
     if (info) {
       this.pushLog('info', `모델 확인: ${this.model.name} (${this.state.deviceName})`);
@@ -385,6 +805,9 @@ export class DwarfScopeManager extends EventEmitter {
         this.pushLog('ok', `${this.model.name} WebSocket 제어 연결 완료 (${host})`);
         resolve();
         void this.refreshInitialTelemetry();
+        if (this.state.sdTotalMb === null) {
+          void this.fetchSdCardHttpInfo(host);
+        }
       });
 
       ws.on('message', (data, isBinary) => {
@@ -446,12 +869,25 @@ export class DwarfScopeManager extends EventEmitter {
 
   public async disconnect(logAction = true): Promise<DwarfTelemetrySnapshot> {
     this.stopJoystickTimer();
-    const hadSocket = Boolean(this.ws);
+    this.stopGotoTimers();
+    const wasSim = this.simMode;
+    this.clearSimTimers();
+    this.simMode = false;
+    const hadSession = Boolean(this.ws) || wasSim;
     this.cleanupSocketOnly();
     this.state.connectionState = 'disconnected';
+    this.state.isSimulated = false;
     this.state.lastError = null;
-    if (logAction && hadSocket) {
-      this.pushLog('info', '망원경 연결을 해제했습니다.');
+    this.state.pointingRaHours = null;
+    this.state.pointingDecDeg = null;
+    this.state.pointingSource = 'unknown';
+    this.state.gotoStartRaHours = null;
+    this.state.gotoStartDecDeg = null;
+    this.state.gotoTargetRaHours = null;
+    this.state.gotoTargetDecDeg = null;
+    this.state.gotoProgress = null;
+    if (logAction && hadSession) {
+      this.pushLog('info', wasSim ? '시뮬레이션 연결을 해제했습니다.' : '망원경 연결을 해제했습니다.');
     } else {
       this.emitStatus();
     }
@@ -493,7 +929,10 @@ export class DwarfScopeManager extends EventEmitter {
     }, 5000);
   }
 
-  private ensureConnected(): WebSocket {
+  private ensureConnected(): WebSocket | null {
+    if (this.simMode && this.state.connectionState === 'connected') {
+      return null;
+    }
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
       throw new DwarfCommandError('먼저 DWARF 망원경에 연결해 주세요.', undefined, 409);
     }
@@ -502,6 +941,7 @@ export class DwarfScopeManager extends EventEmitter {
 
   private sendRaw(moduleId: number, cmd: number, data: Buffer = Buffer.alloc(0)): void {
     const ws = this.ensureConnected();
+    if (!ws) return;
     const packet = encodeWsPacket({
       majorVersion: this.model.header.majorVersion,
       minorVersion: this.model.header.minorVersion,
@@ -586,7 +1026,19 @@ export class DwarfScopeManager extends EventEmitter {
     await this.queryMotorPositions().catch(() => undefined);
   }
 
-  public async queryMotorPositions(): Promise<{ rotationDeg: number | null; pitchDeg: number | null }> {
+  public async queryMotorPositions(
+    manualTrigger = false
+  ): Promise<{ rotationDeg: number | null; pitchDeg: number | null }> {
+    if (this.simMode) {
+      this.ensureConnected();
+      this.emitStatus();
+      return {
+        rotationDeg: this.state.rotationDeg,
+        pitchDeg: this.state.pitchDeg,
+      };
+    }
+
+    let prevRotErr = this.state.rotationErrorCode;
     try {
       const rot = await this.callCommand(
         MODULE_ID.MOTOR,
@@ -594,8 +1046,22 @@ export class DwarfScopeManager extends EventEmitter {
         encodeReqMotorGetPosition(1),
         6000
       );
-      if (toInt(rot.get(2), 0) === 0 && rot.has(3)) {
+      const rotCode = toInt(rot.get(2), 0);
+      if (rotCode === 0 && rot.has(3)) {
         this.state.rotationDeg = toNumber(rot.get(3), 0);
+        this.state.rotationErrorCode = null;
+        this.state.rotationLocked = false;
+      } else if (rotCode !== 0) {
+        this.state.rotationErrorCode = rotCode;
+        if (rotCode === -14511) {
+          this.state.rotationLocked = true;
+        }
+        if (manualTrigger || prevRotErr !== rotCode) {
+          this.pushLog(
+            'warn',
+            `방위축(Motor 1) 각도 미표시: ${translateDwarfError(rotCode)} (별 정렬 문제가 아니라 원점 리셋/축 상태 응답입니다)`
+          );
+        }
       }
     } catch {
       // ignore timeout
@@ -607,12 +1073,17 @@ export class DwarfScopeManager extends EventEmitter {
         encodeReqMotorGetPosition(2),
         6000
       );
-      if (toInt(pitch.get(2), 0) === 0 && pitch.has(3)) {
+      const pitchCode = toInt(pitch.get(2), 0);
+      if (pitchCode === 0 && pitch.has(3)) {
         this.state.pitchDeg = toNumber(pitch.get(3), 0);
+        this.state.pitchErrorCode = null;
+      } else if (pitchCode !== 0) {
+        this.state.pitchErrorCode = pitchCode;
       }
     } catch {
       // ignore timeout
     }
+    this.syncPointingFromMotorOrFallback();
     this.emitStatus();
     return {
       rotationDeg: this.state.rotationDeg,
@@ -660,8 +1131,13 @@ export class DwarfScopeManager extends EventEmitter {
         break;
       }
       case DWARF_CMD.NOTIFY_SDCARD_INFO: {
-        if (map.has(1)) this.state.sdAvailableMb = toInt(map.get(1), 0);
-        if (map.has(2)) this.state.sdTotalMb = toInt(map.get(2), 0);
+        const avail = map.has(1) ? toInt(map.get(1), 0) : 0;
+        const total = map.has(2) ? toInt(map.get(2), 0) : 0;
+        if (total > 0) {
+          this.state.sdAvailableMb = avail;
+          this.state.sdTotalMb = total;
+          this.state.storageSource = 'sdcard';
+        }
         this.emitStatus();
         break;
       }
@@ -718,6 +1194,21 @@ export class DwarfScopeManager extends EventEmitter {
         if (name) this.state.activeTargetName = name;
         const prev = this.state.gotoState;
         this.state.gotoState = st;
+        if (st === 4 && this.state.gotoTargetRaHours !== null && this.state.gotoTargetDecDeg !== null) {
+          this.stopGotoTimers();
+          this.state.pointingRaHours = this.state.gotoTargetRaHours;
+          this.state.pointingDecDeg = this.state.gotoTargetDecDeg;
+          this.state.pointingSource = 'goto';
+          this.state.gotoProgress = 1;
+        } else if (st === 0 || st === 3) {
+          this.stopGotoTimers();
+          if (st === 0 && this.state.gotoTargetRaHours !== null && this.state.gotoTargetDecDeg !== null) {
+            this.state.pointingRaHours = this.state.gotoTargetRaHours;
+            this.state.pointingDecDeg = this.state.gotoTargetDecDeg;
+            this.state.pointingSource = 'goto';
+            this.state.gotoProgress = 1;
+          }
+        }
         if (st !== prev) {
           if (st === 1) this.pushLog('info', `${this.state.activeTargetName || '대상'} GoTo 이동 중...`);
           else if (st === 4) this.pushLog('info', 'GoTo 정밀 보정(플레이트 솔빙) 중...');
@@ -735,7 +1226,14 @@ export class DwarfScopeManager extends EventEmitter {
         const prev = this.state.trackingState;
         this.state.trackingState = st;
         if (st === 1) {
+          this.stopGotoTimers();
           this.state.gotoState = 0;
+          if (this.state.gotoTargetRaHours !== null && this.state.gotoTargetDecDeg !== null) {
+            this.state.pointingRaHours = this.state.gotoTargetRaHours;
+            this.state.pointingDecDeg = this.state.gotoTargetDecDeg;
+            this.state.pointingSource = 'goto';
+            this.state.gotoProgress = 1;
+          }
         }
         if (st !== prev) {
           if (st === 1) {
@@ -818,6 +1316,7 @@ export class DwarfScopeManager extends EventEmitter {
           const pos = toNumber(map.get(3), 0);
           if (id === 1) this.state.rotationDeg = pos;
           if (id === 2) this.state.pitchDeg = pos;
+          this.syncPointingFromMotorOrFallback();
           this.emitStatus();
         }
         break;
@@ -831,8 +1330,13 @@ export class DwarfScopeManager extends EventEmitter {
             const storageBuf = toBuf(devMap.get(4));
             if (storageBuf) {
               const sMap = fieldMap(decodeWireFields(storageBuf));
-              this.state.sdAvailableMb = toInt(sMap.get(1), 0);
-              this.state.sdTotalMb = toInt(sMap.get(2), 0);
+              const avail = toInt(sMap.get(1), 0);
+              const total = toInt(sMap.get(2), 0);
+              if (total > 0) {
+                this.state.sdAvailableMb = avail;
+                this.state.sdTotalMb = total;
+                this.state.storageSource = 'sdcard';
+              }
             }
             const tempBuf = toBuf(devMap.get(7));
             if (tempBuf) {
@@ -873,12 +1377,21 @@ export class DwarfScopeManager extends EventEmitter {
     if (!Number.isFinite(lon) || lon < -180 || lon > 180) {
       throw new DwarfValidationError('관측지 경도(-180 ~ 180)가 올바르지 않습니다.');
     }
+    this.observerLat = lat;
+    this.observerLon = lon;
     const tz = timezone?.trim() || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
     const utcOffsetHours = -new Date().getTimezoneOffset() / 60;
     const timestampSec = Math.floor(Date.now() / 1000);
 
     this.ensureConnected();
     this.pushLog('info', `시간·위치(${lat.toFixed(2)}°, ${lon.toFixed(2)}°) 및 천문 모드 초기화 중...`);
+
+    if (this.simMode) {
+      this.state.preparedAt = Date.now();
+      this.state.shootingMode = 2;
+      this.pushLog('ok', `[시뮬레이션] 관측지(${lat.toFixed(2)}°, ${lon.toFixed(2)}°)·시간(${tz}) 및 천문 모드 준비 완료`);
+      return this.getSnapshot();
+    }
 
     const rTime = await this.callCommand(
       MODULE_ID.SYSTEM,
@@ -936,6 +1449,23 @@ export class DwarfScopeManager extends EventEmitter {
     this.ensureConnected();
     this.state.calibrationState = 1;
     this.pushLog('info', '천문 캘리브레이션(별 정렬) 요청 전송');
+
+    if (this.simMode) {
+      this.scheduleSimTimer(() => {
+        if (this.state.calibrationState !== 1) return;
+        this.state.calibrationState = 4;
+        this.pushLog('info', '[시뮬레이션] 캘리브레이션 플레이트 솔빙(별 인식) 중...');
+      }, 1100);
+      this.scheduleSimTimer(() => {
+        if (this.state.calibrationState === 0) return;
+        this.state.calibrationState = 0;
+        this.state.calibrationAzi = this.state.rotationDeg ?? 180;
+        this.state.calibrationAlt = this.state.pitchDeg ?? 45;
+        this.pushLog('ok', '[시뮬레이션] 천문 캘리브레이션(별 정렬) 완료');
+      }, 2600);
+      return this.getSnapshot();
+    }
+
     this.sendRaw(MODULE_ID.ASTRO, DWARF_CMD.ASTRO_START_CALIBRATION, Buffer.alloc(0));
 
     // Watch briefly (2s) for an immediate synchronous refusal code
@@ -963,7 +1493,9 @@ export class DwarfScopeManager extends EventEmitter {
 
   public async stopCalibration(): Promise<DwarfTelemetrySnapshot> {
     this.ensureConnected();
-    this.sendRaw(MODULE_ID.ASTRO, DWARF_CMD.ASTRO_STOP_CALIBRATION, Buffer.alloc(0));
+    if (!this.simMode) {
+      this.sendRaw(MODULE_ID.ASTRO, DWARF_CMD.ASTRO_STOP_CALIBRATION, Buffer.alloc(0));
+    }
     this.state.calibrationState = 0;
     this.pushLog('info', '캘리브레이션 중단 요청');
     return this.getSnapshot();
@@ -973,6 +1505,18 @@ export class DwarfScopeManager extends EventEmitter {
     this.ensureConnected();
     this.state.autofocusState = 1;
     this.pushLog('info', fast ? '빠른 무한대 자동 초점(Fast AF) 시작' : '정밀 천문 자동 초점(Slow AF) 시작');
+
+    if (this.simMode) {
+      this.scheduleSimTimer(() => {
+        if (this.state.autofocusState !== 1) return;
+        this.state.autofocusState = 0;
+        const baseFocus = this.state.focusPosition ?? 625;
+        this.state.focusPosition = baseFocus + (fast ? 2 : 5);
+        this.pushLog('ok', `[시뮬레이션] 자동 초점 완료 (초점 위치 ${this.state.focusPosition})`);
+      }, fast ? 1400 : 2600);
+      return this.getSnapshot();
+    }
+
     this.sendRaw(
       MODULE_ID.FOCUS,
       DWARF_CMD.FOCUS_START_ASTRO_AUTO_FOCUS,
@@ -1002,7 +1546,9 @@ export class DwarfScopeManager extends EventEmitter {
 
   public async stopAutofocus(): Promise<DwarfTelemetrySnapshot> {
     this.ensureConnected();
-    this.sendRaw(MODULE_ID.FOCUS, DWARF_CMD.FOCUS_STOP_ASTRO_AUTO_FOCUS, Buffer.alloc(0));
+    if (!this.simMode) {
+      this.sendRaw(MODULE_ID.FOCUS, DWARF_CMD.FOCUS_STOP_ASTRO_AUTO_FOCUS, Buffer.alloc(0));
+    }
     this.state.autofocusState = 0;
     this.pushLog('info', '자동 초점 중단 요청');
     return this.getSnapshot();
@@ -1019,16 +1565,123 @@ export class DwarfScopeManager extends EventEmitter {
   }): Promise<DwarfTelemetrySnapshot> {
     this.ensureConnected();
     const cleanName = String(params.name || 'Target').trim().slice(0, 80) || 'Target';
+    const { raHours, decDeg } = params;
+
+    if (typeof params.lat === 'number' && Number.isFinite(params.lat)) {
+      this.observerLat = Math.max(-90, Math.min(90, params.lat));
+    }
+    if (typeof params.lon === 'number' && Number.isFinite(params.lon)) {
+      this.observerLon = Math.max(-180, Math.min(180, params.lon));
+    }
+
+    if (!params.solarSystemId) {
+      if (!Number.isFinite(raHours) || raHours < 0 || raHours >= 24.0001) {
+        throw new DwarfValidationError('적경(RA)은 0~24시간 범위여야 합니다.');
+      }
+      if (!Number.isFinite(decDeg) || decDeg < -90 || decDeg > 90) {
+        throw new DwarfValidationError('적위(Dec)는 -90° ~ +90° 범위여야 합니다.');
+      }
+    }
+
+    const validTargetRa = Number.isFinite(raHours) ? ((raHours % 24) + 24) % 24 : (this.state.pointingRaHours ?? 0);
+    const validTargetDec = Number.isFinite(decDeg) ? Math.max(-89.9, Math.min(89.9, decDeg)) : (this.state.pointingDecDeg ?? 0);
+
+    this.stopGotoTimers();
+    this.syncPointingFromMotorOrFallback();
+    const startRa = this.state.pointingRaHours ?? validTargetRa;
+    const startDec = this.state.pointingDecDeg ?? validTargetDec;
+    this.state.gotoStartRaHours = startRa;
+    this.state.gotoStartDecDeg = startDec;
+    this.state.gotoTargetRaHours = validTargetRa;
+    this.state.gotoTargetDecDeg = validTargetDec;
+    this.state.gotoProgress = 0;
+
+    if (this.simMode) {
+      this.state.activeTargetName = cleanName;
+      this.state.gotoState = 1;
+      this.state.trackingState = 0;
+      this.pushLog('info', `[시뮬레이션] ${cleanName} 방향으로 GoTo 이동 시작...`);
+
+      const slewDurationMs = 2200;
+      const startedAt = Date.now();
+      this.simGotoTimer = setInterval(() => {
+        if (!this.simMode || this.state.connectionState !== 'connected' || this.state.gotoState !== 1) {
+          this.stopGotoTimers();
+          return;
+        }
+        const rawT = Math.min(1, (Date.now() - startedAt) / slewDurationMs);
+        const eased = rawT < 0.5 ? 2 * rawT * rawT : 1 - Math.pow(-2 * rawT + 2, 2) / 2;
+        const pos = slerpEquatorialHours(startRa, startDec, validTargetRa, validTargetDec, eased);
+        const lst = getLstDeg(Date.now(), this.observerLon);
+        const hz = equatorialHoursToHorizontal(pos.raHours, pos.decDeg, lst, this.observerLat);
+        this.state.pointingRaHours = Number(pos.raHours.toFixed(5));
+        this.state.pointingDecDeg = Number(pos.decDeg.toFixed(4));
+        this.state.pointingSource = 'sim';
+        this.state.gotoProgress = Number(eased.toFixed(3));
+        this.state.rotationDeg = Number(hz.azDeg.toFixed(1));
+        this.state.pitchDeg = Number(Math.max(0, Math.min(90, hz.altDeg)).toFixed(1));
+
+        if (rawT >= 1) {
+          this.stopGotoTimers();
+          this.state.gotoState = 4;
+          this.state.gotoProgress = 1;
+          this.pushLog('info', `[시뮬레이션] ${cleanName} 정밀 플레이트 솔빙 보정 중...`);
+          this.scheduleSimTimer(() => {
+            if (this.state.gotoState === 0) return;
+            this.state.gotoState = 0;
+            this.state.trackingState = 1;
+            this.state.pointingRaHours = validTargetRa;
+            this.state.pointingDecDeg = validTargetDec;
+            this.pushLog('ok', `[시뮬레이션] ${cleanName} 도입 완료 — 자동 추적 중`);
+          }, 700);
+        } else {
+          this.emitStatus();
+        }
+      }, 65);
+      return this.getSnapshot();
+    }
+
+    const startRealGotoProgress = () => {
+      this.realGotoStartedAt = Date.now();
+      this.realMotorPollCounter = 0;
+      this.realGotoTimer = setInterval(() => {
+        if (this.simMode || this.state.connectionState !== 'connected') {
+          this.stopGotoTimers();
+          return;
+        }
+        if (this.state.gotoState !== 1) {
+          this.stopGotoTimers();
+          return;
+        }
+        const elapsed = Date.now() - this.realGotoStartedAt;
+        // Smoothly slew visual reticle along great-circle path toward target (~8s typical slew),
+        // pausing at 94% until hardware plate-solving / tracking confirms arrival.
+        const rawT = Math.min(0.94, elapsed / 7500);
+        const eased = 1 - Math.pow(1 - rawT, 2);
+        const pos = slerpEquatorialHours(startRa, startDec, validTargetRa, validTargetDec, eased);
+        this.state.pointingRaHours = Number(pos.raHours.toFixed(5));
+        this.state.pointingDecDeg = Number(pos.decDeg.toFixed(4));
+        this.state.pointingSource = 'goto';
+        this.state.gotoProgress = Number(eased.toFixed(3));
+        this.realMotorPollCounter += 1;
+        if (this.realMotorPollCounter % 4 === 0) {
+          void this.queryMotorPositions().catch(() => undefined);
+        } else {
+          this.emitStatus();
+        }
+      }, 150);
+    };
 
     const solarIndex = params.solarSystemId ? SOLAR_SYSTEM_TARGET[params.solarSystemId] : undefined;
     if (solarIndex !== undefined) {
-      const lat = params.lat ?? 37.5665;
-      const lon = params.lon ?? 126.978;
+      const lat = params.lat ?? this.observerLat;
+      const lon = params.lon ?? this.observerLon;
       if (!Number.isFinite(lat) || lat < -90 || lat > 90 || !Number.isFinite(lon) || lon < -180 || lon > 180) {
         throw new DwarfValidationError('관측지 위도/경도 값이 올바르지 않습니다.');
       }
       this.state.activeTargetName = cleanName;
       this.state.gotoState = 1;
+      this.state.trackingState = 0;
       this.pushLog('info', `태양계 천체 GoTo 전송: ${cleanName}`);
       this.sendRaw(
         MODULE_ID.ASTRO,
@@ -1041,6 +1694,7 @@ export class DwarfScopeManager extends EventEmitter {
         const code = toInt(map.get(1), 0);
         if (code !== 0) {
           this.state.gotoState = 0;
+          this.state.gotoProgress = null;
           const msg = `태양계 GoTo 실패: ${translateDwarfError(code)}`;
           this.pushLog('error', msg);
           throw new DwarfCommandError(msg, code, 502);
@@ -1048,19 +1702,13 @@ export class DwarfScopeManager extends EventEmitter {
       } catch (err) {
         if (!(err instanceof DwarfCommandError && err.statusCode === 504)) throw err;
       }
+      startRealGotoProgress();
       return this.getSnapshot();
-    }
-
-    const { raHours, decDeg } = params;
-    if (!Number.isFinite(raHours) || raHours < 0 || raHours >= 24.0001) {
-      throw new DwarfValidationError('적경(RA)은 0~24시간 범위여야 합니다.');
-    }
-    if (!Number.isFinite(decDeg) || decDeg < -90 || decDeg > 90) {
-      throw new DwarfValidationError('적위(Dec)는 -90° ~ +90° 범위여야 합니다.');
     }
 
     this.state.activeTargetName = cleanName;
     this.state.gotoState = 1;
+    this.state.trackingState = 0;
     this.pushLog(
       'info',
       `GoTo 시작: ${cleanName} (RA ${raHours.toFixed(4)}h, Dec ${decDeg >= 0 ? '+' : ''}${decDeg.toFixed(3)}°)`
@@ -1077,6 +1725,7 @@ export class DwarfScopeManager extends EventEmitter {
       const code = toInt(map.get(1), 0);
       if (code !== 0) {
         this.state.gotoState = 0;
+        this.state.gotoProgress = null;
         const msg = `GoTo 거절: ${translateDwarfError(code)}`;
         this.pushLog('error', msg);
         throw new DwarfCommandError(msg, code, 502);
@@ -1085,13 +1734,18 @@ export class DwarfScopeManager extends EventEmitter {
       if (!(err instanceof DwarfCommandError && err.statusCode === 504)) throw err;
     }
 
+    startRealGotoProgress();
     return this.getSnapshot();
   }
 
   public async stopGoto(): Promise<DwarfTelemetrySnapshot> {
     this.ensureConnected();
-    this.sendRaw(MODULE_ID.ASTRO, DWARF_CMD.ASTRO_STOP_GOTO, Buffer.alloc(0));
+    this.stopGotoTimers();
+    if (!this.simMode) {
+      this.sendRaw(MODULE_ID.ASTRO, DWARF_CMD.ASTRO_STOP_GOTO, Buffer.alloc(0));
+    }
     this.state.gotoState = 0;
+    this.state.gotoProgress = null;
     this.pushLog('info', 'GoTo 정지 요청 전송');
     return this.getSnapshot();
   }
@@ -1122,40 +1776,45 @@ export class DwarfScopeManager extends EventEmitter {
       );
     }
 
-    const rExp = await this.callCommand(
-      MODULE_ID.CAMERA_PARAMS,
-      DWARF_CMD.PARAM_SET_EXPOSURE,
-      encodeReqSetExposureOrGain(PARAM_ID.ASTRO_EXPOSURE, expOption.index, 1)
-    );
-    this.assertReplyOk('노출 설정', rExp);
-
-    const rGain = await this.callCommand(
-      MODULE_ID.CAMERA_PARAMS,
-      DWARF_CMD.PARAM_SET_GAIN,
-      encodeReqSetExposureOrGain(PARAM_ID.ASTRO_GAIN, gainOption.value, 1)
-    );
-    this.assertReplyOk('게인 설정', rGain);
-
-    const rFilter = await this.callCommand(
-      MODULE_ID.CAMERA_PARAMS,
-      DWARF_CMD.PARAM_SET_GENERAL_INT_PARAM,
-      encodeReqSetGeneralIntParam(PARAM_ID.ASTRO_IR_FILTER_TELE, filterOption.index)
-    );
-    this.assertReplyOk('필터 설정', rFilter);
-
     let stackCount = this.state.lastCaptureParams?.stackCount ?? 100;
     if (params.stackCount !== undefined) {
       const sc = Math.trunc(Number(params.stackCount));
       if (!Number.isInteger(sc) || sc < 1 || sc > 999) {
         throw new DwarfValidationError('스태킹 매수는 1~999 사이여야 합니다.');
       }
-      const rCount = await this.callCommand(
+      stackCount = sc;
+    }
+
+    if (!this.simMode) {
+      const rExp = await this.callCommand(
+        MODULE_ID.CAMERA_PARAMS,
+        DWARF_CMD.PARAM_SET_EXPOSURE,
+        encodeReqSetExposureOrGain(PARAM_ID.ASTRO_EXPOSURE, expOption.index, 1)
+      );
+      this.assertReplyOk('노출 설정', rExp);
+
+      const rGain = await this.callCommand(
+        MODULE_ID.CAMERA_PARAMS,
+        DWARF_CMD.PARAM_SET_GAIN,
+        encodeReqSetExposureOrGain(PARAM_ID.ASTRO_GAIN, gainOption.value, 1)
+      );
+      this.assertReplyOk('게인 설정', rGain);
+
+      const rFilter = await this.callCommand(
         MODULE_ID.CAMERA_PARAMS,
         DWARF_CMD.PARAM_SET_GENERAL_INT_PARAM,
-        encodeReqSetGeneralIntParam(PARAM_ID.ASTRO_STACK_COUNT_TELE, sc)
+        encodeReqSetGeneralIntParam(PARAM_ID.ASTRO_IR_FILTER_TELE, filterOption.index)
       );
-      this.assertReplyOk('목표 매수 설정', rCount);
-      stackCount = sc;
+      this.assertReplyOk('필터 설정', rFilter);
+
+      if (params.stackCount !== undefined) {
+        const rCount = await this.callCommand(
+          MODULE_ID.CAMERA_PARAMS,
+          DWARF_CMD.PARAM_SET_GENERAL_INT_PARAM,
+          encodeReqSetGeneralIntParam(PARAM_ID.ASTRO_STACK_COUNT_TELE, stackCount)
+        );
+        this.assertReplyOk('목표 매수 설정', rCount);
+      }
     }
 
     this.state.lastCaptureParams = {
@@ -1164,6 +1823,7 @@ export class DwarfScopeManager extends EventEmitter {
       filterKey: filterOption.key,
       stackCount,
     };
+    this.state.totalFrameCount = stackCount;
     this.pushLog(
       'ok',
       `촬영 파라미터 적용: 노출 ${expOption.name}s · 게인 ${gainOption.value} · ${filterOption.label} · ${stackCount}장`
@@ -1182,7 +1842,39 @@ export class DwarfScopeManager extends EventEmitter {
     this.state.captureState = 1;
     this.state.stackedCount = 0;
     this.state.currentFrameCount = 0;
+    const goal = this.state.lastCaptureParams?.stackCount ?? (this.state.totalFrameCount || 100);
+    this.state.totalFrameCount = goal;
     this.pushLog('info', `라이브 스태킹 촬영 시작 요청 (${filterOption.label})`);
+
+    if (this.simMode) {
+      if (this.simCaptureTimer) clearInterval(this.simCaptureTimer);
+      this.simCaptureTimer = setInterval(() => {
+        if (!this.simMode || this.state.connectionState !== 'connected' || this.state.captureState !== 1) {
+          if (this.simCaptureTimer) {
+            clearInterval(this.simCaptureTimer);
+            this.simCaptureTimer = null;
+          }
+          return;
+        }
+        this.state.currentFrameCount += 1;
+        this.state.stackedCount = Math.min(goal, this.state.stackedCount + 1);
+        if (this.state.sdAvailableMb !== null && this.state.sdAvailableMb > 20) {
+          this.state.sdAvailableMb -= 12;
+        }
+        if (this.state.stackedCount >= goal) {
+          this.state.captureState = 0;
+          if (this.simCaptureTimer) {
+            clearInterval(this.simCaptureTimer);
+            this.simCaptureTimer = null;
+          }
+          this.pushLog('ok', `[시뮬레이션] 라이브 스태킹 ${goal}장 촬영 완료`);
+        } else {
+          this.emitStatus();
+        }
+      }, 1200);
+      return this.getSnapshot();
+    }
+
     this.sendRaw(
       MODULE_ID.ASTRO,
       DWARF_CMD.ASTRO_START_CAPTURE_RAW_LIVE_STACKING,
@@ -1208,11 +1900,17 @@ export class DwarfScopeManager extends EventEmitter {
 
   public async stopCapture(): Promise<DwarfTelemetrySnapshot> {
     this.ensureConnected();
-    this.sendRaw(
-      MODULE_ID.ASTRO,
-      DWARF_CMD.ASTRO_STOP_CAPTURE_RAW_LIVE_STACKING,
-      Buffer.alloc(0)
-    );
+    if (this.simCaptureTimer) {
+      clearInterval(this.simCaptureTimer);
+      this.simCaptureTimer = null;
+    }
+    if (!this.simMode) {
+      this.sendRaw(
+        MODULE_ID.ASTRO,
+        DWARF_CMD.ASTRO_STOP_CAPTURE_RAW_LIVE_STACKING,
+        Buffer.alloc(0)
+      );
+    }
     this.state.captureState = 0;
     this.pushLog('info', '라이브 스태킹 촬영 중지 요청 전송');
     return this.getSnapshot();
@@ -1220,6 +1918,11 @@ export class DwarfScopeManager extends EventEmitter {
 
   public async fetchDarkFrames(wide = false): Promise<DwarfDarkFrameItem[]> {
     this.ensureConnected();
+    if (this.simMode) {
+      const rows = wide ? this.state.darkFramesWide : this.state.darkFramesTele;
+      this.pushLog('info', `[시뮬레이션] ${wide ? '광각' : '망원'} 다크프레임 ${rows.length}건 조회`);
+      return [...rows];
+    }
     const cmd = wide
       ? DWARF_CMD.ASTRO_GET_WIDE_DARK_FRAME_LIST
       : DWARF_CMD.ASTRO_GET_DARK_FRAME_LIST;
@@ -1265,11 +1968,57 @@ export class DwarfScopeManager extends EventEmitter {
       throw new DwarfValidationError('다크프레임 매수는 1~50장 사이여야 합니다.');
     }
 
+    this.state.darkCaptureState = 1;
+    this.state.darkProgressPct = 0;
+
+    if (this.simMode) {
+      this.pushLog(
+        'info',
+        `[시뮬레이션] ${params.wide ? '광각' : '망원'} 다크프레임 촬영 시작 (${expOption.name}s · 게인 ${gainOption.value} · ${frames}장)`
+      );
+      if (this.simDarkTimer) clearInterval(this.simDarkTimer);
+      let step = 0;
+      this.simDarkTimer = setInterval(() => {
+        if (!this.simMode || this.state.connectionState !== 'connected') {
+          if (this.simDarkTimer) {
+            clearInterval(this.simDarkTimer);
+            this.simDarkTimer = null;
+          }
+          return;
+        }
+        step += 1;
+        this.state.darkProgressPct = Math.min(100, step * 25);
+        this.state.darkRemainingSec = Math.max(0, (4 - step) * 1);
+        if (step >= 4) {
+          if (this.simDarkTimer) {
+            clearInterval(this.simDarkTimer);
+            this.simDarkTimer = null;
+          }
+          this.state.darkCaptureState = 0;
+          this.state.darkProgressPct = null;
+          this.state.darkRemainingSec = null;
+          const item: DwarfDarkFrameItem = {
+            exp: expOption.name,
+            gain: String(gainOption.value),
+            bin: '1x1',
+            tempC: this.state.cmosTempTeleC ?? 24,
+          };
+          if (params.wide) {
+            this.state.darkFramesWide = [item, ...this.state.darkFramesWide];
+          } else {
+            this.state.darkFramesTele = [item, ...this.state.darkFramesTele];
+          }
+          this.pushLog('ok', '[시뮬레이션] 마스터 다크프레임 생성 완료');
+        } else {
+          this.emitStatus();
+        }
+      }, 650);
+      return this.getSnapshot();
+    }
+
     const cmd = params.wide
       ? DWARF_CMD.ASTRO_START_CAPTURE_WIDE_RAW_DARK_WITH_PARAM
       : DWARF_CMD.ASTRO_START_CAPTURE_RAW_DARK_WITH_PARAM;
-    this.state.darkCaptureState = 1;
-    this.state.darkProgressPct = 0;
     this.sendRaw(
       MODULE_ID.ASTRO,
       cmd,
@@ -1285,6 +2034,16 @@ export class DwarfScopeManager extends EventEmitter {
   public async motorReset(): Promise<DwarfTelemetrySnapshot> {
     this.ensureConnected();
     this.pushLog('info', '모터 원점 리셋(회전축/고도축) 시작...');
+    if (this.simMode) {
+      this.state.rotationLocked = false;
+      this.state.rotationErrorCode = null;
+      this.state.pitchErrorCode = null;
+      this.state.rotationDeg = 180.0;
+      this.state.pitchDeg = 0.0;
+      this.pushLog('ok', '[시뮬레이션] 모터 원점 리셋 완료 (180.0° / 0.0°)');
+      return this.getSnapshot();
+    }
+
     const rot = await this.callCommand(
       MODULE_ID.MOTOR,
       DWARF_CMD.STEP_MOTOR_RESET,
@@ -1294,9 +2053,11 @@ export class DwarfScopeManager extends EventEmitter {
     const rotCode = toInt(rot.get(2), 0);
     if (rotCode === -14511) {
       this.state.rotationLocked = true;
+      this.state.rotationErrorCode = -14511;
       this.pushLog('warn', '적도의(EQ) 모드에서는 회전축 리셋이 잠겨 있어 건너뜁니다.');
     } else {
       this.state.rotationLocked = false;
+      this.state.rotationErrorCode = null;
       this.assertReplyOk('회전축 리셋', rot, 2);
     }
 
@@ -1316,6 +2077,13 @@ export class DwarfScopeManager extends EventEmitter {
     this.ensureConnected();
     if (!Number.isFinite(positionDeg) || positionDeg < -360 || positionDeg > 360) {
       throw new DwarfValidationError('이동 목표 각도는 -360° ~ +360° 범위여야 합니다.');
+    }
+    if (this.simMode) {
+      if (motorId === 1) this.state.rotationDeg = ((positionDeg % 360) + 360) % 360;
+      else this.state.pitchDeg = Math.max(0, Math.min(180, positionDeg));
+      this.syncPointingFromMotorOrFallback('sim');
+      this.pushLog('ok', `[시뮬레이션] ${motorId === 1 ? '방위축' : '고도축'} ${positionDeg.toFixed(1)}° 이동 완료`);
+      return this.getSnapshot();
     }
     const res = await this.callCommand(
       MODULE_ID.MOTOR,
@@ -1350,6 +2118,12 @@ export class DwarfScopeManager extends EventEmitter {
         `${this.model.name} 모델의 경통 닫기 각도는 아직 고정값이 없어 지원되지 않습니다.`
       );
     }
+    if (this.simMode) {
+      this.state.pitchDeg = this.model.pitchClosed;
+      this.syncPointingFromMotorOrFallback('sim');
+      this.pushLog('ok', '[시뮬레이션] 경통 닫기 완료');
+      return this.getSnapshot();
+    }
     const res = await this.callCommand(
       MODULE_ID.MOTOR,
       DWARF_CMD.STEP_MOTOR_RUN_TO,
@@ -1359,6 +2133,103 @@ export class DwarfScopeManager extends EventEmitter {
     this.assertReplyOk('경통 닫기', res, 2);
     await this.queryMotorPositions();
     this.pushLog('ok', '경통 닫기 완료');
+    return this.getSnapshot();
+  }
+
+  private applySimulatedJoystickStep(angleDeg: number, length: number, dtSec: number): void {
+    const rad = (angleDeg * Math.PI) / 180;
+    const vx = Math.cos(rad) * length;
+    const vy = Math.sin(rad) * length;
+    const speedDegPerSec = 24;
+    const curRot = this.state.rotationDeg ?? 180;
+    const curPitch = this.state.pitchDeg ?? 45;
+    if (!this.state.rotationLocked) {
+      const nextRot = ((curRot + vx * speedDegPerSec * dtSec) % 360 + 360) % 360;
+      this.state.rotationDeg = Number(nextRot.toFixed(1));
+    }
+    const nextPitch = Math.max(0, Math.min(180, curPitch + vy * speedDegPerSec * dtSec));
+    this.state.pitchDeg = Number(nextPitch.toFixed(1));
+    this.syncPointingFromMotorOrFallback('sim');
+    this.emitStatus();
+  }
+
+  public async startJoystickStream(
+    angleDeg: number,
+    length: number
+  ): Promise<DwarfTelemetrySnapshot> {
+    this.ensureConnected();
+    if (!Number.isFinite(angleDeg) || angleDeg < 0 || angleDeg > 360) {
+      throw new DwarfValidationError('조이스틱 각도는 0~360° 범위여야 합니다.');
+    }
+    if (!Number.isFinite(length) || length <= 0 || length > 1) {
+      throw new DwarfValidationError('조이스틱 강도는 0 초과 ~ 1.0 이하 범위여야 합니다.');
+    }
+    this.stopJoystickTimer();
+    this.activeJoystickVector = { angleDeg, length, updatedAt: Date.now() };
+
+    if (this.simMode) {
+      this.applySimulatedJoystickStep(angleDeg, length, 0.09);
+      this.joystickStreamTimer = setInterval(() => {
+        const vec = this.activeJoystickVector;
+        if (!vec || !this.simMode || this.state.connectionState !== 'connected') {
+          this.stopJoystickStreamTimerOnly();
+          return;
+        }
+        if (Date.now() - vec.updatedAt > 3500) {
+          this.activeJoystickVector = null;
+          this.stopJoystickStreamTimerOnly();
+          return;
+        }
+        this.applySimulatedJoystickStep(vec.angleDeg, vec.length, 0.1);
+      }, 100);
+      return this.getSnapshot();
+    }
+
+    const sendCurrent = () => {
+      const vec = this.activeJoystickVector;
+      if (!vec) return;
+      const payload = encodeReqMotorServiceJoystick(vec.angleDeg, vec.length);
+      this.sendRaw(MODULE_ID.MOTOR, DWARF_CMD.STEP_MOTOR_SERVICE_JOYSTICK, payload);
+    };
+    sendCurrent();
+
+    this.joystickStreamTimer = setInterval(() => {
+      const vec = this.activeJoystickVector;
+      if (!vec || !this.ws || this.ws.readyState !== WebSocket.OPEN) {
+        this.stopJoystickStreamTimerOnly();
+        return;
+      }
+      if (Date.now() - vec.updatedAt > 3500) {
+        // Safety watchdog stop if client connection drops mid-drag
+        this.activeJoystickVector = null;
+        this.stopJoystickStreamTimerOnly();
+        try {
+          this.sendRaw(MODULE_ID.MOTOR, DWARF_CMD.STEP_MOTOR_SERVICE_JOYSTICK_STOP, Buffer.alloc(0));
+        } catch {
+          // ignore
+        }
+        return;
+      }
+      try {
+        sendCurrent();
+      } catch {
+        this.stopJoystickStreamTimerOnly();
+      }
+    }, 90);
+
+    return this.getSnapshot();
+  }
+
+  public async stopJoystickStream(): Promise<DwarfTelemetrySnapshot> {
+    this.ensureConnected();
+    this.activeJoystickVector = null;
+    this.stopJoystickStreamTimerOnly();
+    if (!this.simMode) {
+      this.sendRaw(MODULE_ID.MOTOR, DWARF_CMD.STEP_MOTOR_SERVICE_JOYSTICK_STOP, Buffer.alloc(0));
+      await this.queryMotorPositions().catch(() => undefined);
+    } else {
+      this.emitStatus();
+    }
     return this.getSnapshot();
   }
 
@@ -1376,6 +2247,11 @@ export class DwarfScopeManager extends EventEmitter {
     }
     const clampedMs = Math.max(100, Math.min(3000, Math.trunc(durationMs)));
     this.stopJoystickTimer();
+
+    if (this.simMode) {
+      this.applySimulatedJoystickStep(angleDeg, length, clampedMs / 1000);
+      return this.getSnapshot();
+    }
 
     const payload = encodeReqMotorServiceJoystick(angleDeg, length);
     this.sendRaw(MODULE_ID.MOTOR, DWARF_CMD.STEP_MOTOR_SERVICE_JOYSTICK, payload);
@@ -1413,16 +2289,181 @@ export class DwarfScopeManager extends EventEmitter {
 
   public async motorStopAll(): Promise<DwarfTelemetrySnapshot> {
     this.ensureConnected();
+    this.activeJoystickVector = null;
     this.stopJoystickTimer();
-    this.sendRaw(MODULE_ID.MOTOR, DWARF_CMD.STEP_MOTOR_SERVICE_JOYSTICK_STOP, Buffer.alloc(0));
-    this.sendRaw(MODULE_ID.MOTOR, DWARF_CMD.STEP_MOTOR_STOP, encodeReqMotorStop(1));
-    this.sendRaw(MODULE_ID.MOTOR, DWARF_CMD.STEP_MOTOR_STOP, encodeReqMotorStop(2));
-    this.pushLog('info', '모터 정지 명령 전송');
-    await this.queryMotorPositions().catch(() => undefined);
+    if (!this.simMode) {
+      this.sendRaw(MODULE_ID.MOTOR, DWARF_CMD.STEP_MOTOR_SERVICE_JOYSTICK_STOP, Buffer.alloc(0));
+      this.sendRaw(MODULE_ID.MOTOR, DWARF_CMD.STEP_MOTOR_STOP, encodeReqMotorStop(1));
+      this.sendRaw(MODULE_ID.MOTOR, DWARF_CMD.STEP_MOTOR_STOP, encodeReqMotorStop(2));
+      this.pushLog('info', '모터 정지 명령 전송');
+      await this.queryMotorPositions().catch(() => undefined);
+    } else {
+      this.pushLog('info', '[시뮬레이션] 모터 정지 완료');
+    }
     return this.getSnapshot();
   }
 
+  public async fetchAlbumPhotos(): Promise<DwarfAlbumItem[]> {
+    this.ensureConnected();
+    if (this.simMode) {
+      const target = this.state.activeTargetName || 'M42_Orion';
+      const safeName = target.replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '') || 'AstroTarget';
+      return [
+        {
+          id: `sim_${safeName}_1`,
+          fileName: `${this.model.namePrefix}${safeName}_stack_${this.state.stackedCount || 24}f.png`,
+          title: `${target} 라이브 스태킹 (${this.state.stackedCount || 24}프레임)`,
+          mediaType: 'image',
+          capturedAt: Date.now() - 120000,
+          simulated: true,
+        },
+        {
+          id: 'sim_M31_Andromeda',
+          fileName: `${this.model.namePrefix}M31_Andromeda_30s_G80.png`,
+          title: 'M31 안드로메다 은하 (시뮬레이션 샘플)',
+          mediaType: 'image',
+          capturedAt: Date.now() - 900000,
+          simulated: true,
+        },
+      ];
+    }
+
+    const host = this.state.host;
+    if (!host) return [];
+    const candidateEndpoints = ['/getMediaList', '/album/list', '/media/list', '/getAlbumList'];
+    for (const ep of candidateEndpoints) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 3500);
+      try {
+        const resp = await fetch(`http://${host}:${API_PORT}${ep}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ mediaType: 0, pageIndex: 0, pageSize: 30 }),
+          signal: controller.signal,
+        });
+        if (!resp.ok) continue;
+        const json = (await resp.json()) as { data?: unknown } & Record<string, unknown>;
+        const rawList = Array.isArray(json?.data)
+          ? json.data
+          : json?.data && typeof json.data === 'object' && Array.isArray((json.data as Record<string, unknown>).list)
+          ? ((json.data as Record<string, unknown>).list as unknown[])
+          : Array.isArray((json as Record<string, unknown>).list)
+          ? ((json as Record<string, unknown>).list as unknown[])
+          : null;
+        if (!rawList) continue;
+        const items: DwarfAlbumItem[] = [];
+        for (let i = 0; i < rawList.length; i++) {
+          const row = rawList[i] as Record<string, unknown>;
+          if (!row || typeof row !== 'object') continue;
+          const filePath = String(
+            row.filePath || row.path || row.url || row.mediaUrl || row.fileName || row.name || ''
+          ).trim();
+          const fileName =
+            String(row.fileName || row.name || filePath.split('/').pop() || `dwarf_${i + 1}.jpg`).trim();
+          const downloadUrl = filePath.startsWith('http')
+            ? filePath
+            : filePath
+            ? `http://${host}:${API_PORT}${filePath.startsWith('/') ? '' : '/'}${filePath}`
+            : undefined;
+          const thumbRaw = typeof row.thumbnail === 'string' ? row.thumbnail : typeof row.thumbUrl === 'string' ? row.thumbUrl : '';
+          const thumbnailUrl = thumbRaw
+            ? thumbRaw.startsWith('http')
+              ? thumbRaw
+              : `http://${host}:${API_PORT}${thumbRaw.startsWith('/') ? '' : '/'}${thumbRaw}`
+            : undefined;
+          items.push({
+            id: String(row.id ?? `${i}_${fileName}`),
+            fileName,
+            title: String(row.title || row.targetName || fileName),
+            mediaType: /\.fits?$/i.test(fileName) ? 'fits' : 'image',
+            thumbnailUrl,
+            downloadUrl,
+            sizeBytes: typeof row.fileSize === 'number' ? row.fileSize : undefined,
+            capturedAt: typeof row.createTime === 'number' ? row.createTime : undefined,
+          });
+        }
+        return items;
+      } catch {
+        // try next endpoint
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    return [];
+  }
+
+  public async openCameraStream(channel: 'tele' | 'wide'): Promise<void> {
+    this.ensureConnected();
+    if (this.simMode) return;
+    try {
+      await this.callCommand(
+        MODULE_ID.DEVICE_CONFIG,
+        DWARF_CMD.DEVICE_CONFIG_ENTER_CAMERA,
+        encodeReqEnterCamera(channel === 'wide' ? 0 : 1),
+        3500
+      ).catch(() => undefined);
+      this.sendRaw(
+        channel === 'wide' ? MODULE_ID.CAMERA_WIDE : MODULE_ID.CAMERA_TELE,
+        channel === 'wide' ? DWARF_CMD.CAMERA_WIDE_OPEN_CAMERA : DWARF_CMD.CAMERA_TELE_OPEN_CAMERA,
+        Buffer.alloc(0)
+      );
+    } catch {
+      // Non-fatal: stream endpoint may already be open on device
+    }
+  }
+
+  public getStreamCandidateUrls(channel: 'tele' | 'wide'): string[] {
+    this.ensureConnected();
+    if (this.simMode || !this.state.host) return [];
+    const host = this.state.host;
+    if (channel === 'wide') {
+      return [
+        `http://${host}:${STREAM_PORT}/secondstream`,
+        `http://${host}:${STREAM_PORT}/thirdstream`,
+      ];
+    }
+    return [
+      `http://${host}:${STREAM_PORT}/mainstream`,
+      `http://${host}:${STREAM_PORT}/thirdstream`,
+    ];
+  }
+
+  public async downloadAlbumUrl(rawUrl: string): Promise<{ buffer: Buffer; contentType: string }> {
+    this.ensureConnected();
+    const host = this.state.host;
+    let parsed: URL;
+    try {
+      parsed = new URL(rawUrl);
+    } catch {
+      throw new DwarfValidationError('유효한 DWARF 미디어 URL이 아닙니다.');
+    }
+    if (!host || parsed.hostname !== host || (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')) {
+      throw new DwarfValidationError('연결된 DWARF 망원경 주소의 파일만 다운로드할 수 있습니다.');
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15000);
+    try {
+      const resp = await fetch(parsed.toString(), { signal: controller.signal });
+      if (!resp.ok) {
+        throw new DwarfCommandError(`망원경 사진 다운로드 실패 (${resp.status})`, undefined, 502);
+      }
+      const arr = await resp.arrayBuffer();
+      const contentType = resp.headers.get('content-type') || 'image/jpeg';
+      return { buffer: Buffer.from(arr), contentType };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private stopJoystickStreamTimerOnly(): void {
+    if (this.joystickStreamTimer) {
+      clearInterval(this.joystickStreamTimer);
+      this.joystickStreamTimer = null;
+    }
+  }
+
   private stopJoystickTimer(): void {
+    this.stopJoystickStreamTimerOnly();
     if (this.joystickTimer) {
       clearInterval(this.joystickTimer);
       this.joystickTimer = null;

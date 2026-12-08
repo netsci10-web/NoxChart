@@ -17,6 +17,7 @@ import {
   Minus,
   MousePointer2,
   Plus,
+  RefreshCw,
   Route,
   Ruler,
   Search,
@@ -50,6 +51,7 @@ import {
   ChartViewState,
   DEFAULT_SENSOR_EXPORT_CAPTION,
   DeepSkyObject,
+  DwarfChartOverlayState,
   HipsSettings,
   LayerSettings,
   ObserverConfig,
@@ -198,7 +200,11 @@ interface StarChartCanvasProps {
   onToggleSessionItem?: (item: SelectedItem, targetListId?: string) => void;
   onJumpCardinal?: (azDeg: number) => void;
   dwarfConnected?: boolean;
+  dwarfCalibrating?: boolean;
+  dwarfOverlay?: DwarfChartOverlayState | null;
   onOpenDwarfControl?: () => void;
+  onDwarfStartCalibration?: () => void;
+  onDwarfStopCalibration?: () => void;
   onDwarfGotoPoint?: (payload: {
     name: string;
     raHours: number;
@@ -568,7 +574,11 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
       onToggleSessionItem,
       onJumpCardinal,
       dwarfConnected = false,
+      dwarfCalibrating = false,
+      dwarfOverlay = null,
       onOpenDwarfControl,
+      onDwarfStartCalibration,
+      onDwarfStopCalibration,
       onDwarfGotoPoint,
       asterismMode,
       asterismStore,
@@ -1745,7 +1755,8 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
                 showFinderCircles: starHopShowFinderCircles,
                 finderFovDeg: optics.finderFovDeg ?? 7.0,
               }
-            : undefined
+            : undefined,
+          dwarfOverlay
         );
         targetsRef.current = result.targets;
         setRenderStats((prev) => {
@@ -1811,6 +1822,7 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
       starHopHoverAnchor,
       starHopActiveLegIndex,
       starHopShowFinderCircles,
+      dwarfOverlay,
     ]);
 
     const findHitTarget = useCallback(
@@ -2961,7 +2973,7 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
         clickEff.rotationDeg
       );
       const clickEq = unprojectStereographic(x, y, clickProj);
-      const dwarfMenuExtraH = onOpenDwarfControl ? (dwarfConnected ? 68 : 34) : 0;
+      const dwarfMenuExtraH = onOpenDwarfControl ? (dwarfConnected ? 102 : 34) : 0;
 
       // In Asterism Drawing Mode:
       // Show the drawing menu (tools, props/layers, delete) + divider + original star chart menu.
@@ -3017,7 +3029,7 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
             : target?.kind === 'planet' && target.data.id === 'Sun'
             ? 34
             : 0;
-        const menuW = target ? 196 : 164;
+        const menuW = dwarfConnected ? (target ? 214 : 186) : target ? 196 : 164;
         const menuH = (target ? 496 : 374) + extraPlanetH + dwarfMenuExtraH;
         const clampedX = Math.max(8, Math.min(size.width - menuW - 8, x));
         const clampedY = Math.max(8, Math.min(size.height - menuH - 8, y));
@@ -3039,7 +3051,7 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
           : target?.kind === 'planet' && target.data.id === 'Sun'
           ? 34
           : 0;
-      const menuW = target ? 196 : 164;
+      const menuW = dwarfConnected ? (target ? 214 : 186) : target ? 196 : 164;
       const menuH = (target ? 372 : 232) + extraPlanetH + dwarfMenuExtraH;
       const clampedX = Math.max(8, Math.min(size.width - menuW - 8, x));
       const clampedY = Math.max(8, Math.min(size.height - menuH - 8, y));
@@ -3496,14 +3508,17 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
                       <button
                         type="button"
                         role="menuitem"
+                        disabled={dwarfConnected}
+                        aria-disabled={dwarfConnected}
                         onClick={() => {
+                          if (dwarfConnected) return;
                           setContextMenu(null);
                           onOpenDwarfControl();
                         }}
-                        className={`w-full px-2.5 ${rowPad} flex items-center justify-between gap-2 text-left text-[11.5px] font-medium transition-colors cursor-pointer ${
+                        className={`w-full px-2.5 ${rowPad} flex items-center justify-between gap-2 text-left text-[11.5px] font-medium transition-colors ${
                           dwarfConnected
-                            ? 'bg-[var(--ui-bg-hover)] text-[var(--ui-accent-text)]'
-                            : 'text-[var(--ui-text-primary)] hover:bg-[var(--ui-bg-hover)] hover:text-[var(--ui-accent-text)]'
+                            ? 'opacity-50 cursor-not-allowed text-[var(--ui-text-muted)]'
+                            : 'cursor-pointer text-[var(--ui-text-primary)] hover:bg-[var(--ui-bg-hover)] hover:text-[var(--ui-accent-text)]'
                         }`}
                       >
                         <span className="flex items-center gap-2">
@@ -3516,46 +3531,81 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
                       </button>
                     )}
                     {dwarfConnected &&
-                      onDwarfGotoPoint &&
-                      (target ||
-                        (contextMenu.raDeg !== undefined && contextMenu.decDeg !== undefined)) && (
-                        <button
-                          type="button"
-                          role="menuitem"
-                          onClick={() => {
-                            const obsMs = observer.timestampMs;
-                            if (target) {
-                              const coords = resolveSelectedCenterCoords(target, obsMs);
-                              const raHours = ((coords.ra / 15) % 24 + 24) % 24;
-                              onDwarfGotoPoint({
-                                name: targetTitle || '선택 천체',
-                                raHours,
-                                decDeg: coords.dec,
-                                target,
-                              });
-                            } else if (
-                              contextMenu.raDeg !== undefined &&
-                              contextMenu.decDeg !== undefined
-                            ) {
-                              const raHours = ((contextMenu.raDeg / 15) % 24 + 24) % 24;
-                              onDwarfGotoPoint({
-                                name: `${formatRA(contextMenu.raDeg)} · ${formatDec(
-                                  contextMenu.decDeg
-                                )}`,
-                                raHours,
-                                decDeg: contextMenu.decDeg,
-                                target: null,
-                              });
-                            }
-                            setContextMenu(null);
-                          }}
-                          className={baseItemCls}
-                        >
-                          <Crosshair className="w-3.5 h-3.5 shrink-0 opacity-85" />
-                          <span className="truncate max-w-[160px]">
-                            {target ? `DWARF GoTo (${targetTitle})` : 'DWARF GoTo (클릭 위치)'}
-                          </span>
-                        </button>
+                      ((onDwarfStartCalibration || onDwarfStopCalibration) ||
+                        (onDwarfGotoPoint &&
+                          (target ||
+                            (contextMenu.raDeg !== undefined &&
+                              contextMenu.decDeg !== undefined)))) && (
+                        <div className="ml-3.5 pl-1.5 pr-1 my-0.5 border-l-2 border-[var(--ui-border)] space-y-0.5">
+                          {(onDwarfStartCalibration || onDwarfStopCalibration) && (
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                if (dwarfCalibrating) {
+                                  onDwarfStopCalibration?.();
+                                } else {
+                                  onDwarfStartCalibration?.();
+                                }
+                                setContextMenu(null);
+                              }}
+                              className={`w-full px-2 ${rowPad} flex items-center gap-1.5 text-left text-[11px] font-medium rounded-sm text-[var(--ui-text-primary)] hover:bg-[var(--ui-bg-hover)] hover:text-[var(--ui-accent-text)] transition-colors cursor-pointer`}
+                            >
+                              <RefreshCw
+                                className={`w-3 h-3 shrink-0 opacity-85 ${
+                                  dwarfCalibrating ? 'animate-spin' : ''
+                                }`}
+                              />
+                              <span>
+                                {dwarfCalibrating ? '별 정렬 중단' : '별 정렬 (Calibration)'}
+                              </span>
+                            </button>
+                          )}
+                          {onDwarfGotoPoint &&
+                            (target ||
+                              (contextMenu.raDeg !== undefined &&
+                                contextMenu.decDeg !== undefined)) && (
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={() => {
+                                  const obsMs = observer.timestampMs;
+                                  if (target) {
+                                    const coords = resolveSelectedCenterCoords(target, obsMs);
+                                    const raHours = ((coords.ra / 15) % 24 + 24) % 24;
+                                    onDwarfGotoPoint({
+                                      name: targetTitle || '선택 천체',
+                                      raHours,
+                                      decDeg: coords.dec,
+                                      target,
+                                    });
+                                  } else if (
+                                    contextMenu.raDeg !== undefined &&
+                                    contextMenu.decDeg !== undefined
+                                  ) {
+                                    const raHours = ((contextMenu.raDeg / 15) % 24 + 24) % 24;
+                                    onDwarfGotoPoint({
+                                      name: `${formatRA(contextMenu.raDeg)} · ${formatDec(
+                                        contextMenu.decDeg
+                                      )}`,
+                                      raHours,
+                                      decDeg: contextMenu.decDeg,
+                                      target: null,
+                                    });
+                                  }
+                                  setContextMenu(null);
+                                }}
+                                className={`w-full px-2 ${rowPad} flex items-center gap-1.5 text-left text-[11px] font-medium rounded-sm text-[var(--ui-text-primary)] hover:bg-[var(--ui-bg-hover)] hover:text-[var(--ui-accent-text)] transition-colors cursor-pointer`}
+                              >
+                                <Crosshair className="w-3 h-3 shrink-0 opacity-85" />
+                                <span className="truncate max-w-[155px]">
+                                  {target
+                                    ? `DWARF GoTo (${targetTitle})`
+                                    : 'DWARF GoTo (클릭 위치)'}
+                                </span>
+                              </button>
+                            )}
+                        </div>
                       )}
                     {(onOpenQuickSearch ||
                       onToggleAsterismMode ||

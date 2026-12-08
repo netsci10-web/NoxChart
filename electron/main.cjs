@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, shell } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, shell } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const { pathToFileURL } = require('url');
@@ -142,6 +142,19 @@ if (!gotSingleInstanceLock) {
   });
 
   app.whenReady().then(async () => {
+    ipcMain.handle('noxchart:pick-directory', async (_event, defaultPath) => {
+      const targetWindow = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+      const result = await dialog.showOpenDialog(targetWindow, {
+        title: 'NoxChart 사진 저장 폴더 선택',
+        defaultPath: typeof defaultPath === 'string' && defaultPath.trim() ? defaultPath.trim() : undefined,
+        properties: ['openDirectory', 'createDirectory'],
+      });
+      if (result.canceled || !Array.isArray(result.filePaths) || result.filePaths.length === 0) {
+        return null;
+      }
+      return result.filePaths[0];
+    });
+
     try {
       const startUrl = await bootEmbeddedServer();
       createMainWindow(startUrl);

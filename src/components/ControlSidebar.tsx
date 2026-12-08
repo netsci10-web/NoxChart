@@ -6800,7 +6800,9 @@ export function ControlSidebar({
               const isConnecting = status.connectionState === 'connecting' || busyAction === 'connect';
               const stateText =
                 status.connectionState === 'connected'
-                  ? `연결됨${status.batteryPct !== null ? ` · ${status.batteryPct}%` : ''}`
+                  ? `${status.isSimulated ? '시뮬레이션' : '연결됨'}${
+                      status.batteryPct !== null ? ` · ${status.batteryPct}%` : ''
+                    }`
                   : status.connectionState === 'connecting'
                   ? '연결 중'
                   : status.connectionState === 'occupied'
@@ -6808,6 +6810,16 @@ export function ControlSidebar({
                   : status.connectionState === 'error'
                   ? '오류'
                   : '미연결';
+              const rotText =
+                status.rotationDeg !== null
+                  ? `${status.rotationDeg.toFixed(0)}°`
+                  : status.rotationLocked || status.rotationErrorCode === -14511
+                  ? '잠김'
+                  : status.rotationErrorCode === -14520
+                  ? '원점필요'
+                  : '—';
+              const pitchText =
+                status.pitchDeg !== null ? `${status.pitchDeg.toFixed(0)}°` : '—';
 
               const selectedGotoPayload = (() => {
                 if (!selected) return null;
@@ -7012,21 +7024,33 @@ export function ControlSidebar({
                           </div>
                         )}
 
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex items-center gap-1">
                           {!isConnected ? (
-                            <button
-                              type="button"
-                              disabled={isConnecting || !prefs.host.trim()}
-                              onClick={() => void dwarf.connect()}
-                              className={`flex-1 py-1.5 px-2 border rounded text-[10.5px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45 ${ui.buttonActive}`}
-                            >
-                              {isConnecting ? (
-                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                              ) : (
-                                <Wifi className="w-3.5 h-3.5" />
-                              )}
-                              <span>{isConnecting ? '망원경 연결 중...' : '망원경 연결'}</span>
-                            </button>
+                            <>
+                              <button
+                                type="button"
+                                disabled={isConnecting || !prefs.host.trim()}
+                                onClick={() => void dwarf.connect()}
+                                className={`flex-1 py-1.5 px-2 border rounded text-[10.5px] font-semibold flex items-center justify-center gap-1 cursor-pointer disabled:opacity-45 ${ui.buttonActive}`}
+                              >
+                                {isConnecting ? (
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                ) : (
+                                  <Wifi className="w-3.5 h-3.5" />
+                                )}
+                                <span>{isConnecting ? '연결 중...' : '망원경 연결'}</span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isConnecting}
+                                onClick={() => void dwarf.connectSimulator()}
+                                title="실제 장비 없이 DWARF 제어/고투/조이스틱을 테스트합니다"
+                                className={`py-1.5 px-2 border rounded text-[10px] font-semibold flex items-center justify-center gap-1 cursor-pointer disabled:opacity-45 shrink-0 ${ui.buttonIdle}`}
+                              >
+                                <Sparkles className="w-3 h-3" />
+                                <span>시뮬레이션</span>
+                              </button>
+                            </>
                           ) : (
                             <button
                               type="button"
@@ -7035,7 +7059,7 @@ export function ControlSidebar({
                               className={`flex-1 py-1.5 px-2 border rounded text-[10.5px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45 ${ui.buttonIdle}`}
                             >
                               <WifiOff className="w-3.5 h-3.5" />
-                              <span>연결 해제</span>
+                              <span>{status.isSimulated ? '시뮬레이션 종료' : '연결 해제'}</span>
                             </button>
                           )}
 
@@ -7051,6 +7075,44 @@ export function ControlSidebar({
                             </button>
                           )}
                         </div>
+                      </div>
+
+                      {/* Photo Save Folder Quick Row */}
+                      <div
+                        className={`px-2 py-1.5 border rounded flex items-center justify-between gap-1.5 text-[9.5px] ${cardIdleCls}`}
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className={`text-[9px] font-medium ${ui.textMuted}`}>
+                            사진 저장 위치
+                          </div>
+                          <div
+                            title={dwarf.photoSaveDir || dwarf.defaultPhotoSaveDir}
+                            className={`font-mono truncate ${ui.textPrimary}`}
+                          >
+                            {dwarf.photoSaveDir || dwarf.defaultPhotoSaveDir || '기본 폴더'}
+                          </div>
+                        </div>
+                        {dwarf.canPickNativeDirectory ? (
+                          <button
+                            type="button"
+                            onClick={() => void dwarf.pickPhotoSaveDir()}
+                            className={`px-1.5 py-1 border rounded text-[9.5px] font-medium flex items-center gap-1 cursor-pointer shrink-0 ${ui.buttonIdle}`}
+                          >
+                            <FolderOpen className="w-3 h-3" />
+                            <span>변경</span>
+                          </button>
+                        ) : (
+                          onOpenDwarfModal && (
+                            <button
+                              type="button"
+                              onClick={onOpenDwarfModal}
+                              className={`px-1.5 py-1 border rounded text-[9.5px] font-medium flex items-center gap-1 cursor-pointer shrink-0 ${ui.buttonIdle}`}
+                            >
+                              <FolderOpen className="w-3 h-3" />
+                              <span>설정</span>
+                            </button>
+                          )
+                        )}
                       </div>
 
                       {/* Notice / Error */}
@@ -7101,13 +7163,7 @@ export function ControlSidebar({
                             <span className={ui.textMuted}>
                               방위/고도:{' '}
                               <strong className={ui.textPrimary}>
-                                {status.rotationDeg !== null
-                                  ? `${status.rotationDeg.toFixed(0)}°`
-                                  : '—'}
-                                /
-                                {status.pitchDeg !== null
-                                  ? `${status.pitchDeg.toFixed(0)}°`
-                                  : '—'}
+                                {rotText}/{pitchText}
                               </strong>
                             </span>
                             <span className={ui.textMuted}>

@@ -319,6 +319,25 @@ export interface OpticsSettings {
   showFinderInset?: boolean; // 아이피스/센서 활성화 시 광시야 파인더 인셋(미니맵) 표시 여부
 }
 
+export interface DwarfChartOverlayState {
+  connected: boolean;
+  isSimulated?: boolean;
+  modelName: string;
+  fovWidthDeg: number;
+  fovHeightDeg: number;
+  pointingRaDeg: number;
+  pointingDecDeg: number;
+  gotoState: number;
+  trackingState: number;
+  captureState: number;
+  activeTargetName?: string | null;
+  gotoStartRaDeg?: number | null;
+  gotoStartDecDeg?: number | null;
+  gotoTargetRaDeg?: number | null;
+  gotoTargetDecDeg?: number | null;
+  gotoProgress?: number | null;
+}
+
 export interface ObserverConfig {
   name: string;
   lat: number; // Latitude in degrees (-90..90)

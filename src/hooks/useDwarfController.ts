@@ -28,13 +28,44 @@ export interface DwarfFilterOption {
   index: number;
 }
 
+declare global {
+  interface Window {
+    noxchartDesktop?: {
+      isElectron?: boolean;
+      platform?: string;
+      pickDirectory?: (defaultPath?: string) => Promise<string | null>;
+    };
+  }
+}
+
+export interface DwarfAlbumItem {
+  id: string;
+  fileName: string;
+  title: string;
+  mediaType: 'image' | 'fits';
+  thumbnailUrl?: string;
+  downloadUrl?: string;
+  sizeBytes?: number;
+  capturedAt?: number;
+  simulated?: boolean;
+}
+
+export interface DwarfSavedPhotoFile {
+  fileName: string;
+  sizeBytes: number;
+  savedAt: number;
+}
+
 export interface DwarfTelemetrySnapshot {
   connectionState: DwarfConnectionState;
+  isSimulated: boolean;
   host: string | null;
   deviceName: string | null;
   deviceId: number | null;
   modelKey: DwarfModelKey | null;
   modelName: string | null;
+  fovWidthDeg: number | null;
+  fovHeightDeg: number | null;
   filters: DwarfFilterOption[];
   exposures: Array<{ index: number; name: string; seconds: number }>;
   gains: Array<{ index: number; name: string; value: number }>;
@@ -47,13 +78,25 @@ export interface DwarfTelemetrySnapshot {
   cmosTempWideC: number | null;
   sdAvailableMb: number | null;
   sdTotalMb: number | null;
+  storageSource: 'emmc' | 'sdcard' | 'deviceInfo' | 'sim' | 'unknown';
   bodyMode: 'eq' | 'azi' | 'unknown';
   shootingMode: number | null;
 
   rotationDeg: number | null;
   pitchDeg: number | null;
   rotationLocked: boolean;
+  rotationErrorCode: number | null;
+  pitchErrorCode: number | null;
   focusPosition: number | null;
+
+  pointingRaHours: number | null;
+  pointingDecDeg: number | null;
+  pointingSource: 'goto' | 'motor' | 'fallback' | null;
+  gotoStartRaHours: number | null;
+  gotoStartDecDeg: number | null;
+  gotoTargetRaHours: number | null;
+  gotoTargetDecDeg: number | null;
+  gotoProgress: number | null;
 
   calibrationState: number;
   calibrationAzi: number | null;
@@ -118,11 +161,14 @@ const DEFAULT_PREFS: DwarfControllerPrefs = {
 
 const INITIAL_STATUS: DwarfTelemetrySnapshot = {
   connectionState: 'disconnected',
+  isSimulated: false,
   host: null,
   deviceName: null,
   deviceId: null,
   modelKey: null,
   modelName: null,
+  fovWidthDeg: null,
+  fovHeightDeg: null,
   filters: [
     { key: 'astro', label: 'Astro 필터 (IR-Pass)', index: 1 },
     { key: 'duo', label: 'Duo-Band (듀오밴드)', index: 2 },
@@ -150,12 +196,23 @@ const INITIAL_STATUS: DwarfTelemetrySnapshot = {
   cmosTempWideC: null,
   sdAvailableMb: null,
   sdTotalMb: null,
+  storageSource: 'unknown',
   bodyMode: 'unknown',
   shootingMode: null,
   rotationDeg: null,
   pitchDeg: null,
   rotationLocked: false,
+  rotationErrorCode: null,
+  pitchErrorCode: null,
   focusPosition: null,
+  pointingRaHours: null,
+  pointingDecDeg: null,
+  pointingSource: null,
+  gotoStartRaHours: null,
+  gotoStartDecDeg: null,
+  gotoTargetRaHours: null,
+  gotoTargetDecDeg: null,
+  gotoProgress: null,
   calibrationState: 0,
   calibrationAzi: null,
   calibrationAlt: null,
@@ -248,14 +305,30 @@ function loadPrefs(): DwarfControllerPrefs {
   }
 }
 
-export function useDwarfController(listenLive: boolean) {
+export interface DwarfConnectContextCoords {
+  lat: number;
+  lon: number;
+  fallbackRaHours?: number;
+  fallbackDecDeg?: number;
+}
+
+export function useDwarfController(
+  listenLive: boolean,
+  connectContext?: DwarfConnectContextCoords
+) {
   const [status, setStatus] = useState<DwarfTelemetrySnapshot>(INITIAL_STATUS);
   const [prefs, setPrefs] = useState<DwarfControllerPrefs>(loadPrefs);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [actionNotice, setActionNotice] = useState<{ type: 'ok' | 'error'; text: string } | null>(
     null
   );
+  const [photoSaveDir, setPhotoSaveDir] = useState<string>('');
+  const [defaultPhotoSaveDir, setDefaultPhotoSaveDir] = useState<string>('');
+  const [savedPhotos, setSavedPhotos] = useState<DwarfSavedPhotoFile[]>([]);
+  const [albumItems, setAlbumItems] = useState<DwarfAlbumItem[]>([]);
   const eventSourceRef = useRef<EventSource | null>(null);
+  const connectContextRef = useRef<DwarfConnectContextCoords | undefined>(connectContext);
+  connectContextRef.current = connectContext;
 
   useEffect(() => {
     try {
@@ -278,9 +351,27 @@ export function useDwarfController(listenLive: boolean) {
     }
   }, []);
 
+  const refreshPhotoSaveDir = useCallback(async () => {
+    try {
+      const resp = await fetch('/api/dwarf/storage-dir');
+      if (!resp.ok) return;
+      const data = (await resp.json()) as {
+        photoSaveDir?: string;
+        defaultDir?: string;
+        files?: DwarfSavedPhotoFile[];
+      };
+      if (typeof data.photoSaveDir === 'string') setPhotoSaveDir(data.photoSaveDir);
+      if (typeof data.defaultDir === 'string') setDefaultPhotoSaveDir(data.defaultDir);
+      if (Array.isArray(data.files)) setSavedPhotos(data.files);
+    } catch {
+      // ignore
+    }
+  }, []);
+
   useEffect(() => {
     void refreshStatus();
-  }, [refreshStatus]);
+    void refreshPhotoSaveDir();
+  }, [refreshStatus, refreshPhotoSaveDir]);
 
   const shouldSubscribeSse =
     listenLive ||
@@ -420,14 +511,27 @@ export function useDwarfController(listenLive: boolean) {
   }, []);
 
   const connect = useCallback(
-    async (hostOverride?: string, modelOverride?: 'auto' | DwarfModelKey) => {
+    async (
+      hostOverride?: string,
+      modelOverride?: 'auto' | DwarfModelKey,
+      coordsOverride?: Partial<DwarfConnectContextCoords>
+    ) => {
       const targetHost = (hostOverride ?? prefs.host).trim();
       const targetModel = modelOverride ?? prefs.modelOverride;
+      const ctx = connectContextRef.current;
+      const lat = coordsOverride?.lat ?? ctx?.lat;
+      const lon = coordsOverride?.lon ?? ctx?.lon;
+      const fallbackRaHours = coordsOverride?.fallbackRaHours ?? ctx?.fallbackRaHours;
+      const fallbackDecDeg = coordsOverride?.fallbackDecDeg ?? ctx?.fallbackDecDeg;
       const res = await callApi('connect', '/api/dwarf/connect', {
         method: 'POST',
         body: JSON.stringify({
           host: targetHost,
           modelOverride: targetModel === 'auto' ? undefined : targetModel,
+          lat,
+          lon,
+          fallbackRaHours,
+          fallbackDecDeg,
         }),
       });
       if (res?.ok) {
@@ -467,6 +571,41 @@ export function useDwarfController(listenLive: boolean) {
       return Boolean(res?.ok);
     },
     [callApi, prefs.host, prefs.modelOverride]
+  );
+
+  const connectSimulator = useCallback(
+    async (
+      modelOverride?: 'auto' | DwarfModelKey,
+      coordsOverride?: Partial<DwarfConnectContextCoords>
+    ) => {
+      const chosen = modelOverride ?? prefs.modelOverride;
+      const effectiveModel: DwarfModelKey = chosen === 'auto' ? 'dwarfmini' : chosen;
+      const ctx = connectContextRef.current;
+      const lat = coordsOverride?.lat ?? ctx?.lat;
+      const lon = coordsOverride?.lon ?? ctx?.lon;
+      const fallbackRaHours = coordsOverride?.fallbackRaHours ?? ctx?.fallbackRaHours;
+      const fallbackDecDeg = coordsOverride?.fallbackDecDeg ?? ctx?.fallbackDecDeg;
+      const res = await callApi('connect', '/api/dwarf/connect', {
+        method: 'POST',
+        body: JSON.stringify({
+          host: 'sim',
+          simulate: true,
+          modelOverride: effectiveModel,
+          lat,
+          lon,
+          fallbackRaHours,
+          fallbackDecDeg,
+        }),
+      });
+      if (res?.ok) {
+        setActionNotice({
+          type: 'ok',
+          text: `${res.status?.modelName || 'DWARF'} 시뮬레이션 모드로 연결했습니다.`,
+        });
+      }
+      return Boolean(res?.ok);
+    },
+    [callApi, prefs.modelOverride]
   );
 
   const disconnect = useCallback(async () => {
@@ -643,6 +782,208 @@ export function useDwarfController(listenLive: boolean) {
     [callApi]
   );
 
+  const startJoystick = useCallback(async (angleDeg: number, length: number) => {
+    try {
+      const resp = await fetch('/api/dwarf/motor/joystick/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ angleDeg, length }),
+      });
+      if (resp.ok) {
+        const data = (await resp.json().catch(() => ({}))) as { status?: DwarfTelemetrySnapshot };
+        if (data.status) setStatus(data.status);
+      }
+    } catch {
+      // ignore stream transient error
+    }
+  }, []);
+
+  const stopJoystick = useCallback(async () => {
+    try {
+      const resp = await fetch('/api/dwarf/motor/joystick/stop', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+      });
+      if (resp.ok) {
+        const data = (await resp.json().catch(() => ({}))) as { status?: DwarfTelemetrySnapshot };
+        if (data.status) setStatus(data.status);
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const updatePhotoSaveDir = useCallback(
+    async (nextDir: string, resetDefault = false): Promise<boolean> => {
+      setBusyAction('photoDir');
+      setActionNotice(null);
+      try {
+        const resp = await fetch('/api/dwarf/storage-dir', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ photoSaveDir: nextDir, resetDefault }),
+        });
+        const data = (await resp.json().catch(() => ({}))) as {
+          ok?: boolean;
+          photoSaveDir?: string;
+          defaultDir?: string;
+          files?: DwarfSavedPhotoFile[];
+          error?: string;
+        };
+        if (!resp.ok || data.error) {
+          setActionNotice({ type: 'error', text: data.error || '사진 저장 경로를 설정하지 못했습니다.' });
+          return false;
+        }
+        if (typeof data.photoSaveDir === 'string') setPhotoSaveDir(data.photoSaveDir);
+        if (typeof data.defaultDir === 'string') setDefaultPhotoSaveDir(data.defaultDir);
+        if (Array.isArray(data.files)) setSavedPhotos(data.files);
+        setActionNotice({
+          type: 'ok',
+          text: `사진 저장 위치를 설정했습니다: ${data.photoSaveDir}`,
+        });
+        return true;
+      } catch {
+        setActionNotice({ type: 'error', text: '사진 저장 위치 설정 중 통신 오류가 발생했습니다.' });
+        return false;
+      } finally {
+        setBusyAction(null);
+      }
+    },
+    []
+  );
+
+  const pickPhotoSaveDir = useCallback(async (): Promise<boolean> => {
+    const picker = window.noxchartDesktop?.pickDirectory;
+    if (!picker) return false;
+    try {
+      const chosen = await picker(photoSaveDir || defaultPhotoSaveDir || undefined);
+      if (!chosen) return false;
+      return await updatePhotoSaveDir(chosen, false);
+    } catch {
+      setActionNotice({ type: 'error', text: '폴더 선택 대화상자를 열지 못했습니다.' });
+      return false;
+    }
+  }, [defaultPhotoSaveDir, photoSaveDir, updatePhotoSaveDir]);
+
+  const fetchDwarfAlbum = useCallback(async (): Promise<DwarfAlbumItem[]> => {
+    setBusyAction('albumList');
+    try {
+      const resp = await fetch('/api/dwarf/photos');
+      const data = (await resp.json().catch(() => ({}))) as {
+        ok?: boolean;
+        items?: DwarfAlbumItem[];
+        photoSaveDir?: string;
+        error?: string;
+      };
+      if (!resp.ok || data.error) {
+        setActionNotice({ type: 'error', text: data.error || '망원경 사진 목록 조회 실패' });
+        return [];
+      }
+      const list = Array.isArray(data.items) ? data.items : [];
+      setAlbumItems(list);
+      if (typeof data.photoSaveDir === 'string') setPhotoSaveDir(data.photoSaveDir);
+      setActionNotice({
+        type: 'ok',
+        text:
+          list.length > 0
+            ? `망원경 앨범 ${list.length}건을 불러왔습니다.`
+            : '망원경 앨범에서 조회된 사진이 없습니다.',
+      });
+      return list;
+    } catch {
+      setActionNotice({ type: 'error', text: '망원경 사진 목록 조회 중 오류가 발생했습니다.' });
+      return [];
+    } finally {
+      setBusyAction(null);
+    }
+  }, []);
+
+  const saveDwarfAlbumPhoto = useCallback(async (item: DwarfAlbumItem): Promise<boolean> => {
+    setBusyAction('albumSave');
+    try {
+      const resp = await fetch('/api/dwarf/photos/save', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fileName: item.fileName,
+          downloadUrl: item.downloadUrl,
+          simulated: item.simulated,
+          targetName: item.title,
+        }),
+      });
+      const data = (await resp.json().catch(() => ({}))) as {
+        ok?: boolean;
+        savedPath?: string;
+        fileName?: string;
+        files?: DwarfSavedPhotoFile[];
+        error?: string;
+      };
+      if (!resp.ok || data.error) {
+        setActionNotice({ type: 'error', text: data.error || '사진 저장 실패' });
+        return false;
+      }
+      if (Array.isArray(data.files)) setSavedPhotos(data.files);
+      setActionNotice({
+        type: 'ok',
+        text: `사진 저장 완료: ${data.savedPath || data.fileName}`,
+      });
+      return true;
+    } catch {
+      setActionNotice({ type: 'error', text: '사진 저장 중 오류가 발생했습니다.' });
+      return false;
+    } finally {
+      setBusyAction(null);
+    }
+  }, []);
+
+  const openCameraStream = useCallback(
+    async (channel: 'tele' | 'wide' = 'tele'): Promise<boolean> => {
+      const res = await callApi('streamOpen', '/api/dwarf/stream/open', {
+        method: 'POST',
+        body: JSON.stringify({ channel }),
+      });
+      return Boolean(res?.ok);
+    },
+    [callApi]
+  );
+
+  const saveLiveSnapshot = useCallback(
+    async (channel: 'tele' | 'wide' = 'tele'): Promise<boolean> => {
+      setBusyAction('saveLiveSnapshot');
+      setActionNotice(null);
+      try {
+        const resp = await fetch('/api/dwarf/photos/save-live-snapshot', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ channel }),
+        });
+        const data = (await resp.json().catch(() => ({}))) as {
+          ok?: boolean;
+          savedPath?: string;
+          fileName?: string;
+          files?: DwarfSavedPhotoFile[];
+          error?: string;
+        };
+        if (!resp.ok || data.error) {
+          setActionNotice({ type: 'error', text: data.error || '현재 모니터 화면을 저장하지 못했습니다.' });
+          return false;
+        }
+        if (Array.isArray(data.files)) setSavedPhotos(data.files);
+        setActionNotice({
+          type: 'ok',
+          text: `라이브 모니터 프레임 저장 완료: ${data.fileName || data.savedPath}`,
+        });
+        return true;
+      } catch {
+        setActionNotice({ type: 'error', text: '라이브 프레임 저장 중 통신 오류가 발생했습니다.' });
+        return false;
+      } finally {
+        setBusyAction(null);
+      }
+    },
+    []
+  );
+
   return {
     status,
     prefs,
@@ -652,6 +993,7 @@ export function useDwarfController(listenLive: boolean) {
     setActionNotice,
     refreshStatus,
     connect,
+    connectSimulator,
     disconnect,
     prepare,
     startCalibration,
@@ -666,9 +1008,23 @@ export function useDwarfController(listenLive: boolean) {
     listDarks,
     startDark,
     motorAction,
+    startJoystick,
+    stopJoystick,
     saveHost,
     selectSavedHost,
     removeSavedHost,
+    photoSaveDir,
+    defaultPhotoSaveDir,
+    savedPhotos,
+    albumItems,
+    refreshPhotoSaveDir,
+    updatePhotoSaveDir,
+    pickPhotoSaveDir,
+    fetchDwarfAlbum,
+    saveDwarfAlbumPhoto,
+    openCameraStream,
+    saveLiveSnapshot,
+    canPickNativeDirectory: typeof window !== 'undefined' && Boolean(window.noxchartDesktop?.pickDirectory),
   };
 }
 

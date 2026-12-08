@@ -27,6 +27,8 @@ export interface DwarfModelProfile {
   pitchClosed: number | null;
   rotationCenter: number | null;
   wideAstro: boolean;
+  fovWidthDeg: number;
+  fovHeightDeg: number;
   exposures: Array<{ index: number; name: string; seconds: number }>;
   gains: Array<{ index: number; name: string; value: number }>;
 }
@@ -56,6 +58,11 @@ export const MESSAGE_TYPE = {
 } as const;
 
 export const DWARF_CMD = {
+  CAMERA_TELE_OPEN_CAMERA: 10000,
+  CAMERA_TELE_CLOSE_CAMERA: 10001,
+  CAMERA_WIDE_OPEN_CAMERA: 12000,
+  CAMERA_WIDE_CLOSE_CAMERA: 12001,
+
   ASTRO_START_CALIBRATION: 11000,
   ASTRO_STOP_CALIBRATION: 11001,
   ASTRO_START_GOTO_DSO: 11002,
@@ -225,6 +232,8 @@ export const DWARF_MODELS: Record<DwarfModelKey, DwarfModelProfile> = {
     pitchClosed: null,
     rotationCenter: null,
     wideAstro: true,
+    fovWidthDeg: 2.15,
+    fovHeightDeg: 1.21,
     exposures: BASE_EXPOSURES_MINI,
     gains: GAINS_D3_MINI,
   },
@@ -244,6 +253,8 @@ export const DWARF_MODELS: Record<DwarfModelKey, DwarfModelProfile> = {
     pitchClosed: 0.0,
     rotationCenter: 158.0,
     wideAstro: true,
+    fovWidthDeg: 2.93,
+    fovHeightDeg: 1.65,
     exposures: BASE_EXPOSURES_D3,
     gains: GAINS_D3_MINI,
   },
@@ -262,6 +273,8 @@ export const DWARF_MODELS: Record<DwarfModelKey, DwarfModelProfile> = {
     pitchClosed: null,
     rotationCenter: null,
     wideAstro: false,
+    fovWidthDeg: 3.19,
+    fovHeightDeg: 1.79,
     exposures: BASE_EXPOSURES_D2,
     gains: GAINS_D2,
   },

@@ -46,6 +46,8 @@ const DOWNLOADS_STARS_DIR = path.join(DOWNLOADS_ROOT_DIR, 'stars');
 const DOWNLOADS_ASTEROIDS_DIR = path.join(DOWNLOADS_ROOT_DIR, 'asteroids');
 const DOWNLOADS_COMETS_DIR = path.join(DOWNLOADS_ROOT_DIR, 'comets');
 const DOWNLOADS_LUNA_DIR = path.join(DOWNLOADS_ROOT_DIR, 'luna');
+const DEFAULT_DWARF_PHOTOS_DIR = path.join(DOWNLOADS_ROOT_DIR, 'dwarf-photos');
+const DWARF_SETTINGS_DISK_PATH = path.join(DOWNLOADS_ROOT_DIR, 'dwarf-settings.json');
 const ASTEROIDS_DISK_PATH = path.join(DOWNLOADS_ASTEROIDS_DIR, 'mpc-bright-asteroids.json');
 const COMETS_DISK_PATH = path.join(DOWNLOADS_COMETS_DIR, 'mpc-comets.json');
 const STAR_PACK_FILENAME_RE = /^noxchart_stars_tier[1-6]\.noxstars$/;
@@ -56,6 +58,7 @@ function ensureDownloadDirs(): void {
     fs.mkdirSync(DOWNLOADS_ASTEROIDS_DIR, { recursive: true });
     fs.mkdirSync(DOWNLOADS_COMETS_DIR, { recursive: true });
     fs.mkdirSync(DOWNLOADS_LUNA_DIR, { recursive: true });
+    fs.mkdirSync(DEFAULT_DWARF_PHOTOS_DIR, { recursive: true });
   } catch {
     // Ignore read-only filesystem environments
   }
@@ -4230,13 +4233,37 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
 
   app.post('/api/dwarf/connect', dwarfJson, async (req, res) => {
     try {
-      const body = (req.body ?? {}) as { host?: unknown; modelOverride?: unknown };
+      const body = (req.body ?? {}) as {
+        host?: unknown;
+        modelOverride?: unknown;
+        simulate?: unknown;
+        lat?: unknown;
+        lon?: unknown;
+        fallbackRaHours?: unknown;
+        fallbackDecDeg?: unknown;
+      };
       const validModels: DwarfModelKey[] = ['dwarfmini', 'dwarf3', 'dwarf2'];
       const modelOverride =
         typeof body.modelOverride === 'string' && validModels.includes(body.modelOverride as DwarfModelKey)
           ? (body.modelOverride as DwarfModelKey)
           : undefined;
-      const status = await dwarfScopeManager.connect(String(body.host ?? ''), modelOverride);
+      const status = await dwarfScopeManager.connect(
+        String(body.host ?? ''),
+        modelOverride,
+        {
+          simulate: Boolean(body.simulate),
+          lat: typeof body.lat === 'number' && Number.isFinite(body.lat) ? body.lat : undefined,
+          lon: typeof body.lon === 'number' && Number.isFinite(body.lon) ? body.lon : undefined,
+          fallbackRaHours:
+            typeof body.fallbackRaHours === 'number' && Number.isFinite(body.fallbackRaHours)
+              ? body.fallbackRaHours
+              : undefined,
+          fallbackDecDeg:
+            typeof body.fallbackDecDeg === 'number' && Number.isFinite(body.fallbackDecDeg)
+              ? body.fallbackDecDeg
+              : undefined,
+        }
+      );
       res.json({ ok: true, status });
     } catch (err) {
       handleDwarfRouteError(res, err);
@@ -4411,7 +4438,7 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
 
   app.post('/api/dwarf/motor/position', async (_req, res) => {
     try {
-      const positions = await dwarfScopeManager.queryMotorPositions();
+      const positions = await dwarfScopeManager.queryMotorPositions(true);
       res.json({ ok: true, positions, status: dwarfScopeManager.getSnapshot() });
     } catch (err) {
       handleDwarfRouteError(res, err);
@@ -4477,6 +4504,28 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
     }
   });
 
+  app.post('/api/dwarf/motor/joystick/start', dwarfJson, async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as { angleDeg?: unknown; length?: unknown };
+      const status = await dwarfScopeManager.startJoystickStream(
+        Number(body.angleDeg),
+        Number(body.length ?? 0.6)
+      );
+      res.json({ ok: true, status });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+
+  app.post('/api/dwarf/motor/joystick/stop', async (_req, res) => {
+    try {
+      const status = await dwarfScopeManager.stopJoystickStream();
+      res.json({ ok: true, status });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+
   app.post('/api/dwarf/motor/stop', async (_req, res) => {
     try {
       const status = await dwarfScopeManager.motorStopAll();
@@ -4485,6 +4534,557 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
       handleDwarfRouteError(res, err);
     }
   });
+
+  // DWARF Photo Save Location & Photo Download APIs
+  const getConfiguredPhotoSaveDir = (): string => {
+    const saved = readJsonDiskFile<{ photoSaveDir?: unknown }>(DWARF_SETTINGS_DISK_PATH);
+    if (saved && typeof saved.photoSaveDir === 'string' && saved.photoSaveDir.trim()) {
+      return path.resolve(saved.photoSaveDir.trim());
+    }
+    return DEFAULT_DWARF_PHOTOS_DIR;
+  };
+
+  const listSavedPhotosInDir = (dirPath: string) => {
+    try {
+      if (!fs.existsSync(dirPath)) return [];
+      return fs
+        .readdirSync(dirPath)
+        .filter((name) => /\.(png|jpe?g|webp|fits?|tiff?)$/i.test(name) && !name.startsWith('.'))
+        .map((name) => {
+          const full = path.join(dirPath, name);
+          const stat = fs.statSync(full);
+          return {
+            fileName: name,
+            sizeBytes: stat.size,
+            savedAt: Math.round(stat.mtimeMs),
+          };
+        })
+        .sort((a, b) => b.savedAt - a.savedAt)
+        .slice(0, 25);
+    } catch {
+      return [];
+    }
+  };
+
+  const crc32Table = (() => {
+    const tbl = new Uint32Array(256);
+    for (let n = 0; n < 256; n++) {
+      let c = n;
+      for (let k = 0; k < 8; k++) {
+        c = (c & 1) !== 0 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+      }
+      tbl[n] = c >>> 0;
+    }
+    return tbl;
+  })();
+
+  const pngChunk = (type: string, data: Buffer): Buffer => {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length, 0);
+    const typeBuf = Buffer.from(type, 'ascii');
+    const crcInput = Buffer.concat([typeBuf, data]);
+    let crc = 0xffffffff;
+    for (let i = 0; i < crcInput.length; i++) {
+      crc = crc32Table[(crc ^ crcInput[i]) & 0xff] ^ (crc >>> 8);
+    }
+    const crcBuf = Buffer.alloc(4);
+    crcBuf.writeUInt32BE((crc ^ 0xffffffff) >>> 0, 0);
+    return Buffer.concat([len, typeBuf, data, crcBuf]);
+  };
+
+  const createSimulatedAstroPng = (opts?: {
+    targetName?: string | null;
+    stackedCount?: number;
+    channel?: 'tele' | 'wide';
+    isSlewing?: boolean;
+  }): Buffer => {
+    const width = 480;
+    const height = 270;
+    const stride = width * 3 + 1;
+    const raw = Buffer.alloc(stride * height);
+    const stacked = Math.max(0, opts?.stackedCount ?? 0);
+    const channel = opts?.channel === 'wide' ? 'wide' : 'tele';
+    const seedStr = String(opts?.targetName || 'M42');
+    let seed = 0;
+    for (let i = 0; i < seedStr.length; i++) {
+      seed = (seed * 31 + seedStr.charCodeAt(i)) >>> 0;
+    }
+    const stackGain = Math.min(1.85, 0.72 + Math.sqrt(Math.max(1, stacked)) * 0.19);
+    const noiseAmp = Math.max(2, Math.round(14 / Math.sqrt(Math.max(1, stacked + 1))));
+    const scaleX = channel === 'wide' ? 28 : 68;
+    const scaleY = channel === 'wide' ? 20 : 46;
+    const hueShift = seed % 3;
+    const tickSeed = Math.floor(Date.now() / 700) >>> 0;
+
+    for (let y = 0; y < height; y++) {
+      const rowOff = y * stride;
+      raw[rowOff] = 0;
+      for (let x = 0; x < width; x++) {
+        const dx = (x - width * 0.5) / scaleX;
+        const dy = (y - height * 0.5) / scaleY;
+        const r2 = dx * dx + dy * dy;
+        const swirl = 1 + 0.22 * Math.sin(dx * 2.1 + dy * 1.4 + (seed % 7));
+        const nebula = Math.exp(-r2 * 1.25) * swirl * stackGain;
+        const noise = (((x * 1103515245 + y * 12345 + tickSeed * 65537) >>> 16) % noiseAmp) - noiseAmp * 0.5;
+        let r = Math.min(255, Math.max(4, Math.round(7 + noise + nebula * (hueShift === 0 ? 132 : hueShift === 1 ? 82 : 108))));
+        let g = Math.min(255, Math.max(5, Math.round(10 + noise + nebula * (hueShift === 0 ? 68 : hueShift === 1 ? 115 : 88))));
+        let b = Math.min(255, Math.max(10, Math.round(20 + noise + nebula * (hueShift === 0 ? 148 : hueShift === 1 ? 156 : 122))));
+
+        const starDensity = channel === 'wide' ? 211 : 419;
+        const sx = opts?.isSlewing ? x + (tickSeed % 7) * 2 : x;
+        const starHash = ((sx * 73856093) ^ (y * 19349663) ^ seed) >>> 0;
+        if (starHash % starDensity === 0) {
+          const tint = starHash % 5;
+          r = tint === 0 ? 255 : 238;
+          g = tint === 1 ? 235 : 246;
+          b = tint === 0 ? 210 : 255;
+        }
+        const px = rowOff + 1 + x * 3;
+        raw[px] = r;
+        raw[px + 1] = g;
+        raw[px + 2] = b;
+      }
+    }
+    const ihdr = Buffer.alloc(13);
+    ihdr.writeUInt32BE(width, 0);
+    ihdr.writeUInt32BE(height, 4);
+    ihdr[8] = 8; // bit depth
+    ihdr[9] = 2; // RGB
+    const idat = zlib.deflateSync(raw);
+    return Buffer.concat([
+      Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+      pngChunk('IHDR', ihdr),
+      pngChunk('IDAT', idat),
+      pngChunk('IEND', Buffer.alloc(0)),
+    ]);
+  };
+
+  const sanitizePhotoFileName = (rawName: string, fallbackExt = '.png'): string => {
+    const base = path.basename(String(rawName || '').trim()).replace(/[^\w.\-가-힣]+/g, '_');
+    const clean = base && base !== '.' && base !== '..' ? base : `dwarf_capture_${Date.now()}${fallbackExt}`;
+    return /\.[a-zA-Z0-9]{2,5}$/.test(clean) ? clean : `${clean}${fallbackExt}`;
+  };
+
+  const writeBufferToDir = (targetDir: string, fileName: string, buf: Buffer): string => {
+    fs.mkdirSync(targetDir, { recursive: true });
+    const parsed = path.parse(fileName);
+    let candidate = path.join(targetDir, fileName);
+    let n = 1;
+    while (fs.existsSync(candidate) && n < 500) {
+      candidate = path.join(targetDir, `${parsed.name}_${n}${parsed.ext}`);
+      n++;
+    }
+    const resolved = path.resolve(candidate);
+    if (!resolved.startsWith(path.resolve(targetDir) + path.sep)) {
+      throw new DwarfValidationError('허용되지 않은 파일 이름입니다.');
+    }
+    fs.writeFileSync(resolved, buf);
+    return resolved;
+  };
+
+  app.get('/api/dwarf/storage-dir', (_req, res) => {
+    const photoSaveDir = getConfiguredPhotoSaveDir();
+    try {
+      fs.mkdirSync(photoSaveDir, { recursive: true });
+    } catch {
+      // report exists accurately below
+    }
+    const exists = fs.existsSync(photoSaveDir);
+    const files = exists ? listSavedPhotosInDir(photoSaveDir) : [];
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      ok: true,
+      photoSaveDir,
+      defaultDir: DEFAULT_DWARF_PHOTOS_DIR,
+      exists,
+      files,
+    });
+  });
+
+  app.post('/api/dwarf/storage-dir', dwarfJson, (req, res) => {
+    try {
+      const body = (req.body ?? {}) as { photoSaveDir?: unknown; resetDefault?: unknown };
+      let targetDir = DEFAULT_DWARF_PHOTOS_DIR;
+      if (!body.resetDefault) {
+        if (typeof body.photoSaveDir !== 'string' || !body.photoSaveDir.trim()) {
+          throw new DwarfValidationError('사진을 저장할 폴더 경로를 입력해 주세요.');
+        }
+        const rawPath = body.photoSaveDir.trim();
+        if (rawPath.length > 512 || rawPath.includes('\0')) {
+          throw new DwarfValidationError('유효하지 않은 폴더 경로입니다.');
+        }
+        targetDir = path.resolve(rawPath);
+        const root = path.parse(targetDir).root;
+        if (targetDir === root) {
+          throw new DwarfValidationError('드라이브 또는 시스템 최상위(루트) 경로는 직접 지정할 수 없습니다. 하위 폴더를 지정해 주세요.');
+        }
+      }
+      fs.mkdirSync(targetDir, { recursive: true });
+      fs.accessSync(targetDir, fs.constants.W_OK);
+      const savedOk = writeFileAtomic(
+        DWARF_SETTINGS_DISK_PATH,
+        JSON.stringify({ photoSaveDir: targetDir, updatedAt: Date.now() }, null, 2)
+      );
+      if (!savedOk) {
+        throw new Error('저장 위치 설정 파일 기록에 실패했습니다.');
+      }
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        ok: true,
+        photoSaveDir: targetDir,
+        defaultDir: DEFAULT_DWARF_PHOTOS_DIR,
+        exists: true,
+        files: listSavedPhotosInDir(targetDir),
+      });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+
+  const captureSingleJpegFromStreamUrl = async (streamUrl: string, timeoutMs = 4500): Promise<Buffer | null> => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const resp = await fetch(streamUrl, { signal: controller.signal });
+      if (!resp.ok || !resp.body) return null;
+      const reader = resp.body.getReader();
+      const chunks: Buffer[] = [];
+      let totalLen = 0;
+      const MAX_BYTES = 2 * 1024 * 1024;
+      while (totalLen < MAX_BYTES) {
+        const { done, value } = await reader.read();
+        if (done || !value) break;
+        chunks.push(Buffer.from(value));
+        totalLen += value.length;
+        const combined = Buffer.concat(chunks);
+        const soi = combined.indexOf(Buffer.from([0xff, 0xd8]));
+        if (soi >= 0) {
+          const eoi = combined.indexOf(Buffer.from([0xff, 0xd9]), soi + 2);
+          if (eoi > soi) {
+            controller.abort();
+            return combined.subarray(soi, eoi + 2);
+          }
+        }
+      }
+      return null;
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  app.post('/api/dwarf/stream/open', dwarfJson, async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as { channel?: unknown };
+      const channel = body.channel === 'wide' ? 'wide' : 'tele';
+      await dwarfScopeManager.openCameraStream(channel);
+      res.json({ ok: true, channel });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+
+  app.get('/api/dwarf/stream/:channel', async (req, res) => {
+    const channel = req.params.channel === 'wide' ? 'wide' : 'tele';
+    const snap = dwarfScopeManager.getSnapshot();
+    if (snap.connectionState !== 'connected') {
+      res.status(409).json({ error: '먼저 DWARF 망원경에 연결해 주세요.' });
+      return;
+    }
+    if (snap.isSimulated) {
+      const png = createSimulatedAstroPng({
+        targetName: snap.activeTargetName,
+        stackedCount: snap.stackedCount,
+        channel,
+        isSlewing: snap.gotoState === 1,
+      });
+      res.setHeader('Content-Type', 'image/png');
+      res.setHeader('Cache-Control', 'no-store');
+      res.send(png);
+      return;
+    }
+
+    const candidates = dwarfScopeManager.getStreamCandidateUrls(channel);
+    let upstream: Response | null = null;
+    const activeController = new AbortController();
+    req.on('close', () => {
+      activeController.abort();
+    });
+
+    const tryOpen = async () => {
+      for (const url of candidates) {
+        const timer = setTimeout(() => activeController.abort(), 6000);
+        try {
+          const r = await fetch(url, { signal: activeController.signal });
+          clearTimeout(timer);
+          if (r.ok && r.body) {
+            return r;
+          }
+        } catch {
+          clearTimeout(timer);
+        }
+      }
+      return null;
+    };
+
+    upstream = await tryOpen();
+    if (!upstream && !activeController.signal.aborted) {
+      await dwarfScopeManager.openCameraStream(channel).catch(() => undefined);
+      upstream = await tryOpen();
+    }
+    if (!upstream || !upstream.body) {
+      res.status(502).json({
+        error: 'DWARF 카메라 스트림(:8092)에 연결할 수 없습니다. 망원경 촬영 준비 또는 라이브 상태를 확인해 주세요.',
+      });
+      return;
+    }
+
+    const contentType = upstream.headers.get('content-type') || 'multipart/x-mixed-replace; boundary=frame';
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    res.setHeader('Connection', 'close');
+
+    const reader = upstream.body.getReader();
+    try {
+      while (!activeController.signal.aborted && !res.writableEnded) {
+        const { done, value } = await reader.read();
+        if (done || !value) break;
+        if (!res.write(Buffer.from(value))) {
+          await new Promise<void>((resolve) => res.once('drain', resolve));
+        }
+      }
+    } catch {
+      // client closed or stream interrupted
+    } finally {
+      activeController.abort();
+      if (!res.writableEnded) res.end();
+    }
+  });
+
+  app.get('/api/dwarf/stream-snapshot/:channel', async (req, res) => {
+    try {
+      const channel = req.params.channel === 'wide' ? 'wide' : 'tele';
+      const snap = dwarfScopeManager.getSnapshot();
+      if (snap.connectionState !== 'connected') {
+        res.status(409).json({ error: '먼저 DWARF 망원경에 연결해 주세요.' });
+        return;
+      }
+      if (snap.isSimulated) {
+        const png = createSimulatedAstroPng({
+          targetName: snap.activeTargetName,
+          stackedCount: snap.stackedCount,
+          channel,
+          isSlewing: snap.gotoState === 1,
+        });
+        res.setHeader('Content-Type', 'image/png');
+        res.setHeader('Cache-Control', 'no-store');
+        res.send(png);
+        return;
+      }
+      const candidates = dwarfScopeManager.getStreamCandidateUrls(channel);
+      for (const url of candidates) {
+        const jpg = await captureSingleJpegFromStreamUrl(url);
+        if (jpg) {
+          res.setHeader('Content-Type', 'image/jpeg');
+          res.setHeader('Cache-Control', 'no-store');
+          res.send(jpg);
+          return;
+        }
+      }
+      await dwarfScopeManager.openCameraStream(channel).catch(() => undefined);
+      for (const url of candidates) {
+        const jpg = await captureSingleJpegFromStreamUrl(url);
+        if (jpg) {
+          res.setHeader('Content-Type', 'image/jpeg');
+          res.setHeader('Cache-Control', 'no-store');
+          res.send(jpg);
+          return;
+        }
+      }
+      res.status(502).json({ error: '라이브 카메라 프레임을 가져오지 못했습니다.' });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+
+  app.get('/api/dwarf/photos', async (_req, res) => {
+    try {
+      const items = await dwarfScopeManager.fetchAlbumPhotos();
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ ok: true, items, photoSaveDir: getConfiguredPhotoSaveDir() });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+
+  app.get('/api/dwarf/photos/preview', async (req, res) => {
+    try {
+      const snap = dwarfScopeManager.getSnapshot();
+      if (snap.connectionState !== 'connected') {
+        res.status(409).json({ error: '먼저 DWARF 망원경에 연결해 주세요.' });
+        return;
+      }
+      const isSimReq = req.query.sim === '1' || snap.isSimulated;
+      if (isSimReq) {
+        const title = typeof req.query.title === 'string' ? req.query.title : snap.activeTargetName;
+        const png = createSimulatedAstroPng({
+          targetName: title,
+          stackedCount: Math.max(12, snap.stackedCount || 24),
+          channel: 'tele',
+        });
+        res.setHeader('Content-Type', 'image/png');
+        res.setHeader('Cache-Control', 'no-store');
+        res.send(png);
+        return;
+      }
+      const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
+      if (!rawUrl) {
+        res.status(400).json({ error: '미리보기 이미지 URL이 필요합니다.' });
+        return;
+      }
+      const { buffer, contentType } = await dwarfScopeManager.downloadAlbumUrl(rawUrl);
+      res.setHeader('Content-Type', contentType);
+      res.setHeader('Cache-Control', 'private, max-age=60');
+      res.send(buffer);
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+
+  app.post('/api/dwarf/photos/save', dwarfJson, async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as {
+        fileName?: unknown;
+        downloadUrl?: unknown;
+        simulated?: unknown;
+        targetName?: unknown;
+      };
+      const fileName = sanitizePhotoFileName(String(body.fileName ?? ''), '.png');
+      const targetDir = getConfiguredPhotoSaveDir();
+      let buf: Buffer;
+      const snap = dwarfScopeManager.getSnapshot();
+      if (body.simulated || snap.isSimulated) {
+        buf = createSimulatedAstroPng({
+          targetName:
+            typeof body.targetName === 'string' && body.targetName.trim()
+              ? body.targetName.trim()
+              : snap.activeTargetName,
+          stackedCount: snap.stackedCount || 24,
+          channel: 'tele',
+        });
+      } else if (typeof body.downloadUrl === 'string' && body.downloadUrl.trim()) {
+        const dl = await dwarfScopeManager.downloadAlbumUrl(body.downloadUrl.trim());
+        buf = dl.buffer;
+      } else {
+        throw new DwarfValidationError('다운로드할 DWARF 사진 주소가 없습니다.');
+      }
+      const savedPath = writeBufferToDir(targetDir, fileName, buf);
+      res.json({
+        ok: true,
+        savedPath,
+        fileName: path.basename(savedPath),
+        byteLength: buf.length,
+        photoSaveDir: targetDir,
+        files: listSavedPhotosInDir(targetDir),
+      });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+
+  app.post('/api/dwarf/photos/save-live-snapshot', dwarfJson, async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as { channel?: unknown };
+      const channel = body.channel === 'wide' ? 'wide' : 'tele';
+      const snap = dwarfScopeManager.getSnapshot();
+      if (snap.connectionState !== 'connected') {
+        throw new DwarfValidationError('먼저 DWARF 망원경에 연결해 주세요.', 409);
+      }
+      const targetTag = (snap.activeTargetName || 'live')
+        .replace(/[^\w.\-가-힣]+/g, '_')
+        .replace(/^_+|_+$/g, '')
+        .slice(0, 40) || 'live';
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+      const targetDir = getConfiguredPhotoSaveDir();
+      let buf: Buffer | null = null;
+      let ext = '.jpg';
+
+      if (snap.isSimulated) {
+        buf = createSimulatedAstroPng({
+          targetName: snap.activeTargetName,
+          stackedCount: snap.stackedCount,
+          channel,
+          isSlewing: snap.gotoState === 1,
+        });
+        ext = '.png';
+      } else {
+        const candidates = dwarfScopeManager.getStreamCandidateUrls(channel);
+        for (const url of candidates) {
+          buf = await captureSingleJpegFromStreamUrl(url);
+          if (buf) break;
+        }
+      }
+      if (!buf || buf.length < 32) {
+        throw new DwarfCommandError('현재 카메라 스트림에서 프레임을 캡처하지 못했습니다.', undefined, 502);
+      }
+      const fileName = sanitizePhotoFileName(
+        `DWARF_${channel}_${targetTag}_${snap.stackedCount || 0}f_${stamp}${ext}`,
+        ext
+      );
+      const savedPath = writeBufferToDir(targetDir, fileName, buf);
+      res.json({
+        ok: true,
+        savedPath,
+        fileName: path.basename(savedPath),
+        byteLength: buf.length,
+        photoSaveDir: targetDir,
+        files: listSavedPhotosInDir(targetDir),
+      });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+
+  app.post(
+    '/api/dwarf/photos/save-snapshot',
+    express.json({ limit: '16mb' }),
+    (req, res) => {
+      try {
+        const body = (req.body ?? {}) as { dataUrl?: unknown; fileName?: unknown };
+        if (typeof body.dataUrl !== 'string') {
+          throw new DwarfValidationError('저장할 이미지 데이터가 없습니다.');
+        }
+        const match = body.dataUrl.match(/^data:image\/(png|jpeg|jpg|webp);base64,([A-Za-z0-9+/=]+)$/i);
+        if (!match) {
+          throw new DwarfValidationError('PNG/JPEG/WebP 데이터 URL 형식만 저장할 수 있습니다.');
+        }
+        const ext = match[1].toLowerCase() === 'jpeg' ? '.jpg' : `.${match[1].toLowerCase()}`;
+        const buf = Buffer.from(match[2], 'base64');
+        if (buf.length < 32) {
+          throw new DwarfValidationError('빈 이미지 데이터입니다.');
+        }
+        const targetDir = getConfiguredPhotoSaveDir();
+        const fileName = sanitizePhotoFileName(
+          typeof body.fileName === 'string' && body.fileName.trim()
+            ? body.fileName
+            : `noxchart_${new Date().toISOString().replace(/[:.]/g, '-')}${ext}`,
+          ext
+        );
+        const savedPath = writeBufferToDir(targetDir, fileName, buf);
+        res.json({
+          ok: true,
+          savedPath,
+          fileName: path.basename(savedPath),
+          byteLength: buf.length,
+          photoSaveDir: targetDir,
+          files: listSavedPhotosInDir(targetDir),
+        });
+      } catch (err) {
+        handleDwarfRouteError(res, err);
+      }
+    }
+  );
 
   if (!effectiveIsProd) {
     const { createServer: createViteServer } = await import('vite');

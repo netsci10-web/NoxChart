@@ -29,6 +29,7 @@ import {
   ChartViewState,
   DeepSkyObject,
   DoubleStarSystem,
+  DwarfChartOverlayState,
   HipsSettings,
   LayerSettings,
   MilkyWayLayer,
@@ -8369,6 +8370,394 @@ function drawRulerOverlay(
   ctx.restore();
 }
 
+export function drawDwarfChartOverlay(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  theme: ThemeMode,
+  proj: ProjectionParams,
+  overlay?: DwarfChartOverlayState | null
+): void {
+  if (!overlay || !overlay.connected) return;
+  if (!Number.isFinite(overlay.pointingRaDeg) || !Number.isFinite(overlay.pointingDecDeg)) return;
+
+  const isSlewing = overlay.gotoState === 1;
+  const isSolving = overlay.gotoState === 4;
+  const isActiveSlew = isSlewing || isSolving;
+  const isCapturing = overlay.captureState === 1;
+  const isTracking = overlay.trackingState === 1;
+
+  const frameColor =
+    theme === 'red'
+      ? isActiveSlew
+        ? '#FCA5A5'
+        : '#EF4444'
+      : theme === 'white'
+      ? isActiveSlew
+        ? '#D97706'
+        : isCapturing
+        ? '#059669'
+        : '#0284C7'
+      : isActiveSlew
+      ? '#F59E0B'
+      : isCapturing
+      ? '#34D399'
+      : '#38BDF8';
+
+  const labelBg =
+    theme === 'red'
+      ? 'rgba(18, 2, 2, 0.88)'
+      : theme === 'white'
+      ? 'rgba(255, 255, 255, 0.92)'
+      : 'rgba(10, 15, 26, 0.86)';
+
+  const toVec = (raDeg: number, decDeg: number): [number, number, number] => {
+    const a = raDeg * DEG2RAD;
+    const d = decDeg * DEG2RAD;
+    return [Math.cos(d) * Math.cos(a), Math.cos(d) * Math.sin(a), Math.sin(d)];
+  };
+
+  const vecToRaDec = (v: [number, number, number]): { raDeg: number; decDeg: number } => {
+    const len = Math.hypot(v[0], v[1], v[2]) || 1;
+    const raDeg = ((Math.atan2(v[1] / len, v[0] / len) * RAD2DEG) + 360) % 360;
+    const decDeg = Math.asin(Math.max(-1, Math.min(1, v[2] / len))) * RAD2DEG;
+    return { raDeg, decDeg };
+  };
+
+  const drawGreatCirclePath = (
+    ra1: number,
+    dec1: number,
+    ra2: number,
+    dec2: number,
+    dashed: boolean,
+    alpha: number,
+    lineW: number
+  ) => {
+    const v1 = toVec(ra1, dec1);
+    const v2 = toVec(ra2, dec2);
+    const dot = Math.max(-1, Math.min(1, v1[0] * v2[0] + v1[1] * v2[1] + v1[2] * v2[2]));
+    const omega = Math.acos(dot);
+    if (omega < 1e-5) return;
+    const steps = Math.max(10, Math.min(64, Math.ceil((omega * RAD2DEG) / 1.5)));
+    const pts: { x: number; y: number }[] = [];
+    const sinO = Math.sin(omega);
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const w1 = sinO > 1e-4 ? Math.sin((1 - t) * omega) / sinO : 1 - t;
+      const w2 = sinO > 1e-4 ? Math.sin(t * omega) / sinO : t;
+      const v: [number, number, number] = [
+        w1 * v1[0] + w2 * v2[0],
+        w1 * v1[1] + w2 * v2[1],
+        w1 * v1[2] + w2 * v2[2],
+      ];
+      const { raDeg, decDeg } = vecToRaDec(v);
+      const p = projectStereographicRaw(raDeg, decDeg, proj, -0.2);
+      if (p) pts.push({ x: p.x, y: p.y });
+    }
+    if (pts.length < 2) return;
+    const maxJump = Math.max(width, height) * 1.1;
+    ctx.save();
+    ctx.strokeStyle = frameColor;
+    ctx.globalAlpha = alpha;
+    ctx.lineWidth = lineW;
+    ctx.lineCap = 'round';
+    ctx.setLineDash(dashed ? [6, 4] : []);
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, pts[0].y);
+    for (let i = 1; i < pts.length; i++) {
+      if (Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y) < maxJump) {
+        ctx.lineTo(pts[i].x, pts[i].y);
+      } else {
+        ctx.moveTo(pts[i].x, pts[i].y);
+      }
+    }
+    ctx.stroke();
+    ctx.restore();
+  };
+
+  // 1. Draw GoTo slew path + target reticle while slewing or solving
+  if (
+    isActiveSlew &&
+    overlay.gotoTargetRaDeg !== null &&
+    overlay.gotoTargetRaDeg !== undefined &&
+    overlay.gotoTargetDecDeg !== null &&
+    overlay.gotoTargetDecDeg !== undefined
+  ) {
+    if (
+      overlay.gotoStartRaDeg !== null &&
+      overlay.gotoStartRaDeg !== undefined &&
+      overlay.gotoStartDecDeg !== null &&
+      overlay.gotoStartDecDeg !== undefined
+    ) {
+      // Planned remaining route (dashed)
+      drawGreatCirclePath(
+        overlay.gotoStartRaDeg,
+        overlay.gotoStartDecDeg,
+        overlay.gotoTargetRaDeg,
+        overlay.gotoTargetDecDeg,
+        true,
+        0.48,
+        1.5
+      );
+      // Traveled wake from start to current pointing (solid)
+      drawGreatCirclePath(
+        overlay.gotoStartRaDeg,
+        overlay.gotoStartDecDeg,
+        overlay.pointingRaDeg,
+        overlay.pointingDecDeg,
+        false,
+        0.92,
+        2.2
+      );
+    } else {
+      drawGreatCirclePath(
+        overlay.pointingRaDeg,
+        overlay.pointingDecDeg,
+        overlay.gotoTargetRaDeg,
+        overlay.gotoTargetDecDeg,
+        true,
+        0.7,
+        1.7
+      );
+    }
+
+    const pTarget = projectStereographicRaw(
+      overlay.gotoTargetRaDeg,
+      overlay.gotoTargetDecDeg,
+      proj,
+      -0.15
+    );
+    if (
+      pTarget &&
+      pTarget.x >= -40 &&
+      pTarget.x <= width + 40 &&
+      pTarget.y >= -40 &&
+      pTarget.y <= height + 40
+    ) {
+      ctx.save();
+      ctx.strokeStyle = frameColor;
+      ctx.lineWidth = 1.4;
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.arc(pTarget.x, pTarget.y, 10, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.moveTo(pTarget.x - 14, pTarget.y);
+      ctx.lineTo(pTarget.x - 5, pTarget.y);
+      ctx.moveTo(pTarget.x + 5, pTarget.y);
+      ctx.lineTo(pTarget.x + 14, pTarget.y);
+      ctx.moveTo(pTarget.x, pTarget.y - 14);
+      ctx.lineTo(pTarget.x, pTarget.y - 5);
+      ctx.moveTo(pTarget.x, pTarget.y + 5);
+      ctx.lineTo(pTarget.x, pTarget.y + 14);
+      ctx.stroke();
+      const targetTag = overlay.activeTargetName
+        ? `GoTo 목표 · ${overlay.activeTargetName}`
+        : 'GoTo 목표';
+      ctx.font = '600 10.5px "IBM Plex Mono", "Pretendard", sans-serif';
+      const tw = ctx.measureText(targetTag).width + 10;
+      ctx.fillStyle = labelBg;
+      ctx.fillRect(pTarget.x + 12, pTarget.y - 18, tw, 17);
+      ctx.strokeStyle = frameColor;
+      ctx.lineWidth = 0.9;
+      ctx.strokeRect(pTarget.x + 12, pTarget.y - 18, tw, 17);
+      ctx.fillStyle = frameColor;
+      ctx.textBaseline = 'middle';
+      ctx.fillText(targetTag, pTarget.x + 17, pTarget.y - 9.5);
+      ctx.restore();
+    }
+  }
+
+  // 2. Compute exact sky-anchored FOV rectangle around (pointingRaDeg, pointingDecDeg)
+  const pCenter = projectStereographicRaw(overlay.pointingRaDeg, overlay.pointingDecDeg, proj, -0.2);
+  const centerOnScreen =
+    Boolean(pCenter) &&
+    pCenter!.x >= -60 &&
+    pCenter!.x <= width + 60 &&
+    pCenter!.y >= -60 &&
+    pCenter!.y <= height + 60;
+
+  if (pCenter && centerOnScreen) {
+    const pHat = toVec(overlay.pointingRaDeg, overlay.pointingDecDeg);
+    let upRef: [number, number, number] = [0, 0, 1];
+    if (proj.coordSystem === 'horizontal') {
+      const zenithEq = horizontalToEquatorial(89.9, 0, proj.lstDeg, proj.latDeg);
+      upRef = toVec(zenithEq.raDeg, zenithEq.decDeg);
+    }
+    const dotUp = upRef[0] * pHat[0] + upRef[1] * pHat[1] + upRef[2] * pHat[2];
+    let nVec: [number, number, number] = [
+      upRef[0] - dotUp * pHat[0],
+      upRef[1] - dotUp * pHat[1],
+      upRef[2] - dotUp * pHat[2],
+    ];
+    let nLen = Math.hypot(nVec[0], nVec[1], nVec[2]);
+    if (nLen < 1e-4) {
+      nVec = [0, 1, 0];
+      nLen = 1;
+    }
+    nVec = [nVec[0] / nLen, nVec[1] / nLen, nVec[2] / nLen];
+    // East = nVec x pHat
+    const eVec: [number, number, number] = [
+      nVec[1] * pHat[2] - nVec[2] * pHat[1],
+      nVec[2] * pHat[0] - nVec[0] * pHat[2],
+      nVec[0] * pHat[1] - nVec[1] * pHat[0],
+    ];
+
+    const halfW = Math.tan(((Math.max(0.2, overlay.fovWidthDeg) / 2) * DEG2RAD));
+    const halfH = Math.tan(((Math.max(0.2, overlay.fovHeightDeg) / 2) * DEG2RAD));
+
+    const projectCorner = (sx: number, sy: number) => {
+      const v: [number, number, number] = [
+        pHat[0] + sx * halfW * eVec[0] + sy * halfH * nVec[0],
+        pHat[1] + sx * halfW * eVec[1] + sy * halfH * nVec[1],
+        pHat[2] + sx * halfW * eVec[2] + sy * halfH * nVec[2],
+      ];
+      const { raDeg, decDeg } = vecToRaDec(v);
+      return projectStereographicRaw(raDeg, decDeg, proj, -0.25);
+    };
+
+    const cTL = projectCorner(-1, 1);
+    const cTR = projectCorner(1, 1);
+    const cBR = projectCorner(1, -1);
+    const cBL = projectCorner(-1, -1);
+
+    ctx.save();
+    if (cTL && cTR && cBR && cBL) {
+      const boxW = Math.hypot(cTR.x - cTL.x, cTR.y - cTL.y);
+      const boxH = Math.hypot(cBL.x - cTL.x, cBL.y - cTL.y);
+
+      if (boxW >= 8 && boxH >= 6) {
+        // Translucent sensor footprint fill
+        ctx.beginPath();
+        ctx.moveTo(cTL.x, cTL.y);
+        ctx.lineTo(cTR.x, cTR.y);
+        ctx.lineTo(cBR.x, cBR.y);
+        ctx.lineTo(cBL.x, cBL.y);
+        ctx.closePath();
+        ctx.fillStyle = frameColor;
+        ctx.globalAlpha = isActiveSlew ? 0.14 : 0.08;
+        ctx.fill();
+
+        ctx.globalAlpha = 0.95;
+        ctx.strokeStyle = frameColor;
+        ctx.lineWidth = isActiveSlew ? 2.0 : 1.6;
+        if (isActiveSlew) ctx.setLineDash([5, 3]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Center crosshair inside FOV box
+        const crossArm = Math.max(4, Math.min(11, Math.min(boxW, boxH) * 0.22));
+        ctx.lineWidth = 1.2;
+        ctx.globalAlpha = 0.85;
+        ctx.beginPath();
+        ctx.moveTo(pCenter.x - crossArm, pCenter.y);
+        ctx.lineTo(pCenter.x + crossArm, pCenter.y);
+        ctx.moveTo(pCenter.x, pCenter.y - crossArm);
+        ctx.lineTo(pCenter.x, pCenter.y + crossArm);
+        ctx.stroke();
+      } else {
+        // Wide sky zoom: draw clear locator diamond + beacon ring around DWARF FOV
+        ctx.strokeStyle = frameColor;
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.arc(pCenter.x, pCenter.y, 11, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = frameColor;
+        ctx.beginPath();
+        ctx.arc(pCenter.x, pCenter.y, 3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Label above the DWARF FOV box
+      const topAnchor =
+        [cTL, cTR, cBR, cBL].reduce((best, pt) => (pt.y < best.y ? pt : best), cTL);
+      const stateSuffix = isSlewing
+        ? overlay.activeTargetName
+          ? `GoTo 이동 중 → ${overlay.activeTargetName}`
+          : 'GoTo 이동 중'
+        : isSolving
+        ? '정밀 보정 중'
+        : isCapturing
+        ? '라이브 스태킹 중'
+        : isTracking
+        ? overlay.activeTargetName
+          ? `추적 중 · ${overlay.activeTargetName}`
+          : '추적 중'
+        : `${overlay.fovWidthDeg.toFixed(2)}°×${overlay.fovHeightDeg.toFixed(2)}°`;
+      const simTag = overlay.isSimulated ? '[SIM] ' : '';
+      const fullTag = `${simTag}${overlay.modelName} · ${stateSuffix}`;
+
+      ctx.globalAlpha = 1;
+      ctx.font = '600 10.5px "IBM Plex Mono", "Pretendard", sans-serif';
+      const padX = 5;
+      const boxWidth = ctx.measureText(fullTag).width + padX * 2;
+      const lx = Math.max(8, Math.min(width - boxWidth - 8, pCenter.x - boxWidth / 2));
+      const ly = Math.max(8, Math.min(height - 26, Math.min(topAnchor.y, pCenter.y - 12) - 22));
+      ctx.fillStyle = labelBg;
+      ctx.fillRect(lx, ly, boxWidth, 17);
+      ctx.strokeStyle = frameColor;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(lx, ly, boxWidth, 17);
+      ctx.fillStyle = frameColor;
+      ctx.textBaseline = 'middle';
+      ctx.fillText(fullTag, lx + padX, ly + 8.5);
+    }
+    ctx.restore();
+    return;
+  }
+
+  // 3. Off-screen directional indicator arrow so user never loses where DWARF is pointing
+  const rawPt = projectStereographicRaw(overlay.pointingRaDeg, overlay.pointingDecDeg, proj, -1.0);
+  if (rawPt) {
+    const cx = width / 2;
+    const cy = height / 2;
+    let dx = rawPt.x - cx;
+    let dy = rawPt.y - cy;
+    const dist = Math.hypot(dx, dy);
+    if (dist > 1e-3) {
+      dx /= dist;
+      dy /= dist;
+      const pad = 28;
+      const scaleX = dx !== 0 ? ((dx > 0 ? width - pad : pad) - cx) / dx : Infinity;
+      const scaleY = dy !== 0 ? ((dy > 0 ? height - pad : pad) - cy) / dy : Infinity;
+      const scale = Math.min(Math.abs(scaleX), Math.abs(scaleY));
+      const ex = cx + dx * scale;
+      const ey = cy + dy * scale;
+      const ang = Math.atan2(dy, dx);
+
+      ctx.save();
+      ctx.translate(ex, ey);
+      ctx.rotate(ang);
+      ctx.fillStyle = frameColor;
+      ctx.beginPath();
+      ctx.moveTo(8, 0);
+      ctx.lineTo(-6, -5.5);
+      ctx.lineTo(-3, 0);
+      ctx.lineTo(-6, 5.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+
+      const tag = `${overlay.modelName}${isSlewing ? ' (이동 중)' : ''}`;
+      ctx.save();
+      ctx.font = '600 10px "IBM Plex Mono", "Pretendard", sans-serif';
+      const tw = ctx.measureText(tag).width + 10;
+      const tx = Math.max(8, Math.min(width - tw - 8, ex - tw / 2));
+      const ty = Math.max(8, Math.min(height - 24, ey + (dy > 0 ? -24 : 12)));
+      ctx.fillStyle = labelBg;
+      ctx.fillRect(tx, ty, tw, 16);
+      ctx.strokeStyle = frameColor;
+      ctx.lineWidth = 0.9;
+      ctx.strokeRect(tx, ty, tw, 16);
+      ctx.fillStyle = frameColor;
+      ctx.textBaseline = 'middle';
+      ctx.fillText(tag, tx + 5, ty + 8);
+      ctx.restore();
+    }
+  }
+}
+
 export function renderStarChart(
   ctx: CanvasRenderingContext2D,
   width: number,
@@ -8391,7 +8780,8 @@ export function renderStarChart(
   asterismCtx?: AsterismRenderContext,
   rulerCtx?: RulerRenderContext,
   hoverPreview?: ChartHoverPreview | null,
-  starHopCtx?: StarHopRenderContext
+  starHopCtx?: StarHopRenderContext,
+  dwarfOverlay?: DwarfChartOverlayState | null
 ): RenderResult {
   const allowOpticalSplit = overrideRotationDeg === undefined && !sensorPhotoMode;
   const diagHalf = Math.hypot(width / 2, height / 2);
@@ -8498,7 +8888,7 @@ export function renderStarChart(
       asterismCtx,
       hoverPreview
     );
-    if ((rulerCtx || starHopCtx) && !sensorPhotoMode) {
+    if ((rulerCtx || starHopCtx || dwarfOverlay?.connected) && !sensorPhotoMode) {
       const lstDeg = getLSTDeg(observer.timestampMs, observer.lon);
       const overlayProj = createProjectionParams(
         baseView,
@@ -8532,6 +8922,9 @@ export function renderStarChart(
           undefined,
           layers.starLabelLanguage ?? 'ko'
         );
+      }
+      if (dwarfOverlay?.connected) {
+        drawDwarfChartOverlay(ctx, width, height, theme, overlayProj, dwarfOverlay);
       }
     }
     return passRes;
@@ -8653,6 +9046,9 @@ export function renderStarChart(
         layers.starLabelLanguage ?? 'ko'
       );
     }
+  }
+  if (dwarfOverlay?.connected && !sensorPhotoMode) {
+    drawDwarfChartOverlay(ctx, width, height, theme, outerProj, dwarfOverlay);
   }
 
   const largestClipR = renderedZones[0].clipR;

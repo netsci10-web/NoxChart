@@ -1,9 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowDown,
-  ArrowLeft,
-  ArrowRight,
-  ArrowUp,
   Battery,
   BookmarkPlus,
   Camera,
@@ -12,7 +8,10 @@ import {
   ChevronDown,
   ChevronUp,
   Crosshair,
+  Download,
+  Eye,
   Focus,
+  FolderOpen,
   GripHorizontal,
   Loader2,
   Maximize2,
@@ -32,6 +31,7 @@ import { formatObjectDisplayName } from '../utils/catalogNames';
 import { resolveSelectedCenterCoords } from '../utils/solarSystem';
 import { getUiTheme } from '../utils/themeClasses';
 import type { DwarfControllerHandle } from '../hooks/useDwarfController';
+import { DwarfJoystickPad } from './DwarfJoystickPad';
 
 const SOLAR_SYSTEM_IDS = new Set([
   'Mercury',
@@ -79,6 +79,11 @@ export function DwarfFloatingWindow({
   const { status, prefs, setPrefs, busyAction, actionNotice, setActionNotice } = dwarf;
   const [collapsed, setCollapsed] = useState(false);
   const [showMotorPad, setShowMotorPad] = useState(false);
+  const [showMonitor, setShowMonitor] = useState(false);
+  const [monitorChannel, setMonitorChannel] = useState<'tele' | 'wide'>('tele');
+  const [monitorNonce, setMonitorNonce] = useState(1);
+  const [monitorError, setMonitorError] = useState(false);
+  const [simTick, setSimTick] = useState(1);
   const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<{
@@ -156,6 +161,16 @@ export function DwarfFloatingWindow({
     return () => window.removeEventListener('resize', onResize);
   }, [open, pos]);
 
+  useEffect(() => {
+    if (!open || !showMonitor || status.connectionState !== 'connected' || !status.isSimulated) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setSimTick((t) => t + 1);
+    }, 1200);
+    return () => window.clearInterval(timer);
+  }, [open, showMonitor, status.connectionState, status.isSimulated]);
+
   if (!open) return null;
 
   const handleHeaderPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -206,7 +221,9 @@ export function DwarfFloatingWindow({
 
   const connStatusText =
     status.connectionState === 'connected'
-      ? `● 연결됨 · ${status.modelName || 'DWARF'}`
+      ? status.isSimulated
+        ? `● 시뮬레이션 · ${status.modelName || 'DWARF'}`
+        : `● 연결됨 · ${status.modelName || 'DWARF'}`
       : status.connectionState === 'connecting'
       ? '● 연결 중'
       : status.connectionState === 'occupied'
@@ -218,13 +235,14 @@ export function DwarfFloatingWindow({
   const longExposures = status.exposures.filter((e) => e.seconds >= 0.5 || e.name === '1/30');
   const gainOptions = status.gains.filter((g) => g.value === 0 || g.value >= 20);
 
-  const nudgeStep = async (vectorAngleDeg: number) => {
-    await dwarf.motorAction('joystick', {
-      angleDeg: vectorAngleDeg,
-      length: 0.65,
-      durationMs: 450,
-    });
-  };
+  const rotationShortText =
+    status.rotationDeg !== null
+      ? `${status.rotationDeg.toFixed(0)}°`
+      : status.rotationLocked || status.rotationErrorCode === -14511
+      ? '잠김'
+      : status.rotationErrorCode === -14520
+      ? '원점필요'
+      : '—';
 
   return (
     <div
@@ -366,10 +384,20 @@ export function DwarfFloatingWindow({
                   type="button"
                   disabled={isConnecting || !prefs.host.trim()}
                   onClick={() => void dwarf.connect()}
-                  className={`px-2.5 py-1 border font-semibold whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 ${ui.buttonActive}`}
+                  className={`px-2 py-1 border font-semibold whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 ${ui.buttonActive}`}
                   style={{ borderRadius: '4px' }}
                 >
                   {isConnecting ? '연결 중' : '연결'}
+                </button>
+                <button
+                  type="button"
+                  disabled={isConnecting}
+                  onClick={() => void dwarf.connectSimulator()}
+                  title="실물 망원경 없이 시뮬레이션 모드로 연결"
+                  className={`px-2 py-1 border font-semibold whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 ${ui.buttonIdle}`}
+                  style={{ borderRadius: '4px' }}
+                >
+                  시뮬레이션
                 </button>
               </div>
 
@@ -460,7 +488,7 @@ export function DwarfFloatingWindow({
                 <span>방위/고도</span>
               </div>
               <div className={`text-[11px] font-bold truncate ${ui.textPrimary}`}>
-                {status.rotationDeg !== null ? `${status.rotationDeg.toFixed(0)}°` : '—'}/
+                {rotationShortText}/
                 {status.pitchDeg !== null ? `${status.pitchDeg.toFixed(0)}°` : '—'}
               </div>
             </div>
@@ -728,22 +756,22 @@ export function DwarfFloatingWindow({
             </div>
           </div>
 
-          {/* Toggleable Quick Motor Nudge Pad + Utility Bar */}
+          {/* Toggleable Quick Analog Joystick Pad + Utility Bar */}
           {showMotorPad && (
-            <div className={`p-2 border space-y-1.5 ${ui.panelMuted} ${ui.border}`} style={{ borderRadius: '5px' }}>
+            <div className={`p-2 border space-y-2 ${ui.panelMuted} ${ui.border}`} style={{ borderRadius: '5px' }}>
               <div className="flex items-center justify-between gap-2">
                 <span className={`text-[10px] font-semibold ${ui.textSecondary}`}>
-                  미세 회전 (조이스틱)
+                  수동 모터 제어
                 </span>
                 <div className="flex items-center gap-1">
                   <button
                     type="button"
                     disabled={!isConnected}
-                    onClick={() => void dwarf.motorAction('zenith')}
+                    onClick={() => void dwarf.motorAction('position')}
                     className={`px-1.5 py-0.5 border text-[9.5px] cursor-pointer disabled:opacity-45 ${ui.buttonIdle}`}
                     style={{ borderRadius: '3px' }}
                   >
-                    천정
+                    각도
                   </button>
                   <button
                     type="button"
@@ -754,85 +782,196 @@ export function DwarfFloatingWindow({
                   >
                     원점
                   </button>
+                  {status.modelKey === 'dwarf3' && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={!isConnected}
+                        onClick={() => void dwarf.motorAction('zenith')}
+                        className={`px-1.5 py-0.5 border text-[9.5px] cursor-pointer disabled:opacity-45 ${ui.buttonIdle}`}
+                        style={{ borderRadius: '3px' }}
+                      >
+                        천정
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!isConnected}
+                        onClick={() => void dwarf.motorAction('close')}
+                        className={`px-1.5 py-0.5 border text-[9.5px] cursor-pointer disabled:opacity-45 ${ui.buttonIdle}`}
+                        style={{ borderRadius: '3px' }}
+                      >
+                        파킹
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+              <DwarfJoystickPad
+                compact
+                theme={theme}
+                disabled={!isConnected}
+                onStartStream={dwarf.startJoystick}
+                onStopStream={dwarf.stopJoystick}
+                onEmergencyStop={() => dwarf.motorAction('stop').then(() => undefined)}
+              />
+            </div>
+          )}
+
+          {/* Toggleable Compact Live Camera & Stacking Monitor */}
+          {showMonitor && (
+            <div className={`p-2 border space-y-1.5 ${ui.panelMuted} ${ui.border}`} style={{ borderRadius: '5px' }}>
+              <div className="flex items-center justify-between gap-1.5">
+                <span className={`text-[10px] font-semibold flex items-center gap-1 ${ui.textSecondary}`}>
+                  <Eye className="w-3 h-3" />
+                  <span>라이브 모니터</span>
+                </span>
+                <div className="flex items-center gap-1">
                   <button
                     type="button"
-                    disabled={!isConnected}
-                    onClick={() => void dwarf.motorAction('close')}
-                    className={`px-1.5 py-0.5 border text-[9.5px] cursor-pointer disabled:opacity-45 ${ui.buttonIdle}`}
+                    onClick={() => {
+                      setMonitorChannel('tele');
+                      setMonitorError(false);
+                      setMonitorNonce((n) => n + 1);
+                    }}
+                    className={`px-1.5 py-0.5 border text-[9.5px] cursor-pointer ${
+                      monitorChannel === 'tele' ? ui.buttonActive : ui.buttonIdle
+                    }`}
                     style={{ borderRadius: '3px' }}
                   >
-                    파킹
+                    망원
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMonitorChannel('wide');
+                      setMonitorError(false);
+                      setMonitorNonce((n) => n + 1);
+                    }}
+                    className={`px-1.5 py-0.5 border text-[9.5px] cursor-pointer ${
+                      monitorChannel === 'wide' ? ui.buttonActive : ui.buttonIdle
+                    }`}
+                    style={{ borderRadius: '3px' }}
+                  >
+                    광각
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!isConnected || Boolean(busyAction)}
+                    onClick={() => {
+                      setMonitorError(false);
+                      void dwarf.openCameraStream(monitorChannel).finally(() => {
+                        setMonitorNonce((n) => n + 1);
+                        setSimTick((t) => t + 1);
+                      });
+                    }}
+                    title="카메라 스트림 새로고침"
+                    className={`p-1 border cursor-pointer disabled:opacity-45 ${ui.buttonIdle}`}
+                    style={{ borderRadius: '3px' }}
+                  >
+                    <RefreshCw className="w-2.5 h-2.5" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!isConnected || Boolean(busyAction)}
+                    onClick={() => void dwarf.saveLiveSnapshot(monitorChannel)}
+                    title="현재 라이브 프레임 저장"
+                    className={`px-1.5 py-0.5 border text-[9.5px] font-semibold flex items-center gap-0.5 cursor-pointer disabled:opacity-45 ${ui.buttonSave}`}
+                    style={{ borderRadius: '3px' }}
+                  >
+                    <Download className="w-2.5 h-2.5" />
+                    <span>저장</span>
                   </button>
                 </div>
               </div>
-              <div className="grid grid-cols-5 gap-1">
-                <button
-                  type="button"
-                  disabled={!isConnected}
-                  onClick={() => void nudgeStep(180)}
-                  title="왼쪽 회전"
-                  className={`py-1.5 border flex items-center justify-center cursor-pointer disabled:opacity-45 ${ui.buttonIdle}`}
-                  style={{ borderRadius: '4px' }}
-                >
-                  <ArrowLeft className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  disabled={!isConnected}
-                  onClick={() => void nudgeStep(90)}
-                  title="고도 올림"
-                  className={`py-1.5 border flex items-center justify-center cursor-pointer disabled:opacity-45 ${ui.buttonIdle}`}
-                  style={{ borderRadius: '4px' }}
-                >
-                  <ArrowUp className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  disabled={!isConnected}
-                  onClick={() => void dwarf.motorAction('stop')}
-                  title="모터 즉시 정지"
-                  className={`py-1.5 border flex items-center justify-center text-[10px] font-bold cursor-pointer disabled:opacity-45 ${ui.buttonActive}`}
-                  style={{ borderRadius: '4px' }}
-                >
-                  정지
-                </button>
-                <button
-                  type="button"
-                  disabled={!isConnected}
-                  onClick={() => void nudgeStep(270)}
-                  title="고도 내림"
-                  className={`py-1.5 border flex items-center justify-center cursor-pointer disabled:opacity-45 ${ui.buttonIdle}`}
-                  style={{ borderRadius: '4px' }}
-                >
-                  <ArrowDown className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  disabled={!isConnected}
-                  onClick={() => void nudgeStep(0)}
-                  title="오른쪽 회전"
-                  className={`py-1.5 border flex items-center justify-center cursor-pointer disabled:opacity-45 ${ui.buttonIdle}`}
-                  style={{ borderRadius: '4px' }}
-                >
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </button>
+              <div
+                className={`relative w-full aspect-video bg-[#040711] border overflow-hidden flex items-center justify-center ${ui.border}`}
+                style={{ borderRadius: '4px' }}
+              >
+                {!isConnected ? (
+                  <span className={`text-[10px] px-2 text-center ${ui.textMuted}`}>
+                    망원경 연결 후 실시간 영상이 표시됩니다.
+                  </span>
+                ) : (
+                  <>
+                    <img
+                      key={`${monitorChannel}-${status.isSimulated ? 'sim' : monitorNonce}`}
+                      src={
+                        status.isSimulated
+                          ? `/api/dwarf/stream-snapshot/${monitorChannel}?t=${simTick}`
+                          : `/api/dwarf/stream/${monitorChannel}?n=${monitorNonce}`
+                      }
+                      alt="DWARF 라이브 모니터"
+                      onLoad={() => setMonitorError(false)}
+                      onError={() => setMonitorError(true)}
+                      className="w-full h-full object-contain"
+                    />
+                    {monitorError && !status.isSimulated && (
+                      <div className="absolute inset-0 bg-black/75 flex items-center justify-center text-[10px] text-slate-200 px-2 text-center">
+                        스트림(:8092) 연결 대기 중 · 위 새로고침 아이콘을 눌러보세요.
+                      </div>
+                    )}
+                    <div
+                      className="pointer-events-none absolute bottom-1 left-1 px-1.5 py-0.5 bg-black/70 font-mono text-[9.5px] tabular-nums text-emerald-300"
+                      style={{ borderRadius: '3px' }}
+                    >
+                      {status.gotoState === 1
+                        ? `GoTo 이동 (${Math.round((status.gotoProgress ?? 0) * 100)}%)`
+                        : status.captureState === 1
+                        ? `스태킹 ${status.stackedCount}/${status.totalFrameCount || prefs.stackCount}`
+                        : status.activeTargetName || (monitorChannel === 'tele' ? '망원 라이브' : '광각 라이브')}
+                    </div>
+                  </>
+                )}
               </div>
             </div>
           )}
 
           {/* Footer Action Row */}
           <div className="flex items-center justify-between gap-1.5 pt-0.5">
-            <button
-              type="button"
-              onClick={() => setShowMotorPad((v) => !v)}
-              className={`px-2 py-1 border text-[10px] font-medium flex items-center gap-1 cursor-pointer whitespace-nowrap ${
-                showMotorPad ? ui.buttonActive : ui.buttonIdle
-              }`}
-              style={{ borderRadius: '4px' }}
-            >
-              <Sliders className="w-3 h-3" />
-              <span>모터 제어</span>
-            </button>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setShowMonitor((v) => !v)}
+                className={`px-2 py-1 border text-[10px] font-medium flex items-center gap-1 cursor-pointer whitespace-nowrap ${
+                  showMonitor ? ui.buttonActive : ui.buttonIdle
+                }`}
+                style={{ borderRadius: '4px' }}
+              >
+                <Eye className="w-3 h-3" />
+                <span>모니터</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowMotorPad((v) => !v)}
+                className={`px-2 py-1 border text-[10px] font-medium flex items-center gap-1 cursor-pointer whitespace-nowrap ${
+                  showMotorPad ? ui.buttonActive : ui.buttonIdle
+                }`}
+                style={{ borderRadius: '4px' }}
+              >
+                <Sliders className="w-3 h-3" />
+                <span>조이스틱</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (dwarf.canPickNativeDirectory) {
+                    void dwarf.pickPhotoSaveDir();
+                  } else {
+                    onOpenFullModal();
+                  }
+                }}
+                title={
+                  dwarf.photoSaveDir
+                    ? `사진 저장 위치: ${dwarf.photoSaveDir}`
+                    : '사진 저장 위치 설정'
+                }
+                className={`px-2 py-1 border text-[10px] font-medium flex items-center gap-1 cursor-pointer whitespace-nowrap ${ui.buttonIdle}`}
+                style={{ borderRadius: '4px' }}
+              >
+                <FolderOpen className="w-3 h-3" />
+                <span>저장폴더</span>
+              </button>
+            </div>
             <div className="flex items-center gap-1">
               {isConnected && (
                 <button

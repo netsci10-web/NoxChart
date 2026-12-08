@@ -1,9 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  ArrowDown,
-  ArrowLeft,
-  ArrowRight,
-  ArrowUp,
   Battery,
   BookmarkPlus,
   Camera,
@@ -11,8 +7,12 @@ import {
   CheckCircle2,
   Compass,
   Crosshair,
+  Download,
+  Eye,
   Focus,
+  FolderOpen,
   HardDrive,
+  Image as ImageIcon,
   Loader2,
   Moon,
   Play,
@@ -32,11 +32,14 @@ import { formatObjectDisplayName } from '../utils/catalogNames';
 import { resolveSelectedCenterCoords } from '../utils/solarSystem';
 import { getUiTheme } from '../utils/themeClasses';
 import type {
+  DwarfAlbumItem,
   DwarfControllerPrefs,
   DwarfModelKey,
   DwarfSavedHost,
+  DwarfSavedPhotoFile,
   DwarfTelemetrySnapshot,
 } from '../hooks/useDwarfController';
+import { DwarfJoystickPad } from './DwarfJoystickPad';
 
 const SOLAR_SYSTEM_IDS = new Set([
   'Mercury',
@@ -63,6 +66,7 @@ export interface DwarfControlModalProps {
   actionNotice: { type: 'ok' | 'error'; text: string } | null;
   onClearNotice: () => void;
   onConnect: (host?: string, modelOverride?: 'auto' | DwarfModelKey) => Promise<boolean>;
+  onConnectSimulator?: (modelOverride?: 'auto' | DwarfModelKey) => Promise<boolean>;
   onDisconnect: () => Promise<boolean>;
   onPrepare: (lat: number, lon: number) => Promise<boolean>;
   onStartCalibration: () => Promise<boolean>;
@@ -92,6 +96,8 @@ export interface DwarfControlModalProps {
     endpoint: 'position' | 'reset' | 'zenith' | 'close' | 'stop' | 'move' | 'joystick',
     body?: Record<string, unknown>
   ) => Promise<boolean>;
+  onStartJoystick?: (angleDeg: number, length: number) => Promise<void>;
+  onStopJoystick?: () => Promise<void>;
   onSaveHost?: (
     hostOverride?: string,
     label?: string,
@@ -99,6 +105,17 @@ export interface DwarfControlModalProps {
   ) => boolean;
   onSelectSavedHost?: (entry: DwarfSavedHost) => void;
   onRemoveSavedHost?: (idOrHost: string) => void;
+  photoSaveDir?: string;
+  defaultPhotoSaveDir?: string;
+  savedPhotos?: DwarfSavedPhotoFile[];
+  albumItems?: DwarfAlbumItem[];
+  onUpdatePhotoSaveDir?: (dir: string, resetDefault?: boolean) => Promise<boolean>;
+  onPickPhotoSaveDir?: () => Promise<boolean>;
+  onFetchAlbum?: () => Promise<DwarfAlbumItem[]>;
+  onSaveAlbumPhoto?: (item: DwarfAlbumItem) => Promise<boolean>;
+  onOpenCameraStream?: (channel: 'tele' | 'wide') => Promise<boolean>;
+  onSaveLiveSnapshot?: (channel: 'tele' | 'wide') => Promise<boolean>;
+  canPickNativeDirectory?: boolean;
 }
 
 function formatOperationLabel(state: number, activeLabel: string, idleLabel = '대기'): string {
@@ -121,6 +138,7 @@ export function DwarfControlModal({
   actionNotice,
   onClearNotice,
   onConnect,
+  onConnectSimulator,
   onDisconnect,
   onPrepare,
   onStartCalibration,
@@ -135,9 +153,22 @@ export function DwarfControlModal({
   onListDarks,
   onStartDark,
   onMotorAction,
+  onStartJoystick,
+  onStopJoystick,
   onSaveHost,
   onSelectSavedHost,
   onRemoveSavedHost,
+  photoSaveDir = '',
+  defaultPhotoSaveDir = '',
+  savedPhotos = [],
+  albumItems = [],
+  onUpdatePhotoSaveDir,
+  onPickPhotoSaveDir,
+  onFetchAlbum,
+  onSaveAlbumPhoto,
+  onOpenCameraStream,
+  onSaveLiveSnapshot,
+  canPickNativeDirectory = false,
 }: DwarfControlModalProps) {
   const ui = getUiTheme(theme);
   const [activeTab, setActiveTab] = useState<'goto' | 'capture' | 'motor' | 'dark'>('goto');
@@ -145,11 +176,30 @@ export function DwarfControlModal({
   const [manualTargetName, setManualTargetName] = useState('M 42');
   const [manualRaHours, setManualRaHours] = useState('5.5881');
   const [manualDecDeg, setManualDecDeg] = useState('-5.3911');
-  const [joystickSpeed, setJoystickSpeed] = useState(0.65);
+  const [photoDirDraft, setPhotoDirDraft] = useState(photoSaveDir);
   const [darkExposure, setDarkExposure] = useState('15');
   const [darkGain, setDarkGain] = useState(60);
   const [darkFrames, setDarkFrames] = useState(10);
   const [darkWide, setDarkWide] = useState(false);
+  const [monitorChannel, setMonitorChannel] = useState<'tele' | 'wide'>('tele');
+  const [monitorStreamNonce, setMonitorStreamNonce] = useState(1);
+  const [monitorStreamError, setMonitorStreamError] = useState(false);
+  const [simFrameTick, setSimFrameTick] = useState(1);
+  const [previewAlbumItem, setPreviewAlbumItem] = useState<DwarfAlbumItem | null>(null);
+
+  useEffect(() => {
+    setPhotoDirDraft(photoSaveDir);
+  }, [photoSaveDir]);
+
+  useEffect(() => {
+    if (!open || activeTab !== 'capture' || status.connectionState !== 'connected' || !status.isSimulated) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setSimFrameTick((n) => n + 1);
+    }, 1200);
+    return () => window.clearInterval(timer);
+  }, [open, activeTab, status.connectionState, status.isSimulated]);
 
   const isCurrentHostSaved = prefs.savedHosts.some(
     (h) => h.host.toLowerCase() === prefs.host.trim().toLowerCase()
@@ -235,7 +285,9 @@ export function DwarfControlModal({
 
   const connLabel =
     status.connectionState === 'connected'
-      ? `연결됨 · ${status.modelName || 'DWARF'}`
+      ? status.isSimulated
+        ? `시뮬레이션 모드 · ${status.modelName || 'DWARF'}`
+        : `연결됨 · ${status.modelName || 'DWARF'}`
       : status.connectionState === 'connecting'
       ? '연결 중...'
       : status.connectionState === 'occupied'
@@ -386,20 +438,34 @@ export function DwarfControlModal({
               )}
 
               {!isConnected ? (
-                <button
-                  type="button"
-                  disabled={isConnecting || !prefs.host.trim()}
-                  onClick={() => void onConnect()}
-                  className={`px-3 py-1.5 border font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 ${ui.buttonActive}`}
-                  style={{ borderRadius: '4px' }}
-                >
-                  {isConnecting ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <Wifi className="w-3.5 h-3.5" />
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={isConnecting || !prefs.host.trim()}
+                    onClick={() => void onConnect()}
+                    className={`px-3 py-1.5 border font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 ${ui.buttonActive}`}
+                    style={{ borderRadius: '4px' }}
+                  >
+                    {isConnecting ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Wifi className="w-3.5 h-3.5" />
+                    )}
+                    <span>{isConnecting ? '연결 중' : '연결'}</span>
+                  </button>
+                  {onConnectSimulator && (
+                    <button
+                      type="button"
+                      disabled={isConnecting}
+                      onClick={() => void onConnectSimulator()}
+                      title="실물 망원경 없이 연결된 상태처럼 시뮬레이션 모드로 실행"
+                      className={`px-2.5 py-1.5 border font-semibold whitespace-nowrap cursor-pointer disabled:opacity-50 ${ui.buttonIdle}`}
+                      style={{ borderRadius: '4px' }}
+                    >
+                      시뮬레이션 연결
+                    </button>
                   )}
-                  <span>{isConnecting ? '연결 중' : '연결'}</span>
-                </button>
+                </div>
               ) : (
                 <button
                   type="button"
@@ -533,28 +599,49 @@ export function DwarfControlModal({
                 {status.cmosTempTeleC !== null ? ` / ${status.cmosTempTeleC}°` : ''}
               </div>
             </div>
-            <div className={`px-2.5 py-2 border ${ui.panelMuted} ${ui.border}`} style={{ borderRadius: '5px' }}>
+            <div
+              className={`px-2.5 py-2 border ${ui.panelMuted} ${ui.border}`}
+              style={{ borderRadius: '5px' }}
+              title={
+                isConnected && !(status.sdTotalMb && status.sdTotalMb > 0)
+                  ? 'DWARF mini는 내장 eMMC 메모리를 사용하며, 펌웨어가 별도 SD 용량을 0으로 보고할 수 있습니다 (별 정렬 여부와 무관).'
+                  : undefined
+              }
+            >
               <div className={`text-[9.5px] flex items-center gap-1 ${ui.textMuted}`}>
                 <HardDrive className="w-3 h-3" />
-                <span>SD 저장공간</span>
+                <span>{status.modelKey === 'dwarfmini' ? '저장공간 (eMMC)' : 'SD 저장공간'}</span>
               </div>
               <div className={`mt-0.5 font-mono text-[13px] font-bold tabular-nums ${ui.textPrimary}`}>
-                {status.sdAvailableMb !== null
-                  ? `${(status.sdAvailableMb / 1024).toFixed(1)} GB`
+                {status.sdTotalMb !== null && status.sdTotalMb > 0
+                  ? `${status.sdAvailableMb !== null ? (status.sdAvailableMb / 1024).toFixed(1) : '—'} GB / ${(status.sdTotalMb / 1024).toFixed(0)}G`
+                  : isConnected
+                  ? '내장 eMMC (미응답)'
                   : '—'}
-                {status.sdTotalMb !== null
-                  ? ` / ${(status.sdTotalMb / 1024).toFixed(0)}G`
-                  : ''}
               </div>
             </div>
-            <div className={`px-2.5 py-2 border ${ui.panelMuted} ${ui.border}`} style={{ borderRadius: '5px' }}>
+            <div
+              className={`px-2.5 py-2 border ${ui.panelMuted} ${ui.border}`}
+              style={{ borderRadius: '5px' }}
+              title={
+                isConnected && status.rotationDeg === null
+                  ? '별 정렬과 무관 — 모터 원점 리셋이 필요(-14520)하거나 EQ 모드 회전축 잠김(-14511) 상태입니다.'
+                  : undefined
+              }
+            >
               <div className={`text-[9.5px] flex items-center gap-1 ${ui.textMuted}`}>
                 <Crosshair className="w-3 h-3" />
                 <span>모터 각도 (방위/고도)</span>
               </div>
               <div className={`mt-0.5 font-mono text-[13px] font-bold tabular-nums ${ui.textPrimary}`}>
-                {status.rotationDeg !== null ? `${status.rotationDeg.toFixed(1)}°` : '—'} /{' '}
-                {status.pitchDeg !== null ? `${status.pitchDeg.toFixed(1)}°` : '—'}
+                {status.rotationDeg !== null
+                  ? `${status.rotationDeg.toFixed(1)}°`
+                  : status.rotationLocked || status.rotationErrorCode === -14511
+                  ? '잠김(EQ)'
+                  : status.rotationErrorCode === -14520
+                  ? '원점 필요'
+                  : '—'}{' '}
+                / {status.pitchDeg !== null ? `${status.pitchDeg.toFixed(1)}°` : '—'}
               </div>
             </div>
           </div>
@@ -835,128 +922,456 @@ export function DwarfControlModal({
             </div>
           )}
 
-          {/* Tab 2: Capture */}
+          {/* Tab 2: Live Camera Monitor, Capture & Photo Save Location */}
           {activeTab === 'capture' && (
-            <div
-              className={`p-2.5 border space-y-3 ${ui.panelMuted} ${ui.border}`}
-              style={{ borderRadius: '6px' }}
-            >
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                <div>
-                  <label className={`block text-[9.5px] mb-1 ${ui.textMuted}`}>노출 시간 (초)</label>
-                  <select
-                    value={prefs.exposure}
-                    onChange={(e) =>
-                      onChangePrefs((prev) => ({ ...prev, exposure: e.target.value }))
-                    }
-                    className={`w-full px-2 py-1.5 border font-mono text-[11px] ${ui.input}`}
-                    style={{ borderRadius: '4px' }}
-                  >
-                    {longExposures.map((exp) => (
-                      <option key={exp.index} value={exp.name}>
-                        {exp.name}s
-                      </option>
-                    ))}
-                  </select>
+            <div className="space-y-3">
+              {/* Live Camera Monitor & Live Stacking Preview */}
+              <div
+                className={`p-2.5 border space-y-2 ${ui.panelMuted} ${ui.border}`}
+                style={{ borderRadius: '6px' }}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className={`text-[10.5px] font-semibold flex items-center gap-1.5 ${ui.textSecondary}`}>
+                    <Eye className="w-3.5 h-3.5" />
+                    <span>실시간 카메라 모니터 · 라이브 스태킹 뷰</span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMonitorChannel('tele');
+                        setMonitorStreamError(false);
+                        setMonitorStreamNonce((n) => n + 1);
+                      }}
+                      className={`px-2 py-0.5 border text-[10px] font-medium cursor-pointer ${
+                        monitorChannel === 'tele' ? ui.buttonActive : ui.buttonIdle
+                      }`}
+                      style={{ borderRadius: '4px' }}
+                    >
+                      망원 (Live Stack)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMonitorChannel('wide');
+                        setMonitorStreamError(false);
+                        setMonitorStreamNonce((n) => n + 1);
+                      }}
+                      className={`px-2 py-0.5 border text-[10px] font-medium cursor-pointer ${
+                        monitorChannel === 'wide' ? ui.buttonActive : ui.buttonIdle
+                      }`}
+                      style={{ borderRadius: '4px' }}
+                    >
+                      광각 (Wide)
+                    </button>
+                    {onOpenCameraStream && (
+                      <button
+                        type="button"
+                        disabled={!isConnected || Boolean(busyAction)}
+                        onClick={() => {
+                          setMonitorStreamError(false);
+                          void onOpenCameraStream(monitorChannel).finally(() => {
+                            setMonitorStreamNonce((n) => n + 1);
+                            setSimFrameTick((n) => n + 1);
+                          });
+                        }}
+                        className={`px-2 py-0.5 border text-[10px] flex items-center gap-1 cursor-pointer disabled:opacity-45 ${ui.buttonIdle}`}
+                        style={{ borderRadius: '4px' }}
+                      >
+                        <RefreshCw className="w-2.5 h-2.5" />
+                        <span>스트림 새로고침</span>
+                      </button>
+                    )}
+                    {onSaveLiveSnapshot && (
+                      <button
+                        type="button"
+                        disabled={!isConnected || Boolean(busyAction)}
+                        onClick={() => void onSaveLiveSnapshot(monitorChannel)}
+                        className={`px-2 py-0.5 border text-[10px] font-semibold flex items-center gap-1 cursor-pointer disabled:opacity-45 ${ui.buttonSave}`}
+                        style={{ borderRadius: '4px' }}
+                      >
+                        <Download className="w-2.5 h-2.5" />
+                        <span>현재 화면 저장</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
 
-                <div>
-                  <label className={`block text-[9.5px] mb-1 ${ui.textMuted}`}>
-                    게인 (권장 40~240)
-                  </label>
-                  <select
-                    value={prefs.gain}
-                    onChange={(e) =>
-                      onChangePrefs((prev) => ({ ...prev, gain: Number(e.target.value) }))
-                    }
-                    className={`w-full px-2 py-1.5 border font-mono text-[11px] ${ui.input}`}
-                    style={{ borderRadius: '4px' }}
-                  >
-                    {gainOptions.map((g) => (
-                      <option key={g.index} value={g.value}>
-                        {g.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className={`block text-[9.5px] mb-1 ${ui.textMuted}`}>광학 필터</label>
-                  <select
-                    value={prefs.filterKey}
-                    onChange={(e) =>
-                      onChangePrefs((prev) => ({
-                        ...prev,
-                        filterKey: e.target.value as 'vis' | 'astro' | 'duo',
-                      }))
-                    }
-                    className={`w-full px-2 py-1.5 border text-[11px] ${ui.input}`}
-                    style={{ borderRadius: '4px' }}
-                  >
-                    {status.filters.map((f) => (
-                      <option key={f.key} value={f.key}>
-                        {f.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className={`block text-[9.5px] mb-1 ${ui.textMuted}`}>목표 매수</label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={999}
-                    value={prefs.stackCount}
-                    onChange={(e) =>
-                      onChangePrefs((prev) => ({
-                        ...prev,
-                        stackCount: Math.max(1, Math.min(999, Number(e.target.value) || 1)),
-                      }))
-                    }
-                    className={`w-full px-2 py-1.5 border font-mono text-[11px] ${ui.input}`}
-                    style={{ borderRadius: '4px' }}
-                  />
+                <div
+                  className={`relative w-full aspect-video border overflow-hidden flex items-center justify-center bg-[#040711] ${ui.border}`}
+                  style={{ borderRadius: '5px' }}
+                >
+                  {!isConnected ? (
+                    <span className={`px-4 text-center text-[11px] ${ui.textMuted}`}>
+                      DWARF 망원경(또는 시뮬레이션)에 연결하면 현재 촬영 대상의 라이브 영상과 스태킹 결과를 확인할 수 있습니다.
+                    </span>
+                  ) : (
+                    <>
+                      <img
+                        key={`${monitorChannel}-${status.isSimulated ? 'sim' : monitorStreamNonce}`}
+                        src={
+                          status.isSimulated
+                            ? `/api/dwarf/stream-snapshot/${monitorChannel}?t=${simFrameTick}`
+                            : `/api/dwarf/stream/${monitorChannel}?n=${monitorStreamNonce}`
+                        }
+                        alt={`DWARF ${monitorChannel} 실시간 카메라 모니터`}
+                        onLoad={() => setMonitorStreamError(false)}
+                        onError={() => setMonitorStreamError(true)}
+                        className="w-full h-full object-contain"
+                      />
+                      {monitorStreamError && !status.isSimulated && (
+                        <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/75 px-4 text-center">
+                          <span className="text-[11px] text-slate-200">
+                            카메라 스트림(:8092)을 불러오는 중이거나 카메라 대기 상태입니다.
+                          </span>
+                          {onOpenCameraStream && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setMonitorStreamError(false);
+                                void onOpenCameraStream(monitorChannel).finally(() =>
+                                  setMonitorStreamNonce((n) => n + 1)
+                                );
+                              }}
+                              className={`px-2.5 py-1 border text-[10.5px] font-semibold cursor-pointer ${ui.buttonActive}`}
+                              style={{ borderRadius: '4px' }}
+                            >
+                              카메라 스트림 열기
+                            </button>
+                          )}
+                        </div>
+                      )}
+                      <div className="pointer-events-none absolute top-2 left-2 px-2 py-0.5 bg-black/70 border border-white/15 font-mono text-[10px] tabular-nums text-slate-100" style={{ borderRadius: '3px' }}>
+                        {monitorChannel === 'tele' ? 'TELE (Live Stack)' : 'WIDE'} ·{' '}
+                        {status.activeTargetName || '대기'}
+                      </div>
+                      <div className="pointer-events-none absolute bottom-2 left-2 px-2 py-0.5 bg-black/70 border border-white/15 font-mono text-[10px] tabular-nums text-emerald-300" style={{ borderRadius: '3px' }}>
+                        {status.gotoState === 1
+                          ? `GoTo 이동 중 (${Math.round((status.gotoProgress ?? 0) * 100)}%)`
+                          : status.captureState === 1
+                          ? `라이브 스태킹 ${status.stackedCount}/${status.totalFrameCount || prefs.stackCount}매 · ${prefs.exposure}s G${prefs.gain}`
+                          : status.trackingState === 1
+                          ? `추적 중 · ${prefs.exposure}s G${prefs.gain}`
+                          : `실시간 프리뷰 (${status.isSimulated ? '시뮬레이션' : '라이브'})`}
+                      </div>
+                    </>
+                  )}
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  disabled={!isConnected || Boolean(busyAction)}
-                  onClick={() => void onApplyCaptureParams()}
-                  className={`px-3 py-1.5 border font-semibold cursor-pointer disabled:opacity-45 ${ui.buttonIdle}`}
-                  style={{ borderRadius: '4px' }}
-                >
-                  파라미터 적용
-                </button>
-                {status.captureState === 1 ? (
-                  <button
-                    type="button"
-                    disabled={!isConnected}
-                    onClick={() => void onStopCapture()}
-                    className={`px-3.5 py-1.5 border font-semibold flex items-center gap-1.5 cursor-pointer ${ui.buttonActive}`}
-                    style={{ borderRadius: '4px' }}
-                  >
-                    <Square className="w-3.5 h-3.5" />
-                    <span>스태킹 촬영 중지</span>
-                  </button>
-                ) : (
+              <div
+                className={`p-2.5 border space-y-3 ${ui.panelMuted} ${ui.border}`}
+                style={{ borderRadius: '6px' }}
+              >
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  <div>
+                    <label className={`block text-[9.5px] mb-1 ${ui.textMuted}`}>노출 시간 (초)</label>
+                    <select
+                      value={prefs.exposure}
+                      onChange={(e) =>
+                        onChangePrefs((prev) => ({ ...prev, exposure: e.target.value }))
+                      }
+                      className={`w-full px-2 py-1.5 border font-mono text-[11px] ${ui.input}`}
+                      style={{ borderRadius: '4px' }}
+                    >
+                      {longExposures.map((exp) => (
+                        <option key={exp.index} value={exp.name}>
+                          {exp.name}s
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className={`block text-[9.5px] mb-1 ${ui.textMuted}`}>
+                      게인 (권장 40~240)
+                    </label>
+                    <select
+                      value={prefs.gain}
+                      onChange={(e) =>
+                        onChangePrefs((prev) => ({ ...prev, gain: Number(e.target.value) }))
+                      }
+                      className={`w-full px-2 py-1.5 border font-mono text-[11px] ${ui.input}`}
+                      style={{ borderRadius: '4px' }}
+                    >
+                      {gainOptions.map((g) => (
+                        <option key={g.index} value={g.value}>
+                          {g.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className={`block text-[9.5px] mb-1 ${ui.textMuted}`}>광학 필터</label>
+                    <select
+                      value={prefs.filterKey}
+                      onChange={(e) =>
+                        onChangePrefs((prev) => ({
+                          ...prev,
+                          filterKey: e.target.value as 'vis' | 'astro' | 'duo',
+                        }))
+                      }
+                      className={`w-full px-2 py-1.5 border text-[11px] ${ui.input}`}
+                      style={{ borderRadius: '4px' }}
+                    >
+                      {status.filters.map((f) => (
+                        <option key={f.key} value={f.key}>
+                          {f.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className={`block text-[9.5px] mb-1 ${ui.textMuted}`}>목표 매수</label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={999}
+                      value={prefs.stackCount}
+                      onChange={(e) =>
+                        onChangePrefs((prev) => ({
+                          ...prev,
+                          stackCount: Math.max(1, Math.min(999, Number(e.target.value) || 1)),
+                        }))
+                      }
+                      className={`w-full px-2 py-1.5 border font-mono text-[11px] ${ui.input}`}
+                      style={{ borderRadius: '4px' }}
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     disabled={!isConnected || Boolean(busyAction)}
-                    onClick={() => void onStartCapture()}
-                    className={`px-3.5 py-1.5 border font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-45 ${ui.buttonActive}`}
+                    onClick={() => void onApplyCaptureParams()}
+                    className={`px-3 py-1.5 border font-semibold cursor-pointer disabled:opacity-45 ${ui.buttonIdle}`}
                     style={{ borderRadius: '4px' }}
                   >
-                    <Play className="w-3.5 h-3.5" />
-                    <span>라이브 스태킹 시작</span>
+                    파라미터 적용
                   </button>
+                  {status.captureState === 1 ? (
+                    <button
+                      type="button"
+                      disabled={!isConnected}
+                      onClick={() => void onStopCapture()}
+                      className={`px-3.5 py-1.5 border font-semibold flex items-center gap-1.5 cursor-pointer ${ui.buttonActive}`}
+                      style={{ borderRadius: '4px' }}
+                    >
+                      <Square className="w-3.5 h-3.5" />
+                      <span>스태킹 촬영 중지</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={!isConnected || Boolean(busyAction)}
+                      onClick={() => void onStartCapture()}
+                      className={`px-3.5 py-1.5 border font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-45 ${ui.buttonActive}`}
+                      style={{ borderRadius: '4px' }}
+                    >
+                      <Play className="w-3.5 h-3.5" />
+                      <span>라이브 스태킹 시작</span>
+                    </button>
+                  )}
+                  <span className={`text-[10px] font-mono tabular-nums ${ui.textMuted}`}>
+                    진행: {status.stackedCount} 스택 / {status.currentFrameCount} 촬영 (목표{' '}
+                    {status.totalFrameCount || prefs.stackCount}장)
+                  </span>
+                </div>
+              </div>
+
+              {/* Photo Save Location & Telescope Album */}
+              <div
+                className={`p-2.5 border space-y-2.5 ${ui.panelMuted} ${ui.border}`}
+                style={{ borderRadius: '6px' }}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className={`text-[10.5px] font-semibold flex items-center gap-1.5 ${ui.textSecondary}`}>
+                    <FolderOpen className="w-3.5 h-3.5" />
+                    <span>사진 저장 위치 설정 및 앨범 저장</span>
+                  </div>
+                  {defaultPhotoSaveDir && photoSaveDir !== defaultPhotoSaveDir && onUpdatePhotoSaveDir && (
+                    <button
+                      type="button"
+                      disabled={Boolean(busyAction)}
+                      onClick={() => void onUpdatePhotoSaveDir(defaultPhotoSaveDir, true)}
+                      className={`px-2 py-0.5 border text-[10px] cursor-pointer disabled:opacity-45 ${ui.buttonIdle}`}
+                      style={{ borderRadius: '4px' }}
+                    >
+                      기본 폴더로 복원
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={photoDirDraft}
+                    onChange={(e) => setPhotoDirDraft(e.target.value)}
+                    placeholder={defaultPhotoSaveDir || '예: C:\\Users\\user\\Pictures\\NoxChart'}
+                    aria-label="사진 저장 폴더 경로"
+                    className={`flex-1 min-w-[200px] px-2 py-1.5 border font-mono text-[10.5px] ${ui.input}`}
+                    style={{ borderRadius: '4px' }}
+                  />
+                  {canPickNativeDirectory && onPickPhotoSaveDir && (
+                    <button
+                      type="button"
+                      disabled={Boolean(busyAction)}
+                      onClick={() => void onPickPhotoSaveDir()}
+                      className={`px-2.5 py-1.5 border text-[10.5px] font-medium flex items-center gap-1 cursor-pointer disabled:opacity-45 whitespace-nowrap ${ui.buttonIdle}`}
+                      style={{ borderRadius: '4px' }}
+                    >
+                      <FolderOpen className="w-3.5 h-3.5" />
+                      <span>폴더 찾아보기</span>
+                    </button>
+                  )}
+                  {onUpdatePhotoSaveDir && (
+                    <button
+                      type="button"
+                      disabled={Boolean(busyAction) || !photoDirDraft.trim()}
+                      onClick={() => void onUpdatePhotoSaveDir(photoDirDraft.trim(), false)}
+                      className={`px-2.5 py-1.5 border text-[10.5px] font-semibold cursor-pointer disabled:opacity-45 whitespace-nowrap ${ui.buttonActive}`}
+                      style={{ borderRadius: '4px' }}
+                    >
+                      저장 위치 적용
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <span className={`text-[10px] ${ui.textMuted}`}>
+                    현재 저장 폴더 파일: <strong className={ui.textPrimary}>{savedPhotos.length}개</strong>
+                  </span>
+                  {onFetchAlbum && (
+                    <button
+                      type="button"
+                      disabled={!isConnected || Boolean(busyAction)}
+                      onClick={() => void onFetchAlbum()}
+                      className={`px-2.5 py-1 border text-[10.5px] font-medium flex items-center gap-1 cursor-pointer disabled:opacity-45 ${ui.buttonIdle}`}
+                      style={{ borderRadius: '4px' }}
+                    >
+                      <Download className="w-3 h-3" />
+                      <span>망원경 사진 불러오기</span>
+                    </button>
+                  )}
+                </div>
+
+                {albumItems.length > 0 && onSaveAlbumPhoto && (
+                  <div className="space-y-2 pt-1">
+                    {previewAlbumItem && (
+                      <div
+                        className={`p-2 border space-y-1.5 ${ui.panel} ${ui.border}`}
+                        style={{ borderRadius: '5px' }}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className={`text-[10.5px] font-semibold truncate flex items-center gap-1.5 ${ui.textPrimary}`}>
+                            <ImageIcon className="w-3.5 h-3.5 shrink-0" />
+                            <span>스태킹 결과 미리보기 · {previewAlbumItem.title}</span>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setPreviewAlbumItem(null)}
+                            className={`p-0.5 border cursor-pointer ${ui.buttonIdle}`}
+                            style={{ borderRadius: '3px' }}
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </div>
+                        <div className="w-full max-h-[220px] bg-[#040711] border border-white/10 overflow-hidden flex items-center justify-center" style={{ borderRadius: '4px' }}>
+                          <img
+                            src={
+                              previewAlbumItem.simulated || status.isSimulated
+                                ? `/api/dwarf/photos/preview?sim=1&title=${encodeURIComponent(previewAlbumItem.title)}`
+                                : `/api/dwarf/photos/preview?url=${encodeURIComponent(
+                                    previewAlbumItem.thumbnailUrl || previewAlbumItem.downloadUrl || ''
+                                  )}`
+                            }
+                            alt={previewAlbumItem.title}
+                            className="max-h-[220px] w-full object-contain"
+                          />
+                        </div>
+                      </div>
+                    )}
+                    <div className="max-h-[150px] overflow-y-auto astro-scroll space-y-1">
+                      {albumItems.map((item) => {
+                        const thumbUrl =
+                          item.simulated || status.isSimulated
+                            ? `/api/dwarf/photos/preview?sim=1&title=${encodeURIComponent(item.title)}`
+                            : item.thumbnailUrl || item.downloadUrl
+                            ? `/api/dwarf/photos/preview?url=${encodeURIComponent(
+                                item.thumbnailUrl || item.downloadUrl || ''
+                              )}`
+                            : null;
+                        return (
+                          <div
+                            key={item.id}
+                            className={`px-2 py-1 border flex items-center justify-between gap-2 text-[10.5px] ${ui.panel} ${ui.border}`}
+                            style={{ borderRadius: '4px' }}
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              {thumbUrl && (
+                                <button
+                                  type="button"
+                                  onClick={() => setPreviewAlbumItem(item)}
+                                  title="사진 미리보기 확대"
+                                  className="w-12 h-8 border border-white/15 bg-black overflow-hidden shrink-0 cursor-pointer"
+                                  style={{ borderRadius: '3px' }}
+                                >
+                                  <img
+                                    src={thumbUrl}
+                                    alt={item.title}
+                                    className="w-full h-full object-cover"
+                                  />
+                                </button>
+                              )}
+                              <div className="min-w-0">
+                                <div className={`font-medium truncate ${ui.textPrimary}`}>{item.title}</div>
+                                <div className={`font-mono text-[9.5px] truncate ${ui.textMuted}`}>
+                                  {item.fileName}
+                                </div>
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                              {thumbUrl && (
+                                <button
+                                  type="button"
+                                  onClick={() => setPreviewAlbumItem(item)}
+                                  className={`px-2 py-1 border text-[10px] cursor-pointer ${ui.buttonIdle}`}
+                                  style={{ borderRadius: '4px' }}
+                                >
+                                  보기
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                disabled={Boolean(busyAction)}
+                                onClick={() => void onSaveAlbumPhoto(item)}
+                                className={`px-2 py-1 border text-[10px] font-semibold flex items-center gap-1 cursor-pointer disabled:opacity-45 ${ui.buttonSave}`}
+                                style={{ borderRadius: '4px' }}
+                              >
+                                <Download className="w-3 h-3" />
+                                <span>저장</span>
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
                 )}
-                <span className={`text-[10px] font-mono tabular-nums ${ui.textMuted}`}>
-                  진행: {status.stackedCount} 스택 / {status.currentFrameCount} 촬영 (목표{' '}
-                  {status.totalFrameCount || prefs.stackCount}장)
-                </span>
+
+                {savedPhotos.length > 0 && (
+                  <div className={`text-[10px] font-mono tabular-nums space-y-0.5 pt-1 border-t ${ui.divider}`}>
+                    <div className={ui.textMuted}>최근 저장된 사진:</div>
+                    {savedPhotos.slice(0, 4).map((f) => (
+                      <div key={f.fileName} className={`truncate ${ui.textSecondary}`}>
+                        • {f.fileName} ({Math.max(1, Math.round(f.sizeBytes / 1024))} KB)
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -1014,109 +1429,34 @@ export function DwarfControlModal({
                     </>
                   )}
                 </div>
+                {isConnected && status.rotationDeg === null && (
+                  <p className={`text-[10px] leading-relaxed ${ui.textMuted}`}>
+                    방위축 각도가 표시되지 않는 것은 별 정렬 여부가 아니라{' '}
+                    {status.rotationLocked || status.rotationErrorCode === -14511
+                      ? 'EQ(적도의) 모드에서 회전축이 잠겨 있기 때문입니다.'
+                      : '전원 켠 직후 모터 원점 리셋이 필요(-14520)하기 때문입니다. 위 원점 리셋을 누르면 각도가 표시됩니다.'}
+                  </p>
+                )}
               </div>
 
               <div
-                className={`p-2.5 border space-y-2 ${ui.panelMuted} ${ui.border}`}
+                className={`p-2.5 border ${ui.panelMuted} ${ui.border}`}
                 style={{ borderRadius: '6px' }}
               >
-                <div className="flex items-center justify-between gap-2">
-                  <span className={`text-[10.5px] font-semibold ${ui.textSecondary}`}>
-                    수동 조이스틱 미동 (Nudge)
-                  </span>
-                  <span className={`font-mono text-[10px] tabular-nums ${ui.textMuted}`}>
-                    속도 {(joystickSpeed * 100).toFixed(0)}%
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={0.2}
-                  max={1}
-                  step={0.05}
-                  value={joystickSpeed}
-                  onChange={(e) => setJoystickSpeed(Number(e.target.value))}
-                  className="w-full"
+                <DwarfJoystickPad
+                  theme={theme}
+                  disabled={!isConnected}
+                  onStartStream={
+                    onStartJoystick ??
+                    ((angleDeg, length) =>
+                      onMotorAction('joystick', { angleDeg, length, durationMs: 250 }).then(() => undefined))
+                  }
+                  onStopStream={
+                    onStopJoystick ??
+                    (() => onMotorAction('stop').then(() => undefined))
+                  }
+                  onEmergencyStop={() => onMotorAction('stop').then(() => undefined)}
                 />
-                <div className="grid grid-cols-3 gap-1.5 max-w-[190px] mx-auto">
-                  <div />
-                  <button
-                    type="button"
-                    disabled={!isConnected}
-                    onClick={() =>
-                      void onMotorAction('joystick', {
-                        angleDeg: 90,
-                        length: joystickSpeed,
-                        durationMs: 450,
-                      })
-                    }
-                    title="위쪽 (고도 +)"
-                    className={`py-1.5 border flex items-center justify-center cursor-pointer disabled:opacity-45 ${ui.buttonIdle}`}
-                    style={{ borderRadius: '4px' }}
-                  >
-                    <ArrowUp className="w-4 h-4" />
-                  </button>
-                  <div />
-                  <button
-                    type="button"
-                    disabled={!isConnected}
-                    onClick={() =>
-                      void onMotorAction('joystick', {
-                        angleDeg: 180,
-                        length: joystickSpeed,
-                        durationMs: 450,
-                      })
-                    }
-                    title="왼쪽 (방위 -)"
-                    className={`py-1.5 border flex items-center justify-center cursor-pointer disabled:opacity-45 ${ui.buttonIdle}`}
-                    style={{ borderRadius: '4px' }}
-                  >
-                    <ArrowLeft className="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    disabled={!isConnected}
-                    onClick={() => void onMotorAction('stop')}
-                    title="즉시 정지"
-                    className={`py-1.5 border flex items-center justify-center font-bold text-[10px] cursor-pointer disabled:opacity-45 ${ui.buttonActive}`}
-                    style={{ borderRadius: '4px' }}
-                  >
-                    정지
-                  </button>
-                  <button
-                    type="button"
-                    disabled={!isConnected}
-                    onClick={() =>
-                      void onMotorAction('joystick', {
-                        angleDeg: 0,
-                        length: joystickSpeed,
-                        durationMs: 450,
-                      })
-                    }
-                    title="오른쪽 (방위 +)"
-                    className={`py-1.5 border flex items-center justify-center cursor-pointer disabled:opacity-45 ${ui.buttonIdle}`}
-                    style={{ borderRadius: '4px' }}
-                  >
-                    <ArrowRight className="w-4 h-4" />
-                  </button>
-                  <div />
-                  <button
-                    type="button"
-                    disabled={!isConnected}
-                    onClick={() =>
-                      void onMotorAction('joystick', {
-                        angleDeg: 270,
-                        length: joystickSpeed,
-                        durationMs: 450,
-                      })
-                    }
-                    title="아래쪽 (고도 -)"
-                    className={`py-1.5 border flex items-center justify-center cursor-pointer disabled:opacity-45 ${ui.buttonIdle}`}
-                    style={{ borderRadius: '4px' }}
-                  >
-                    <ArrowDown className="w-4 h-4" />
-                  </button>
-                  <div />
-                </div>
               </div>
             </div>
           )}
