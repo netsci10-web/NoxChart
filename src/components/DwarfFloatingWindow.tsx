@@ -219,10 +219,11 @@ export function DwarfFloatingWindow({
   const gainOptions = status.gains.filter((g) => g.value === 0 || g.value >= 20);
 
   const nudgeStep = async (vectorAngleDeg: number) => {
-    await dwarf.motorAction('joystick', { angle: vectorAngleDeg, speed: 0.65, force: 1 });
-    window.setTimeout(() => {
-      void dwarf.motorAction('joystick', { stop: true });
-    }, 450);
+    await dwarf.motorAction('joystick', {
+      angleDeg: vectorAngleDeg,
+      length: 0.65,
+      durationMs: 450,
+    });
   };
 
   return (

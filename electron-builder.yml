@@ -21,8 +21,9 @@ win:
     - target: portable
       arch:
         - x64
-  artifactName: "${productName}-${version}-${arch}-${target}.${ext}"
+  artifactName: "${productName}-${version}-${arch}.${ext}"
 nsis:
+  artifactName: "${productName}-${version}-setup-${arch}.${ext}"
   oneClick: false
   perMachine: false
   allowToChangeInstallationDirectory: true
