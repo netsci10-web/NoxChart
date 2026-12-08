@@ -7092,27 +7092,14 @@ export function ControlSidebar({
                             {dwarf.photoSaveDir || dwarf.defaultPhotoSaveDir || '기본 폴더'}
                           </div>
                         </div>
-                        {dwarf.canPickNativeDirectory ? (
-                          <button
-                            type="button"
-                            onClick={() => void dwarf.pickPhotoSaveDir()}
-                            className={`px-1.5 py-1 border rounded text-[9.5px] font-medium flex items-center gap-1 cursor-pointer shrink-0 ${ui.buttonIdle}`}
-                          >
-                            <FolderOpen className="w-3 h-3" />
-                            <span>변경</span>
-                          </button>
-                        ) : (
-                          onOpenDwarfModal && (
-                            <button
-                              type="button"
-                              onClick={onOpenDwarfModal}
-                              className={`px-1.5 py-1 border rounded text-[9.5px] font-medium flex items-center gap-1 cursor-pointer shrink-0 ${ui.buttonIdle}`}
-                            >
-                              <FolderOpen className="w-3 h-3" />
-                              <span>설정</span>
-                            </button>
-                          )
-                        )}
+                        <button
+                          type="button"
+                          onClick={() => void dwarf.openFolderPicker()}
+                          className={`px-1.5 py-1 border rounded text-[9.5px] font-medium flex items-center gap-1 cursor-pointer shrink-0 ${ui.buttonIdle}`}
+                        >
+                          <FolderOpen className="w-3 h-3" />
+                          <span>변경</span>
+                        </button>
                       </div>
 
                       {/* Notice / Error */}

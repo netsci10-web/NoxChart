@@ -4,7 +4,7 @@ const path = require('path');
 const { pathToFileURL } = require('url');
 
 const PREFERRED_PORT = 41739;
-const BIND_HOST = '127.0.0.1';
+const BIND_HOST = 'localhost';
 
 let mainWindow = null;
 let serverHandle = null;
@@ -14,6 +14,30 @@ function isSafeExternalUrl(rawUrl) {
   try {
     const parsed = new URL(rawUrl);
     return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+function isAuthPopupUrl(rawUrl) {
+  if (!rawUrl || rawUrl === 'about:blank' || rawUrl.startsWith('about:blank#')) {
+    return true;
+  }
+  try {
+    const parsed = new URL(rawUrl);
+    if (appOrigin && parsed.origin === appOrigin) return true;
+    if (parsed.protocol !== 'https:') return false;
+    const h = parsed.hostname.toLowerCase();
+    return (
+      h === 'accounts.google.com' ||
+      h === 'accounts.youtube.com' ||
+      h === 'gds.google.com' ||
+      h.endsWith('.google.com') ||
+      h.endsWith('.firebaseapp.com') ||
+      h.endsWith('.web.app') ||
+      h.endsWith('.googleusercontent.com') ||
+      h.endsWith('.gstatic.com')
+    );
   } catch {
     return false;
   }
@@ -69,6 +93,7 @@ async function bootEmbeddedServer() {
     throw new Error('Bundled server module does not export startNoxChartServer');
   }
 
+  let effectiveHost = BIND_HOST;
   try {
     serverHandle = await mod.startNoxChartServer({
       port: PREFERRED_PORT,
@@ -77,16 +102,25 @@ async function bootEmbeddedServer() {
       distDir,
     });
   } catch {
-    // Fallback to ephemeral loopback port if 41739 is already occupied
-    serverHandle = await mod.startNoxChartServer({
-      port: 0,
-      host: BIND_HOST,
-      isProd: true,
-      distDir,
-    });
+    try {
+      serverHandle = await mod.startNoxChartServer({
+        port: 0,
+        host: BIND_HOST,
+        isProd: true,
+        distDir,
+      });
+    } catch {
+      effectiveHost = '127.0.0.1';
+      serverHandle = await mod.startNoxChartServer({
+        port: 0,
+        host: effectiveHost,
+        isProd: true,
+        distDir,
+      });
+    }
   }
 
-  appOrigin = `http://${BIND_HOST}:${serverHandle.port}`;
+  appOrigin = `http://${effectiveHost}:${serverHandle.port}`;
   return appOrigin;
 }
 
@@ -108,11 +142,52 @@ function createMainWindow(startUrl) {
     },
   });
 
+  const cleanUserAgent = mainWindow.webContents
+    .getUserAgent()
+    .replace(/\s+Electron\/[^\s]+/gi, '')
+    .replace(/\s+(?:NoxChart|react-example)\/[^\s]+/gi, '');
+  mainWindow.webContents.setUserAgent(cleanUserAgent);
+
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (isAuthPopupUrl(url)) {
+      return {
+        action: 'allow',
+        overrideBrowserWindowOptions: {
+          width: 520,
+          height: 680,
+          minWidth: 420,
+          minHeight: 540,
+          title: 'Google 계정 로그인 — NoxChart',
+          parent: mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined,
+          modal: false,
+          autoHideMenuBar: true,
+          backgroundColor: '#ffffff',
+          webPreferences: {
+            contextIsolation: true,
+            nodeIntegration: false,
+            sandbox: true,
+            webSecurity: true,
+          },
+        },
+      };
+    }
     if (isSafeExternalUrl(url)) {
       void shell.openExternal(url);
     }
     return { action: 'deny' };
+  });
+
+  mainWindow.webContents.on('did-create-window', (childWindow) => {
+    childWindow.webContents.setUserAgent(cleanUserAgent);
+    childWindow.webContents.setWindowOpenHandler(({ url }) => {
+      if (isAuthPopupUrl(url)) {
+        return { action: 'allow' };
+      }
+      if (isSafeExternalUrl(url)) {
+        void shell.openExternal(url);
+      }
+      return { action: 'deny' };
+    });
   });
 
   mainWindow.webContents.on('will-navigate', (event, targetUrl) => {
@@ -144,9 +219,20 @@ if (!gotSingleInstanceLock) {
   app.whenReady().then(async () => {
     ipcMain.handle('noxchart:pick-directory', async (_event, defaultPath) => {
       const targetWindow = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+      let resolvedDefault;
+      if (typeof defaultPath === 'string' && defaultPath.trim() && fs.existsSync(defaultPath.trim())) {
+        resolvedDefault = defaultPath.trim();
+      } else {
+        try {
+          const pics = app.getPath('pictures');
+          if (pics && fs.existsSync(pics)) resolvedDefault = pics;
+        } catch {
+          // ignore
+        }
+      }
       const result = await dialog.showOpenDialog(targetWindow, {
         title: 'NoxChart 사진 저장 폴더 선택',
-        defaultPath: typeof defaultPath === 'string' && defaultPath.trim() ? defaultPath.trim() : undefined,
+        defaultPath: resolvedDefault,
         properties: ['openDirectory', 'createDirectory'],
       });
       if (result.canceled || !Array.isArray(result.filePaths) || result.filePaths.length === 0) {

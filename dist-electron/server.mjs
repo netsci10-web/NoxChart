@@ -4,6 +4,7 @@
 // server.ts
 import express from "express";
 import fs from "fs";
+import os from "os";
 import path from "path";
 import { fileURLToPath } from "url";
 import zlib from "zlib";
@@ -6141,6 +6142,86 @@ data: ${JSON.stringify(snap)}
         defaultDir: DEFAULT_DWARF_PHOTOS_DIR,
         exists: true,
         files: listSavedPhotosInDir(targetDir)
+      });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+  app.get("/api/dwarf/browse-dirs", (req, res) => {
+    try {
+      const requestedRaw = typeof req.query.path === "string" ? req.query.path.trim() : "";
+      let targetPath = requestedRaw ? path.resolve(requestedRaw) : getConfiguredPhotoSaveDir();
+      if (!fs.existsSync(targetPath)) {
+        const parent = path.dirname(targetPath);
+        if (fs.existsSync(parent)) {
+          targetPath = parent;
+        } else {
+          targetPath = os.homedir() || process.cwd();
+        }
+      }
+      try {
+        if (!fs.statSync(targetPath).isDirectory()) {
+          targetPath = path.dirname(targetPath);
+        }
+      } catch {
+        targetPath = os.homedir() || process.cwd();
+      }
+      const parsed = path.parse(targetPath);
+      const parentPath = targetPath !== parsed.root ? path.dirname(targetPath) : null;
+      let folders = [];
+      try {
+        const entries = fs.readdirSync(targetPath, { withFileTypes: true });
+        folders = entries.filter((entry) => {
+          if (!entry.isDirectory()) return false;
+          const n = entry.name;
+          if (!n || n.startsWith(".") || n.startsWith("$")) return false;
+          if (n === "System Volume Information" || n === "node_modules") return false;
+          return true;
+        }).map((entry) => ({
+          name: entry.name,
+          fullPath: path.join(targetPath, entry.name)
+        })).sort((a, b) => a.name.localeCompare(b.name, "ko"));
+      } catch {
+        folders = [];
+      }
+      const homeDir = os.homedir();
+      const shortcutCandidates = [
+        { label: "\uAE30\uBCF8 \uD3F4\uB354", path: DEFAULT_DWARF_PHOTOS_DIR },
+        ...homeDir ? [
+          { label: "\uD648", path: homeDir },
+          { label: "\uC0AC\uC9C4 (Pictures)", path: path.join(homeDir, "Pictures") },
+          { label: "\uBC14\uD0D5\uD654\uBA74", path: path.join(homeDir, "Desktop") },
+          { label: "\uBB38\uC11C", path: path.join(homeDir, "Documents") }
+        ] : []
+      ];
+      const seenShortcuts = /* @__PURE__ */ new Set();
+      const shortcuts = shortcutCandidates.filter((item) => {
+        const key = item.path.toLowerCase();
+        if (seenShortcuts.has(key)) return false;
+        seenShortcuts.add(key);
+        return item.label === "\uAE30\uBCF8 \uD3F4\uB354" || fs.existsSync(item.path);
+      });
+      const roots = [];
+      if (process.platform === "win32") {
+        for (const letter of "CDEFGHIJKLMNOPQRSTUVWXYZ") {
+          const driveRoot = `${letter}:\\`;
+          try {
+            if (fs.existsSync(driveRoot)) roots.push(driveRoot);
+          } catch {
+          }
+        }
+      } else {
+        roots.push("/");
+      }
+      res.setHeader("Cache-Control", "no-store");
+      res.json({
+        ok: true,
+        currentPath: targetPath,
+        parentPath,
+        defaultDir: DEFAULT_DWARF_PHOTOS_DIR,
+        folders,
+        shortcuts,
+        roots
       });
     } catch (err) {
       handleDwarfRouteError(res, err);

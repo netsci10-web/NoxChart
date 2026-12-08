@@ -111,6 +111,7 @@ export interface DwarfControlModalProps {
   albumItems?: DwarfAlbumItem[];
   onUpdatePhotoSaveDir?: (dir: string, resetDefault?: boolean) => Promise<boolean>;
   onPickPhotoSaveDir?: () => Promise<boolean>;
+  onOpenFolderPicker?: () => Promise<void> | void;
   onFetchAlbum?: () => Promise<DwarfAlbumItem[]>;
   onSaveAlbumPhoto?: (item: DwarfAlbumItem) => Promise<boolean>;
   onOpenCameraStream?: (channel: 'tele' | 'wide') => Promise<boolean>;
@@ -164,6 +165,7 @@ export function DwarfControlModal({
   albumItems = [],
   onUpdatePhotoSaveDir,
   onPickPhotoSaveDir,
+  onOpenFolderPicker,
   onFetchAlbum,
   onSaveAlbumPhoto,
   onOpenCameraStream,
@@ -1215,11 +1217,17 @@ export function DwarfControlModal({
                     className={`flex-1 min-w-[200px] px-2 py-1.5 border font-mono text-[10.5px] ${ui.input}`}
                     style={{ borderRadius: '4px' }}
                   />
-                  {canPickNativeDirectory && onPickPhotoSaveDir && (
+                  {(onOpenFolderPicker || (canPickNativeDirectory && onPickPhotoSaveDir)) && (
                     <button
                       type="button"
                       disabled={Boolean(busyAction)}
-                      onClick={() => void onPickPhotoSaveDir()}
+                      onClick={() => {
+                        if (onOpenFolderPicker) {
+                          void onOpenFolderPicker();
+                        } else if (onPickPhotoSaveDir) {
+                          void onPickPhotoSaveDir();
+                        }
+                      }}
                       className={`px-2.5 py-1.5 border text-[10.5px] font-medium flex items-center gap-1 cursor-pointer disabled:opacity-45 whitespace-nowrap ${ui.buttonIdle}`}
                       style={{ borderRadius: '4px' }}
                     >

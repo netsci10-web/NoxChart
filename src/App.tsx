@@ -45,6 +45,7 @@ import { CelestialInfoWindow } from './components/CelestialInfoWindow';
 import { ControlSidebar } from './components/ControlSidebar';
 import { DwarfControlModal } from './components/DwarfControlModal';
 import { DwarfFloatingWindow } from './components/DwarfFloatingWindow';
+import { DwarfFolderPickerModal } from './components/DwarfFolderPickerModal';
 import { LunarToolModal, LunarToolModalHandle, LunarToolMode } from './components/LunarToolModal';
 import { NewAsterismModal } from './components/NewAsterismModal';
 import { ObjectInspector } from './components/ObjectInspector';
@@ -10301,11 +10302,23 @@ export default function App() {
               albumItems={dwarf.albumItems}
               onUpdatePhotoSaveDir={dwarf.updatePhotoSaveDir}
               onPickPhotoSaveDir={dwarf.pickPhotoSaveDir}
+              onOpenFolderPicker={dwarf.openFolderPicker}
               onFetchAlbum={dwarf.fetchDwarfAlbum}
               onSaveAlbumPhoto={dwarf.saveDwarfAlbumPhoto}
               onOpenCameraStream={dwarf.openCameraStream}
               onSaveLiveSnapshot={dwarf.saveLiveSnapshot}
               canPickNativeDirectory={dwarf.canPickNativeDirectory}
+            />
+            <DwarfFolderPickerModal
+              open={dwarf.folderPickerOpen}
+              onClose={() => dwarf.setFolderPickerOpen(false)}
+              theme={theme}
+              photoSaveDir={dwarf.photoSaveDir}
+              defaultPhotoSaveDir={dwarf.defaultPhotoSaveDir}
+              canPickNativeDirectory={dwarf.canPickNativeDirectory}
+              onBrowseDirs={dwarf.browseDirectories}
+              onSelectSaveDir={dwarf.updatePhotoSaveDir}
+              onPickNativeDirectory={dwarf.pickPhotoSaveDir}
             />
 
             {/* Bottom Edge Pull-Handle Tab (hidden until cursor approaches bottom center; clicking opens TimeControlBar) */}

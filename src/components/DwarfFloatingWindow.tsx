@@ -953,17 +953,11 @@ export function DwarfFloatingWindow({
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  if (dwarf.canPickNativeDirectory) {
-                    void dwarf.pickPhotoSaveDir();
-                  } else {
-                    onOpenFullModal();
-                  }
-                }}
+                onClick={() => void dwarf.openFolderPicker()}
                 title={
                   dwarf.photoSaveDir
-                    ? `사진 저장 위치: ${dwarf.photoSaveDir}`
-                    : '사진 저장 위치 설정'
+                    ? `사진 저장 위치: ${dwarf.photoSaveDir} (클릭하여 변경)`
+                    : '사진 저장 위치 지정'
                 }
                 className={`px-2 py-1 border text-[10px] font-medium flex items-center gap-1 cursor-pointer whitespace-nowrap ${ui.buttonIdle}`}
                 style={{ borderRadius: '4px' }}

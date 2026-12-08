@@ -56,6 +56,15 @@ export interface DwarfSavedPhotoFile {
   savedAt: number;
 }
 
+export interface DwarfDirBrowseResult {
+  currentPath: string;
+  parentPath: string | null;
+  defaultDir: string;
+  folders: Array<{ name: string; fullPath: string }>;
+  shortcuts: Array<{ label: string; path: string }>;
+  roots: string[];
+}
+
 export interface DwarfTelemetrySnapshot {
   connectionState: DwarfConnectionState;
   isSimulated: boolean;
@@ -324,6 +333,7 @@ export function useDwarfController(
   );
   const [photoSaveDir, setPhotoSaveDir] = useState<string>('');
   const [defaultPhotoSaveDir, setDefaultPhotoSaveDir] = useState<string>('');
+  const [folderPickerOpen, setFolderPickerOpen] = useState<boolean>(false);
   const [savedPhotos, setSavedPhotos] = useState<DwarfSavedPhotoFile[]>([]);
   const [albumItems, setAlbumItems] = useState<DwarfAlbumItem[]>([]);
   const eventSourceRef = useRef<EventSource | null>(null);
@@ -852,6 +862,29 @@ export function useDwarfController(
     []
   );
 
+  const browseDirectories = useCallback(
+    async (dirPath?: string): Promise<DwarfDirBrowseResult | null> => {
+      try {
+        const qs = dirPath ? `?path=${encodeURIComponent(dirPath)}` : '';
+        const resp = await fetch(`/api/dwarf/browse-dirs${qs}`);
+        if (!resp.ok) return null;
+        const data = (await resp.json()) as { ok?: boolean } & Partial<DwarfDirBrowseResult>;
+        if (!data.ok || typeof data.currentPath !== 'string') return null;
+        return {
+          currentPath: data.currentPath,
+          parentPath: typeof data.parentPath === 'string' ? data.parentPath : null,
+          defaultDir: typeof data.defaultDir === 'string' ? data.defaultDir : '',
+          folders: Array.isArray(data.folders) ? data.folders : [],
+          shortcuts: Array.isArray(data.shortcuts) ? data.shortcuts : [],
+          roots: Array.isArray(data.roots) ? data.roots : [],
+        };
+      } catch {
+        return null;
+      }
+    },
+    []
+  );
+
   const pickPhotoSaveDir = useCallback(async (): Promise<boolean> => {
     const picker = window.noxchartDesktop?.pickDirectory;
     if (!picker) return false;
@@ -863,6 +896,22 @@ export function useDwarfController(
       setActionNotice({ type: 'error', text: '폴더 선택 대화상자를 열지 못했습니다.' });
       return false;
     }
+  }, [defaultPhotoSaveDir, photoSaveDir, updatePhotoSaveDir]);
+
+  const openFolderPicker = useCallback(async (): Promise<void> => {
+    const picker = window.noxchartDesktop?.pickDirectory;
+    if (picker) {
+      try {
+        const chosen = await picker(photoSaveDir || defaultPhotoSaveDir || undefined);
+        if (chosen) {
+          await updatePhotoSaveDir(chosen, false);
+        }
+        return;
+      } catch {
+        // Fallback to in-app directory picker modal
+      }
+    }
+    setFolderPickerOpen(true);
   }, [defaultPhotoSaveDir, photoSaveDir, updatePhotoSaveDir]);
 
   const fetchDwarfAlbum = useCallback(async (): Promise<DwarfAlbumItem[]> => {
@@ -1015,11 +1064,15 @@ export function useDwarfController(
     removeSavedHost,
     photoSaveDir,
     defaultPhotoSaveDir,
+    folderPickerOpen,
+    setFolderPickerOpen,
     savedPhotos,
     albumItems,
     refreshPhotoSaveDir,
     updatePhotoSaveDir,
+    browseDirectories,
     pickPhotoSaveDir,
+    openFolderPicker,
     fetchDwarfAlbum,
     saveDwarfAlbumPhoto,
     openCameraStream,
