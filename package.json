@@ -13,10 +13,10 @@
     "lint": "tsc --noEmit",
     "electron:build-server": "node scripts/build-electron.mjs",
     "electron:prepare": "npm run build && npm run electron:build-server",
-    "electron:build": "npm run electron:prepare && electron-builder",
+    "electron:build": "npm run electron:prepare && node scripts/dist-win.mjs nsis",
     "electron:dev": "npm run electron:prepare && electron .",
-    "electron:dist:win": "npm run electron:prepare && electron-builder --win --x64",
-    "electron:dist:portable": "npm run electron:prepare && electron-builder --win portable --x64"
+    "electron:dist:win": "npm run electron:prepare && node scripts/dist-win.mjs nsis portable",
+    "electron:dist:portable": "npm run electron:prepare && node scripts/dist-win.mjs portable"
   },
   "dependencies": {
     "@google/genai": "^3.7.0",
