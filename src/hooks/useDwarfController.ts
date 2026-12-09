@@ -97,6 +97,8 @@ export interface DwarfTelemetrySnapshot {
   rotationErrorCode: number | null;
   pitchErrorCode: number | null;
   focusPosition: number | null;
+  focusMoving: boolean;
+  motorBusy: boolean;
 
   pointingRaHours: number | null;
   pointingDecDeg: number | null;
@@ -214,6 +216,8 @@ const INITIAL_STATUS: DwarfTelemetrySnapshot = {
   rotationErrorCode: null,
   pitchErrorCode: null,
   focusPosition: null,
+  focusMoving: false,
+  motorBusy: false,
   pointingRaHours: null,
   pointingDecDeg: null,
   pointingSource: null,
@@ -652,6 +656,34 @@ export function useDwarfController(
     return Boolean(res?.ok);
   }, [callApi, prefs.host, prefs.modelOverride, status.host, status.isSimulated]);
 
+  const rebootDevice = useCallback(async () => {
+    const res = await callApi('reboot', '/api/dwarf/power/reboot', {
+      method: 'POST',
+      body: JSON.stringify({ confirm: true }),
+    });
+    if (res?.ok) {
+      setActionNotice({
+        type: 'ok',
+        text: '망원경 전원 재부팅 명령을 전송하고 연결을 종료했습니다. 재부팅 완료 후(약 30~60초) 다시 연결해 주세요.',
+      });
+    }
+    return Boolean(res?.ok);
+  }, [callApi]);
+
+  const shutdownDevice = useCallback(async () => {
+    const res = await callApi('shutdown', '/api/dwarf/power/shutdown', {
+      method: 'POST',
+      body: JSON.stringify({ confirm: true }),
+    });
+    if (res?.ok) {
+      setActionNotice({
+        type: 'ok',
+        text: '망원경 전원 끄기 명령을 전송하고 연결을 해제했습니다.',
+      });
+    }
+    return Boolean(res?.ok);
+  }, [callApi]);
+
   const prepare = useCallback(
     async (lat: number, lon: number) => {
       const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
@@ -1067,7 +1099,19 @@ export function useDwarfController(
   }, []);
 
   const openCameraStream = useCallback(
-    async (channel: 'tele' | 'wide' = 'tele'): Promise<boolean> => {
+    async (channel: 'tele' | 'wide' | 'both' = 'tele', silent = false): Promise<boolean> => {
+      if (silent) {
+        try {
+          const resp = await fetch('/api/dwarf/stream/open', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ channel }),
+          });
+          return resp.ok;
+        } catch {
+          return false;
+        }
+      }
       const res = await callApi('streamOpen', '/api/dwarf/stream/open', {
         method: 'POST',
         body: JSON.stringify({ channel }),
@@ -1126,6 +1170,8 @@ export function useDwarfController(
     connectSimulator,
     disconnect,
     reconnect,
+    rebootDevice,
+    shutdownDevice,
     prepare,
     startCalibration,
     stopCalibration,

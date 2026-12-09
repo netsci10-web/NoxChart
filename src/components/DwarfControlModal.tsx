@@ -8,7 +8,6 @@ import {
   Compass,
   Crosshair,
   Download,
-  Eye,
   Focus,
   FolderOpen,
   HardDrive,
@@ -16,6 +15,7 @@ import {
   Loader2,
   Moon,
   Play,
+  Power,
   RefreshCw,
   RotateCcw,
   Sliders,
@@ -40,6 +40,7 @@ import type {
   DwarfTelemetrySnapshot,
 } from '../hooks/useDwarfController';
 import { DwarfJoystickPad } from './DwarfJoystickPad';
+import { DwarfLiveMonitorView } from './DwarfLiveMonitorView';
 import { DwarfManualFocusPad } from './DwarfManualFocusPad';
 
 const SOLAR_SYSTEM_IDS = new Set([
@@ -70,6 +71,8 @@ export interface DwarfControlModalProps {
   onConnectSimulator?: (modelOverride?: 'auto' | DwarfModelKey) => Promise<boolean>;
   onDisconnect: () => Promise<boolean>;
   onReconnect?: () => Promise<boolean>;
+  onRebootDevice?: () => Promise<boolean>;
+  onShutdownDevice?: () => Promise<boolean>;
   onPrepare: (lat: number, lon: number) => Promise<boolean>;
   onStartCalibration: () => Promise<boolean>;
   onStopCalibration: () => Promise<boolean>;
@@ -119,7 +122,10 @@ export interface DwarfControlModalProps {
   onOpenFolderPicker?: () => Promise<void> | void;
   onFetchAlbum?: () => Promise<DwarfAlbumItem[]>;
   onSaveAlbumPhoto?: (item: DwarfAlbumItem) => Promise<boolean>;
-  onOpenCameraStream?: (channel: 'tele' | 'wide') => Promise<boolean>;
+  onOpenCameraStream?: (
+    channel: 'tele' | 'wide' | 'both',
+    silent?: boolean
+  ) => Promise<boolean>;
   onSaveLiveSnapshot?: (channel: 'tele' | 'wide') => Promise<boolean>;
   canPickNativeDirectory?: boolean;
 }
@@ -147,6 +153,8 @@ export function DwarfControlModal({
   onConnectSimulator,
   onDisconnect,
   onReconnect,
+  onRebootDevice,
+  onShutdownDevice,
   onPrepare,
   onStartCalibration,
   onStopCalibration,
@@ -192,33 +200,12 @@ export function DwarfControlModal({
   const [darkGain, setDarkGain] = useState(60);
   const [darkFrames, setDarkFrames] = useState(10);
   const [darkWide, setDarkWide] = useState(false);
-  const [monitorChannel, setMonitorChannel] = useState<'tele' | 'wide'>('tele');
-  const [monitorStreamNonce, setMonitorStreamNonce] = useState(1);
-  const [monitorStreamError, setMonitorStreamError] = useState(false);
-  const [simFrameTick, setSimFrameTick] = useState(1);
   const [previewAlbumItem, setPreviewAlbumItem] = useState<DwarfAlbumItem | null>(null);
+  const [confirmPowerAction, setConfirmPowerAction] = useState<'reboot' | 'shutdown' | null>(null);
 
   useEffect(() => {
     setPhotoDirDraft(photoSaveDir);
   }, [photoSaveDir]);
-
-  useEffect(() => {
-    if (!open || activeTab !== 'capture' || status.connectionState !== 'connected' || !status.isSimulated) {
-      return;
-    }
-    const timer = window.setInterval(() => {
-      setSimFrameTick((n) => n + 1);
-    }, 1200);
-    return () => window.clearInterval(timer);
-  }, [open, activeTab, status.connectionState, status.isSimulated]);
-
-  // Immediately refresh simulated live monitor frame when manual focus position changes
-  useEffect(() => {
-    if (!open || activeTab !== 'capture' || !status.isSimulated || status.connectionState !== 'connected') {
-      return;
-    }
-    setSimFrameTick((n) => n + 1);
-  }, [open, activeTab, status.isSimulated, status.connectionState, status.focusPosition]);
 
   const isCurrentHostSaved = prefs.savedHosts.some(
     (h) => h.host.toLowerCase() === prefs.host.trim().toLowerCase()
@@ -226,6 +213,12 @@ export function DwarfControlModal({
 
   const isConnected = status.connectionState === 'connected';
   const isConnecting = status.connectionState === 'connecting' || busyAction === 'connect';
+
+  useEffect(() => {
+    if (!isConnected) {
+      setConfirmPowerAction(null);
+    }
+  }, [isConnected]);
 
   const isRemoteHttps = useMemo(() => {
     if (typeof window === 'undefined') return false;
@@ -499,11 +492,16 @@ export function DwarfControlModal({
                   )}
                 </div>
               ) : (
-                <div className="flex items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
                   {onReconnect && (
                     <button
                       type="button"
-                      disabled={busyAction === 'reconnect' || busyAction === 'disconnect'}
+                      disabled={
+                        busyAction === 'reconnect' ||
+                        busyAction === 'disconnect' ||
+                        busyAction === 'reboot' ||
+                        busyAction === 'shutdown'
+                      }
                       onClick={() => void onReconnect()}
                       title="제어가 먹통이거나 응답이 멈췄을 때 연결을 완전히 끊고 새롭게 재연결"
                       className={`px-2.5 py-1.5 border font-semibold flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-50 ${ui.buttonIdle}`}
@@ -513,9 +511,64 @@ export function DwarfControlModal({
                       <span>{busyAction === 'reconnect' ? '재연결 중' : '완전 재연결'}</span>
                     </button>
                   )}
+                  {onRebootDevice && (
+                    <button
+                      type="button"
+                      disabled={
+                        busyAction === 'reconnect' ||
+                        busyAction === 'disconnect' ||
+                        busyAction === 'reboot' ||
+                        busyAction === 'shutdown'
+                      }
+                      onClick={() =>
+                        setConfirmPowerAction((prev) => (prev === 'reboot' ? null : 'reboot'))
+                      }
+                      title="망원경 장치 전원을 재부팅합니다 (2단계 확인)"
+                      className={`px-2.5 py-1.5 border font-semibold flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-50 ${
+                        confirmPowerAction === 'reboot' ? ui.buttonActive : ui.buttonIdle
+                      }`}
+                      style={{ borderRadius: '4px' }}
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${busyAction === 'reboot' ? 'animate-spin' : ''}`} />
+                      <span>{busyAction === 'reboot' ? '재부팅 중' : '재부팅'}</span>
+                    </button>
+                  )}
+                  {onShutdownDevice && (
+                    <button
+                      type="button"
+                      disabled={
+                        busyAction === 'reconnect' ||
+                        busyAction === 'disconnect' ||
+                        busyAction === 'reboot' ||
+                        busyAction === 'shutdown'
+                      }
+                      onClick={() =>
+                        setConfirmPowerAction((prev) => (prev === 'shutdown' ? null : 'shutdown'))
+                      }
+                      title="망원경 장치 전원을 끕니다 (2단계 확인)"
+                      className={`px-2.5 py-1.5 border font-semibold flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-50 ${
+                        confirmPowerAction === 'shutdown'
+                          ? theme === 'red'
+                            ? 'bg-red-900/50 border-red-500/70 text-red-100'
+                            : theme === 'white'
+                            ? 'bg-red-100 border-red-500 text-red-900'
+                            : 'bg-red-500/20 border-red-500/60 text-red-200'
+                          : ui.buttonIdle
+                      }`}
+                      style={{ borderRadius: '4px' }}
+                    >
+                      <Power className="w-3.5 h-3.5" />
+                      <span>{busyAction === 'shutdown' ? '종료 중' : '전원 끄기'}</span>
+                    </button>
+                  )}
                   <button
                     type="button"
-                    disabled={busyAction === 'disconnect' || busyAction === 'reconnect'}
+                    disabled={
+                      busyAction === 'disconnect' ||
+                      busyAction === 'reconnect' ||
+                      busyAction === 'reboot' ||
+                      busyAction === 'shutdown'
+                    }
                     onClick={() => void onDisconnect()}
                     className={`px-3 py-1.5 border font-semibold flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-50 ${ui.buttonIdle}`}
                     style={{ borderRadius: '4px' }}
@@ -526,6 +579,62 @@ export function DwarfControlModal({
                 </div>
               )}
             </div>
+
+            {isConnected && confirmPowerAction && (
+              <div
+                className={`px-3 py-2 border flex flex-wrap items-center justify-between gap-2 text-[11px] ${
+                  confirmPowerAction === 'shutdown'
+                    ? theme === 'red'
+                      ? 'bg-red-950/60 border-red-700/60 text-red-200'
+                      : theme === 'white'
+                      ? 'bg-red-50 border-red-400 text-red-900'
+                      : 'bg-red-500/12 border-red-500/45 text-red-200'
+                    : theme === 'red'
+                    ? 'bg-amber-950/50 border-amber-700/50 text-amber-200'
+                    : theme === 'white'
+                    ? 'bg-amber-50 border-amber-400 text-amber-950'
+                    : 'bg-amber-500/12 border-amber-500/45 text-amber-200'
+                }`}
+                style={{ borderRadius: '4px' }}
+              >
+                <span>
+                  {confirmPowerAction === 'reboot'
+                    ? '망원경 전원을 재부팅할까요? 현재 연결이 종료되며 재부팅까지 약 30~60초 소요됩니다.'
+                    : '망원경 전원을 완전히 끌까요? 다시 켜려면 본체의 전원 버튼을 눌러야 합니다.'}
+                </span>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    disabled={busyAction === 'reboot' || busyAction === 'shutdown'}
+                    onClick={() => {
+                      const action = confirmPowerAction;
+                      setConfirmPowerAction(null);
+                      if (action === 'reboot' && onRebootDevice) {
+                        void onRebootDevice();
+                      } else if (action === 'shutdown' && onShutdownDevice) {
+                        void onShutdownDevice();
+                      }
+                    }}
+                    className={`px-2.5 py-1 border text-[11px] font-semibold cursor-pointer disabled:opacity-50 whitespace-nowrap ${
+                      confirmPowerAction === 'shutdown'
+                        ? 'bg-red-600/80 border-red-400/70 text-white hover:bg-red-600'
+                        : 'bg-amber-600/80 border-amber-400/70 text-white hover:bg-amber-600'
+                    }`}
+                    style={{ borderRadius: '4px' }}
+                  >
+                    {confirmPowerAction === 'reboot' ? '재부팅 실행' : '전원 끄기 실행'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmPowerAction(null)}
+                    className={`px-2.5 py-1 border text-[11px] font-medium cursor-pointer whitespace-nowrap ${ui.buttonIdle}`}
+                    style={{ borderRadius: '4px' }}
+                  >
+                    취소
+                  </button>
+                </div>
+              </div>
+            )}
 
             {prefs.savedHosts.length > 0 && (
               <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
@@ -974,144 +1083,21 @@ export function DwarfControlModal({
             <div className="space-y-3">
               {/* Side-by-side Live Monitor (Left) + Live Manual Focus & Motor Joystick (Right) */}
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-2.5 items-start">
-                {/* Live Camera Monitor & Live Stacking Preview */}
+                {/* Live Camera Monitor & Live Stacking Preview (Main + PIP Tele/Wide) */}
                 <div
-                  className={`lg:col-span-7 p-2.5 border space-y-2 ${ui.panelMuted} ${ui.border}`}
+                  className={`lg:col-span-7 p-2.5 border ${ui.panelMuted} ${ui.border}`}
                   style={{ borderRadius: '6px' }}
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-1.5">
-                    <div className={`text-[10.5px] font-semibold flex items-center gap-1.5 ${ui.textSecondary}`}>
-                      <Eye className="w-3.5 h-3.5" />
-                      <span>실시간 모니터 · 라이브 스태킹 뷰</span>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setMonitorChannel('tele');
-                          setMonitorStreamError(false);
-                          setMonitorStreamNonce((n) => n + 1);
-                        }}
-                        className={`px-2 py-0.5 border text-[10px] font-medium cursor-pointer ${
-                          monitorChannel === 'tele' ? ui.buttonActive : ui.buttonIdle
-                        }`}
-                        style={{ borderRadius: '4px' }}
-                      >
-                        망원 (Live)
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setMonitorChannel('wide');
-                          setMonitorStreamError(false);
-                          setMonitorStreamNonce((n) => n + 1);
-                        }}
-                        className={`px-2 py-0.5 border text-[10px] font-medium cursor-pointer ${
-                          monitorChannel === 'wide' ? ui.buttonActive : ui.buttonIdle
-                        }`}
-                        style={{ borderRadius: '4px' }}
-                      >
-                        광각
-                      </button>
-                      {onOpenCameraStream && (
-                        <button
-                          type="button"
-                          disabled={!isConnected || Boolean(busyAction)}
-                          onClick={() => {
-                            setMonitorStreamError(false);
-                            void onOpenCameraStream(monitorChannel).finally(() => {
-                              setMonitorStreamNonce((n) => n + 1);
-                              setSimFrameTick((n) => n + 1);
-                            });
-                          }}
-                          title="카메라 스트림 새로고침"
-                          className={`px-1.5 py-0.5 border text-[10px] flex items-center gap-1 cursor-pointer disabled:opacity-45 ${ui.buttonIdle}`}
-                          style={{ borderRadius: '4px' }}
-                        >
-                          <RefreshCw className="w-2.5 h-2.5" />
-                          <span>새로고침</span>
-                        </button>
-                      )}
-                      {onSaveLiveSnapshot && (
-                        <button
-                          type="button"
-                          disabled={!isConnected || Boolean(busyAction)}
-                          onClick={() => void onSaveLiveSnapshot(monitorChannel)}
-                          className={`px-2 py-0.5 border text-[10px] font-semibold flex items-center gap-1 cursor-pointer disabled:opacity-45 ${ui.buttonSave}`}
-                          style={{ borderRadius: '4px' }}
-                        >
-                          <Download className="w-2.5 h-2.5" />
-                          <span>화면 저장</span>
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  <div
-                    className={`relative w-full aspect-video border overflow-hidden flex items-center justify-center bg-[#040711] ${ui.border}`}
-                    style={{ borderRadius: '5px' }}
-                  >
-                    {!isConnected ? (
-                      <span className={`px-4 text-center text-[11px] ${ui.textMuted}`}>
-                        DWARF 망원경(또는 시뮬레이션)에 연결하면 현재 촬영 대상의 라이브 영상과 스태킹 결과를 보며 조이스틱·초점을 실시간 조정할 수 있습니다.
-                      </span>
-                    ) : (
-                      <>
-                        <img
-                          key={`${monitorChannel}-${status.isSimulated ? 'sim' : monitorStreamNonce}`}
-                          src={
-                            status.isSimulated
-                              ? `/api/dwarf/stream-snapshot/${monitorChannel}?t=${simFrameTick}`
-                              : `/api/dwarf/stream/${monitorChannel}?n=${monitorStreamNonce}`
-                          }
-                          alt={`DWARF ${monitorChannel} 실시간 카메라 모니터`}
-                          onLoad={() => setMonitorStreamError(false)}
-                          onError={() => setMonitorStreamError(true)}
-                          className="w-full h-full object-contain"
-                        />
-                        {monitorStreamError && !status.isSimulated && (
-                          <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/75 px-4 text-center">
-                            <span className="text-[11px] text-slate-200">
-                              카메라 스트림(:8092)을 불러오는 중이거나 카메라 대기 상태입니다.
-                            </span>
-                            {onOpenCameraStream && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setMonitorStreamError(false);
-                                  void onOpenCameraStream(monitorChannel).finally(() =>
-                                    setMonitorStreamNonce((n) => n + 1)
-                                  );
-                                }}
-                                className={`px-2.5 py-1 border text-[10.5px] font-semibold cursor-pointer ${ui.buttonActive}`}
-                                style={{ borderRadius: '4px' }}
-                              >
-                                카메라 스트림 열기
-                              </button>
-                            )}
-                          </div>
-                        )}
-                        <div className="pointer-events-none absolute top-2 left-2 px-2 py-0.5 bg-black/70 border border-white/15 font-mono text-[10px] tabular-nums text-slate-100" style={{ borderRadius: '3px' }}>
-                          {monitorChannel === 'tele' ? 'TELE (Live Stack)' : 'WIDE'} ·{' '}
-                          {status.activeTargetName || '대기'}
-                        </div>
-                        {status.focusPosition !== null && (
-                          <div className="pointer-events-none absolute top-2 right-2 px-2 py-0.5 bg-black/70 border border-white/15 font-mono text-[10px] tabular-nums text-sky-300" style={{ borderRadius: '3px' }}>
-                            초점 {status.focusPosition}
-                          </div>
-                        )}
-                        <div className="pointer-events-none absolute bottom-2 left-2 px-2 py-0.5 bg-black/70 border border-white/15 font-mono text-[10px] tabular-nums text-emerald-300" style={{ borderRadius: '3px' }}>
-                          {status.gotoState === 1
-                            ? `GoTo 이동 중 (${Math.round((status.gotoProgress ?? 0) * 100)}%)`
-                            : status.captureState === 1
-                            ? `라이브 스태킹 ${status.stackedCount}/${status.totalFrameCount || prefs.stackCount}매 · ${prefs.exposure}s G${prefs.gain}`
-                            : status.trackingState === 1
-                            ? `추적 중 · ${prefs.exposure}s G${prefs.gain}`
-                            : `실시간 프리뷰 (${status.isSimulated ? '시뮬레이션' : '라이브'})`}
-                        </div>
-                      </>
-                    )}
-                  </div>
+                  <DwarfLiveMonitorView
+                    theme={theme}
+                    status={status}
+                    exposureLabel={prefs.exposure}
+                    gainValue={prefs.gain}
+                    targetStackCount={prefs.stackCount}
+                    busyAction={busyAction}
+                    onOpenCameraStream={onOpenCameraStream}
+                    onSaveLiveSnapshot={onSaveLiveSnapshot}
+                  />
                 </div>
 
                 {/* Right Live Tuning Column: Manual Focus + Motor Joystick side-by-side with Monitor */}
@@ -1126,6 +1112,7 @@ export function DwarfControlModal({
                       theme={theme}
                       disabled={!isConnected}
                       focusPosition={status.focusPosition}
+                      focusMoving={status.focusMoving}
                       autofocusState={status.autofocusState}
                       isLiveStacking={status.captureState === 1}
                       onStepFocus={

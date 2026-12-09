@@ -10387,6 +10387,8 @@ export default function App() {
               onConnectSimulator={dwarf.connectSimulator}
               onDisconnect={dwarf.disconnect}
               onReconnect={dwarf.reconnect}
+              onRebootDevice={dwarf.rebootDevice}
+              onShutdownDevice={dwarf.shutdownDevice}
               onPrepare={dwarf.prepare}
               onStartCalibration={dwarf.startCalibration}
               onStopCalibration={dwarf.stopCalibration}

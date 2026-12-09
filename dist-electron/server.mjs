@@ -41,8 +41,10 @@ var MESSAGE_TYPE = {
 var DWARF_CMD = {
   CAMERA_TELE_OPEN_CAMERA: 1e4,
   CAMERA_TELE_CLOSE_CAMERA: 10001,
+  CAMERA_TELE_GET_ALL_PARAMS: 10035,
   CAMERA_WIDE_OPEN_CAMERA: 12e3,
   CAMERA_WIDE_CLOSE_CAMERA: 12001,
+  CAMERA_WIDE_GET_ALL_PARAMS: 12026,
   ASTRO_START_CALIBRATION: 11e3,
   ASTRO_STOP_CALIBRATION: 11001,
   ASTRO_START_GOTO_DSO: 11002,
@@ -488,9 +490,6 @@ function encodeReqAstroAutoFocus(mode) {
 function encodeReqManualSingleStepFocus(direction) {
   return fieldVarint(1, direction, true);
 }
-function encodeReqManualContinuFocus(direction) {
-  return fieldVarint(1, direction, true);
-}
 function encodeReqGotoDso(raHours, decDeg, targetName, gotoOnly = false) {
   return Buffer.concat([
     fieldDouble(1, raHours),
@@ -701,13 +700,17 @@ var DwarfScopeManager = class extends EventEmitter {
   constructor() {
     super(...arguments);
     this.ws = null;
+    this.pendingWs = null;
+    this.disconnectRequested = false;
     this.pingTimer = null;
     this.joystickTimer = null;
     this.joystickStreamTimer = null;
     this.activeJoystickVector = null;
-    this.focusStreamTimer = null;
     this.focusStreamWatchdog = null;
     this.activeFocusDirection = null;
+    this.focusCancelToken = 0;
+    this.focusOpPromise = null;
+    this.cameraOpenInFlight = /* @__PURE__ */ new Map();
     this.lastConnectParams = null;
     this.simMode = false;
     this.simTelemetryTimer = null;
@@ -758,6 +761,8 @@ var DwarfScopeManager = class extends EventEmitter {
       rotationErrorCode: null,
       pitchErrorCode: null,
       focusPosition: null,
+      focusMoving: false,
+      motorBusy: false,
       pointingRaHours: null,
       pointingDecDeg: null,
       pointingSource: "unknown",
@@ -1114,17 +1119,20 @@ var DwarfScopeManager = class extends EventEmitter {
         `HTTP :8082 /deviceInfo \uC751\uB2F5 \uC5C6\uC74C \u2014 ${this.model.name} \uD504\uB85C\uD30C\uC77C\uB85C WebSocket \uC5F0\uACB0 \uC2DC\uB3C4`
       );
     }
+    this.disconnectRequested = false;
     await new Promise((resolve, reject) => {
       const ws = new WebSocket(`ws://${host}:${WS_PORT}/`, {
         handshakeTimeout: 5e3,
         perMessageDeflate: false
       });
+      this.pendingWs = ws;
       let settled = false;
       const failConnect = (msg, connState = "error") => {
         if (settled) return;
         settled = true;
         clearTimeout(connectTimer);
-        this.cleanupSocketOnly();
+        if (this.pendingWs === ws) this.pendingWs = null;
+        this.cleanupSocketOnly(true);
         this.state.connectionState = connState;
         this.state.lastError = msg;
         this.pushLog("error", msg);
@@ -1143,6 +1151,16 @@ var DwarfScopeManager = class extends EventEmitter {
         if (settled) return;
         settled = true;
         clearTimeout(connectTimer);
+        if (this.pendingWs === ws) this.pendingWs = null;
+        if (this.disconnectRequested) {
+          try {
+            ws.close(1e3, "cancelled");
+          } catch {
+            ws.terminate();
+          }
+          reject(new DwarfCommandError("\uC5F0\uACB0 \uC2DC\uB3C4 \uC911 \uC5F0\uACB0 \uD574\uC81C\uAC00 \uC694\uCCAD\uB418\uC5C8\uC2B5\uB2C8\uB2E4.", void 0, 499));
+          return;
+        }
         this.ws = ws;
         this.state.connectionState = "connected";
         this.state.lastError = null;
@@ -1161,9 +1179,18 @@ var DwarfScopeManager = class extends EventEmitter {
         this.handleIncomingPacket(buf);
       });
       ws.on("close", (code) => {
-        const wasConnected = this.state.connectionState === "connected";
-        this.cleanupSocketOnly();
+        const wasConnected = this.state.connectionState === "connected" && this.ws === ws;
+        if (this.pendingWs === ws) this.pendingWs = null;
+        if (this.ws === ws) {
+          this.cleanupSocketOnly(false);
+        }
         if (!settled) {
+          if (this.disconnectRequested) {
+            settled = true;
+            clearTimeout(connectTimer);
+            reject(new DwarfCommandError("\uC5F0\uACB0 \uC2DC\uB3C4\uAC00 \uCDE8\uC18C\uB418\uC5C8\uC2B5\uB2C8\uB2E4.", void 0, 499));
+            return;
+          }
           if (code === CLOSE_DEVICE_OCCUPIED) {
             failConnect(
               "DWARFLAB \uBAA8\uBC14\uC77C \uC571 \uB4F1 \uB2E4\uB978 \uAE30\uAE30\uAC00 \uC774\uBBF8 \uB9DD\uC6D0\uACBD \uC81C\uC5B4\uAD8C\uC744 \uC810\uC720 \uC911\uC785\uB2C8\uB2E4 (4409). \uC571\uC744 \uB2EB\uACE0 \uB2E4\uC2DC \uC5F0\uACB0\uD574 \uC8FC\uC138\uC694.",
@@ -1174,15 +1201,23 @@ var DwarfScopeManager = class extends EventEmitter {
           }
           return;
         }
+        if (this.disconnectRequested) {
+          return;
+        }
+        this.emit("abortStreams");
         if (code === CLOSE_DEVICE_OCCUPIED) {
           const msg = "\uB2E4\uB978 \uD074\uB77C\uC774\uC5B8\uD2B8(DWARFLAB \uC571 \uB4F1)\uAC00 \uC81C\uC5B4\uAD8C\uC744 \uAC00\uC838\uAC00 \uC5F0\uACB0\uC774 \uD574\uC81C\uB418\uC5C8\uC2B5\uB2C8\uB2E4 (4409).";
           this.state.connectionState = "occupied";
           this.state.lastError = msg;
+          this.state.focusMoving = false;
+          this.state.motorBusy = false;
           this.pushLog("error", msg);
         } else if (wasConnected) {
           const msg = `\uB9DD\uC6D0\uACBD\uACFC WebSocket \uC5F0\uACB0\uC774 \uC885\uB8CC\uB418\uC5C8\uC2B5\uB2C8\uB2E4 (\uCF54\uB4DC ${code}).`;
           this.state.connectionState = "disconnected";
           this.state.lastError = msg;
+          this.state.focusMoving = false;
+          this.state.motorBusy = false;
           this.pushLog("warn", msg);
         }
       });
@@ -1192,13 +1227,71 @@ var DwarfScopeManager = class extends EventEmitter {
           failConnect(msg);
           return;
         }
+        if (this.disconnectRequested) return;
         this.state.lastError = err.message;
         this.pushLog("error", `WebSocket \uC624\uB958: ${err.message}`);
       });
     });
     return this.getSnapshot();
   }
+  delay(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+  async closeSocketGracefully(sock, forceTerminate = false) {
+    if (sock.readyState === WebSocket.CLOSED) {
+      sock.removeAllListeners();
+      return;
+    }
+    if (sock.readyState === WebSocket.CONNECTING) {
+      try {
+        sock.removeAllListeners();
+        sock.on("error", () => void 0);
+        sock.terminate();
+      } catch {
+      }
+      await this.delay(80);
+      sock.removeAllListeners();
+      return;
+    }
+    sock.removeAllListeners();
+    sock.on("error", () => void 0);
+    await new Promise((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        sock.removeAllListeners();
+        resolve();
+      };
+      const timeoutMs = forceTerminate ? 450 : 1200;
+      const timer = setTimeout(() => {
+        try {
+          sock.terminate();
+        } catch {
+        }
+        finish();
+      }, timeoutMs);
+      sock.once("close", finish);
+      try {
+        if (sock.readyState === WebSocket.OPEN) {
+          sock.close(1e3, "client disconnect");
+        } else if (sock.readyState !== WebSocket.CLOSING) {
+          finish();
+        }
+      } catch {
+        try {
+          sock.terminate();
+        } catch {
+        }
+        finish();
+      }
+    });
+  }
   async disconnect(logAction = true, forceTerminate = false) {
+    this.disconnectRequested = true;
+    const hadJoystick = Boolean(this.activeJoystickVector);
+    const hadFocus = Boolean(this.activeFocusDirection || this.state.focusMoving);
     this.activeJoystickVector = null;
     this.stopJoystickTimer();
     this.stopFocusTimers();
@@ -1206,8 +1299,65 @@ var DwarfScopeManager = class extends EventEmitter {
     const wasSim = this.simMode;
     this.clearSimTimers();
     this.simMode = false;
-    const hadSession = Boolean(this.ws) || wasSim || this.state.connectionState !== "disconnected";
-    this.cleanupSocketOnly(forceTerminate);
+    this.cameraOpenInFlight.clear();
+    this.emit("abortStreams");
+    if (this.pingTimer) {
+      clearInterval(this.pingTimer);
+      this.pingTimer = null;
+    }
+    for (const waiter of this.waiters) {
+      clearTimeout(waiter.timer);
+      waiter.reject(new DwarfCommandError("\uC5F0\uACB0\uC774 \uC885\uB8CC\uB418\uC5B4 \uC751\uB2F5\uC744 \uAE30\uB2E4\uB9B4 \uC218 \uC5C6\uC2B5\uB2C8\uB2E4.", void 0, 502));
+    }
+    this.waiters.clear();
+    const activeSock = this.ws;
+    const pendingSock = this.pendingWs;
+    this.ws = null;
+    this.pendingWs = null;
+    const hadSession = Boolean(activeSock) || Boolean(pendingSock) || wasSim || this.state.connectionState !== "disconnected";
+    if (activeSock && activeSock.readyState === WebSocket.OPEN) {
+      try {
+        if (hadJoystick) {
+          const stopJoyPkt = encodeWsPacket({
+            majorVersion: this.model.header.majorVersion,
+            minorVersion: this.model.header.minorVersion,
+            deviceId: this.model.header.deviceId,
+            moduleId: MODULE_ID.MOTOR,
+            cmd: DWARF_CMD.STEP_MOTOR_SERVICE_JOYSTICK_STOP,
+            type: MESSAGE_TYPE.REQUEST,
+            data: Buffer.alloc(0),
+            clientId: this.clientId
+          });
+          activeSock.send(stopJoyPkt, { binary: true });
+        }
+        if (hadFocus) {
+          const stopFocusPkt = encodeWsPacket({
+            majorVersion: this.model.header.majorVersion,
+            minorVersion: this.model.header.minorVersion,
+            deviceId: this.model.header.deviceId,
+            moduleId: MODULE_ID.FOCUS,
+            cmd: DWARF_CMD.FOCUS_STOP_MANUAL_CONTINU_FOCUS,
+            type: MESSAGE_TYPE.REQUEST,
+            data: Buffer.alloc(0),
+            clientId: this.clientId
+          });
+          activeSock.send(stopFocusPkt, { binary: true });
+        }
+        if (hadJoystick || hadFocus) {
+          await this.delay(140);
+        }
+      } catch {
+      }
+      await this.closeSocketGracefully(activeSock, forceTerminate);
+    } else if (activeSock) {
+      await this.closeSocketGracefully(activeSock, true);
+    }
+    if (pendingSock && pendingSock !== activeSock) {
+      await this.closeSocketGracefully(pendingSock, true);
+    }
+    if (!wasSim && (activeSock || pendingSock)) {
+      await this.delay(180);
+    }
     this.state.connectionState = "disconnected";
     this.state.isSimulated = false;
     this.state.lastError = null;
@@ -1217,6 +1367,8 @@ var DwarfScopeManager = class extends EventEmitter {
     this.state.trackingState = 0;
     this.state.captureState = 0;
     this.state.darkCaptureState = 0;
+    this.state.focusMoving = false;
+    this.state.motorBusy = false;
     this.state.pointingRaHours = null;
     this.state.pointingDecDeg = null;
     this.state.pointingSource = "unknown";
@@ -1228,7 +1380,7 @@ var DwarfScopeManager = class extends EventEmitter {
     if (logAction && hadSession) {
       this.pushLog(
         "info",
-        forceTerminate ? "\uB9DD\uC6D0\uACBD \uC81C\uC5B4 \uC138\uC158\uC744 \uAC15\uC81C \uCD08\uAE30\uD654\uD558\uACE0 \uC5F0\uACB0\uC744 \uD574\uC81C\uD588\uC2B5\uB2C8\uB2E4." : wasSim ? "\uC2DC\uBBAC\uB808\uC774\uC158 \uC5F0\uACB0\uC744 \uD574\uC81C\uD588\uC2B5\uB2C8\uB2E4." : "\uB9DD\uC6D0\uACBD \uC5F0\uACB0\uC744 \uD574\uC81C\uD588\uC2B5\uB2C8\uB2E4."
+        forceTerminate ? "\uB9DD\uC6D0\uACBD \uC81C\uC5B4 \uC138\uC158\uC744 \uC644\uC804\uD788 \uCD08\uAE30\uD654\uD558\uACE0 \uC5F0\uACB0\uC744 \uD574\uC81C\uD588\uC2B5\uB2C8\uB2E4." : wasSim ? "\uC2DC\uBBAC\uB808\uC774\uC158 \uC5F0\uACB0\uC744 \uD574\uC81C\uD588\uC2B5\uB2C8\uB2E4." : "\uB9DD\uC6D0\uACBD \uC5F0\uACB0 \uBC0F \uCE74\uBA54\uB77C \uC2A4\uD2B8\uB9BC\uC744 \uC815\uC0C1 \uC885\uB8CC\uD588\uC2B5\uB2C8\uB2E4."
       );
     } else {
       this.emitStatus();
@@ -1247,9 +1399,9 @@ var DwarfScopeManager = class extends EventEmitter {
     const lon = override?.lon ?? prev?.lon ?? this.observerLon;
     const fallbackRaHours = override?.fallbackRaHours ?? prev?.fallbackRaHours;
     const fallbackDecDeg = override?.fallbackDecDeg ?? prev?.fallbackDecDeg;
-    this.pushLog("warn", "\uB9DD\uC6D0\uACBD \uC5F0\uACB0 \uAC15\uC81C \uCD08\uAE30\uD654 \uD6C4 \uC0C8 \uC138\uC158\uC73C\uB85C \uC7AC\uC5F0\uACB0\uD569\uB2C8\uB2E4...");
-    await this.disconnect(false, true);
-    await new Promise((resolve) => setTimeout(resolve, isSim ? 120 : 380));
+    this.pushLog("warn", "\uB9DD\uC6D0\uACBD \uC5F0\uACB0\uC744 \uC815\uC0C1 \uD574\uC81C\xB7\uCD08\uAE30\uD654\uD55C \uB4A4 \uC0C8 \uC138\uC158\uC73C\uB85C \uC7AC\uC5F0\uACB0\uD569\uB2C8\uB2E4...");
+    await this.disconnect(false, false);
+    await this.delay(isSim ? 140 : 520);
     return this.connect(isSim ? "sim" : candidateHost, modelOverride, {
       simulate: isSim,
       lat,
@@ -1275,10 +1427,11 @@ var DwarfScopeManager = class extends EventEmitter {
       this.ws = null;
       try {
         sock.removeAllListeners();
-        if (forceTerminate || sock.readyState === WebSocket.CONNECTING || sock.readyState === WebSocket.CLOSING) {
+        sock.on("error", () => void 0);
+        if (forceTerminate || sock.readyState === WebSocket.CONNECTING) {
           sock.terminate();
-        } else {
-          sock.close();
+        } else if (sock.readyState === WebSocket.OPEN) {
+          sock.close(1e3, "cleanup");
         }
       } catch {
         try {
@@ -1323,10 +1476,10 @@ var DwarfScopeManager = class extends EventEmitter {
     });
     ws.send(packet, { binary: true });
   }
-  waitForPacket(cmd, timeoutMs = 15e3) {
+  waitForAnyPacket(cmds, timeoutMs = 15e3) {
     return new Promise((resolve, reject) => {
       const waiter = {
-        cmd,
+        cmds,
         resolve: (pkt) => {
           clearTimeout(waiter.timer);
           this.waiters.delete(waiter);
@@ -1341,7 +1494,7 @@ var DwarfScopeManager = class extends EventEmitter {
           this.waiters.delete(waiter);
           reject(
             new DwarfCommandError(
-              `\uB9DD\uC6D0\uACBD \uBA85\uB839(${cmd}) \uC751\uB2F5 \uC2DC\uAC04\uC774 \uCD08\uACFC\uB418\uC5C8\uC2B5\uB2C8\uB2E4 (${Math.round(timeoutMs / 1e3)}\uCD08).`,
+              `\uB9DD\uC6D0\uACBD \uBA85\uB839(${cmds.join("/")}) \uC751\uB2F5 \uC2DC\uAC04\uC774 \uCD08\uACFC\uB418\uC5C8\uC2B5\uB2C8\uB2E4 (${Math.round(timeoutMs / 1e3)}\uCD08).`,
               void 0,
               504
             )
@@ -1350,6 +1503,9 @@ var DwarfScopeManager = class extends EventEmitter {
       };
       this.waiters.add(waiter);
     });
+  }
+  waitForPacket(cmd, timeoutMs = 15e3) {
+    return this.waitForAnyPacket([cmd], timeoutMs);
   }
   async callCommand(moduleId, cmd, data = Buffer.alloc(0), timeoutMs = 15e3) {
     const pending = this.waitForPacket(cmd, timeoutMs);
@@ -1376,6 +1532,25 @@ var DwarfScopeManager = class extends EventEmitter {
         6e3
       );
     } catch {
+    }
+    await this.delay(150);
+    await this.openCameraStream("both").catch(() => void 0);
+    await this.delay(150);
+    await this.callCommand(
+      MODULE_ID.CAMERA_TELE,
+      DWARF_CMD.CAMERA_TELE_GET_ALL_PARAMS,
+      Buffer.alloc(0),
+      3500
+    ).catch(() => void 0);
+    await this.delay(120);
+    if (this.state.focusPosition === null && this.ws && this.ws.readyState === WebSocket.OPEN) {
+      await this.callCommand(
+        MODULE_ID.FOCUS,
+        DWARF_CMD.FOCUS_STOP_MANUAL_CONTINU_FOCUS,
+        Buffer.alloc(0),
+        1800
+      ).catch(() => void 0);
+      await this.delay(120);
     }
     await this.queryMotorPositions().catch(() => void 0);
   }
@@ -1446,14 +1621,14 @@ var DwarfScopeManager = class extends EventEmitter {
       return;
     }
     this.state.lastPacketAt = Date.now();
+    this.applyNotificationOrReply(pkt);
     if (pkt.type !== MESSAGE_TYPE.REQUEST) {
       for (const waiter of [...this.waiters]) {
-        if (waiter.cmd === pkt.cmd) {
+        if (waiter.cmds.includes(pkt.cmd)) {
           waiter.resolve(pkt);
         }
       }
     }
-    this.applyNotificationOrReply(pkt);
   }
   applyNotificationOrReply(pkt) {
     let map;
@@ -1621,8 +1796,52 @@ var DwarfScopeManager = class extends EventEmitter {
         break;
       }
       case DWARF_CMD.NOTIFY_FOCUS_POSITION: {
-        if (map.has(1)) this.state.focusPosition = toInt(map.get(1), 0);
+        const f1 = map.has(1) ? toNumber(map.get(1), -1) : -1;
+        const f2 = map.has(2) ? toNumber(map.get(2), -1) : -1;
+        if (f1 === 0 && f2 > 0 && f2 <= 5e3) {
+          this.state.focusPosition = Math.round(f2);
+        } else if (f1 >= 0 && f1 <= 5e3) {
+          this.state.focusPosition = Math.round(f1);
+        } else if (f2 >= 0 && f2 <= 5e3) {
+          this.state.focusPosition = Math.round(f2);
+        }
         this.emitStatus();
+        break;
+      }
+      case DWARF_CMD.FOCUS_MANUAL_SINGLE_STEP_FOCUS:
+      case DWARF_CMD.FOCUS_STOP_MANUAL_CONTINU_FOCUS: {
+        const code = toInt(map.get(1), 0);
+        if (code === 0 && map.has(2)) {
+          const reportedPos = toNumber(map.get(2), -1);
+          if (reportedPos >= 0 && reportedPos <= 5e3) {
+            this.state.focusPosition = Math.round(reportedPos);
+            this.emitStatus();
+          }
+        }
+        break;
+      }
+      case DWARF_CMD.CAMERA_TELE_GET_ALL_PARAMS: {
+        try {
+          const allFields = decodeWireFields(pkt.data);
+          for (const f of allFields) {
+            if (f.field === 1 && Buffer.isBuffer(f.value)) {
+              const pMap = fieldMap(decodeWireFields(f.value));
+              const id = toInt(pMap.get(1), -1);
+              if (id === 7 || id === 8) {
+                const cont = pMap.has(4) ? toNumber(pMap.get(4), -1) : -1;
+                const idx = pMap.has(3) ? toNumber(pMap.get(3), -1) : -1;
+                const candidate = cont >= 0 && cont <= 2e3 ? cont : idx >= 0 && idx <= 2e3 ? idx : -1;
+                if (candidate >= 0 && this.state.focusPosition === null) {
+                  this.state.focusPosition = Math.round(candidate);
+                }
+              }
+            }
+          }
+          if (this.state.focusPosition !== null) {
+            this.emitStatus();
+          }
+        } catch {
+        }
         break;
       }
       case DWARF_CMD.NOTIFY_ASTRO_AUTO_FOCUS_STATE:
@@ -1729,39 +1948,46 @@ var DwarfScopeManager = class extends EventEmitter {
       encodeReqSetTime(timestampSec, utcOffsetHours)
     );
     this.assertReplyOk("\uC2DC\uAC04 \uB3D9\uAE30\uD654", rTime);
+    await this.delay(120);
     const rTz = await this.callCommand(
       MODULE_ID.SYSTEM,
       DWARF_CMD.SYSTEM_SET_TIME_ZONE,
       encodeReqSetTimezone(tz)
     );
     this.assertReplyOk("\uC2DC\uAC04\uB300 \uC124\uC815", rTz);
+    await this.delay(120);
     const rLoc = await this.callCommand(
       MODULE_ID.SYSTEM,
       DWARF_CMD.SYSTEM_SET_LOCATION,
       encodeReqSetLocation(lat, lon)
     );
     this.assertReplyOk("GPS \uC88C\uD45C \uC124\uC815", rLoc);
+    await this.delay(150);
     await this.callCommand(MODULE_ID.ASTRO, DWARF_CMD.ASTRO_GO_LIVE, Buffer.alloc(0), 8e3).catch(
       () => void 0
     );
+    await this.delay(200);
     const rMode = await this.callCommand(
       MODULE_ID.DEVICE_CONFIG,
       DWARF_CMD.DEVICE_CONFIG_SWITCH_SHOOTING_MODE,
       encodeReqSwitchShootingMode(2)
     );
     this.assertReplyOk("\uCC9C\uBB38 \uCD2C\uC601 \uBAA8\uB4DC \uC804\uD658", rMode, 1, [-16602]);
+    await this.delay(220);
     const rEnter = await this.callCommand(
       MODULE_ID.DEVICE_CONFIG,
       DWARF_CMD.DEVICE_CONFIG_ENTER_CAMERA,
       encodeReqEnterCamera(1)
     );
     this.assertReplyOk("\uB9DD\uC6D0 \uCE74\uBA54\uB77C \uC9C4\uC785", rEnter, 1, [-16602]);
+    await this.delay(220);
     const rTech = await this.callCommand(
       MODULE_ID.DEVICE_CONFIG,
       DWARF_CMD.DEVICE_CONFIG_SWITCH_SHOOTING_TECH,
       encodeReqSwitchShootingTech(2)
     );
     this.assertReplyOk("\uB525\uC2A4\uCE74\uC774 \uCD2C\uC601 \uAE30\uBC95 \uC120\uD0DD", rTech, 1, [-16602]);
+    await this.delay(180);
     this.state.preparedAt = Date.now();
     this.state.shootingMode = 2;
     this.pushLog("ok", "\uAD00\uCE21\uC9C0\xB7\uC2DC\uAC04 \uB3D9\uAE30\uD654 \uBC0F \uCC9C\uBB38 \uBAA8\uB4DC \uC900\uBE44 \uC644\uB8CC");
@@ -1863,6 +2089,77 @@ var DwarfScopeManager = class extends EventEmitter {
     this.pushLog("info", "\uC790\uB3D9 \uCD08\uC810 \uC911\uB2E8 \uC694\uCCAD");
     return this.getSnapshot();
   }
+  async waitInterruptibleFocusPause(ms, token) {
+    const endAt = Date.now() + ms;
+    while (Date.now() < endAt) {
+      if (token !== this.focusCancelToken || this.state.connectionState !== "connected") {
+        return false;
+      }
+      await this.delay(Math.min(40, Math.max(10, endAt - Date.now())));
+    }
+    return token === this.focusCancelToken && this.state.connectionState === "connected";
+  }
+  async executeVerifiedSingleFocusStep(direction, token) {
+    if (token !== this.focusCancelToken || this.state.connectionState !== "connected") {
+      return false;
+    }
+    const dirSign = direction === "far" ? 1 : -1;
+    const protoDir = direction === "far" ? 0 : 1;
+    if (this.simMode) {
+      const ok = await this.waitInterruptibleFocusPause(110, token);
+      if (!ok) return false;
+      const current = this.state.focusPosition ?? 625;
+      this.state.focusPosition = Math.max(0, Math.min(1e3, current + dirSign));
+      this.state.lastPacketAt = Date.now();
+      this.emitStatus();
+      return true;
+    }
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+      return false;
+    }
+    const prevPos = this.state.focusPosition;
+    const startedAt = Date.now();
+    const hwWait = this.waitForAnyPacket(
+      [DWARF_CMD.FOCUS_MANUAL_SINGLE_STEP_FOCUS, DWARF_CMD.NOTIFY_FOCUS_POSITION],
+      1800
+    );
+    try {
+      this.sendRaw(
+        MODULE_ID.FOCUS,
+        DWARF_CMD.FOCUS_MANUAL_SINGLE_STEP_FOCUS,
+        encodeReqManualSingleStepFocus(protoDir)
+      );
+    } catch {
+      hwWait.catch(() => void 0);
+      return false;
+    }
+    let hwRejected = false;
+    try {
+      const pkt = await hwWait;
+      if (pkt.cmd === DWARF_CMD.FOCUS_MANUAL_SINGLE_STEP_FOCUS) {
+        const fields = fieldMap(decodeWireFields(pkt.data));
+        const code = toInt(fields.get(1), 0);
+        if (code !== 0) {
+          hwRejected = true;
+          this.pushLog("warn", `\uC218\uB3D9 \uCD08\uC810 \uC2A4\uD15D \uAC70\uC808/\uD55C\uACC4: ${translateDwarfError(code)}`);
+        }
+      }
+    } catch {
+    }
+    const elapsed = Date.now() - startedAt;
+    if (elapsed < 180) {
+      const stillActive = await this.waitInterruptibleFocusPause(180 - elapsed, token);
+      if (!stillActive) return false;
+    }
+    if (hwRejected) {
+      return false;
+    }
+    if (this.state.focusPosition !== null && this.state.focusPosition === prevPos) {
+      this.state.focusPosition = Math.max(0, Math.min(1e3, this.state.focusPosition + dirSign));
+    }
+    this.emitStatus();
+    return true;
+  }
   async manualFocusStep(direction, steps = 1) {
     this.ensureConnected();
     if (direction !== "near" && direction !== "far") {
@@ -1870,33 +2167,37 @@ var DwarfScopeManager = class extends EventEmitter {
     }
     const clampedSteps = Math.max(
       1,
-      Math.min(50, Number.isFinite(steps) ? Math.round(steps) : 1)
+      Math.min(20, Number.isFinite(steps) ? Math.round(steps) : 1)
     );
     this.stopFocusTimers();
-    const dirSign = direction === "far" ? 1 : -1;
-    const protoDir = direction === "far" ? 0 : 1;
-    if (this.simMode) {
-      const current = this.state.focusPosition ?? 625;
-      this.state.focusPosition = Math.max(0, Math.min(1e3, current + dirSign * clampedSteps));
-      this.state.lastPacketAt = Date.now();
-      this.emitStatus();
-      return this.getSnapshot();
+    const prevOp = this.focusOpPromise;
+    if (prevOp) {
+      await Promise.race([prevOp, this.delay(1500)]).catch(() => void 0);
     }
-    const payload = encodeReqManualSingleStepFocus(protoDir);
-    for (let i = 0; i < clampedSteps; i++) {
-      if (!this.ws || this.ws.readyState !== WebSocket.OPEN) break;
-      this.sendRaw(MODULE_ID.FOCUS, DWARF_CMD.FOCUS_MANUAL_SINGLE_STEP_FOCUS, payload);
-      if (i + 1 < clampedSteps) {
-        await new Promise((resolve) => setTimeout(resolve, 32));
-      }
-    }
-    if (this.state.focusPosition !== null) {
-      this.state.focusPosition = Math.max(
-        0,
-        Math.min(1e3, this.state.focusPosition + dirSign * clampedSteps)
-      );
-    }
+    const token = ++this.focusCancelToken;
+    this.activeFocusDirection = direction;
+    this.state.focusMoving = true;
     this.emitStatus();
+    const op = (async () => {
+      try {
+        for (let i = 0; i < clampedSteps; i++) {
+          const moved = await this.executeVerifiedSingleFocusStep(direction, token);
+          if (!moved) break;
+          if (i + 1 < clampedSteps) {
+            const cont = await this.waitInterruptibleFocusPause(200, token);
+            if (!cont) break;
+          }
+        }
+      } finally {
+        if (token === this.focusCancelToken) {
+          this.activeFocusDirection = null;
+          this.state.focusMoving = false;
+          this.emitStatus();
+        }
+      }
+    })();
+    this.focusOpPromise = op;
+    await op;
     return this.getSnapshot();
   }
   async startManualFocusStream(direction, speed = 1) {
@@ -1906,46 +2207,61 @@ var DwarfScopeManager = class extends EventEmitter {
     }
     const clampedSpeed = Math.max(
       1,
-      Math.min(5, Number.isFinite(speed) ? Math.round(speed) : 1)
+      Math.min(3, Number.isFinite(speed) ? Math.round(speed) : 1)
     );
+    const settleMs = clampedSpeed === 1 ? 620 : clampedSpeed === 2 ? 340 : 170;
     this.stopFocusTimers();
-    this.activeFocusDirection = direction;
-    const dirSign = direction === "far" ? 1 : -1;
-    const protoDir = direction === "far" ? 0 : 1;
-    if (this.simMode) {
-      const applySimStep = () => {
-        if (!this.simMode || this.state.connectionState !== "connected") {
-          this.stopFocusTimers();
-          return;
-        }
-        const cur = this.state.focusPosition ?? 625;
-        this.state.focusPosition = Math.max(0, Math.min(1e3, cur + dirSign * clampedSpeed));
-        this.state.lastPacketAt = Date.now();
-        this.emitStatus();
-      };
-      applySimStep();
-      this.focusStreamTimer = setInterval(applySimStep, 85);
-    } else {
-      this.sendRaw(
-        MODULE_ID.FOCUS,
-        DWARF_CMD.FOCUS_MANUAL_CONTINU_FOCUS,
-        encodeReqManualContinuFocus(protoDir)
-      );
+    const prevOp = this.focusOpPromise;
+    if (prevOp) {
+      await Promise.race([prevOp, this.delay(1200)]).catch(() => void 0);
     }
+    const token = ++this.focusCancelToken;
+    this.activeFocusDirection = direction;
+    this.state.focusMoving = true;
+    this.emitStatus();
     this.focusStreamWatchdog = setTimeout(() => {
-      void this.stopManualFocusStream().catch(() => void 0);
-    }, 8e3);
+      if (token === this.focusCancelToken) {
+        void this.stopManualFocusStream().catch(() => void 0);
+      }
+    }, 15e3);
+    const op = (async () => {
+      try {
+        while (token === this.focusCancelToken && this.state.connectionState === "connected") {
+          const moved = await this.executeVerifiedSingleFocusStep(direction, token);
+          if (!moved) break;
+          const keepGoing = await this.waitInterruptibleFocusPause(settleMs, token);
+          if (!keepGoing) break;
+        }
+      } finally {
+        if (token === this.focusCancelToken) {
+          if (this.focusStreamWatchdog) {
+            clearTimeout(this.focusStreamWatchdog);
+            this.focusStreamWatchdog = null;
+          }
+          this.activeFocusDirection = null;
+          this.state.focusMoving = false;
+          this.emitStatus();
+        }
+      }
+    })();
+    this.focusOpPromise = op;
     return this.getSnapshot();
   }
   async stopManualFocusStream() {
-    const wasRunning = this.activeFocusDirection !== null;
+    const wasRunning = this.activeFocusDirection !== null || this.state.focusMoving;
     this.stopFocusTimers();
+    const inFlight = this.focusOpPromise;
+    if (inFlight) {
+      await Promise.race([inFlight, this.delay(800)]).catch(() => void 0);
+    }
     if (!this.simMode && this.ws && this.ws.readyState === WebSocket.OPEN) {
       try {
         this.sendRaw(MODULE_ID.FOCUS, DWARF_CMD.FOCUS_STOP_MANUAL_CONTINU_FOCUS, Buffer.alloc(0));
       } catch {
       }
     }
+    this.state.focusMoving = false;
+    this.activeFocusDirection = null;
     if (wasRunning) {
       this.emitStatus();
     }
@@ -2158,18 +2474,21 @@ var DwarfScopeManager = class extends EventEmitter {
         encodeReqSetExposureOrGain(PARAM_ID.ASTRO_EXPOSURE, expOption.index, 1)
       );
       this.assertReplyOk("\uB178\uCD9C \uC124\uC815", rExp);
+      await this.delay(140);
       const rGain = await this.callCommand(
         MODULE_ID.CAMERA_PARAMS,
         DWARF_CMD.PARAM_SET_GAIN,
         encodeReqSetExposureOrGain(PARAM_ID.ASTRO_GAIN, gainOption.value, 1)
       );
       this.assertReplyOk("\uAC8C\uC778 \uC124\uC815", rGain);
+      await this.delay(140);
       const rFilter = await this.callCommand(
         MODULE_ID.CAMERA_PARAMS,
         DWARF_CMD.PARAM_SET_GENERAL_INT_PARAM,
         encodeReqSetGeneralIntParam(PARAM_ID.ASTRO_IR_FILTER_TELE, filterOption.index)
       );
       this.assertReplyOk("\uD544\uD130 \uC124\uC815", rFilter);
+      await this.delay(300);
       if (params.stackCount !== void 0) {
         const rCount = await this.callCommand(
           MODULE_ID.CAMERA_PARAMS,
@@ -2177,6 +2496,7 @@ var DwarfScopeManager = class extends EventEmitter {
           encodeReqSetGeneralIntParam(PARAM_ID.ASTRO_STACK_COUNT_TELE, stackCount)
         );
         this.assertReplyOk("\uBAA9\uD45C \uB9E4\uC218 \uC124\uC815", rCount);
+        await this.delay(120);
       }
     }
     this.state.lastCaptureParams = {
@@ -2373,64 +2693,82 @@ var DwarfScopeManager = class extends EventEmitter {
   }
   async motorReset() {
     this.ensureConnected();
+    this.state.motorBusy = true;
     this.pushLog("info", "\uBAA8\uD130 \uC6D0\uC810 \uB9AC\uC14B(\uD68C\uC804\uCD95/\uACE0\uB3C4\uCD95) \uC2DC\uC791...");
-    if (this.simMode) {
-      this.state.rotationLocked = false;
-      this.state.rotationErrorCode = null;
-      this.state.pitchErrorCode = null;
-      this.state.rotationDeg = 180;
-      this.state.pitchDeg = 0;
-      this.pushLog("ok", "[\uC2DC\uBBAC\uB808\uC774\uC158] \uBAA8\uD130 \uC6D0\uC810 \uB9AC\uC14B \uC644\uB8CC (180.0\xB0 / 0.0\xB0)");
+    try {
+      if (this.simMode) {
+        await this.delay(300);
+        this.state.rotationLocked = false;
+        this.state.rotationErrorCode = null;
+        this.state.pitchErrorCode = null;
+        this.state.rotationDeg = 180;
+        this.state.pitchDeg = 0;
+        this.pushLog("ok", "[\uC2DC\uBBAC\uB808\uC774\uC158] \uBAA8\uD130 \uC6D0\uC810 \uB9AC\uC14B \uC644\uB8CC (180.0\xB0 / 0.0\xB0)");
+        return this.getSnapshot();
+      }
+      const rot = await this.callCommand(
+        MODULE_ID.MOTOR,
+        DWARF_CMD.STEP_MOTOR_RESET,
+        encodeReqMotorReset(1, false),
+        9e4
+      );
+      const rotCode = toInt(rot.get(2), 0);
+      if (rotCode === -14511) {
+        this.state.rotationLocked = true;
+        this.state.rotationErrorCode = -14511;
+        this.pushLog("warn", "\uC801\uB3C4\uC758(EQ) \uBAA8\uB4DC\uC5D0\uC11C\uB294 \uD68C\uC804\uCD95 \uB9AC\uC14B\uC774 \uC7A0\uACA8 \uC788\uC5B4 \uAC74\uB108\uB701\uB2C8\uB2E4.");
+      } else {
+        this.state.rotationLocked = false;
+        this.state.rotationErrorCode = null;
+        this.assertReplyOk("\uD68C\uC804\uCD95 \uB9AC\uC14B", rot, 2);
+      }
+      await this.delay(350);
+      const pitch = await this.callCommand(
+        MODULE_ID.MOTOR,
+        DWARF_CMD.STEP_MOTOR_RESET,
+        encodeReqMotorReset(2, true),
+        9e4
+      );
+      this.assertReplyOk("\uACE0\uB3C4\uCD95(Pitch) \uB9AC\uC14B", pitch, 2);
+      await this.delay(350);
+      await this.queryMotorPositions();
+      this.pushLog("ok", "\uBAA8\uD130 \uC6D0\uC810 \uB9AC\uC14B \uC644\uB8CC");
       return this.getSnapshot();
+    } finally {
+      this.state.motorBusy = false;
+      this.emitStatus();
     }
-    const rot = await this.callCommand(
-      MODULE_ID.MOTOR,
-      DWARF_CMD.STEP_MOTOR_RESET,
-      encodeReqMotorReset(1, false),
-      9e4
-    );
-    const rotCode = toInt(rot.get(2), 0);
-    if (rotCode === -14511) {
-      this.state.rotationLocked = true;
-      this.state.rotationErrorCode = -14511;
-      this.pushLog("warn", "\uC801\uB3C4\uC758(EQ) \uBAA8\uB4DC\uC5D0\uC11C\uB294 \uD68C\uC804\uCD95 \uB9AC\uC14B\uC774 \uC7A0\uACA8 \uC788\uC5B4 \uAC74\uB108\uB701\uB2C8\uB2E4.");
-    } else {
-      this.state.rotationLocked = false;
-      this.state.rotationErrorCode = null;
-      this.assertReplyOk("\uD68C\uC804\uCD95 \uB9AC\uC14B", rot, 2);
-    }
-    const pitch = await this.callCommand(
-      MODULE_ID.MOTOR,
-      DWARF_CMD.STEP_MOTOR_RESET,
-      encodeReqMotorReset(2, true),
-      9e4
-    );
-    this.assertReplyOk("\uACE0\uB3C4\uCD95(Pitch) \uB9AC\uC14B", pitch, 2);
-    await this.queryMotorPositions();
-    this.pushLog("ok", "\uBAA8\uD130 \uC6D0\uC810 \uB9AC\uC14B \uC644\uB8CC");
-    return this.getSnapshot();
   }
   async motorMoveTo(motorId, positionDeg) {
     this.ensureConnected();
     if (!Number.isFinite(positionDeg) || positionDeg < -360 || positionDeg > 360) {
       throw new DwarfValidationError("\uC774\uB3D9 \uBAA9\uD45C \uAC01\uB3C4\uB294 -360\xB0 ~ +360\xB0 \uBC94\uC704\uC5EC\uC57C \uD569\uB2C8\uB2E4.");
     }
-    if (this.simMode) {
-      if (motorId === 1) this.state.rotationDeg = (positionDeg % 360 + 360) % 360;
-      else this.state.pitchDeg = Math.max(0, Math.min(180, positionDeg));
-      this.syncPointingFromMotorOrFallback("sim");
-      this.pushLog("ok", `[\uC2DC\uBBAC\uB808\uC774\uC158] ${motorId === 1 ? "\uBC29\uC704\uCD95" : "\uACE0\uB3C4\uCD95"} ${positionDeg.toFixed(1)}\xB0 \uC774\uB3D9 \uC644\uB8CC`);
+    this.state.motorBusy = true;
+    this.emitStatus();
+    try {
+      if (this.simMode) {
+        await this.delay(220);
+        if (motorId === 1) this.state.rotationDeg = (positionDeg % 360 + 360) % 360;
+        else this.state.pitchDeg = Math.max(0, Math.min(180, positionDeg));
+        this.syncPointingFromMotorOrFallback("sim");
+        this.pushLog("ok", `[\uC2DC\uBBAC\uB808\uC774\uC158] ${motorId === 1 ? "\uBC29\uC704\uCD95" : "\uACE0\uB3C4\uCD95"} ${positionDeg.toFixed(1)}\xB0 \uC774\uB3D9 \uC644\uB8CC`);
+        return this.getSnapshot();
+      }
+      const res = await this.callCommand(
+        MODULE_ID.MOTOR,
+        DWARF_CMD.STEP_MOTOR_RUN_TO,
+        encodeReqMotorRunTo(motorId, positionDeg, 30, 500, 0),
+        45e3
+      );
+      this.assertReplyOk(motorId === 1 ? "\uBC29\uC704/\uD68C\uC804\uCD95 \uC774\uB3D9" : "\uACE0\uB3C4\uCD95 \uC774\uB3D9", res, 2);
+      await this.delay(280);
+      await this.queryMotorPositions();
       return this.getSnapshot();
+    } finally {
+      this.state.motorBusy = false;
+      this.emitStatus();
     }
-    const res = await this.callCommand(
-      MODULE_ID.MOTOR,
-      DWARF_CMD.STEP_MOTOR_RUN_TO,
-      encodeReqMotorRunTo(motorId, positionDeg, 30, 500, 0),
-      45e3
-    );
-    this.assertReplyOk(motorId === 1 ? "\uBC29\uC704/\uD68C\uC804\uCD95 \uC774\uB3D9" : "\uACE0\uB3C4\uCD95 \uC774\uB3D9", res, 2);
-    await this.queryMotorPositions();
-    return this.getSnapshot();
   }
   async motorPointZenith() {
     this.ensureConnected();
@@ -2441,6 +2779,7 @@ var DwarfScopeManager = class extends EventEmitter {
     }
     if (!this.state.rotationLocked && this.model.rotationCenter !== null) {
       await this.motorMoveTo(1, this.model.rotationCenter);
+      await this.delay(250);
     }
     await this.motorMoveTo(2, this.model.pitchZenith);
     this.pushLog("ok", "\uACBD\uD1B5 \uCC9C\uC815(\uD558\uB298 \uBC29\uD5A5) \uC815\uB82C \uC644\uB8CC");
@@ -2453,22 +2792,31 @@ var DwarfScopeManager = class extends EventEmitter {
         `${this.model.name} \uBAA8\uB378\uC758 \uACBD\uD1B5 \uB2EB\uAE30 \uAC01\uB3C4\uB294 \uC544\uC9C1 \uACE0\uC815\uAC12\uC774 \uC5C6\uC5B4 \uC9C0\uC6D0\uB418\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4.`
       );
     }
-    if (this.simMode) {
-      this.state.pitchDeg = this.model.pitchClosed;
-      this.syncPointingFromMotorOrFallback("sim");
-      this.pushLog("ok", "[\uC2DC\uBBAC\uB808\uC774\uC158] \uACBD\uD1B5 \uB2EB\uAE30 \uC644\uB8CC");
+    this.state.motorBusy = true;
+    this.emitStatus();
+    try {
+      if (this.simMode) {
+        await this.delay(250);
+        this.state.pitchDeg = this.model.pitchClosed;
+        this.syncPointingFromMotorOrFallback("sim");
+        this.pushLog("ok", "[\uC2DC\uBBAC\uB808\uC774\uC158] \uACBD\uD1B5 \uB2EB\uAE30 \uC644\uB8CC");
+        return this.getSnapshot();
+      }
+      const res = await this.callCommand(
+        MODULE_ID.MOTOR,
+        DWARF_CMD.STEP_MOTOR_RUN_TO,
+        encodeReqMotorRunTo(2, this.model.pitchClosed, 30, 500, 2),
+        45e3
+      );
+      this.assertReplyOk("\uACBD\uD1B5 \uB2EB\uAE30", res, 2);
+      await this.delay(300);
+      await this.queryMotorPositions();
+      this.pushLog("ok", "\uACBD\uD1B5 \uB2EB\uAE30 \uC644\uB8CC");
       return this.getSnapshot();
+    } finally {
+      this.state.motorBusy = false;
+      this.emitStatus();
     }
-    const res = await this.callCommand(
-      MODULE_ID.MOTOR,
-      DWARF_CMD.STEP_MOTOR_RUN_TO,
-      encodeReqMotorRunTo(2, this.model.pitchClosed, 30, 500, 2),
-      45e3
-    );
-    this.assertReplyOk("\uACBD\uD1B5 \uB2EB\uAE30", res, 2);
-    await this.queryMotorPositions();
-    this.pushLog("ok", "\uACBD\uD1B5 \uB2EB\uAE30 \uC644\uB8CC");
-    return this.getSnapshot();
   }
   applySimulatedJoystickStep(angleDeg, length, dtSec) {
     const rad = angleDeg * Math.PI / 180;
@@ -2496,21 +2844,26 @@ var DwarfScopeManager = class extends EventEmitter {
     }
     this.stopJoystickTimer();
     this.activeJoystickVector = { angleDeg, length, updatedAt: Date.now() };
+    this.state.motorBusy = true;
     if (this.simMode) {
-      this.applySimulatedJoystickStep(angleDeg, length, 0.09);
+      this.applySimulatedJoystickStep(angleDeg, length, 0.12);
       this.joystickStreamTimer = setInterval(() => {
         const vec = this.activeJoystickVector;
         if (!vec || !this.simMode || this.state.connectionState !== "connected") {
           this.stopJoystickStreamTimerOnly();
+          this.state.motorBusy = false;
+          this.emitStatus();
           return;
         }
         if (Date.now() - vec.updatedAt > 3500) {
           this.activeJoystickVector = null;
           this.stopJoystickStreamTimerOnly();
+          this.state.motorBusy = false;
+          this.emitStatus();
           return;
         }
-        this.applySimulatedJoystickStep(vec.angleDeg, vec.length, 0.1);
-      }, 100);
+        this.applySimulatedJoystickStep(vec.angleDeg, vec.length, 0.12);
+      }, 130);
       return this.getSnapshot();
     }
     const sendCurrent = () => {
@@ -2524,15 +2877,18 @@ var DwarfScopeManager = class extends EventEmitter {
       const vec = this.activeJoystickVector;
       if (!vec || !this.ws || this.ws.readyState !== WebSocket.OPEN) {
         this.stopJoystickStreamTimerOnly();
+        this.state.motorBusy = false;
         return;
       }
       if (Date.now() - vec.updatedAt > 3500) {
         this.activeJoystickVector = null;
         this.stopJoystickStreamTimerOnly();
+        this.state.motorBusy = false;
         try {
           this.sendRaw(MODULE_ID.MOTOR, DWARF_CMD.STEP_MOTOR_SERVICE_JOYSTICK_STOP, Buffer.alloc(0));
         } catch {
         }
+        this.emitStatus();
         return;
       }
       try {
@@ -2540,7 +2896,8 @@ var DwarfScopeManager = class extends EventEmitter {
       } catch {
         this.stopJoystickStreamTimerOnly();
       }
-    }, 90);
+    }, 140);
+    this.emitStatus();
     return this.getSnapshot();
   }
   async stopJoystickStream() {
@@ -2548,11 +2905,20 @@ var DwarfScopeManager = class extends EventEmitter {
     this.activeJoystickVector = null;
     this.stopJoystickStreamTimerOnly();
     if (!this.simMode) {
-      this.sendRaw(MODULE_ID.MOTOR, DWARF_CMD.STEP_MOTOR_SERVICE_JOYSTICK_STOP, Buffer.alloc(0));
+      try {
+        await this.callCommand(
+          MODULE_ID.MOTOR,
+          DWARF_CMD.STEP_MOTOR_SERVICE_JOYSTICK_STOP,
+          Buffer.alloc(0),
+          1200
+        );
+      } catch {
+      }
+      await this.delay(250);
       await this.queryMotorPositions().catch(() => void 0);
-    } else {
-      this.emitStatus();
     }
+    this.state.motorBusy = false;
+    this.emitStatus();
     return this.getSnapshot();
   }
   async motorJoystick(angleDeg, length, durationMs = 450) {
@@ -2565,54 +2931,143 @@ var DwarfScopeManager = class extends EventEmitter {
     }
     const clampedMs = Math.max(100, Math.min(3e3, Math.trunc(durationMs)));
     this.stopJoystickTimer();
-    if (this.simMode) {
-      this.applySimulatedJoystickStep(angleDeg, length, clampedMs / 1e3);
-      return this.getSnapshot();
-    }
-    const payload = encodeReqMotorServiceJoystick(angleDeg, length);
-    this.sendRaw(MODULE_ID.MOTOR, DWARF_CMD.STEP_MOTOR_SERVICE_JOYSTICK, payload);
-    await new Promise((resolve) => {
-      const started = Date.now();
-      this.joystickTimer = setInterval(() => {
-        if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
-          this.stopJoystickTimer();
-          resolve();
-          return;
-        }
-        if (Date.now() - started >= clampedMs) {
-          this.stopJoystickTimer();
-          try {
-            this.sendRaw(MODULE_ID.MOTOR, DWARF_CMD.STEP_MOTOR_SERVICE_JOYSTICK_STOP, Buffer.alloc(0));
-          } catch {
+    this.state.motorBusy = true;
+    this.emitStatus();
+    try {
+      if (this.simMode) {
+        await this.delay(Math.min(250, clampedMs));
+        this.applySimulatedJoystickStep(angleDeg, length, clampedMs / 1e3);
+        return this.getSnapshot();
+      }
+      const payload = encodeReqMotorServiceJoystick(angleDeg, length);
+      this.sendRaw(MODULE_ID.MOTOR, DWARF_CMD.STEP_MOTOR_SERVICE_JOYSTICK, payload);
+      await new Promise((resolve) => {
+        const started = Date.now();
+        this.joystickTimer = setInterval(() => {
+          if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+            this.stopJoystickTimer();
+            resolve();
+            return;
           }
-          resolve();
-          return;
-        }
-        try {
-          this.sendRaw(MODULE_ID.MOTOR, DWARF_CMD.STEP_MOTOR_SERVICE_JOYSTICK, payload);
-        } catch {
-          this.stopJoystickTimer();
-          resolve();
-        }
-      }, 60);
-    });
-    await this.queryMotorPositions().catch(() => void 0);
-    return this.getSnapshot();
+          if (Date.now() - started >= clampedMs) {
+            this.stopJoystickTimer();
+            resolve();
+            return;
+          }
+          try {
+            this.sendRaw(MODULE_ID.MOTOR, DWARF_CMD.STEP_MOTOR_SERVICE_JOYSTICK, payload);
+          } catch {
+            this.stopJoystickTimer();
+            resolve();
+          }
+        }, 120);
+      });
+      await this.callCommand(
+        MODULE_ID.MOTOR,
+        DWARF_CMD.STEP_MOTOR_SERVICE_JOYSTICK_STOP,
+        Buffer.alloc(0),
+        1200
+      ).catch(() => void 0);
+      await this.delay(250);
+      await this.queryMotorPositions().catch(() => void 0);
+      return this.getSnapshot();
+    } finally {
+      this.state.motorBusy = false;
+      this.emitStatus();
+    }
   }
   async motorStopAll() {
     this.ensureConnected();
     this.activeJoystickVector = null;
     this.stopJoystickTimer();
     if (!this.simMode) {
-      this.sendRaw(MODULE_ID.MOTOR, DWARF_CMD.STEP_MOTOR_SERVICE_JOYSTICK_STOP, Buffer.alloc(0));
-      this.sendRaw(MODULE_ID.MOTOR, DWARF_CMD.STEP_MOTOR_STOP, encodeReqMotorStop(1));
-      this.sendRaw(MODULE_ID.MOTOR, DWARF_CMD.STEP_MOTOR_STOP, encodeReqMotorStop(2));
-      this.pushLog("info", "\uBAA8\uD130 \uC815\uC9C0 \uBA85\uB839 \uC804\uC1A1");
+      await this.callCommand(
+        MODULE_ID.MOTOR,
+        DWARF_CMD.STEP_MOTOR_SERVICE_JOYSTICK_STOP,
+        Buffer.alloc(0),
+        1e3
+      ).catch(() => void 0);
+      await this.callCommand(
+        MODULE_ID.MOTOR,
+        DWARF_CMD.STEP_MOTOR_STOP,
+        encodeReqMotorStop(1),
+        1200
+      ).catch(() => void 0);
+      await this.callCommand(
+        MODULE_ID.MOTOR,
+        DWARF_CMD.STEP_MOTOR_STOP,
+        encodeReqMotorStop(2),
+        1200
+      ).catch(() => void 0);
+      this.pushLog("info", "\uBAA8\uD130 \uC815\uC9C0 \uBA85\uB839 \uD655\uC778 \uC644\uB8CC");
+      await this.delay(250);
       await this.queryMotorPositions().catch(() => void 0);
     } else {
       this.pushLog("info", "[\uC2DC\uBBAC\uB808\uC774\uC158] \uBAA8\uD130 \uC815\uC9C0 \uC644\uB8CC");
     }
+    this.state.motorBusy = false;
+    this.emitStatus();
     return this.getSnapshot();
+  }
+  async rebootDevice() {
+    this.ensureConnected();
+    const modelName = this.state.modelName || this.model.name;
+    this.activeJoystickVector = null;
+    this.stopJoystickTimer();
+    this.stopFocusTimers();
+    this.stopGotoTimers();
+    this.emit("abortStreams");
+    if (this.simMode) {
+      this.pushLog("info", `[\uC2DC\uBBAC\uB808\uC774\uC158] ${modelName} \uC804\uC6D0 \uC7AC\uBD80\uD305 \uBA85\uB839 \uC804\uC1A1...`);
+      await this.delay(260);
+      this.pushLog("info", `[\uC2DC\uBBAC\uB808\uC774\uC158] ${modelName} \uC7AC\uBD80\uD305\uC744 \uC2DC\uC791\uD558\uC5EC \uC5F0\uACB0\uC744 \uC885\uB8CC\uD569\uB2C8\uB2E4.`);
+      return this.disconnect(false, false);
+    }
+    this.pushLog("info", `${modelName} \uC804\uC6D0 \uC7AC\uBD80\uD305(13505) \uBA85\uB839 \uC804\uC1A1 \uC911...`);
+    try {
+      await this.callCommand(
+        MODULE_ID.RGB_POWER,
+        DWARF_CMD.RGB_POWER_REBOOT,
+        Buffer.alloc(0),
+        2500
+      );
+      this.pushLog("info", `${modelName} \uC7AC\uBD80\uD305 \uBA85\uB839 \uC751\uB2F5 \uC218\uC2E0 \u2014 \uC7A5\uCE58\uAC00 \uC7AC\uC2DC\uC791\uB429\uB2C8\uB2E4.`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.pushLog("info", `${modelName} \uC7AC\uBD80\uD305 \uBA85\uB839 \uC804\uC1A1 \uC644\uB8CC (${msg})`);
+    }
+    await this.delay(250);
+    return this.disconnect(false, false);
+  }
+  async powerDownDevice() {
+    this.ensureConnected();
+    const modelName = this.state.modelName || this.model.name;
+    this.activeJoystickVector = null;
+    this.stopJoystickTimer();
+    this.stopFocusTimers();
+    this.stopGotoTimers();
+    this.emit("abortStreams");
+    if (this.simMode) {
+      this.pushLog("info", `[\uC2DC\uBBAC\uB808\uC774\uC158] ${modelName} \uC804\uC6D0 \uB044\uAE30 \uBA85\uB839 \uC804\uC1A1...`);
+      await this.delay(260);
+      this.pushLog("info", `[\uC2DC\uBBAC\uB808\uC774\uC158] ${modelName} \uC804\uC6D0\uC744 \uC885\uB8CC\uD558\uACE0 \uC5F0\uACB0\uC744 \uD574\uC81C\uD569\uB2C8\uB2E4.`);
+      return this.disconnect(false, false);
+    }
+    this.pushLog("info", `${modelName} \uC804\uC6D0 \uB044\uAE30(13502) \uBA85\uB839 \uC804\uC1A1 \uC911...`);
+    try {
+      await this.callCommand(
+        MODULE_ID.RGB_POWER,
+        DWARF_CMD.RGB_POWER_POWER_DOWN,
+        Buffer.alloc(0),
+        2500
+      );
+      this.pushLog("info", `${modelName} \uC804\uC6D0 \uB044\uAE30 \uBA85\uB839 \uC751\uB2F5 \uC218\uC2E0 \u2014 \uC7A5\uCE58\uAC00 \uC885\uB8CC\uB429\uB2C8\uB2E4.`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.pushLog("info", `${modelName} \uC804\uC6D0 \uB044\uAE30 \uBA85\uB839 \uC804\uC1A1 \uC644\uB8CC (${msg})`);
+    }
+    await this.delay(250);
+    return this.disconnect(false, false);
   }
   async fetchAlbumPhotos() {
     this.ensureConnected();
@@ -2688,20 +3143,37 @@ var DwarfScopeManager = class extends EventEmitter {
   async openCameraStream(channel) {
     this.ensureConnected();
     if (this.simMode) return;
-    try {
-      await this.callCommand(
-        MODULE_ID.DEVICE_CONFIG,
-        DWARF_CMD.DEVICE_CONFIG_ENTER_CAMERA,
-        encodeReqEnterCamera(channel === "wide" ? 0 : 1),
-        3500
-      ).catch(() => void 0);
-      this.sendRaw(
-        channel === "wide" ? MODULE_ID.CAMERA_WIDE : MODULE_ID.CAMERA_TELE,
-        channel === "wide" ? DWARF_CMD.CAMERA_WIDE_OPEN_CAMERA : DWARF_CMD.CAMERA_TELE_OPEN_CAMERA,
-        Buffer.alloc(0)
-      );
-    } catch {
+    if (channel === "both") {
+      await this.openCameraStream("tele");
+      await this.delay(180);
+      await this.openCameraStream("wide");
+      return;
     }
+    const existing = this.cameraOpenInFlight.get(channel);
+    if (existing) {
+      await existing;
+      return;
+    }
+    const task = (async () => {
+      try {
+        await this.callCommand(
+          MODULE_ID.DEVICE_CONFIG,
+          DWARF_CMD.DEVICE_CONFIG_ENTER_CAMERA,
+          encodeReqEnterCamera(1),
+          3500
+        ).catch(() => void 0);
+        await this.delay(180);
+        const openModule = channel === "wide" ? MODULE_ID.CAMERA_WIDE : MODULE_ID.CAMERA_TELE;
+        const openCmd = channel === "wide" ? DWARF_CMD.CAMERA_WIDE_OPEN_CAMERA : DWARF_CMD.CAMERA_TELE_OPEN_CAMERA;
+        await this.callCommand(openModule, openCmd, Buffer.alloc(0), 3500).catch(() => void 0);
+        await this.delay(420);
+      } catch {
+      } finally {
+        this.cameraOpenInFlight.delete(channel);
+      }
+    })();
+    this.cameraOpenInFlight.set(channel, task);
+    await task;
   }
   getStreamCandidateUrls(channel) {
     this.ensureConnected();
@@ -2758,11 +3230,8 @@ var DwarfScopeManager = class extends EventEmitter {
     }
   }
   stopFocusTimers() {
+    this.focusCancelToken += 1;
     this.activeFocusDirection = null;
-    if (this.focusStreamTimer) {
-      clearInterval(this.focusStreamTimer);
-      this.focusStreamTimer = null;
-    }
     if (this.focusStreamWatchdog) {
       clearTimeout(this.focusStreamWatchdog);
       this.focusStreamWatchdog = null;
@@ -5918,7 +6387,7 @@ data: ${JSON.stringify(snap)}
   });
   app.post("/api/dwarf/disconnect", async (_req, res) => {
     try {
-      const status = await dwarfScopeManager.disconnect(true, true);
+      const status = await dwarfScopeManager.disconnect(true, false);
       res.json({ ok: true, status });
     } catch (err) {
       handleDwarfRouteError(res, err);
@@ -5938,6 +6407,30 @@ data: ${JSON.stringify(snap)}
         fallbackRaHours: typeof body.fallbackRaHours === "number" && Number.isFinite(body.fallbackRaHours) ? body.fallbackRaHours : void 0,
         fallbackDecDeg: typeof body.fallbackDecDeg === "number" && Number.isFinite(body.fallbackDecDeg) ? body.fallbackDecDeg : void 0
       });
+      res.json({ ok: true, status });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+  app.post("/api/dwarf/power/reboot", dwarfJson, async (req, res) => {
+    try {
+      const body = req.body ?? {};
+      if (body.confirm !== true) {
+        throw new DwarfValidationError("\uB9DD\uC6D0\uACBD \uC7AC\uBD80\uD305 \uC2E4\uD589 \uD655\uC778(confirm: true)\uC774 \uD544\uC694\uD569\uB2C8\uB2E4.");
+      }
+      const status = await dwarfScopeManager.rebootDevice();
+      res.json({ ok: true, status });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+  app.post("/api/dwarf/power/shutdown", dwarfJson, async (req, res) => {
+    try {
+      const body = req.body ?? {};
+      if (body.confirm !== true) {
+        throw new DwarfValidationError("\uB9DD\uC6D0\uACBD \uC804\uC6D0 \uB044\uAE30 \uC2E4\uD589 \uD655\uC778(confirm: true)\uC774 \uD544\uC694\uD569\uB2C8\uB2E4.");
+      }
+      const status = await dwarfScopeManager.powerDownDevice();
       res.json({ ok: true, status });
     } catch (err) {
       handleDwarfRouteError(res, err);
@@ -6489,8 +6982,19 @@ data: ${JSON.stringify(snap)}
       handleDwarfRouteError(res, err);
     }
   });
+  const activeDwarfStreamControllers = /* @__PURE__ */ new Set();
+  dwarfScopeManager.on("abortStreams", () => {
+    for (const ctrl of [...activeDwarfStreamControllers]) {
+      try {
+        ctrl.abort();
+      } catch {
+      }
+    }
+    activeDwarfStreamControllers.clear();
+  });
   const captureSingleJpegFromStreamUrl = async (streamUrl, timeoutMs = 4500) => {
     const controller = new AbortController();
+    activeDwarfStreamControllers.add(controller);
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
       const resp = await fetch(streamUrl, { signal: controller.signal });
@@ -6499,7 +7003,7 @@ data: ${JSON.stringify(snap)}
       const chunks = [];
       let totalLen = 0;
       const MAX_BYTES = 2 * 1024 * 1024;
-      while (totalLen < MAX_BYTES) {
+      while (totalLen < MAX_BYTES && !controller.signal.aborted) {
         const { done, value } = await reader.read();
         if (done || !value) break;
         chunks.push(Buffer.from(value));
@@ -6519,12 +7023,13 @@ data: ${JSON.stringify(snap)}
       return null;
     } finally {
       clearTimeout(timer);
+      activeDwarfStreamControllers.delete(controller);
     }
   };
   app.post("/api/dwarf/stream/open", dwarfJson, async (req, res) => {
     try {
       const body = req.body ?? {};
-      const channel = body.channel === "wide" ? "wide" : "tele";
+      const channel = body.channel === "both" ? "both" : body.channel === "wide" ? "wide" : "tele";
       await dwarfScopeManager.openCameraStream(channel);
       res.json({ ok: true, channel });
     } catch (err) {
@@ -6552,54 +7057,92 @@ data: ${JSON.stringify(snap)}
       return;
     }
     const candidates = dwarfScopeManager.getStreamCandidateUrls(channel);
-    let upstream = null;
-    const activeController = new AbortController();
-    req.on("close", () => {
-      activeController.abort();
-    });
+    const requestController = new AbortController();
+    activeDwarfStreamControllers.add(requestController);
+    const onReqClose = () => {
+      requestController.abort();
+    };
+    req.on("close", onReqClose);
     const tryOpen = async () => {
       for (const url of candidates) {
-        const timer = setTimeout(() => activeController.abort(), 6e3);
+        if (requestController.signal.aborted) return null;
+        const attemptController = new AbortController();
+        const abortAttempt = () => attemptController.abort();
+        requestController.signal.addEventListener("abort", abortAttempt, { once: true });
+        const connectTimer = setTimeout(() => attemptController.abort(), 4e3);
         try {
-          const r = await fetch(url, { signal: activeController.signal });
-          clearTimeout(timer);
+          const r = await fetch(url, { signal: attemptController.signal });
+          clearTimeout(connectTimer);
           if (r.ok && r.body) {
-            return r;
+            return { resp: r, controller: attemptController };
           }
+          attemptController.abort();
+          requestController.signal.removeEventListener("abort", abortAttempt);
         } catch {
-          clearTimeout(timer);
+          clearTimeout(connectTimer);
+          requestController.signal.removeEventListener("abort", abortAttempt);
         }
       }
       return null;
     };
-    upstream = await tryOpen();
-    if (!upstream && !activeController.signal.aborted) {
-      await dwarfScopeManager.openCameraStream(channel).catch(() => void 0);
-      upstream = await tryOpen();
-    }
-    if (!upstream || !upstream.body) {
-      res.status(502).json({
-        error: "DWARF \uCE74\uBA54\uB77C \uC2A4\uD2B8\uB9BC(:8092)\uC5D0 \uC5F0\uACB0\uD560 \uC218 \uC5C6\uC2B5\uB2C8\uB2E4. \uB9DD\uC6D0\uACBD \uCD2C\uC601 \uC900\uBE44 \uB610\uB294 \uB77C\uC774\uBE0C \uC0C1\uD0DC\uB97C \uD655\uC778\uD574 \uC8FC\uC138\uC694."
-      });
-      return;
-    }
-    const contentType = upstream.headers.get("content-type") || "multipart/x-mixed-replace; boundary=frame";
-    res.setHeader("Content-Type", contentType);
-    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
-    res.setHeader("Connection", "close");
-    const reader = upstream.body.getReader();
     try {
-      while (!activeController.signal.aborted && !res.writableEnded) {
-        const { done, value } = await reader.read();
-        if (done || !value) break;
-        if (!res.write(Buffer.from(value))) {
-          await new Promise((resolve) => res.once("drain", resolve));
+      let opened = await tryOpen();
+      if (!opened && !requestController.signal.aborted) {
+        await dwarfScopeManager.openCameraStream(channel).catch(() => void 0);
+        if (!requestController.signal.aborted) {
+          opened = await tryOpen();
         }
       }
-    } catch {
+      if (!opened || !opened.resp.body) {
+        if (!res.headersSent) {
+          res.status(502).json({
+            error: "DWARF \uCE74\uBA54\uB77C \uC2A4\uD2B8\uB9BC(:8092)\uC5D0 \uC5F0\uACB0\uD560 \uC218 \uC5C6\uC2B5\uB2C8\uB2E4. \uB9DD\uC6D0\uACBD \uCD2C\uC601 \uC900\uBE44 \uB610\uB294 \uB77C\uC774\uBE0C \uC0C1\uD0DC\uB97C \uD655\uC778\uD574 \uC8FC\uC138\uC694."
+          });
+        }
+        return;
+      }
+      const upstreamBody = opened.resp.body;
+      const { resp: upstream, controller: streamController } = opened;
+      const contentType = upstream.headers.get("content-type") || "multipart/x-mixed-replace; boundary=frame";
+      res.setHeader("Content-Type", contentType);
+      res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+      res.setHeader("X-Accel-Buffering", "no");
+      res.setHeader("Connection", "close");
+      const reader = upstreamBody.getReader();
+      let stallTimer = null;
+      const armStallWatchdog = () => {
+        if (stallTimer) clearTimeout(stallTimer);
+        stallTimer = setTimeout(() => {
+          streamController.abort();
+        }, 1e4);
+      };
+      try {
+        while (!requestController.signal.aborted && !streamController.signal.aborted && !res.writableEnded) {
+          armStallWatchdog();
+          const { done, value } = await reader.read();
+          if (stallTimer) {
+            clearTimeout(stallTimer);
+            stallTimer = null;
+          }
+          if (done || !value) break;
+          if (!res.write(Buffer.from(value))) {
+            await new Promise((resolve) => res.once("drain", resolve));
+          }
+        }
+      } catch {
+      } finally {
+        if (stallTimer) clearTimeout(stallTimer);
+        streamController.abort();
+        try {
+          await reader.cancel();
+        } catch {
+        }
+        if (!res.writableEnded) res.end();
+      }
     } finally {
-      activeController.abort();
-      if (!res.writableEnded) res.end();
+      req.off("close", onReqClose);
+      requestController.abort();
+      activeDwarfStreamControllers.delete(requestController);
     }
   });
   app.get("/api/dwarf/stream-snapshot/:channel", async (req, res) => {

@@ -8,7 +8,6 @@ import {
   ChevronDown,
   ChevronUp,
   Crosshair,
-  Download,
   Eye,
   Focus,
   FolderOpen,
@@ -17,6 +16,7 @@ import {
   Lock,
   Maximize2,
   Play,
+  Power,
   RefreshCw,
   RotateCcw,
   Sliders,
@@ -35,6 +35,7 @@ import { resolveSelectedCenterCoords } from '../utils/solarSystem';
 import { getUiTheme } from '../utils/themeClasses';
 import type { DwarfControllerHandle } from '../hooks/useDwarfController';
 import { DwarfJoystickPad } from './DwarfJoystickPad';
+import { DwarfLiveMonitorView } from './DwarfLiveMonitorView';
 import { DwarfManualFocusPad } from './DwarfManualFocusPad';
 
 const SOLAR_SYSTEM_IDS = new Set([
@@ -88,13 +89,11 @@ export function DwarfFloatingWindow({
   const [collapsed, setCollapsed] = useState(false);
   const [showMotorPad, setShowMotorPad] = useState(false);
   const [showFocusPad, setShowFocusPad] = useState(false);
-  const [showMonitor, setShowMonitor] = useState(false);
-  const [monitorChannel, setMonitorChannel] = useState<'tele' | 'wide'>('tele');
-  const [monitorNonce, setMonitorNonce] = useState(1);
-  const [monitorError, setMonitorError] = useState(false);
-  const [simTick, setSimTick] = useState(1);
+  const [showMonitor, setShowMonitor] = useState(true);
+  const [confirmPowerAction, setConfirmPowerAction] = useState<'reboot' | 'shutdown' | null>(null);
   const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
   const panelRef = useRef<HTMLDivElement>(null);
+  const prevConnectedRef = useRef<boolean>(false);
   const dragRef = useRef<{
     startX: number;
     startY: number;
@@ -170,22 +169,16 @@ export function DwarfFloatingWindow({
     return () => window.removeEventListener('resize', onResize);
   }, [open, pos]);
 
+  // Auto-open live monitor when telescope transitions to connected so continuous view starts immediately
   useEffect(() => {
-    if (!open || !showMonitor || status.connectionState !== 'connected' || !status.isSimulated) {
-      return;
+    if (isConnected && !prevConnectedRef.current) {
+      setShowMonitor(true);
     }
-    const timer = window.setInterval(() => {
-      setSimTick((t) => t + 1);
-    }, 1200);
-    return () => window.clearInterval(timer);
-  }, [open, showMonitor, status.connectionState, status.isSimulated]);
-
-  useEffect(() => {
-    if (!open || !showMonitor || !status.isSimulated || status.connectionState !== 'connected') {
-      return;
+    if (!isConnected) {
+      setConfirmPowerAction(null);
     }
-    setSimTick((t) => t + 1);
-  }, [open, showMonitor, status.isSimulated, status.connectionState, status.focusPosition]);
+    prevConnectedRef.current = isConnected;
+  }, [isConnected]);
 
   if (!open) return null;
 
@@ -794,120 +787,20 @@ export function DwarfFloatingWindow({
             </div>
           </div>
 
-          {/* Toggleable Compact Live Camera & Stacking Monitor (placed above Focus & Joystick so user watches live feed while adjusting) */}
+          {/* Toggleable Compact Live Camera & Stacking Monitor (Main + PIP Tele/Wide) */}
           {showMonitor && (
-            <div className={`p-2 border space-y-1.5 ${ui.panelMuted} ${ui.border}`} style={{ borderRadius: '5px' }}>
-              <div className="flex items-center justify-between gap-1.5">
-                <span className={`text-[10px] font-semibold flex items-center gap-1 ${ui.textSecondary}`}>
-                  <Eye className="w-3 h-3" />
-                  <span>라이브 모니터</span>
-                </span>
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMonitorChannel('tele');
-                      setMonitorError(false);
-                      setMonitorNonce((n) => n + 1);
-                    }}
-                    className={`px-1.5 py-0.5 border text-[9.5px] cursor-pointer ${
-                      monitorChannel === 'tele' ? ui.buttonActive : ui.buttonIdle
-                    }`}
-                    style={{ borderRadius: '3px' }}
-                  >
-                    망원
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMonitorChannel('wide');
-                      setMonitorError(false);
-                      setMonitorNonce((n) => n + 1);
-                    }}
-                    className={`px-1.5 py-0.5 border text-[9.5px] cursor-pointer ${
-                      monitorChannel === 'wide' ? ui.buttonActive : ui.buttonIdle
-                    }`}
-                    style={{ borderRadius: '3px' }}
-                  >
-                    광각
-                  </button>
-                  <button
-                    type="button"
-                    disabled={!isConnected || Boolean(busyAction)}
-                    onClick={() => {
-                      setMonitorError(false);
-                      void dwarf.openCameraStream(monitorChannel).finally(() => {
-                        setMonitorNonce((n) => n + 1);
-                        setSimTick((t) => t + 1);
-                      });
-                    }}
-                    title="카메라 스트림 새로고침"
-                    className={`p-1 border cursor-pointer disabled:opacity-45 ${ui.buttonIdle}`}
-                    style={{ borderRadius: '3px' }}
-                  >
-                    <RefreshCw className="w-2.5 h-2.5" />
-                  </button>
-                  <button
-                    type="button"
-                    disabled={!isConnected || Boolean(busyAction)}
-                    onClick={() => void dwarf.saveLiveSnapshot(monitorChannel)}
-                    title="현재 라이브 프레임 저장"
-                    className={`px-1.5 py-0.5 border text-[9.5px] font-semibold flex items-center gap-0.5 cursor-pointer disabled:opacity-45 ${ui.buttonSave}`}
-                    style={{ borderRadius: '3px' }}
-                  >
-                    <Download className="w-2.5 h-2.5" />
-                    <span>저장</span>
-                  </button>
-                </div>
-              </div>
-              <div
-                className={`relative w-full aspect-video bg-[#040711] border overflow-hidden flex items-center justify-center ${ui.border}`}
-                style={{ borderRadius: '4px' }}
-              >
-                {!isConnected ? (
-                  <span className={`text-[10px] px-2 text-center ${ui.textMuted}`}>
-                    망원경 연결 후 실시간 영상이 표시됩니다.
-                  </span>
-                ) : (
-                  <>
-                    <img
-                      key={`${monitorChannel}-${status.isSimulated ? 'sim' : monitorNonce}`}
-                      src={
-                        status.isSimulated
-                          ? `/api/dwarf/stream-snapshot/${monitorChannel}?t=${simTick}`
-                          : `/api/dwarf/stream/${monitorChannel}?n=${monitorNonce}`
-                      }
-                      alt="DWARF 라이브 모니터"
-                      onLoad={() => setMonitorError(false)}
-                      onError={() => setMonitorError(true)}
-                      className="w-full h-full object-contain"
-                    />
-                    {monitorError && !status.isSimulated && (
-                      <div className="absolute inset-0 bg-black/75 flex items-center justify-center text-[10px] text-slate-200 px-2 text-center">
-                        스트림(:8092) 연결 대기 중 · 위 새로고침 아이콘을 눌러보세요.
-                      </div>
-                    )}
-                    {status.focusPosition !== null && (
-                      <div
-                        className="pointer-events-none absolute top-1 right-1 px-1.5 py-0.5 bg-black/70 font-mono text-[9.5px] tabular-nums text-sky-300"
-                        style={{ borderRadius: '3px' }}
-                      >
-                        초점 {status.focusPosition}
-                      </div>
-                    )}
-                    <div
-                      className="pointer-events-none absolute bottom-1 left-1 px-1.5 py-0.5 bg-black/70 font-mono text-[9.5px] tabular-nums text-emerald-300"
-                      style={{ borderRadius: '3px' }}
-                    >
-                      {status.gotoState === 1
-                        ? `GoTo 이동 (${Math.round((status.gotoProgress ?? 0) * 100)}%)`
-                        : status.captureState === 1
-                        ? `스태킹 ${status.stackedCount}/${status.totalFrameCount || prefs.stackCount}`
-                        : status.activeTargetName || (monitorChannel === 'tele' ? '망원 라이브' : '광각 라이브')}
-                    </div>
-                  </>
-                )}
-              </div>
+            <div className={`p-2 border ${ui.panelMuted} ${ui.border}`} style={{ borderRadius: '5px' }}>
+              <DwarfLiveMonitorView
+                compact
+                theme={theme}
+                status={status}
+                exposureLabel={prefs.exposure}
+                gainValue={prefs.gain}
+                targetStackCount={prefs.stackCount}
+                busyAction={busyAction}
+                onOpenCameraStream={dwarf.openCameraStream}
+                onSaveLiveSnapshot={dwarf.saveLiveSnapshot}
+              />
             </div>
           )}
 
@@ -919,6 +812,7 @@ export function DwarfFloatingWindow({
                 theme={theme}
                 disabled={!isConnected}
                 focusPosition={status.focusPosition}
+                focusMoving={status.focusMoving}
                 autofocusState={status.autofocusState}
                 isLiveStacking={status.captureState === 1}
                 onStepFocus={dwarf.manualFocusStep}
@@ -1044,29 +938,145 @@ export function DwarfFloatingWindow({
             </div>
 
             {(isConnected || status.connectionState === 'error' || status.connectionState === 'occupied') && (
-              <div className="flex items-center justify-end gap-1.5">
-                <button
-                  type="button"
-                  disabled={busyAction === 'reconnect' || busyAction === 'disconnect'}
-                  onClick={() => void dwarf.reconnect()}
-                  title="제어가 응답하지 않거나 오류가 났을 때 연결을 완전히 끊고 새롭게 재연결"
-                  className={`px-2 py-1 border text-[10px] font-medium flex items-center gap-1 cursor-pointer disabled:opacity-45 whitespace-nowrap ${ui.buttonIdle}`}
-                  style={{ borderRadius: '4px' }}
-                >
-                  <RotateCcw className={`w-3 h-3 ${busyAction === 'reconnect' ? 'animate-spin' : ''}`} />
-                  <span>{busyAction === 'reconnect' ? '재연결 중' : '완전 재연결'}</span>
-                </button>
-                {isConnected && (
+              <div className="space-y-1.5">
+                <div className="flex flex-wrap items-center justify-end gap-1.5">
                   <button
                     type="button"
-                    disabled={busyAction === 'disconnect' || busyAction === 'reconnect'}
-                    onClick={() => void dwarf.disconnect()}
+                    disabled={
+                      busyAction === 'reconnect' ||
+                      busyAction === 'disconnect' ||
+                      busyAction === 'reboot' ||
+                      busyAction === 'shutdown'
+                    }
+                    onClick={() => void dwarf.reconnect()}
+                    title="제어가 응답하지 않거나 오류가 났을 때 연결을 완전히 끊고 새롭게 재연결"
                     className={`px-2 py-1 border text-[10px] font-medium flex items-center gap-1 cursor-pointer disabled:opacity-45 whitespace-nowrap ${ui.buttonIdle}`}
                     style={{ borderRadius: '4px' }}
                   >
-                    <WifiOff className="w-3 h-3" />
-                    <span>연결 해제</span>
+                    <RotateCcw className={`w-3 h-3 ${busyAction === 'reconnect' ? 'animate-spin' : ''}`} />
+                    <span>{busyAction === 'reconnect' ? '재연결 중' : '완전 재연결'}</span>
                   </button>
+                  {isConnected && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={
+                          busyAction === 'disconnect' ||
+                          busyAction === 'reconnect' ||
+                          busyAction === 'reboot' ||
+                          busyAction === 'shutdown'
+                        }
+                        onClick={() =>
+                          setConfirmPowerAction((prev) => (prev === 'reboot' ? null : 'reboot'))
+                        }
+                        title="망원경 장치 전원을 재부팅합니다 (2단계 확인)"
+                        className={`px-2 py-1 border text-[10px] font-medium flex items-center gap-1 cursor-pointer disabled:opacity-45 whitespace-nowrap ${
+                          confirmPowerAction === 'reboot' ? ui.buttonActive : ui.buttonIdle
+                        }`}
+                        style={{ borderRadius: '4px' }}
+                      >
+                        <RefreshCw className={`w-3 h-3 ${busyAction === 'reboot' ? 'animate-spin' : ''}`} />
+                        <span>{busyAction === 'reboot' ? '재부팅 중' : '재부팅'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={
+                          busyAction === 'disconnect' ||
+                          busyAction === 'reconnect' ||
+                          busyAction === 'reboot' ||
+                          busyAction === 'shutdown'
+                        }
+                        onClick={() =>
+                          setConfirmPowerAction((prev) => (prev === 'shutdown' ? null : 'shutdown'))
+                        }
+                        title="망원경 장치 전원을 끕니다 (2단계 확인)"
+                        className={`px-2 py-1 border text-[10px] font-medium flex items-center gap-1 cursor-pointer disabled:opacity-45 whitespace-nowrap ${
+                          confirmPowerAction === 'shutdown'
+                            ? theme === 'red'
+                              ? 'bg-red-900/50 border-red-500/70 text-red-100'
+                              : theme === 'white'
+                              ? 'bg-red-100 border-red-500 text-red-900'
+                              : 'bg-red-500/20 border-red-500/60 text-red-200'
+                            : ui.buttonIdle
+                        }`}
+                        style={{ borderRadius: '4px' }}
+                      >
+                        <Power className="w-3 h-3" />
+                        <span>{busyAction === 'shutdown' ? '종료 중' : '전원 끄기'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={
+                          busyAction === 'disconnect' ||
+                          busyAction === 'reconnect' ||
+                          busyAction === 'reboot' ||
+                          busyAction === 'shutdown'
+                        }
+                        onClick={() => void dwarf.disconnect()}
+                        className={`px-2 py-1 border text-[10px] font-medium flex items-center gap-1 cursor-pointer disabled:opacity-45 whitespace-nowrap ${ui.buttonIdle}`}
+                        style={{ borderRadius: '4px' }}
+                      >
+                        <WifiOff className="w-3 h-3" />
+                        <span>연결 해제</span>
+                      </button>
+                    </>
+                  )}
+                </div>
+
+                {isConnected && confirmPowerAction && (
+                  <div
+                    className={`px-2.5 py-2 border flex items-center justify-between gap-2 text-[10px] ${
+                      confirmPowerAction === 'shutdown'
+                        ? theme === 'red'
+                          ? 'bg-red-950/60 border-red-700/60 text-red-200'
+                          : theme === 'white'
+                          ? 'bg-red-50 border-red-400 text-red-900'
+                          : 'bg-red-500/12 border-red-500/45 text-red-200'
+                        : theme === 'red'
+                        ? 'bg-amber-950/50 border-amber-700/50 text-amber-200'
+                        : theme === 'white'
+                        ? 'bg-amber-50 border-amber-400 text-amber-950'
+                        : 'bg-amber-500/12 border-amber-500/45 text-amber-200'
+                    }`}
+                    style={{ borderRadius: '4px' }}
+                  >
+                    <span className="leading-snug">
+                      {confirmPowerAction === 'reboot'
+                        ? '망원경 전원을 재부팅할까요? 현재 연결이 끊어집니다.'
+                        : '망원경 전원을 완전히 끌까요? 다시 켜려면 본체 버튼을 눌러야 합니다.'}
+                    </span>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        disabled={busyAction === 'reboot' || busyAction === 'shutdown'}
+                        onClick={() => {
+                          const action = confirmPowerAction;
+                          setConfirmPowerAction(null);
+                          if (action === 'reboot') {
+                            void dwarf.rebootDevice();
+                          } else {
+                            void dwarf.shutdownDevice();
+                          }
+                        }}
+                        className={`px-2 py-1 border text-[10px] font-semibold cursor-pointer disabled:opacity-45 whitespace-nowrap ${
+                          confirmPowerAction === 'shutdown'
+                            ? 'bg-red-600/80 border-red-400/70 text-white hover:bg-red-600'
+                            : 'bg-amber-600/80 border-amber-400/70 text-white hover:bg-amber-600'
+                        }`}
+                        style={{ borderRadius: '4px' }}
+                      >
+                        {confirmPowerAction === 'reboot' ? '재부팅 실행' : '전원 끄기 실행'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmPowerAction(null)}
+                        className={`px-2 py-1 border text-[10px] font-medium cursor-pointer whitespace-nowrap ${ui.buttonIdle}`}
+                        style={{ borderRadius: '4px' }}
+                      >
+                        취소
+                      </button>
+                    </div>
+                  </div>
                 )}
               </div>
             )}

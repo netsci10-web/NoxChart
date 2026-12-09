@@ -4273,7 +4273,7 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
 
   app.post('/api/dwarf/disconnect', async (_req, res) => {
     try {
-      const status = await dwarfScopeManager.disconnect(true, true);
+      const status = await dwarfScopeManager.disconnect(true, false);
       res.json({ ok: true, status });
     } catch (err) {
       handleDwarfRouteError(res, err);
@@ -4311,6 +4311,32 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
             ? body.fallbackDecDeg
             : undefined,
       });
+      res.json({ ok: true, status });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+
+  app.post('/api/dwarf/power/reboot', dwarfJson, async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as { confirm?: unknown };
+      if (body.confirm !== true) {
+        throw new DwarfValidationError('망원경 재부팅 실행 확인(confirm: true)이 필요합니다.');
+      }
+      const status = await dwarfScopeManager.rebootDevice();
+      res.json({ ok: true, status });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+
+  app.post('/api/dwarf/power/shutdown', dwarfJson, async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as { confirm?: unknown };
+      if (body.confirm !== true) {
+        throw new DwarfValidationError('망원경 전원 끄기 실행 확인(confirm: true)이 필요합니다.');
+      }
+      const status = await dwarfScopeManager.powerDownDevice();
       res.json({ ok: true, status });
     } catch (err) {
       handleDwarfRouteError(res, err);
@@ -4950,8 +4976,21 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
     }
   });
 
+  const activeDwarfStreamControllers = new Set<AbortController>();
+  dwarfScopeManager.on('abortStreams', () => {
+    for (const ctrl of [...activeDwarfStreamControllers]) {
+      try {
+        ctrl.abort();
+      } catch {
+        // ignore
+      }
+    }
+    activeDwarfStreamControllers.clear();
+  });
+
   const captureSingleJpegFromStreamUrl = async (streamUrl: string, timeoutMs = 4500): Promise<Buffer | null> => {
     const controller = new AbortController();
+    activeDwarfStreamControllers.add(controller);
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
       const resp = await fetch(streamUrl, { signal: controller.signal });
@@ -4960,7 +4999,7 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
       const chunks: Buffer[] = [];
       let totalLen = 0;
       const MAX_BYTES = 2 * 1024 * 1024;
-      while (totalLen < MAX_BYTES) {
+      while (totalLen < MAX_BYTES && !controller.signal.aborted) {
         const { done, value } = await reader.read();
         if (done || !value) break;
         chunks.push(Buffer.from(value));
@@ -4980,13 +5019,15 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
       return null;
     } finally {
       clearTimeout(timer);
+      activeDwarfStreamControllers.delete(controller);
     }
   };
 
   app.post('/api/dwarf/stream/open', dwarfJson, async (req, res) => {
     try {
       const body = (req.body ?? {}) as { channel?: unknown };
-      const channel = body.channel === 'wide' ? 'wide' : 'tele';
+      const channel =
+        body.channel === 'both' ? 'both' : body.channel === 'wide' ? 'wide' : 'tele';
       await dwarfScopeManager.openCameraStream(channel);
       res.json({ ok: true, channel });
     } catch (err) {
@@ -5016,59 +5057,101 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
     }
 
     const candidates = dwarfScopeManager.getStreamCandidateUrls(channel);
-    let upstream: Response | null = null;
-    const activeController = new AbortController();
-    req.on('close', () => {
-      activeController.abort();
-    });
+    const requestController = new AbortController();
+    activeDwarfStreamControllers.add(requestController);
+    const onReqClose = () => {
+      requestController.abort();
+    };
+    req.on('close', onReqClose);
 
-    const tryOpen = async () => {
+    // Use an isolated per-attempt AbortController so one candidate timing out
+    // never permanently aborts subsequent candidate URLs or the openCameraStream retry.
+    const tryOpen = async (): Promise<{ resp: Response; controller: AbortController } | null> => {
       for (const url of candidates) {
-        const timer = setTimeout(() => activeController.abort(), 6000);
+        if (requestController.signal.aborted) return null;
+        const attemptController = new AbortController();
+        const abortAttempt = () => attemptController.abort();
+        requestController.signal.addEventListener('abort', abortAttempt, { once: true });
+        const connectTimer = setTimeout(() => attemptController.abort(), 4000);
         try {
-          const r = await fetch(url, { signal: activeController.signal });
-          clearTimeout(timer);
+          const r = await fetch(url, { signal: attemptController.signal });
+          clearTimeout(connectTimer);
           if (r.ok && r.body) {
-            return r;
+            return { resp: r, controller: attemptController };
           }
+          attemptController.abort();
+          requestController.signal.removeEventListener('abort', abortAttempt);
         } catch {
-          clearTimeout(timer);
+          clearTimeout(connectTimer);
+          requestController.signal.removeEventListener('abort', abortAttempt);
         }
       }
       return null;
     };
 
-    upstream = await tryOpen();
-    if (!upstream && !activeController.signal.aborted) {
-      await dwarfScopeManager.openCameraStream(channel).catch(() => undefined);
-      upstream = await tryOpen();
-    }
-    if (!upstream || !upstream.body) {
-      res.status(502).json({
-        error: 'DWARF 카메라 스트림(:8092)에 연결할 수 없습니다. 망원경 촬영 준비 또는 라이브 상태를 확인해 주세요.',
-      });
-      return;
-    }
-
-    const contentType = upstream.headers.get('content-type') || 'multipart/x-mixed-replace; boundary=frame';
-    res.setHeader('Content-Type', contentType);
-    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
-    res.setHeader('Connection', 'close');
-
-    const reader = upstream.body.getReader();
     try {
-      while (!activeController.signal.aborted && !res.writableEnded) {
-        const { done, value } = await reader.read();
-        if (done || !value) break;
-        if (!res.write(Buffer.from(value))) {
-          await new Promise<void>((resolve) => res.once('drain', resolve));
+      let opened = await tryOpen();
+      if (!opened && !requestController.signal.aborted) {
+        await dwarfScopeManager.openCameraStream(channel).catch(() => undefined);
+        if (!requestController.signal.aborted) {
+          opened = await tryOpen();
         }
       }
-    } catch {
-      // client closed or stream interrupted
+      if (!opened || !opened.resp.body) {
+        if (!res.headersSent) {
+          res.status(502).json({
+            error: 'DWARF 카메라 스트림(:8092)에 연결할 수 없습니다. 망원경 촬영 준비 또는 라이브 상태를 확인해 주세요.',
+          });
+        }
+        return;
+      }
+
+      const upstreamBody = opened.resp.body;
+      const { resp: upstream, controller: streamController } = opened;
+      const contentType =
+        upstream.headers.get('content-type') || 'multipart/x-mixed-replace; boundary=frame';
+      res.setHeader('Content-Type', contentType);
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      res.setHeader('X-Accel-Buffering', 'no');
+      res.setHeader('Connection', 'close');
+
+      const reader = upstreamBody.getReader();
+      let stallTimer: NodeJS.Timeout | null = null;
+      const armStallWatchdog = () => {
+        if (stallTimer) clearTimeout(stallTimer);
+        stallTimer = setTimeout(() => {
+          streamController.abort();
+        }, 10000);
+      };
+      try {
+        while (!requestController.signal.aborted && !streamController.signal.aborted && !res.writableEnded) {
+          armStallWatchdog();
+          const { done, value } = await reader.read();
+          if (stallTimer) {
+            clearTimeout(stallTimer);
+            stallTimer = null;
+          }
+          if (done || !value) break;
+          if (!res.write(Buffer.from(value))) {
+            await new Promise<void>((resolve) => res.once('drain', resolve));
+          }
+        }
+      } catch {
+        // client closed, disconnect triggered, or upstream stalled
+      } finally {
+        if (stallTimer) clearTimeout(stallTimer);
+        streamController.abort();
+        try {
+          await reader.cancel();
+        } catch {
+          // ignore
+        }
+        if (!res.writableEnded) res.end();
+      }
     } finally {
-      activeController.abort();
-      if (!res.writableEnded) res.end();
+      req.off('close', onReqClose);
+      requestController.abort();
+      activeDwarfStreamControllers.delete(requestController);
     }
   });
 

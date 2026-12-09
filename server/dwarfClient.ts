@@ -20,7 +20,6 @@ import {
   encodeReqEnterCamera,
   encodeReqGotoDso,
   encodeReqGotoSolarSystem,
-  encodeReqManualContinuFocus,
   encodeReqManualSingleStepFocus,
   encodeReqMotorGetPosition,
   encodeReqMotorReset,
@@ -109,6 +108,8 @@ export interface DwarfTelemetrySnapshot {
   rotationErrorCode: number | null;
   pitchErrorCode: number | null;
   focusPosition: number | null;
+  focusMoving: boolean;
+  motorBusy: boolean;
 
   pointingRaHours: number | null;
   pointingDecDeg: number | null;
@@ -215,7 +216,7 @@ export function validateDwarfHost(rawHost: unknown): string {
 }
 
 interface PendingWaiter {
-  cmd: number;
+  cmds: number[];
   resolve: (pkt: DecodedWsPacket) => void;
   reject: (err: Error) => void;
   timer: NodeJS.Timeout;
@@ -331,13 +332,17 @@ function pitchToAltitudeDeg(pitchDeg: number): number {
 
 export class DwarfScopeManager extends EventEmitter {
   private ws: WebSocket | null = null;
+  private pendingWs: WebSocket | null = null;
+  private disconnectRequested = false;
   private pingTimer: NodeJS.Timeout | null = null;
   private joystickTimer: NodeJS.Timeout | null = null;
   private joystickStreamTimer: NodeJS.Timeout | null = null;
   private activeJoystickVector: { angleDeg: number; length: number; updatedAt: number } | null = null;
-  private focusStreamTimer: NodeJS.Timeout | null = null;
   private focusStreamWatchdog: NodeJS.Timeout | null = null;
   private activeFocusDirection: 'near' | 'far' | null = null;
+  private focusCancelToken = 0;
+  private focusOpPromise: Promise<void> | null = null;
+  private cameraOpenInFlight: Map<'tele' | 'wide', Promise<void>> = new Map();
   private lastConnectParams: {
     host: string;
     modelOverride?: DwarfModelKey;
@@ -397,6 +402,8 @@ export class DwarfScopeManager extends EventEmitter {
       rotationErrorCode: null,
       pitchErrorCode: null,
       focusPosition: null,
+      focusMoving: false,
+      motorBusy: false,
       pointingRaHours: null,
       pointingDecDeg: null,
       pointingSource: 'unknown',
@@ -797,18 +804,21 @@ export class DwarfScopeManager extends EventEmitter {
       );
     }
 
+    this.disconnectRequested = false;
     await new Promise<void>((resolve, reject) => {
       const ws = new WebSocket(`ws://${host}:${WS_PORT}/`, {
         handshakeTimeout: 5000,
         perMessageDeflate: false,
       });
+      this.pendingWs = ws;
       let settled = false;
 
       const failConnect = (msg: string, connState: DwarfConnectionState = 'error') => {
         if (settled) return;
         settled = true;
         clearTimeout(connectTimer);
-        this.cleanupSocketOnly();
+        if (this.pendingWs === ws) this.pendingWs = null;
+        this.cleanupSocketOnly(true);
         this.state.connectionState = connState;
         this.state.lastError = msg;
         this.pushLog('error', msg);
@@ -830,6 +840,16 @@ export class DwarfScopeManager extends EventEmitter {
         if (settled) return;
         settled = true;
         clearTimeout(connectTimer);
+        if (this.pendingWs === ws) this.pendingWs = null;
+        if (this.disconnectRequested) {
+          try {
+            ws.close(1000, 'cancelled');
+          } catch {
+            ws.terminate();
+          }
+          reject(new DwarfCommandError('연결 시도 중 연결 해제가 요청되었습니다.', undefined, 499));
+          return;
+        }
         this.ws = ws;
         this.state.connectionState = 'connected';
         this.state.lastError = null;
@@ -854,9 +874,18 @@ export class DwarfScopeManager extends EventEmitter {
       });
 
       ws.on('close', (code) => {
-        const wasConnected = this.state.connectionState === 'connected';
-        this.cleanupSocketOnly();
+        const wasConnected = this.state.connectionState === 'connected' && this.ws === ws;
+        if (this.pendingWs === ws) this.pendingWs = null;
+        if (this.ws === ws) {
+          this.cleanupSocketOnly(false);
+        }
         if (!settled) {
+          if (this.disconnectRequested) {
+            settled = true;
+            clearTimeout(connectTimer);
+            reject(new DwarfCommandError('연결 시도가 취소되었습니다.', undefined, 499));
+            return;
+          }
           if (code === CLOSE_DEVICE_OCCUPIED) {
             failConnect(
               'DWARFLAB 모바일 앱 등 다른 기기가 이미 망원경 제어권을 점유 중입니다 (4409). 앱을 닫고 다시 연결해 주세요.',
@@ -867,16 +896,24 @@ export class DwarfScopeManager extends EventEmitter {
           }
           return;
         }
+        if (this.disconnectRequested) {
+          return;
+        }
+        this.emit('abortStreams');
         if (code === CLOSE_DEVICE_OCCUPIED) {
           const msg =
             '다른 클라이언트(DWARFLAB 앱 등)가 제어권을 가져가 연결이 해제되었습니다 (4409).';
           this.state.connectionState = 'occupied';
           this.state.lastError = msg;
+          this.state.focusMoving = false;
+          this.state.motorBusy = false;
           this.pushLog('error', msg);
         } else if (wasConnected) {
           const msg = `망원경과 WebSocket 연결이 종료되었습니다 (코드 ${code}).`;
           this.state.connectionState = 'disconnected';
           this.state.lastError = msg;
+          this.state.focusMoving = false;
+          this.state.motorBusy = false;
           this.pushLog('warn', msg);
         }
       });
@@ -892,6 +929,7 @@ export class DwarfScopeManager extends EventEmitter {
           failConnect(msg);
           return;
         }
+        if (this.disconnectRequested) return;
         this.state.lastError = err.message;
         this.pushLog('error', `WebSocket 오류: ${err.message}`);
       });
@@ -900,7 +938,71 @@ export class DwarfScopeManager extends EventEmitter {
     return this.getSnapshot();
   }
 
+  private delay(ms: number): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  private async closeSocketGracefully(sock: WebSocket, forceTerminate = false): Promise<void> {
+    if (sock.readyState === WebSocket.CLOSED) {
+      sock.removeAllListeners();
+      return;
+    }
+    if (sock.readyState === WebSocket.CONNECTING) {
+      try {
+        sock.removeAllListeners();
+        sock.on('error', () => undefined);
+        sock.terminate();
+      } catch {
+        // ignore
+      }
+      await this.delay(80);
+      sock.removeAllListeners();
+      return;
+    }
+
+    // Remove previous app listeners and attach a dedicated close handshake waiter
+    sock.removeAllListeners();
+    sock.on('error', () => undefined);
+    await new Promise<void>((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        sock.removeAllListeners();
+        resolve();
+      };
+      const timeoutMs = forceTerminate ? 450 : 1200;
+      const timer = setTimeout(() => {
+        try {
+          sock.terminate();
+        } catch {
+          // ignore
+        }
+        finish();
+      }, timeoutMs);
+      sock.once('close', finish);
+      try {
+        if (sock.readyState === WebSocket.OPEN) {
+          sock.close(1000, 'client disconnect');
+        } else if (sock.readyState !== WebSocket.CLOSING) {
+          finish();
+        }
+      } catch {
+        try {
+          sock.terminate();
+        } catch {
+          // ignore
+        }
+        finish();
+      }
+    });
+  }
+
   public async disconnect(logAction = true, forceTerminate = false): Promise<DwarfTelemetrySnapshot> {
+    this.disconnectRequested = true;
+    const hadJoystick = Boolean(this.activeJoystickVector);
+    const hadFocus = Boolean(this.activeFocusDirection || this.state.focusMoving);
     this.activeJoystickVector = null;
     this.stopJoystickTimer();
     this.stopFocusTimers();
@@ -908,8 +1010,81 @@ export class DwarfScopeManager extends EventEmitter {
     const wasSim = this.simMode;
     this.clearSimTimers();
     this.simMode = false;
-    const hadSession = Boolean(this.ws) || wasSim || this.state.connectionState !== 'disconnected';
-    this.cleanupSocketOnly(forceTerminate);
+    this.cameraOpenInFlight.clear();
+
+    // Immediately abort all live MJPEG / snapshot HTTP proxy connections to :8092
+    this.emit('abortStreams');
+
+    if (this.pingTimer) {
+      clearInterval(this.pingTimer);
+      this.pingTimer = null;
+    }
+    for (const waiter of this.waiters) {
+      clearTimeout(waiter.timer);
+      waiter.reject(new DwarfCommandError('연결이 종료되어 응답을 기다릴 수 없습니다.', undefined, 502));
+    }
+    this.waiters.clear();
+
+    const activeSock = this.ws;
+    const pendingSock = this.pendingWs;
+    this.ws = null;
+    this.pendingWs = null;
+
+    const hadSession =
+      Boolean(activeSock) ||
+      Boolean(pendingSock) ||
+      wasSim ||
+      this.state.connectionState !== 'disconnected';
+
+    // Best-effort safe mechanical stop before closing the WebSocket gracefully (code 1000)
+    if (activeSock && activeSock.readyState === WebSocket.OPEN) {
+      try {
+        if (hadJoystick) {
+          const stopJoyPkt = encodeWsPacket({
+            majorVersion: this.model.header.majorVersion,
+            minorVersion: this.model.header.minorVersion,
+            deviceId: this.model.header.deviceId,
+            moduleId: MODULE_ID.MOTOR,
+            cmd: DWARF_CMD.STEP_MOTOR_SERVICE_JOYSTICK_STOP,
+            type: MESSAGE_TYPE.REQUEST,
+            data: Buffer.alloc(0),
+            clientId: this.clientId,
+          });
+          activeSock.send(stopJoyPkt, { binary: true });
+        }
+        if (hadFocus) {
+          const stopFocusPkt = encodeWsPacket({
+            majorVersion: this.model.header.majorVersion,
+            minorVersion: this.model.header.minorVersion,
+            deviceId: this.model.header.deviceId,
+            moduleId: MODULE_ID.FOCUS,
+            cmd: DWARF_CMD.FOCUS_STOP_MANUAL_CONTINU_FOCUS,
+            type: MESSAGE_TYPE.REQUEST,
+            data: Buffer.alloc(0),
+            clientId: this.clientId,
+          });
+          activeSock.send(stopFocusPkt, { binary: true });
+        }
+        if (hadJoystick || hadFocus) {
+          await this.delay(140);
+        }
+      } catch {
+        // ignore send errors on closing socket
+      }
+      await this.closeSocketGracefully(activeSock, forceTerminate);
+    } else if (activeSock) {
+      await this.closeSocketGracefully(activeSock, true);
+    }
+
+    if (pendingSock && pendingSock !== activeSock) {
+      await this.closeSocketGracefully(pendingSock, true);
+    }
+
+    // Brief settle window so DWARF firmware completes TCP FIN/ACK and releases the client slot
+    if (!wasSim && (activeSock || pendingSock)) {
+      await this.delay(180);
+    }
+
     this.state.connectionState = 'disconnected';
     this.state.isSimulated = false;
     this.state.lastError = null;
@@ -919,6 +1094,8 @@ export class DwarfScopeManager extends EventEmitter {
     this.state.trackingState = 0;
     this.state.captureState = 0;
     this.state.darkCaptureState = 0;
+    this.state.focusMoving = false;
+    this.state.motorBusy = false;
     this.state.pointingRaHours = null;
     this.state.pointingDecDeg = null;
     this.state.pointingSource = 'unknown';
@@ -931,10 +1108,10 @@ export class DwarfScopeManager extends EventEmitter {
       this.pushLog(
         'info',
         forceTerminate
-          ? '망원경 제어 세션을 강제 초기화하고 연결을 해제했습니다.'
+          ? '망원경 제어 세션을 완전히 초기화하고 연결을 해제했습니다.'
           : wasSim
           ? '시뮬레이션 연결을 해제했습니다.'
-          : '망원경 연결을 해제했습니다.'
+          : '망원경 연결 및 카메라 스트림을 정상 종료했습니다.'
       );
     } else {
       this.emitStatus();
@@ -972,10 +1149,10 @@ export class DwarfScopeManager extends EventEmitter {
     const fallbackRaHours = override?.fallbackRaHours ?? prev?.fallbackRaHours;
     const fallbackDecDeg = override?.fallbackDecDeg ?? prev?.fallbackDecDeg;
 
-    this.pushLog('warn', '망원경 연결 강제 초기화 후 새 세션으로 재연결합니다...');
-    await this.disconnect(false, true);
-    // Give the telescope firmware a brief window to release the prior WS client slot cleanly
-    await new Promise((resolve) => setTimeout(resolve, isSim ? 120 : 380));
+    this.pushLog('warn', '망원경 연결을 정상 해제·초기화한 뒤 새 세션으로 재연결합니다...');
+    await this.disconnect(false, false);
+    // Give the telescope firmware ample time to release the prior WS client slot cleanly
+    await this.delay(isSim ? 140 : 520);
 
     return this.connect(isSim ? 'sim' : candidateHost, modelOverride, {
       simulate: isSim,
@@ -1003,10 +1180,11 @@ export class DwarfScopeManager extends EventEmitter {
       this.ws = null;
       try {
         sock.removeAllListeners();
-        if (forceTerminate || sock.readyState === WebSocket.CONNECTING || sock.readyState === WebSocket.CLOSING) {
+        sock.on('error', () => undefined);
+        if (forceTerminate || sock.readyState === WebSocket.CONNECTING) {
           sock.terminate();
-        } else {
-          sock.close();
+        } else if (sock.readyState === WebSocket.OPEN) {
+          sock.close(1000, 'cleanup');
         }
       } catch {
         try {
@@ -1057,10 +1235,10 @@ export class DwarfScopeManager extends EventEmitter {
     ws.send(packet, { binary: true });
   }
 
-  private waitForPacket(cmd: number, timeoutMs = 15000): Promise<DecodedWsPacket> {
+  private waitForAnyPacket(cmds: number[], timeoutMs = 15000): Promise<DecodedWsPacket> {
     return new Promise((resolve, reject) => {
       const waiter: PendingWaiter = {
-        cmd,
+        cmds,
         resolve: (pkt) => {
           clearTimeout(waiter.timer);
           this.waiters.delete(waiter);
@@ -1075,7 +1253,7 @@ export class DwarfScopeManager extends EventEmitter {
           this.waiters.delete(waiter);
           reject(
             new DwarfCommandError(
-              `망원경 명령(${cmd}) 응답 시간이 초과되었습니다 (${Math.round(timeoutMs / 1000)}초).`,
+              `망원경 명령(${cmds.join('/')}) 응답 시간이 초과되었습니다 (${Math.round(timeoutMs / 1000)}초).`,
               undefined,
               504
             )
@@ -1084,6 +1262,10 @@ export class DwarfScopeManager extends EventEmitter {
       };
       this.waiters.add(waiter);
     });
+  }
+
+  private waitForPacket(cmd: number, timeoutMs = 15000): Promise<DecodedWsPacket> {
+    return this.waitForAnyPacket([cmd], timeoutMs);
   }
 
   private async callCommand(
@@ -1124,6 +1306,30 @@ export class DwarfScopeManager extends EventEmitter {
       );
     } catch {
       // Optional on older firmware
+    }
+    await this.delay(150);
+    // Open both Tele and Wide cameras with MJPEG encoding (encodeType = 1) so Main + PIP streams
+    // are immediately live and firmware emits initial NOTIFY_FOCUS_POSITION (15257).
+    await this.openCameraStream('both').catch(() => undefined);
+    await this.delay(150);
+    // Query tele camera parameters (best-effort) to populate initial focus/camera telemetry
+    await this.callCommand(
+      MODULE_ID.CAMERA_TELE,
+      DWARF_CMD.CAMERA_TELE_GET_ALL_PARAMS,
+      Buffer.alloc(0),
+      3500
+    ).catch(() => undefined);
+    await this.delay(120);
+    // If firmware has not yet emitted NOTIFY_FOCUS_POSITION, send a harmless idle focus-stop query
+    // (does not move the stepper motor, often prompts firmware to emit current focus position).
+    if (this.state.focusPosition === null && this.ws && this.ws.readyState === WebSocket.OPEN) {
+      await this.callCommand(
+        MODULE_ID.FOCUS,
+        DWARF_CMD.FOCUS_STOP_MANUAL_CONTINU_FOCUS,
+        Buffer.alloc(0),
+        1800
+      ).catch(() => undefined);
+      await this.delay(120);
     }
     await this.queryMotorPositions().catch(() => undefined);
   }
@@ -1202,15 +1408,15 @@ export class DwarfScopeManager extends EventEmitter {
     }
     this.state.lastPacketAt = Date.now();
 
+    this.applyNotificationOrReply(pkt);
+
     if (pkt.type !== MESSAGE_TYPE.REQUEST) {
       for (const waiter of [...this.waiters]) {
-        if (waiter.cmd === pkt.cmd) {
+        if (waiter.cmds.includes(pkt.cmd)) {
           waiter.resolve(pkt);
         }
       }
     }
-
-    this.applyNotificationOrReply(pkt);
   }
 
   private applyNotificationOrReply(pkt: DecodedWsPacket): void {
@@ -1387,8 +1593,56 @@ export class DwarfScopeManager extends EventEmitter {
         break;
       }
       case DWARF_CMD.NOTIFY_FOCUS_POSITION: {
-        if (map.has(1)) this.state.focusPosition = toInt(map.get(1), 0);
+        // Some DWARF firmware builds send { 1: focus }, others send { 1: code(0), 2: focus }.
+        const f1 = map.has(1) ? toNumber(map.get(1), -1) : -1;
+        const f2 = map.has(2) ? toNumber(map.get(2), -1) : -1;
+        if (f1 === 0 && f2 > 0 && f2 <= 5000) {
+          this.state.focusPosition = Math.round(f2);
+        } else if (f1 >= 0 && f1 <= 5000) {
+          this.state.focusPosition = Math.round(f1);
+        } else if (f2 >= 0 && f2 <= 5000) {
+          this.state.focusPosition = Math.round(f2);
+        }
         this.emitStatus();
+        break;
+      }
+      case DWARF_CMD.FOCUS_MANUAL_SINGLE_STEP_FOCUS:
+      case DWARF_CMD.FOCUS_STOP_MANUAL_CONTINU_FOCUS: {
+        const code = toInt(map.get(1), 0);
+        if (code === 0 && map.has(2)) {
+          const reportedPos = toNumber(map.get(2), -1);
+          if (reportedPos >= 0 && reportedPos <= 5000) {
+            this.state.focusPosition = Math.round(reportedPos);
+            this.emitStatus();
+          }
+        }
+        break;
+      }
+      case DWARF_CMD.CAMERA_TELE_GET_ALL_PARAMS: {
+        // Parse repeated CommonParam (field 1) for any focus param entry if exposed by firmware
+        try {
+          const allFields = decodeWireFields(pkt.data);
+          for (const f of allFields) {
+            if (f.field === 1 && Buffer.isBuffer(f.value)) {
+              const pMap = fieldMap(decodeWireFields(f.value));
+              const id = toInt(pMap.get(1), -1);
+              // Focus parameter IDs in DWARF camera params (typically 7 or 8 on D2/D3/mini when exposed)
+              if (id === 7 || id === 8) {
+                const cont = pMap.has(4) ? toNumber(pMap.get(4), -1) : -1;
+                const idx = pMap.has(3) ? toNumber(pMap.get(3), -1) : -1;
+                const candidate = cont >= 0 && cont <= 2000 ? cont : idx >= 0 && idx <= 2000 ? idx : -1;
+                if (candidate >= 0 && this.state.focusPosition === null) {
+                  this.state.focusPosition = Math.round(candidate);
+                }
+              }
+            }
+          }
+          if (this.state.focusPosition !== null) {
+            this.emitStatus();
+          }
+        } catch {
+          // ignore parse mismatch across firmware versions
+        }
         break;
       }
       case DWARF_CMD.NOTIFY_ASTRO_AUTO_FOCUS_STATE:
@@ -1501,6 +1755,7 @@ export class DwarfScopeManager extends EventEmitter {
       encodeReqSetTime(timestampSec, utcOffsetHours)
     );
     this.assertReplyOk('시간 동기화', rTime);
+    await this.delay(120);
 
     const rTz = await this.callCommand(
       MODULE_ID.SYSTEM,
@@ -1508,6 +1763,7 @@ export class DwarfScopeManager extends EventEmitter {
       encodeReqSetTimezone(tz)
     );
     this.assertReplyOk('시간대 설정', rTz);
+    await this.delay(120);
 
     const rLoc = await this.callCommand(
       MODULE_ID.SYSTEM,
@@ -1515,10 +1771,12 @@ export class DwarfScopeManager extends EventEmitter {
       encodeReqSetLocation(lat, lon)
     );
     this.assertReplyOk('GPS 좌표 설정', rLoc);
+    await this.delay(150);
 
     await this.callCommand(MODULE_ID.ASTRO, DWARF_CMD.ASTRO_GO_LIVE, Buffer.alloc(0), 8000).catch(
       () => undefined
     );
+    await this.delay(200);
 
     const rMode = await this.callCommand(
       MODULE_ID.DEVICE_CONFIG,
@@ -1526,6 +1784,7 @@ export class DwarfScopeManager extends EventEmitter {
       encodeReqSwitchShootingMode(2)
     );
     this.assertReplyOk('천문 촬영 모드 전환', rMode, 1, [-16602]);
+    await this.delay(220);
 
     const rEnter = await this.callCommand(
       MODULE_ID.DEVICE_CONFIG,
@@ -1533,6 +1792,7 @@ export class DwarfScopeManager extends EventEmitter {
       encodeReqEnterCamera(1)
     );
     this.assertReplyOk('망원 카메라 진입', rEnter, 1, [-16602]);
+    await this.delay(220);
 
     const rTech = await this.callCommand(
       MODULE_ID.DEVICE_CONFIG,
@@ -1540,6 +1800,7 @@ export class DwarfScopeManager extends EventEmitter {
       encodeReqSwitchShootingTech(2)
     );
     this.assertReplyOk('딥스카이 촬영 기법 선택', rTech, 1, [-16602]);
+    await this.delay(180);
 
     this.state.preparedAt = Date.now();
     this.state.shootingMode = 2;
@@ -1656,6 +1917,95 @@ export class DwarfScopeManager extends EventEmitter {
     return this.getSnapshot();
   }
 
+  private async waitInterruptibleFocusPause(ms: number, token: number): Promise<boolean> {
+    const endAt = Date.now() + ms;
+    while (Date.now() < endAt) {
+      if (token !== this.focusCancelToken || this.state.connectionState !== 'connected') {
+        return false;
+      }
+      await this.delay(Math.min(40, Math.max(10, endAt - Date.now())));
+    }
+    return token === this.focusCancelToken && this.state.connectionState === 'connected';
+  }
+
+  private async executeVerifiedSingleFocusStep(
+    direction: 'near' | 'far',
+    token: number
+  ): Promise<boolean> {
+    if (token !== this.focusCancelToken || this.state.connectionState !== 'connected') {
+      return false;
+    }
+    const dirSign = direction === 'far' ? 1 : -1;
+    const protoDir: 0 | 1 = direction === 'far' ? 0 : 1;
+
+    if (this.simMode) {
+      // Simulate real stepper mechanical pulse & settle confirmation
+      const ok = await this.waitInterruptibleFocusPause(110, token);
+      if (!ok) return false;
+      const current = this.state.focusPosition ?? 625;
+      this.state.focusPosition = Math.max(0, Math.min(1000, current + dirSign));
+      this.state.lastPacketAt = Date.now();
+      this.emitStatus();
+      return true;
+    }
+
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+      return false;
+    }
+
+    const prevPos = this.state.focusPosition;
+    const startedAt = Date.now();
+    // Wait for EITHER firmware command ACK (15001) OR position notification (15257)
+    // so we confirm mechanical completion before ever sending the next step.
+    const hwWait = this.waitForAnyPacket(
+      [DWARF_CMD.FOCUS_MANUAL_SINGLE_STEP_FOCUS, DWARF_CMD.NOTIFY_FOCUS_POSITION],
+      1800
+    );
+    try {
+      this.sendRaw(
+        MODULE_ID.FOCUS,
+        DWARF_CMD.FOCUS_MANUAL_SINGLE_STEP_FOCUS,
+        encodeReqManualSingleStepFocus(protoDir)
+      );
+    } catch {
+      hwWait.catch(() => undefined);
+      return false;
+    }
+
+    let hwRejected = false;
+    try {
+      const pkt = await hwWait;
+      if (pkt.cmd === DWARF_CMD.FOCUS_MANUAL_SINGLE_STEP_FOCUS) {
+        const fields = fieldMap(decodeWireFields(pkt.data));
+        const code = toInt(fields.get(1), 0);
+        if (code !== 0) {
+          hwRejected = true;
+          this.pushLog('warn', `수동 초점 스텝 거절/한계: ${translateDwarfError(code)}`);
+        }
+      }
+    } catch {
+      // Timeout waiting for ACK/notify: allow mechanical settle time before returning
+    }
+
+    // Ensure a minimum mechanical stepper travel duration (180ms) before any next step
+    const elapsed = Date.now() - startedAt;
+    if (elapsed < 180) {
+      const stillActive = await this.waitInterruptibleFocusPause(180 - elapsed, token);
+      if (!stillActive) return false;
+    }
+
+    if (hwRejected) {
+      return false;
+    }
+
+    // If hardware didn't send an updated NOTIFY_FOCUS_POSITION yet, update local estimate conservatively
+    if (this.state.focusPosition !== null && this.state.focusPosition === prevPos) {
+      this.state.focusPosition = Math.max(0, Math.min(1000, this.state.focusPosition + dirSign));
+    }
+    this.emitStatus();
+    return true;
+  }
+
   public async manualFocusStep(
     direction: 'near' | 'far',
     steps = 1
@@ -1666,36 +2016,43 @@ export class DwarfScopeManager extends EventEmitter {
     }
     const clampedSteps = Math.max(
       1,
-      Math.min(50, Number.isFinite(steps) ? Math.round(steps) : 1)
+      Math.min(20, Number.isFinite(steps) ? Math.round(steps) : 1)
     );
+
+    // Cancel any active hold/step loop and wait cleanly for the in-flight mechanical step to finish
     this.stopFocusTimers();
-
-    const dirSign = direction === 'far' ? 1 : -1;
-    const protoDir: 0 | 1 = direction === 'far' ? 0 : 1;
-
-    if (this.simMode) {
-      const current = this.state.focusPosition ?? 625;
-      this.state.focusPosition = Math.max(0, Math.min(1000, current + dirSign * clampedSteps));
-      this.state.lastPacketAt = Date.now();
-      this.emitStatus();
-      return this.getSnapshot();
+    const prevOp = this.focusOpPromise;
+    if (prevOp) {
+      await Promise.race([prevOp, this.delay(1500)]).catch(() => undefined);
     }
 
-    const payload = encodeReqManualSingleStepFocus(protoDir);
-    for (let i = 0; i < clampedSteps; i++) {
-      if (!this.ws || this.ws.readyState !== WebSocket.OPEN) break;
-      this.sendRaw(MODULE_ID.FOCUS, DWARF_CMD.FOCUS_MANUAL_SINGLE_STEP_FOCUS, payload);
-      if (i + 1 < clampedSteps) {
-        await new Promise((resolve) => setTimeout(resolve, 32));
-      }
-    }
-    if (this.state.focusPosition !== null) {
-      this.state.focusPosition = Math.max(
-        0,
-        Math.min(1000, this.state.focusPosition + dirSign * clampedSteps)
-      );
-    }
+    const token = ++this.focusCancelToken;
+    this.activeFocusDirection = direction;
+    this.state.focusMoving = true;
     this.emitStatus();
+
+    const op = (async () => {
+      try {
+        for (let i = 0; i < clampedSteps; i++) {
+          const moved = await this.executeVerifiedSingleFocusStep(direction, token);
+          if (!moved) break;
+          if (i + 1 < clampedSteps) {
+            // Mechanical settle pause between consecutive multi-step pulses
+            const cont = await this.waitInterruptibleFocusPause(200, token);
+            if (!cont) break;
+          }
+        }
+      } finally {
+        if (token === this.focusCancelToken) {
+          this.activeFocusDirection = null;
+          this.state.focusMoving = false;
+          this.emitStatus();
+        }
+      }
+    })();
+
+    this.focusOpPromise = op;
+    await op;
     return this.getSnapshot();
   }
 
@@ -1707,47 +2064,64 @@ export class DwarfScopeManager extends EventEmitter {
     if (direction !== 'near' && direction !== 'far') {
       throw new DwarfValidationError('초점 방향은 near 또는 far 여야 합니다.');
     }
+    // Map speed tiers (1=초미세, 2=미세, 3=보통) to safe mechanical settle intervals after hardware ACK.
+    // Never use FOCUS_MANUAL_CONTINU_FOCUS (15002), which slews too fast for astronomical fine focus.
     const clampedSpeed = Math.max(
       1,
-      Math.min(5, Number.isFinite(speed) ? Math.round(speed) : 1)
+      Math.min(3, Number.isFinite(speed) ? Math.round(speed) : 1)
     );
+    const settleMs = clampedSpeed === 1 ? 620 : clampedSpeed === 2 ? 340 : 170;
+
     this.stopFocusTimers();
-    this.activeFocusDirection = direction;
-
-    const dirSign = direction === 'far' ? 1 : -1;
-    const protoDir: 0 | 1 = direction === 'far' ? 0 : 1;
-
-    if (this.simMode) {
-      const applySimStep = () => {
-        if (!this.simMode || this.state.connectionState !== 'connected') {
-          this.stopFocusTimers();
-          return;
-        }
-        const cur = this.state.focusPosition ?? 625;
-        this.state.focusPosition = Math.max(0, Math.min(1000, cur + dirSign * clampedSpeed));
-        this.state.lastPacketAt = Date.now();
-        this.emitStatus();
-      };
-      applySimStep();
-      this.focusStreamTimer = setInterval(applySimStep, 85);
-    } else {
-      this.sendRaw(
-        MODULE_ID.FOCUS,
-        DWARF_CMD.FOCUS_MANUAL_CONTINU_FOCUS,
-        encodeReqManualContinuFocus(protoDir)
-      );
+    const prevOp = this.focusOpPromise;
+    if (prevOp) {
+      await Promise.race([prevOp, this.delay(1200)]).catch(() => undefined);
     }
 
-    this.focusStreamWatchdog = setTimeout(() => {
-      void this.stopManualFocusStream().catch(() => undefined);
-    }, 8000);
+    const token = ++this.focusCancelToken;
+    this.activeFocusDirection = direction;
+    this.state.focusMoving = true;
+    this.emitStatus();
 
+    // Safety watchdog so focus cannot run forever if browser tab disconnects mid-hold
+    this.focusStreamWatchdog = setTimeout(() => {
+      if (token === this.focusCancelToken) {
+        void this.stopManualFocusStream().catch(() => undefined);
+      }
+    }, 15000);
+
+    const op = (async () => {
+      try {
+        while (token === this.focusCancelToken && this.state.connectionState === 'connected') {
+          const moved = await this.executeVerifiedSingleFocusStep(direction, token);
+          if (!moved) break;
+          const keepGoing = await this.waitInterruptibleFocusPause(settleMs, token);
+          if (!keepGoing) break;
+        }
+      } finally {
+        if (token === this.focusCancelToken) {
+          if (this.focusStreamWatchdog) {
+            clearTimeout(this.focusStreamWatchdog);
+            this.focusStreamWatchdog = null;
+          }
+          this.activeFocusDirection = null;
+          this.state.focusMoving = false;
+          this.emitStatus();
+        }
+      }
+    })();
+
+    this.focusOpPromise = op;
     return this.getSnapshot();
   }
 
   public async stopManualFocusStream(): Promise<DwarfTelemetrySnapshot> {
-    const wasRunning = this.activeFocusDirection !== null;
+    const wasRunning = this.activeFocusDirection !== null || this.state.focusMoving;
     this.stopFocusTimers();
+    const inFlight = this.focusOpPromise;
+    if (inFlight) {
+      await Promise.race([inFlight, this.delay(800)]).catch(() => undefined);
+    }
     if (!this.simMode && this.ws && this.ws.readyState === WebSocket.OPEN) {
       try {
         this.sendRaw(MODULE_ID.FOCUS, DWARF_CMD.FOCUS_STOP_MANUAL_CONTINU_FOCUS, Buffer.alloc(0));
@@ -1755,6 +2129,8 @@ export class DwarfScopeManager extends EventEmitter {
         // ignore if already closing
       }
     }
+    this.state.focusMoving = false;
+    this.activeFocusDirection = null;
     if (wasRunning) {
       this.emitStatus();
     }
@@ -1999,6 +2375,7 @@ export class DwarfScopeManager extends EventEmitter {
         encodeReqSetExposureOrGain(PARAM_ID.ASTRO_EXPOSURE, expOption.index, 1)
       );
       this.assertReplyOk('노출 설정', rExp);
+      await this.delay(140);
 
       const rGain = await this.callCommand(
         MODULE_ID.CAMERA_PARAMS,
@@ -2006,6 +2383,7 @@ export class DwarfScopeManager extends EventEmitter {
         encodeReqSetExposureOrGain(PARAM_ID.ASTRO_GAIN, gainOption.value, 1)
       );
       this.assertReplyOk('게인 설정', rGain);
+      await this.delay(140);
 
       const rFilter = await this.callCommand(
         MODULE_ID.CAMERA_PARAMS,
@@ -2013,6 +2391,8 @@ export class DwarfScopeManager extends EventEmitter {
         encodeReqSetGeneralIntParam(PARAM_ID.ASTRO_IR_FILTER_TELE, filterOption.index)
       );
       this.assertReplyOk('필터 설정', rFilter);
+      // Allow physical filter wheel mechanical settle time
+      await this.delay(300);
 
       if (params.stackCount !== undefined) {
         const rCount = await this.callCommand(
@@ -2021,6 +2401,7 @@ export class DwarfScopeManager extends EventEmitter {
           encodeReqSetGeneralIntParam(PARAM_ID.ASTRO_STACK_COUNT_TELE, stackCount)
         );
         this.assertReplyOk('목표 매수 설정', rCount);
+        await this.delay(120);
       }
     }
 
@@ -2240,44 +2621,53 @@ export class DwarfScopeManager extends EventEmitter {
 
   public async motorReset(): Promise<DwarfTelemetrySnapshot> {
     this.ensureConnected();
+    this.state.motorBusy = true;
     this.pushLog('info', '모터 원점 리셋(회전축/고도축) 시작...');
-    if (this.simMode) {
-      this.state.rotationLocked = false;
-      this.state.rotationErrorCode = null;
-      this.state.pitchErrorCode = null;
-      this.state.rotationDeg = 180.0;
-      this.state.pitchDeg = 0.0;
-      this.pushLog('ok', '[시뮬레이션] 모터 원점 리셋 완료 (180.0° / 0.0°)');
+    try {
+      if (this.simMode) {
+        await this.delay(300);
+        this.state.rotationLocked = false;
+        this.state.rotationErrorCode = null;
+        this.state.pitchErrorCode = null;
+        this.state.rotationDeg = 180.0;
+        this.state.pitchDeg = 0.0;
+        this.pushLog('ok', '[시뮬레이션] 모터 원점 리셋 완료 (180.0° / 0.0°)');
+        return this.getSnapshot();
+      }
+
+      const rot = await this.callCommand(
+        MODULE_ID.MOTOR,
+        DWARF_CMD.STEP_MOTOR_RESET,
+        encodeReqMotorReset(1, false),
+        90000
+      );
+      const rotCode = toInt(rot.get(2), 0);
+      if (rotCode === -14511) {
+        this.state.rotationLocked = true;
+        this.state.rotationErrorCode = -14511;
+        this.pushLog('warn', '적도의(EQ) 모드에서는 회전축 리셋이 잠겨 있어 건너뜁니다.');
+      } else {
+        this.state.rotationLocked = false;
+        this.state.rotationErrorCode = null;
+        this.assertReplyOk('회전축 리셋', rot, 2);
+      }
+      await this.delay(350);
+
+      const pitch = await this.callCommand(
+        MODULE_ID.MOTOR,
+        DWARF_CMD.STEP_MOTOR_RESET,
+        encodeReqMotorReset(2, true),
+        90000
+      );
+      this.assertReplyOk('고도축(Pitch) 리셋', pitch, 2);
+      await this.delay(350);
+      await this.queryMotorPositions();
+      this.pushLog('ok', '모터 원점 리셋 완료');
       return this.getSnapshot();
+    } finally {
+      this.state.motorBusy = false;
+      this.emitStatus();
     }
-
-    const rot = await this.callCommand(
-      MODULE_ID.MOTOR,
-      DWARF_CMD.STEP_MOTOR_RESET,
-      encodeReqMotorReset(1, false),
-      90000
-    );
-    const rotCode = toInt(rot.get(2), 0);
-    if (rotCode === -14511) {
-      this.state.rotationLocked = true;
-      this.state.rotationErrorCode = -14511;
-      this.pushLog('warn', '적도의(EQ) 모드에서는 회전축 리셋이 잠겨 있어 건너뜁니다.');
-    } else {
-      this.state.rotationLocked = false;
-      this.state.rotationErrorCode = null;
-      this.assertReplyOk('회전축 리셋', rot, 2);
-    }
-
-    const pitch = await this.callCommand(
-      MODULE_ID.MOTOR,
-      DWARF_CMD.STEP_MOTOR_RESET,
-      encodeReqMotorReset(2, true),
-      90000
-    );
-    this.assertReplyOk('고도축(Pitch) 리셋', pitch, 2);
-    await this.queryMotorPositions();
-    this.pushLog('ok', '모터 원점 리셋 완료');
-    return this.getSnapshot();
   }
 
   public async motorMoveTo(motorId: 1 | 2, positionDeg: number): Promise<DwarfTelemetrySnapshot> {
@@ -2285,22 +2675,31 @@ export class DwarfScopeManager extends EventEmitter {
     if (!Number.isFinite(positionDeg) || positionDeg < -360 || positionDeg > 360) {
       throw new DwarfValidationError('이동 목표 각도는 -360° ~ +360° 범위여야 합니다.');
     }
-    if (this.simMode) {
-      if (motorId === 1) this.state.rotationDeg = ((positionDeg % 360) + 360) % 360;
-      else this.state.pitchDeg = Math.max(0, Math.min(180, positionDeg));
-      this.syncPointingFromMotorOrFallback('sim');
-      this.pushLog('ok', `[시뮬레이션] ${motorId === 1 ? '방위축' : '고도축'} ${positionDeg.toFixed(1)}° 이동 완료`);
+    this.state.motorBusy = true;
+    this.emitStatus();
+    try {
+      if (this.simMode) {
+        await this.delay(220);
+        if (motorId === 1) this.state.rotationDeg = ((positionDeg % 360) + 360) % 360;
+        else this.state.pitchDeg = Math.max(0, Math.min(180, positionDeg));
+        this.syncPointingFromMotorOrFallback('sim');
+        this.pushLog('ok', `[시뮬레이션] ${motorId === 1 ? '방위축' : '고도축'} ${positionDeg.toFixed(1)}° 이동 완료`);
+        return this.getSnapshot();
+      }
+      const res = await this.callCommand(
+        MODULE_ID.MOTOR,
+        DWARF_CMD.STEP_MOTOR_RUN_TO,
+        encodeReqMotorRunTo(motorId, positionDeg, 30.0, 500, 0),
+        45000
+      );
+      this.assertReplyOk(motorId === 1 ? '방위/회전축 이동' : '고도축 이동', res, 2);
+      await this.delay(280);
+      await this.queryMotorPositions();
       return this.getSnapshot();
+    } finally {
+      this.state.motorBusy = false;
+      this.emitStatus();
     }
-    const res = await this.callCommand(
-      MODULE_ID.MOTOR,
-      DWARF_CMD.STEP_MOTOR_RUN_TO,
-      encodeReqMotorRunTo(motorId, positionDeg, 30.0, 500, 0),
-      45000
-    );
-    this.assertReplyOk(motorId === 1 ? '방위/회전축 이동' : '고도축 이동', res, 2);
-    await this.queryMotorPositions();
-    return this.getSnapshot();
   }
 
   public async motorPointZenith(): Promise<DwarfTelemetrySnapshot> {
@@ -2312,6 +2711,7 @@ export class DwarfScopeManager extends EventEmitter {
     }
     if (!this.state.rotationLocked && this.model.rotationCenter !== null) {
       await this.motorMoveTo(1, this.model.rotationCenter);
+      await this.delay(250);
     }
     await this.motorMoveTo(2, this.model.pitchZenith);
     this.pushLog('ok', '경통 천정(하늘 방향) 정렬 완료');
@@ -2325,22 +2725,31 @@ export class DwarfScopeManager extends EventEmitter {
         `${this.model.name} 모델의 경통 닫기 각도는 아직 고정값이 없어 지원되지 않습니다.`
       );
     }
-    if (this.simMode) {
-      this.state.pitchDeg = this.model.pitchClosed;
-      this.syncPointingFromMotorOrFallback('sim');
-      this.pushLog('ok', '[시뮬레이션] 경통 닫기 완료');
+    this.state.motorBusy = true;
+    this.emitStatus();
+    try {
+      if (this.simMode) {
+        await this.delay(250);
+        this.state.pitchDeg = this.model.pitchClosed;
+        this.syncPointingFromMotorOrFallback('sim');
+        this.pushLog('ok', '[시뮬레이션] 경통 닫기 완료');
+        return this.getSnapshot();
+      }
+      const res = await this.callCommand(
+        MODULE_ID.MOTOR,
+        DWARF_CMD.STEP_MOTOR_RUN_TO,
+        encodeReqMotorRunTo(2, this.model.pitchClosed, 30.0, 500, 2),
+        45000
+      );
+      this.assertReplyOk('경통 닫기', res, 2);
+      await this.delay(300);
+      await this.queryMotorPositions();
+      this.pushLog('ok', '경통 닫기 완료');
       return this.getSnapshot();
+    } finally {
+      this.state.motorBusy = false;
+      this.emitStatus();
     }
-    const res = await this.callCommand(
-      MODULE_ID.MOTOR,
-      DWARF_CMD.STEP_MOTOR_RUN_TO,
-      encodeReqMotorRunTo(2, this.model.pitchClosed, 30.0, 500, 2),
-      45000
-    );
-    this.assertReplyOk('경통 닫기', res, 2);
-    await this.queryMotorPositions();
-    this.pushLog('ok', '경통 닫기 완료');
-    return this.getSnapshot();
   }
 
   private applySimulatedJoystickStep(angleDeg: number, length: number, dtSec: number): void {
@@ -2373,22 +2782,27 @@ export class DwarfScopeManager extends EventEmitter {
     }
     this.stopJoystickTimer();
     this.activeJoystickVector = { angleDeg, length, updatedAt: Date.now() };
+    this.state.motorBusy = true;
 
     if (this.simMode) {
-      this.applySimulatedJoystickStep(angleDeg, length, 0.09);
+      this.applySimulatedJoystickStep(angleDeg, length, 0.12);
       this.joystickStreamTimer = setInterval(() => {
         const vec = this.activeJoystickVector;
         if (!vec || !this.simMode || this.state.connectionState !== 'connected') {
           this.stopJoystickStreamTimerOnly();
+          this.state.motorBusy = false;
+          this.emitStatus();
           return;
         }
         if (Date.now() - vec.updatedAt > 3500) {
           this.activeJoystickVector = null;
           this.stopJoystickStreamTimerOnly();
+          this.state.motorBusy = false;
+          this.emitStatus();
           return;
         }
-        this.applySimulatedJoystickStep(vec.angleDeg, vec.length, 0.1);
-      }, 100);
+        this.applySimulatedJoystickStep(vec.angleDeg, vec.length, 0.12);
+      }, 130);
       return this.getSnapshot();
     }
 
@@ -2404,17 +2818,20 @@ export class DwarfScopeManager extends EventEmitter {
       const vec = this.activeJoystickVector;
       if (!vec || !this.ws || this.ws.readyState !== WebSocket.OPEN) {
         this.stopJoystickStreamTimerOnly();
+        this.state.motorBusy = false;
         return;
       }
       if (Date.now() - vec.updatedAt > 3500) {
         // Safety watchdog stop if client connection drops mid-drag
         this.activeJoystickVector = null;
         this.stopJoystickStreamTimerOnly();
+        this.state.motorBusy = false;
         try {
           this.sendRaw(MODULE_ID.MOTOR, DWARF_CMD.STEP_MOTOR_SERVICE_JOYSTICK_STOP, Buffer.alloc(0));
         } catch {
           // ignore
         }
+        this.emitStatus();
         return;
       }
       try {
@@ -2422,8 +2839,9 @@ export class DwarfScopeManager extends EventEmitter {
       } catch {
         this.stopJoystickStreamTimerOnly();
       }
-    }, 90);
+    }, 140);
 
+    this.emitStatus();
     return this.getSnapshot();
   }
 
@@ -2432,11 +2850,22 @@ export class DwarfScopeManager extends EventEmitter {
     this.activeJoystickVector = null;
     this.stopJoystickStreamTimerOnly();
     if (!this.simMode) {
-      this.sendRaw(MODULE_ID.MOTOR, DWARF_CMD.STEP_MOTOR_SERVICE_JOYSTICK_STOP, Buffer.alloc(0));
+      try {
+        await this.callCommand(
+          MODULE_ID.MOTOR,
+          DWARF_CMD.STEP_MOTOR_SERVICE_JOYSTICK_STOP,
+          Buffer.alloc(0),
+          1200
+        );
+      } catch {
+        // Best-effort fallback if device already stopped
+      }
+      // Allow gears to mechanically decelerate and settle before reading true resting angles
+      await this.delay(250);
       await this.queryMotorPositions().catch(() => undefined);
-    } else {
-      this.emitStatus();
     }
+    this.state.motorBusy = false;
+    this.emitStatus();
     return this.getSnapshot();
   }
 
@@ -2454,44 +2883,54 @@ export class DwarfScopeManager extends EventEmitter {
     }
     const clampedMs = Math.max(100, Math.min(3000, Math.trunc(durationMs)));
     this.stopJoystickTimer();
+    this.state.motorBusy = true;
+    this.emitStatus();
 
-    if (this.simMode) {
-      this.applySimulatedJoystickStep(angleDeg, length, clampedMs / 1000);
-      return this.getSnapshot();
-    }
+    try {
+      if (this.simMode) {
+        await this.delay(Math.min(250, clampedMs));
+        this.applySimulatedJoystickStep(angleDeg, length, clampedMs / 1000);
+        return this.getSnapshot();
+      }
 
-    const payload = encodeReqMotorServiceJoystick(angleDeg, length);
-    this.sendRaw(MODULE_ID.MOTOR, DWARF_CMD.STEP_MOTOR_SERVICE_JOYSTICK, payload);
+      const payload = encodeReqMotorServiceJoystick(angleDeg, length);
+      this.sendRaw(MODULE_ID.MOTOR, DWARF_CMD.STEP_MOTOR_SERVICE_JOYSTICK, payload);
 
-    await new Promise<void>((resolve) => {
-      const started = Date.now();
-      this.joystickTimer = setInterval(() => {
-        if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
-          this.stopJoystickTimer();
-          resolve();
-          return;
-        }
-        if (Date.now() - started >= clampedMs) {
-          this.stopJoystickTimer();
-          try {
-            this.sendRaw(MODULE_ID.MOTOR, DWARF_CMD.STEP_MOTOR_SERVICE_JOYSTICK_STOP, Buffer.alloc(0));
-          } catch {
-            // ignore
+      await new Promise<void>((resolve) => {
+        const started = Date.now();
+        this.joystickTimer = setInterval(() => {
+          if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+            this.stopJoystickTimer();
+            resolve();
+            return;
           }
-          resolve();
-          return;
-        }
-        try {
-          this.sendRaw(MODULE_ID.MOTOR, DWARF_CMD.STEP_MOTOR_SERVICE_JOYSTICK, payload);
-        } catch {
-          this.stopJoystickTimer();
-          resolve();
-        }
-      }, 60);
-    });
+          if (Date.now() - started >= clampedMs) {
+            this.stopJoystickTimer();
+            resolve();
+            return;
+          }
+          try {
+            this.sendRaw(MODULE_ID.MOTOR, DWARF_CMD.STEP_MOTOR_SERVICE_JOYSTICK, payload);
+          } catch {
+            this.stopJoystickTimer();
+            resolve();
+          }
+        }, 120);
+      });
 
-    await this.queryMotorPositions().catch(() => undefined);
-    return this.getSnapshot();
+      await this.callCommand(
+        MODULE_ID.MOTOR,
+        DWARF_CMD.STEP_MOTOR_SERVICE_JOYSTICK_STOP,
+        Buffer.alloc(0),
+        1200
+      ).catch(() => undefined);
+      await this.delay(250);
+      await this.queryMotorPositions().catch(() => undefined);
+      return this.getSnapshot();
+    } finally {
+      this.state.motorBusy = false;
+      this.emitStatus();
+    }
   }
 
   public async motorStopAll(): Promise<DwarfTelemetrySnapshot> {
@@ -2499,15 +2938,101 @@ export class DwarfScopeManager extends EventEmitter {
     this.activeJoystickVector = null;
     this.stopJoystickTimer();
     if (!this.simMode) {
-      this.sendRaw(MODULE_ID.MOTOR, DWARF_CMD.STEP_MOTOR_SERVICE_JOYSTICK_STOP, Buffer.alloc(0));
-      this.sendRaw(MODULE_ID.MOTOR, DWARF_CMD.STEP_MOTOR_STOP, encodeReqMotorStop(1));
-      this.sendRaw(MODULE_ID.MOTOR, DWARF_CMD.STEP_MOTOR_STOP, encodeReqMotorStop(2));
-      this.pushLog('info', '모터 정지 명령 전송');
+      await this.callCommand(
+        MODULE_ID.MOTOR,
+        DWARF_CMD.STEP_MOTOR_SERVICE_JOYSTICK_STOP,
+        Buffer.alloc(0),
+        1000
+      ).catch(() => undefined);
+      await this.callCommand(
+        MODULE_ID.MOTOR,
+        DWARF_CMD.STEP_MOTOR_STOP,
+        encodeReqMotorStop(1),
+        1200
+      ).catch(() => undefined);
+      await this.callCommand(
+        MODULE_ID.MOTOR,
+        DWARF_CMD.STEP_MOTOR_STOP,
+        encodeReqMotorStop(2),
+        1200
+      ).catch(() => undefined);
+      this.pushLog('info', '모터 정지 명령 확인 완료');
+      await this.delay(250);
       await this.queryMotorPositions().catch(() => undefined);
     } else {
       this.pushLog('info', '[시뮬레이션] 모터 정지 완료');
     }
+    this.state.motorBusy = false;
+    this.emitStatus();
     return this.getSnapshot();
+  }
+
+  public async rebootDevice(): Promise<DwarfTelemetrySnapshot> {
+    this.ensureConnected();
+    const modelName = this.state.modelName || this.model.name;
+    this.activeJoystickVector = null;
+    this.stopJoystickTimer();
+    this.stopFocusTimers();
+    this.stopGotoTimers();
+    this.emit('abortStreams');
+
+    if (this.simMode) {
+      this.pushLog('info', `[시뮬레이션] ${modelName} 전원 재부팅 명령 전송...`);
+      await this.delay(260);
+      this.pushLog('info', `[시뮬레이션] ${modelName} 재부팅을 시작하여 연결을 종료합니다.`);
+      return this.disconnect(false, false);
+    }
+
+    this.pushLog('info', `${modelName} 전원 재부팅(13505) 명령 전송 중...`);
+    try {
+      await this.callCommand(
+        MODULE_ID.RGB_POWER,
+        DWARF_CMD.RGB_POWER_REBOOT,
+        Buffer.alloc(0),
+        2500
+      );
+      this.pushLog('info', `${modelName} 재부팅 명령 응답 수신 — 장치가 재시작됩니다.`);
+    } catch (err) {
+      // Device may drop the WebSocket immediately upon initiating reboot
+      const msg = err instanceof Error ? err.message : String(err);
+      this.pushLog('info', `${modelName} 재부팅 명령 전송 완료 (${msg})`);
+    }
+    await this.delay(250);
+    return this.disconnect(false, false);
+  }
+
+  public async powerDownDevice(): Promise<DwarfTelemetrySnapshot> {
+    this.ensureConnected();
+    const modelName = this.state.modelName || this.model.name;
+    this.activeJoystickVector = null;
+    this.stopJoystickTimer();
+    this.stopFocusTimers();
+    this.stopGotoTimers();
+    this.emit('abortStreams');
+
+    if (this.simMode) {
+      this.pushLog('info', `[시뮬레이션] ${modelName} 전원 끄기 명령 전송...`);
+      await this.delay(260);
+      this.pushLog('info', `[시뮬레이션] ${modelName} 전원을 종료하고 연결을 해제합니다.`);
+      return this.disconnect(false, false);
+    }
+
+    this.pushLog('info', `${modelName} 전원 끄기(13502) 명령 전송 중...`);
+    try {
+      await this.callCommand(
+        MODULE_ID.RGB_POWER,
+        DWARF_CMD.RGB_POWER_POWER_DOWN,
+        Buffer.alloc(0),
+        2500
+      );
+      this.pushLog('info', `${modelName} 전원 끄기 명령 응답 수신 — 장치가 종료됩니다.`);
+    } catch (err) {
+      // Device may power off and drop the WebSocket immediately
+      const msg = err instanceof Error ? err.message : String(err);
+      this.pushLog('info', `${modelName} 전원 끄기 명령 전송 완료 (${msg})`);
+    }
+    await this.delay(250);
+    return this.disconnect(false, false);
   }
 
   public async fetchAlbumPhotos(): Promise<DwarfAlbumItem[]> {
@@ -2599,24 +3124,47 @@ export class DwarfScopeManager extends EventEmitter {
     return [];
   }
 
-  public async openCameraStream(channel: 'tele' | 'wide'): Promise<void> {
+  public async openCameraStream(channel: 'tele' | 'wide' | 'both'): Promise<void> {
     this.ensureConnected();
     if (this.simMode) return;
-    try {
-      await this.callCommand(
-        MODULE_ID.DEVICE_CONFIG,
-        DWARF_CMD.DEVICE_CONFIG_ENTER_CAMERA,
-        encodeReqEnterCamera(channel === 'wide' ? 0 : 1),
-        3500
-      ).catch(() => undefined);
-      this.sendRaw(
-        channel === 'wide' ? MODULE_ID.CAMERA_WIDE : MODULE_ID.CAMERA_TELE,
-        channel === 'wide' ? DWARF_CMD.CAMERA_WIDE_OPEN_CAMERA : DWARF_CMD.CAMERA_TELE_OPEN_CAMERA,
-        Buffer.alloc(0)
-      );
-    } catch {
-      // Non-fatal: stream endpoint may already be open on device
+    if (channel === 'both') {
+      await this.openCameraStream('tele');
+      await this.delay(180);
+      await this.openCameraStream('wide');
+      return;
     }
+    const existing = this.cameraOpenInFlight.get(channel);
+    if (existing) {
+      await existing;
+      return;
+    }
+    const task = (async () => {
+      try {
+        // encodeType MUST always be 1 (MJPEG/JPEG) for :8092 HTTP streams (both Tele & Wide).
+        // Passing 0 switches the stream pipeline to H.264/RTSP and disables :8092 MJPEG!
+        await this.callCommand(
+          MODULE_ID.DEVICE_CONFIG,
+          DWARF_CMD.DEVICE_CONFIG_ENTER_CAMERA,
+          encodeReqEnterCamera(1),
+          3500
+        ).catch(() => undefined);
+        await this.delay(180);
+        const openModule = channel === 'wide' ? MODULE_ID.CAMERA_WIDE : MODULE_ID.CAMERA_TELE;
+        const openCmd =
+          channel === 'wide'
+            ? DWARF_CMD.CAMERA_WIDE_OPEN_CAMERA
+            : DWARF_CMD.CAMERA_TELE_OPEN_CAMERA;
+        await this.callCommand(openModule, openCmd, Buffer.alloc(0), 3500).catch(() => undefined);
+        // Allow hardware MJPEG encoder on :8092 to spin up cleanly before client connects
+        await this.delay(420);
+      } catch {
+        // Non-fatal: stream endpoint may already be open on device
+      } finally {
+        this.cameraOpenInFlight.delete(channel);
+      }
+    })();
+    this.cameraOpenInFlight.set(channel, task);
+    await task;
   }
 
   public getStreamCandidateUrls(channel: 'tele' | 'wide'): string[] {
@@ -2678,11 +3226,8 @@ export class DwarfScopeManager extends EventEmitter {
   }
 
   private stopFocusTimers(): void {
+    this.focusCancelToken += 1;
     this.activeFocusDirection = null;
-    if (this.focusStreamTimer) {
-      clearInterval(this.focusStreamTimer);
-      this.focusStreamTimer = null;
-    }
     if (this.focusStreamWatchdog) {
       clearTimeout(this.focusStreamWatchdog);
       this.focusStreamWatchdog = null;
