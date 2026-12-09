@@ -467,7 +467,9 @@ export function useDwarfController(
   const [folderPickerOpen, setFolderPickerOpen] = useState<boolean>(false);
   const [savedPhotos, setSavedPhotos] = useState<DwarfSavedPhotoFile[]>([]);
   const [albumItems, setAlbumItems] = useState<DwarfAlbumItem[]>([]);
-  const [streamRefreshToken, setStreamRefreshToken] = useState<number>(0);
+  const [teleRefreshToken, setTeleRefreshToken] = useState<number>(0);
+  const [wideRefreshToken, setWideRefreshToken] = useState<number>(0);
+  const streamRefreshToken = teleRefreshToken + wideRefreshToken;
   const eventSourceRef = useRef<EventSource | null>(null);
   const connectContextRef = useRef<DwarfConnectContextCoords | undefined>(connectContext);
   connectContextRef.current = connectContext;
@@ -752,7 +754,8 @@ export function useDwarfController(
       if (res?.ok) {
         const detectedModelKey = res.status?.modelKey ?? undefined;
         const detectedLabel = res.status?.modelName || undefined;
-        setStreamRefreshToken((t) => t + 1);
+        setTeleRefreshToken((t) => t + 1);
+        setWideRefreshToken((t) => t + 1);
         setPrefs((prev) => {
           const key = targetHost.toLowerCase();
           const idx = prev.savedHosts.findIndex((h) => h.host.toLowerCase() === key);
@@ -840,7 +843,8 @@ export function useDwarfController(
         }),
       });
       if (res?.ok) {
-        setStreamRefreshToken((t) => t + 1);
+        setTeleRefreshToken((t) => t + 1);
+        setWideRefreshToken((t) => t + 1);
         setActionNotice({
           type: 'ok',
           text: `${res.status?.modelName || 'DWARF'} 시뮬레이션 모드로 연결했습니다.`,
@@ -902,7 +906,8 @@ export function useDwarfController(
       }),
     });
     if (res?.ok) {
-      setStreamRefreshToken((t) => t + 1);
+      setTeleRefreshToken((t) => t + 1);
+      setWideRefreshToken((t) => t + 1);
       setActionNotice({
         type: 'ok',
         text: `${res.status?.modelName || 'DWARF'} 연결을 완전히 초기화하고 망원·광각 파라미터를 다시 적용했습니다.`,
@@ -1114,7 +1119,7 @@ export function useDwarfController(
         }),
       });
       if (res?.ok) {
-        setStreamRefreshToken((t) => t + 1);
+        setTeleRefreshToken((t) => t + 1);
         setActionNotice({
           type: 'ok',
           text: `망원(롱포커스) 파라미터 적용: ${expMode === 'auto' ? 'AE(자동)' : `${exposure}s`} · G${gain} · ${stackCount}장`,
@@ -1147,7 +1152,7 @@ export function useDwarfController(
         }),
       });
       if (res?.ok) {
-        setStreamRefreshToken((t) => t + 1);
+        setWideRefreshToken((t) => t + 1);
         setActionNotice({
           type: 'ok',
           text: `광각(Wide) 파라미터 적용: ${expMode === 'auto' ? 'AE(자동)' : `${exposure}s`} · G${gain} · ${stackCount}장`,
@@ -1179,7 +1184,8 @@ export function useDwarfController(
       }),
     });
     if (res?.ok) {
-      setStreamRefreshToken((t) => t + 1);
+      setTeleRefreshToken((t) => t + 1);
+      setWideRefreshToken((t) => t + 1);
       setActionNotice({
         type: 'ok',
         text: `망원(${prefs.teleExpMode === 'auto' ? 'AE' : `${prefs.exposure}s`} G${prefs.gain}) · 광각(${prefs.wideExpMode === 'auto' ? 'AE' : `${prefs.wideExposure}s`} G${prefs.wideGain}) 동시 적용 완료`,
@@ -1220,14 +1226,36 @@ export function useDwarfController(
         return true;
       }
       if (channel === 'wide') {
-        return await applyWideCaptureParams({ expMode: nextExpMode });
+        const applied = status.lastWideCaptureParams;
+        return await applyWideCaptureParams({
+          exposure: applied?.exposureName ?? prefs.wideExposure,
+          expMode: nextExpMode,
+          gain: applied?.gain ?? prefs.wideGain,
+          stackCount: applied?.stackCount ?? prefs.wideStackCount,
+        });
       }
-      return await applyCaptureParams({ expMode: nextExpMode });
+      const applied = status.lastCaptureParams;
+      return await applyCaptureParams({
+        exposure: applied?.exposureName ?? prefs.exposure,
+        expMode: nextExpMode,
+        gain: applied?.gain ?? prefs.gain,
+        filterKey: applied?.filterKey ?? prefs.filterKey,
+        stackCount: applied?.stackCount ?? prefs.stackCount,
+      });
     },
     [
       prefs.teleExpMode,
       prefs.wideExpMode,
+      prefs.exposure,
+      prefs.gain,
+      prefs.filterKey,
+      prefs.stackCount,
+      prefs.wideExposure,
+      prefs.wideGain,
+      prefs.wideStackCount,
       status.connectionState,
+      status.lastCaptureParams,
+      status.lastWideCaptureParams,
       applyCaptureParams,
       applyWideCaptureParams,
     ]
@@ -1355,7 +1383,6 @@ export function useDwarfController(
           expMode: nextTeleExpMode,
         });
       }
-      setStreamRefreshToken((t) => t + 1);
       setActionNotice({
         type: 'ok',
         text: `${modeLabelMap[mode]} 모드 전환 완료`,
@@ -1418,15 +1445,21 @@ export function useDwarfController(
           ? prev
           : { ...prev, activeCameraChannel: nextChannel }
       );
-      if (status.connectionState !== 'connected') {
+      if (status.connectionState !== 'connected' || status.isSimulated) {
         return true;
       }
-      if (nextChannel === 'wide') {
-        return await applyWideCaptureParams();
+      try {
+        await fetch('/api/dwarf/stream/open', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ channel: nextChannel, applyParams: true }),
+        });
+      } catch {
+        // non-fatal wake failure; stream client will still connect cleanly
       }
-      return await applyCaptureParams();
+      return true;
     },
-    [status.connectionState, applyCaptureParams, applyWideCaptureParams]
+    [status.connectionState, status.isSimulated]
   );
 
   const startCapture = useCallback(
@@ -1786,6 +1819,8 @@ export function useDwarfController(
     triggerGeneralShoot,
     switchCameraChannel,
     streamRefreshToken,
+    teleRefreshToken,
+    wideRefreshToken,
     startCapture,
     stopCapture,
     listDarks,

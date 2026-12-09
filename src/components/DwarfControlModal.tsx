@@ -161,6 +161,8 @@ export interface DwarfControlModalProps {
   ) => Promise<boolean>;
   onSwitchCameraChannel?: (next: 'tele' | 'wide') => Promise<boolean>;
   streamRefreshToken?: number;
+  teleRefreshToken?: number;
+  wideRefreshToken?: number;
   onStartCapture: () => Promise<boolean>;
   onStopCapture: () => Promise<boolean>;
   onListDarks: (wide?: boolean) => Promise<boolean>;
@@ -244,6 +246,8 @@ export function DwarfControlModal({
   onTriggerGeneralShoot,
   onSwitchCameraChannel,
   streamRefreshToken = 0,
+  teleRefreshToken,
+  wideRefreshToken,
   onStartCapture,
   onStopCapture,
   onListDarks,
@@ -269,6 +273,7 @@ export function DwarfControlModal({
 }: DwarfControlModalProps) {
   const ui = getUiTheme(theme);
   const [activeTab, setActiveTab] = useState<'goto' | 'capture' | 'motor' | 'dark'>('capture');
+  const [paramLensTab, setParamLensTab] = useState<'tele' | 'wide'>('tele');
   const [hostLabelInput, setHostLabelInput] = useState('');
   const [manualTargetName, setManualTargetName] = useState('M 42');
   const [manualRaHours, setManualRaHours] = useState('5.5881');
@@ -403,7 +408,7 @@ export function DwarfControlModal({
   const wideGains =
     status.wideGains && status.wideGains.length > 0 ? status.wideGains : status.gains;
   const longExposures = status.exposures.filter((e) => e.seconds >= 0.5 || e.name === '1/30');
-  const activeLens: 'tele' | 'wide' = prefs.activeCameraChannel === 'wide' ? 'wide' : 'tele';
+  const monitorChannel: 'tele' | 'wide' = prefs.activeCameraChannel === 'wide' ? 'wide' : 'tele';
   const teleExpRangeLabel =
     teleExposures.length > 0
       ? `${teleExposures[0].name}s~${teleExposures[teleExposures.length - 1].name}s`
@@ -415,7 +420,27 @@ export function DwarfControlModal({
   const teleGainMax = teleGains.length > 0 ? teleGains[teleGains.length - 1].value : 240;
   const wideGainMax = wideGains.length > 0 ? wideGains[wideGains.length - 1].value : 240;
 
-  const handleSelectLensChannel = (next: 'tele' | 'wide') => {
+  const isTeleParamDirty = Boolean(
+    isConnected &&
+      status.lastCaptureParams &&
+      (status.lastCaptureParams.exposureName !== prefs.exposure ||
+        status.lastCaptureParams.expMode !== prefs.teleExpMode ||
+        status.lastCaptureParams.gain !== prefs.gain ||
+        status.lastCaptureParams.filterKey !== prefs.filterKey ||
+        status.lastCaptureParams.stackCount !== prefs.stackCount)
+  );
+  const isWideParamDirty = Boolean(
+    isConnected &&
+      status.lastWideCaptureParams &&
+      (status.lastWideCaptureParams.exposureName !== prefs.wideExposure ||
+        status.lastWideCaptureParams.expMode !== prefs.wideExpMode ||
+        status.lastWideCaptureParams.gain !== prefs.wideGain ||
+        status.lastWideCaptureParams.stackCount !== prefs.wideStackCount)
+  );
+  const isActiveParamDirty = paramLensTab === 'wide' ? isWideParamDirty : isTeleParamDirty;
+
+  // Switching Monitor Main/PIP never mutates Parameter editing tabs or applies draft prefs
+  const handleSwapMonitorChannel = (next: 'tele' | 'wide') => {
     if (onSwitchCameraChannel) {
       void onSwitchCameraChannel(next);
     } else {
@@ -1520,10 +1545,12 @@ export function DwarfControlModal({
                     activeMode={prefs.shootingMode}
                     generalSubMode={prefs.generalSubMode}
                     starTrailDurationMin={prefs.starTrailDurationMin}
-                    mainChannel={activeLens}
-                    onMainChannelChange={handleSelectLensChannel}
+                    mainChannel={monitorChannel}
+                    onMainChannelChange={handleSwapMonitorChannel}
                     onToggleExpMode={onToggleExposureMode}
                     streamRefreshToken={streamRefreshToken}
+                    teleRefreshToken={teleRefreshToken}
+                    wideRefreshToken={wideRefreshToken}
                     busyAction={busyAction}
                     onOpenCameraStream={onOpenCameraStream}
                     onSaveLiveSnapshot={onSaveLiveSnapshot}
@@ -1587,23 +1614,22 @@ export function DwarfControlModal({
                 className={`p-2.5 border space-y-2.5 ${ui.panelMuted} ${ui.border}`}
                 style={{ borderRadius: '6px' }}
               >
-                {/* Dual-lens (Tele / Wide) Parameter Header synced with Main/PIP Monitor */}
+                {/* Independent Dual-lens (Tele / Wide) Parameter Editor (does not switch Monitor above) */}
                 <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-current/10">
                   <div className="flex items-center gap-1.5">
                     <div
                       className={`inline-flex border overflow-hidden ${ui.border}`}
                       style={{ borderRadius: '4px' }}
                       role="tablist"
-                      aria-label="카메라 파라미터 선택"
+                      aria-label="카메라 파라미터 편집 탭"
                     >
                       <button
                         type="button"
                         role="tab"
-                        aria-selected={activeLens === 'tele'}
-                        disabled={Boolean(busyAction)}
-                        onClick={() => handleSelectLensChannel('tele')}
-                        className={`px-2.5 py-1 text-[10.5px] font-semibold cursor-pointer disabled:opacity-60 transition-colors ${
-                          activeLens === 'tele' ? ui.buttonActive : ui.buttonIdle
+                        aria-selected={paramLensTab === 'tele'}
+                        onClick={() => setParamLensTab('tele')}
+                        className={`px-2.5 py-1 text-[10.5px] font-semibold cursor-pointer transition-colors ${
+                          paramLensTab === 'tele' ? ui.buttonActive : ui.buttonIdle
                         }`}
                       >
                         망원 (롱포커스)
@@ -1611,18 +1637,17 @@ export function DwarfControlModal({
                       <button
                         type="button"
                         role="tab"
-                        aria-selected={activeLens === 'wide'}
-                        disabled={Boolean(busyAction)}
-                        onClick={() => handleSelectLensChannel('wide')}
-                        className={`px-2.5 py-1 text-[10.5px] font-semibold border-l cursor-pointer disabled:opacity-60 transition-colors ${ui.border} ${
-                          activeLens === 'wide' ? ui.buttonActive : ui.buttonIdle
+                        aria-selected={paramLensTab === 'wide'}
+                        onClick={() => setParamLensTab('wide')}
+                        className={`px-2.5 py-1 text-[10.5px] font-semibold border-l cursor-pointer transition-colors ${ui.border} ${
+                          paramLensTab === 'wide' ? ui.buttonActive : ui.buttonIdle
                         }`}
                       >
                         광각 (Wide)
                       </button>
                     </div>
                     <span className={`text-[9.5px] font-mono tabular-nums ${ui.textMuted}`}>
-                      {activeLens === 'tele'
+                      {paramLensTab === 'tele'
                         ? `범위 ${teleExpRangeLabel} · G 0~${teleGainMax}`
                         : `범위 ${wideExpRangeLabel} · G 0~${wideGainMax}`}
                     </span>
@@ -1630,11 +1655,11 @@ export function DwarfControlModal({
 
                   <div className={`text-[9.5px] font-mono tabular-nums flex flex-wrap items-center gap-2 ${ui.textMuted}`}>
                     <span>
-                      망원:{' '}
+                      모니터 적용값 — 망원:{' '}
                       <strong className={ui.textSecondary}>
                         {status.lastCaptureParams
                           ? `${status.lastCaptureParams.expMode === 'auto' ? 'AE' : `${status.lastCaptureParams.exposureName}s`} G${status.lastCaptureParams.gain}`
-                          : `${prefs.teleExpMode === 'auto' ? 'AE' : `${prefs.exposure}s`} G${prefs.gain}`}
+                          : '미적용'}
                       </strong>
                     </span>
                     <span aria-hidden="true">·</span>
@@ -1643,14 +1668,14 @@ export function DwarfControlModal({
                       <strong className={ui.textSecondary}>
                         {status.lastWideCaptureParams
                           ? `${status.lastWideCaptureParams.expMode === 'auto' ? 'AE' : `${status.lastWideCaptureParams.exposureName}s`} G${status.lastWideCaptureParams.gain}`
-                          : `${prefs.wideExpMode === 'auto' ? 'AE' : `${prefs.wideExposure}s`} G${prefs.wideGain}`}
+                          : '미적용'}
                       </strong>
                     </span>
                   </div>
                 </div>
 
-                {/* Active Lens Parameter Inputs */}
-                {activeLens === 'tele' ? (
+                {/* Active Parameter Editing Tab Inputs (draft until Apply is clicked) */}
+                {paramLensTab === 'tele' ? (
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                     <div>
                       <div className="flex items-center justify-between gap-1 mb-1">
@@ -1659,18 +1684,13 @@ export function DwarfControlModal({
                         </label>
                         <button
                           type="button"
-                          disabled={Boolean(busyAction)}
-                          onClick={() => {
-                            if (onToggleExposureMode) {
-                              void onToggleExposureMode('tele');
-                            } else {
-                              onChangePrefs((prev) => ({
-                                ...prev,
-                                teleExpMode: prev.teleExpMode === 'auto' ? 'manual' : 'auto',
-                              }));
-                            }
-                          }}
-                          title="망원 자동 노출(AE) / 수동 셔터 전환"
+                          onClick={() =>
+                            onChangePrefs((prev) => ({
+                              ...prev,
+                              teleExpMode: prev.teleExpMode === 'auto' ? 'manual' : 'auto',
+                            }))
+                          }
+                          title="망원 자동 노출(AE) / 수동 셔터 선택 (적용 버튼으로 모니터 반영)"
                           className={`px-1.5 py-[1px] border font-mono text-[9px] font-semibold flex items-center gap-0.5 cursor-pointer ${
                             prefs.teleExpMode === 'auto' ? ui.buttonActive : ui.buttonIdle
                           }`}
@@ -1765,18 +1785,13 @@ export function DwarfControlModal({
                         </label>
                         <button
                           type="button"
-                          disabled={Boolean(busyAction)}
-                          onClick={() => {
-                            if (onToggleExposureMode) {
-                              void onToggleExposureMode('wide');
-                            } else {
-                              onChangePrefs((prev) => ({
-                                ...prev,
-                                wideExpMode: prev.wideExpMode === 'auto' ? 'manual' : 'auto',
-                              }));
-                            }
-                          }}
-                          title="광각 자동 노출(AE) / 수동 셔터 전환"
+                          onClick={() =>
+                            onChangePrefs((prev) => ({
+                              ...prev,
+                              wideExpMode: prev.wideExpMode === 'auto' ? 'manual' : 'auto',
+                            }))
+                          }
+                          title="광각 자동 노출(AE) / 수동 셔터 선택 (적용 버튼으로 모니터 반영)"
                           className={`px-1.5 py-[1px] border font-mono text-[9px] font-semibold flex items-center gap-0.5 cursor-pointer ${
                             prefs.wideExpMode === 'auto' ? ui.buttonActive : ui.buttonIdle
                           }`}
@@ -1858,16 +1873,18 @@ export function DwarfControlModal({
                     type="button"
                     disabled={!isConnected || Boolean(busyAction)}
                     onClick={() =>
-                      activeLens === 'wide' && onApplyWideCaptureParams
+                      paramLensTab === 'wide' && onApplyWideCaptureParams
                         ? void onApplyWideCaptureParams()
                         : void onApplyCaptureParams()
                     }
-                    className={`px-3 py-1.5 border font-semibold cursor-pointer disabled:opacity-45 ${ui.buttonIdle}`}
+                    className={`px-3 py-1.5 border font-semibold cursor-pointer disabled:opacity-45 ${
+                      isActiveParamDirty ? ui.buttonActive : ui.buttonIdle
+                    }`}
                     style={{ borderRadius: '4px' }}
                   >
                     {busyAction === 'params' || busyAction === 'paramsWide'
                       ? '적용 중...'
-                      : activeLens === 'tele'
+                      : paramLensTab === 'tele'
                       ? '망원 파라미터 적용'
                       : '광각 파라미터 적용'}
                   </button>
@@ -1890,12 +1907,12 @@ export function DwarfControlModal({
                       <button
                         type="button"
                         disabled={!isConnected || Boolean(busyAction)}
-                        onClick={() => void onTriggerGeneralShoot('photo', activeLens)}
+                        onClick={() => void onTriggerGeneralShoot('photo', monitorChannel)}
                         className={`px-3.5 py-1.5 border font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-45 ${ui.buttonActive}`}
                         style={{ borderRadius: '4px' }}
                       >
                         <Camera className="w-3.5 h-3.5" />
-                        <span>{activeLens === 'wide' ? '광각 사진 촬영' : '망원 사진 촬영'}</span>
+                        <span>{monitorChannel === 'wide' ? '광각 사진 촬영' : '망원 사진 촬영'}</span>
                       </button>
                     ) : prefs.generalSubMode === 'burst' ? (
                       <button
@@ -1904,7 +1921,7 @@ export function DwarfControlModal({
                         onClick={() =>
                           void onTriggerGeneralShoot(
                             status.isBursting ? 'burst_stop' : 'burst_start',
-                            activeLens
+                            monitorChannel
                           )
                         }
                         className={`px-3.5 py-1.5 border font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-45 ${ui.buttonActive}`}
@@ -1929,7 +1946,7 @@ export function DwarfControlModal({
                         onClick={() =>
                           void onTriggerGeneralShoot(
                             status.isRecording ? 'record_stop' : 'record_start',
-                            activeLens
+                            monitorChannel
                           )
                         }
                         className={`px-3.5 py-1.5 border font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-45 ${ui.buttonActive}`}
@@ -1954,7 +1971,7 @@ export function DwarfControlModal({
                         onClick={() =>
                           void onTriggerGeneralShoot(
                             status.isTimelapsing ? 'timelapse_stop' : 'timelapse_start',
-                            activeLens
+                            monitorChannel
                           )
                         }
                         className={`px-3.5 py-1.5 border font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-45 ${ui.buttonActive}`}
@@ -2007,11 +2024,19 @@ export function DwarfControlModal({
                     </button>
                   )}
 
+                  {isActiveParamDirty && (
+                    <span className={`text-[10px] font-medium ${ui.accentText}`}>
+                      · {paramLensTab === 'wide' ? '광각' : '망원'} 변경 미적용
+                    </span>
+                  )}
+
                   {prefs.shootingMode !== 'general' ? (
                     <span className={`text-[10px] font-mono tabular-nums ${ui.textMuted}`}>
                       진행: {status.stackedCount} 스택 / {status.currentFrameCount} 촬영 (목표{' '}
                       {status.totalFrameCount ||
-                        (activeLens === 'wide' ? prefs.wideStackCount : prefs.stackCount)}
+                        (monitorChannel === 'wide'
+                          ? status.lastWideCaptureParams?.stackCount ?? prefs.wideStackCount
+                          : status.lastCaptureParams?.stackCount ?? prefs.stackCount)}
                       장)
                     </span>
                   ) : (
@@ -2022,7 +2047,7 @@ export function DwarfControlModal({
                         ? '● 연사 촬영 중'
                         : status.isTimelapsing
                         ? `● 타임랩스 진행 중 (${prefs.timelapseIntervalSec}s · ${prefs.timelapseCount}매)`
-                        : `일반 모드 (${activeLens === 'wide' ? '광각' : '망원'}) 대기`}
+                        : `일반 모드 (${monitorChannel === 'wide' ? '광각' : '망원'}) 대기`}
                     </span>
                   )}
                 </div>

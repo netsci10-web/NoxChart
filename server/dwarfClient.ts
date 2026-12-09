@@ -3847,6 +3847,7 @@ export class DwarfScopeManager extends EventEmitter {
               this.state.lastCaptureParams
                 ? {
                     exposure: this.state.lastCaptureParams.exposureName,
+                    expMode: this.state.lastCaptureParams.expMode,
                     gain: this.state.lastCaptureParams.gain,
                     filterKey: this.state.lastCaptureParams.filterKey,
                     stackCount: this.state.lastCaptureParams.stackCount,
@@ -3859,6 +3860,7 @@ export class DwarfScopeManager extends EventEmitter {
               this.state.lastWideCaptureParams
                 ? {
                     exposure: this.state.lastWideCaptureParams.exposureName,
+                    expMode: this.state.lastWideCaptureParams.expMode,
                     gain: this.state.lastWideCaptureParams.gain,
                     stackCount: this.state.lastWideCaptureParams.stackCount,
                   }

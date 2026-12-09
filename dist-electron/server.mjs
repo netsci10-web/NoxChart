@@ -3681,6 +3681,7 @@ var DwarfScopeManager = class extends EventEmitter {
             const teleCfg = this.resolveTeleParamsForModel(
               this.state.lastCaptureParams ? {
                 exposure: this.state.lastCaptureParams.exposureName,
+                expMode: this.state.lastCaptureParams.expMode,
                 gain: this.state.lastCaptureParams.gain,
                 filterKey: this.state.lastCaptureParams.filterKey,
                 stackCount: this.state.lastCaptureParams.stackCount
@@ -3691,6 +3692,7 @@ var DwarfScopeManager = class extends EventEmitter {
             const wideCfg = this.resolveWideParamsForModel(
               this.state.lastWideCaptureParams ? {
                 exposure: this.state.lastWideCaptureParams.exposureName,
+                expMode: this.state.lastWideCaptureParams.expMode,
                 gain: this.state.lastWideCaptureParams.gain,
                 stackCount: this.state.lastWideCaptureParams.stackCount
               } : this.pendingInitWideParams

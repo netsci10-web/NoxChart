@@ -68,6 +68,8 @@ export interface DwarfLiveMonitorViewProps {
   onMainChannelChange?: (next: 'tele' | 'wide') => Promise<boolean> | void;
   onToggleExpMode?: (channel: 'tele' | 'wide') => Promise<boolean> | void;
   streamRefreshToken?: number;
+  teleRefreshToken?: number;
+  wideRefreshToken?: number;
   busyAction?: string | null;
   onOpenCameraStream?: (
     channel: 'tele' | 'wide' | 'both',
@@ -97,6 +99,8 @@ export function DwarfLiveMonitorView({
   onMainChannelChange,
   onToggleExpMode,
   streamRefreshToken = 0,
+  teleRefreshToken,
+  wideRefreshToken,
   busyAction = null,
   onOpenCameraStream,
   onSaveLiveSnapshot,
@@ -117,18 +121,34 @@ export function DwarfLiveMonitorView({
     return () => window.clearInterval(timer);
   }, []);
 
+  const appliedTele = status.lastCaptureParams;
+  const appliedWide = status.lastWideCaptureParams;
   const activeExpMode: DwarfExposureMode =
-    mainChannel === 'wide' ? wideExpMode : expMode;
+    mainChannel === 'wide'
+      ? appliedWide?.expMode ?? wideExpMode
+      : appliedTele?.expMode ?? expMode;
   const activeExposureLabel =
-    mainChannel === 'wide' ? wideExposureLabel ?? exposureLabel : exposureLabel;
+    mainChannel === 'wide'
+      ? appliedWide?.exposureName ?? wideExposureLabel ?? exposureLabel
+      : appliedTele?.exposureName ?? exposureLabel;
   const activeGainValue =
-    mainChannel === 'wide' ? wideGainValue ?? gainValue : gainValue;
+    mainChannel === 'wide'
+      ? appliedWide?.gain ?? wideGainValue ?? gainValue
+      : appliedTele?.gain ?? gainValue;
+  const activeFilterKey = appliedTele?.filterKey ?? filterKey;
   const activeTargetStackCount =
-    mainChannel === 'wide' ? wideTargetStackCount ?? targetStackCount : targetStackCount;
-  const resolvedMode: DwarfShootingModeKey = activeMode ?? status.activeMode ?? 'deep_sky';
-  const resolvedGeneralSub: DwarfGeneralSubMode =
-    generalSubMode ?? status.generalSubMode ?? 'photo';
-  const resolvedStarTrailMin = starTrailDurationMin ?? status.starTrailDurationMin ?? 120;
+    mainChannel === 'wide'
+      ? appliedWide?.stackCount ?? wideTargetStackCount ?? targetStackCount
+      : appliedTele?.stackCount ?? targetStackCount;
+  const resolvedMode: DwarfShootingModeKey = isConnected
+    ? status.activeMode
+    : activeMode ?? status.activeMode ?? 'deep_sky';
+  const resolvedGeneralSub: DwarfGeneralSubMode = isConnected
+    ? status.generalSubMode
+    : generalSubMode ?? status.generalSubMode ?? 'photo';
+  const resolvedStarTrailMin = isConnected
+    ? status.starTrailDurationMin
+    : starTrailDurationMin ?? status.starTrailDurationMin ?? 120;
   const activeShutterDisplay =
     activeExpMode === 'auto' ? 'AE' : `${activeExposureLabel}s`;
   const activeTempC =
@@ -211,23 +231,57 @@ export function DwarfLiveMonitorView({
     };
   }, [isConnected, status.isSimulated, onOpenCameraStream]);
 
-  // Immediately reconnect / redraw Main & PIP whenever Tele or Wide parameters are applied
+  const prevTeleTokenRef = useRef<number>(teleRefreshToken ?? 0);
+  const prevWideTokenRef = useRef<number>(wideRefreshToken ?? 0);
+  const prevCombinedTokenRef = useRef<number>(streamRefreshToken);
+
+  const refreshChannelView = useCallback(
+    (targetChannel: 'tele' | 'wide') => {
+      consecutiveErrorsRef.current = 0;
+      setAutoFallbackNotice(false);
+      if (mainChannel === targetChannel) {
+        if (effectiveMainMode === 'stream') {
+          setMainReconnecting(true);
+          setStreamNonce((n) => n + 1);
+        } else {
+          const seq = ++mainPollSeqRef.current;
+          setMainPollUrl(`/api/dwarf/stream-snapshot/${mainChannel}?t=${Date.now()}_${seq}`);
+        }
+      }
+      if (showPip && pipChannel === targetChannel) {
+        const pSeq = ++pipPollSeqRef.current;
+        setPipUrl(`/api/dwarf/stream-snapshot/${pipChannel}?t=${Date.now()}_${pSeq}`);
+      }
+    },
+    [effectiveMainMode, mainChannel, pipChannel, showPip]
+  );
+
+  // Immediately reconnect / redraw ONLY the specific lens channel whose parameters were applied
   useEffect(() => {
-    if (!isConnected || streamRefreshToken <= 0) return;
-    consecutiveErrorsRef.current = 0;
-    setAutoFallbackNotice(false);
-    if (effectiveMainMode === 'stream') {
-      setMainReconnecting(true);
-      setStreamNonce((n) => n + 1);
-    } else {
-      const seq = ++mainPollSeqRef.current;
-      setMainPollUrl(`/api/dwarf/stream-snapshot/${mainChannel}?t=${Date.now()}_${seq}`);
+    if (teleRefreshToken !== undefined || wideRefreshToken !== undefined) {
+      const nextTele = teleRefreshToken ?? 0;
+      const nextWide = wideRefreshToken ?? 0;
+      const teleChanged = nextTele !== prevTeleTokenRef.current;
+      const wideChanged = nextWide !== prevWideTokenRef.current;
+      prevTeleTokenRef.current = nextTele;
+      prevWideTokenRef.current = nextWide;
+      if (!isConnected) return;
+      if (teleChanged) refreshChannelView('tele');
+      if (wideChanged) refreshChannelView('wide');
+      return;
     }
-    if (showPip) {
-      const pSeq = ++pipPollSeqRef.current;
-      setPipUrl(`/api/dwarf/stream-snapshot/${pipChannel}?t=${Date.now()}_${pSeq}`);
-    }
-  }, [isConnected, streamRefreshToken, effectiveMainMode, mainChannel, pipChannel, showPip]);
+    const combinedChanged = streamRefreshToken !== prevCombinedTokenRef.current;
+    prevCombinedTokenRef.current = streamRefreshToken;
+    if (!isConnected || !combinedChanged || streamRefreshToken <= 0) return;
+    refreshChannelView('tele');
+    refreshChannelView('wide');
+  }, [
+    isConnected,
+    teleRefreshToken,
+    wideRefreshToken,
+    streamRefreshToken,
+    refreshChannelView,
+  ]);
 
   // Continuous non-overlapping polling for Main (when simulated OR in stable polling mode)
   useEffect(() => {
@@ -813,7 +867,7 @@ export function DwarfLiveMonitorView({
 
             {mainChannel === 'tele' && (
               <span className="font-sans font-semibold opacity-90">
-                {formatFilterShortLabel(filterKey)}
+                {formatFilterShortLabel(activeFilterKey)}
               </span>
             )}
 

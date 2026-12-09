@@ -10407,6 +10407,8 @@ export default function App() {
               onTriggerGeneralShoot={dwarf.triggerGeneralShoot}
               onSwitchCameraChannel={dwarf.switchCameraChannel}
               streamRefreshToken={dwarf.streamRefreshToken}
+              teleRefreshToken={dwarf.teleRefreshToken}
+              wideRefreshToken={dwarf.wideRefreshToken}
               onStartCapture={() => dwarf.startCapture()}
               onStopCapture={dwarf.stopCapture}
               onListDarks={dwarf.listDarks}
