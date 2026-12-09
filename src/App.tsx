@@ -10400,6 +10400,10 @@ export default function App() {
               onGotoTarget={dwarf.gotoTarget}
               onStopGoto={dwarf.stopGoto}
               onApplyCaptureParams={() => dwarf.applyCaptureParams()}
+              onApplyWideCaptureParams={() => dwarf.applyWideCaptureParams()}
+              onApplyBothCaptureParams={() => dwarf.applyBothCaptureParams()}
+              onSwitchCameraChannel={dwarf.switchCameraChannel}
+              streamRefreshToken={dwarf.streamRefreshToken}
               onStartCapture={() => dwarf.startCapture()}
               onStopCapture={dwarf.stopCapture}
               onListDarks={dwarf.listDarks}

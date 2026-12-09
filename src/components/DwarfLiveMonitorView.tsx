@@ -18,10 +18,17 @@ export interface DwarfLiveMonitorViewProps {
   exposureLabel: string;
   gainValue: number;
   targetStackCount: number;
+  wideExposureLabel?: string;
+  wideGainValue?: number;
+  wideTargetStackCount?: number;
+  mainChannel?: 'tele' | 'wide';
+  onMainChannelChange?: (next: 'tele' | 'wide') => Promise<boolean> | void;
+  streamRefreshToken?: number;
   busyAction?: string | null;
   onOpenCameraStream?: (
     channel: 'tele' | 'wide' | 'both',
-    silent?: boolean
+    silent?: boolean,
+    applyParams?: boolean
   ) => Promise<boolean>;
   onSaveLiveSnapshot?: (channel: 'tele' | 'wide') => Promise<boolean>;
 }
@@ -33,6 +40,12 @@ export function DwarfLiveMonitorView({
   exposureLabel,
   gainValue,
   targetStackCount,
+  wideExposureLabel,
+  wideGainValue,
+  wideTargetStackCount,
+  mainChannel: controlledMainChannel,
+  onMainChannelChange,
+  streamRefreshToken = 0,
   busyAction = null,
   onOpenCameraStream,
   onSaveLiveSnapshot,
@@ -40,10 +53,18 @@ export function DwarfLiveMonitorView({
   const ui = getUiTheme(theme);
   const isConnected = status.connectionState === 'connected';
 
-  // Main + PIP dual-camera layout (just like the official DWARF mini app)
-  const [mainChannel, setMainChannel] = useState<'tele' | 'wide'>('tele');
+  // Main + PIP dual-camera layout (synced with parent camera channel when controlled)
+  const [internalMainChannel, setInternalMainChannel] = useState<'tele' | 'wide'>('tele');
+  const mainChannel: 'tele' | 'wide' = controlledMainChannel ?? internalMainChannel;
   const pipChannel: 'tele' | 'wide' = mainChannel === 'tele' ? 'wide' : 'tele';
   const [showPip, setShowPip] = useState(true);
+
+  const activeExposureLabel =
+    mainChannel === 'wide' ? wideExposureLabel ?? exposureLabel : exposureLabel;
+  const activeGainValue =
+    mainChannel === 'wide' ? wideGainValue ?? gainValue : gainValue;
+  const activeTargetStackCount =
+    mainChannel === 'wide' ? wideTargetStackCount ?? targetStackCount : targetStackCount;
 
   const [feedMode, setFeedMode] = useState<'stream' | 'poll'>('stream');
   const [streamNonce, setStreamNonce] = useState(1);
@@ -94,7 +115,7 @@ export function DwarfLiveMonitorView({
     }
   }, [isConnected]);
 
-  // On connect (real hardware), wake BOTH Tele & Wide cameras with MJPEG encoding
+  // On connect (real hardware), wake BOTH Tele & Wide cameras and apply saved parameters
   useEffect(() => {
     if (!isConnected || status.isSimulated) return;
     let cancelled = false;
@@ -103,7 +124,7 @@ export function DwarfLiveMonitorView({
 
     const wakeBoth = async () => {
       if (onOpenCameraStream) {
-        await onOpenCameraStream('both', true).catch(() => false);
+        await onOpenCameraStream('both', true, true).catch(() => false);
       }
       if (!cancelled && mountedRef.current) {
         setStreamNonce((n) => n + 1);
@@ -115,6 +136,24 @@ export function DwarfLiveMonitorView({
       cancelled = true;
     };
   }, [isConnected, status.isSimulated, onOpenCameraStream]);
+
+  // Immediately reconnect / redraw Main & PIP whenever Tele or Wide parameters are applied
+  useEffect(() => {
+    if (!isConnected || streamRefreshToken <= 0) return;
+    consecutiveErrorsRef.current = 0;
+    setAutoFallbackNotice(false);
+    if (effectiveMainMode === 'stream') {
+      setMainReconnecting(true);
+      setStreamNonce((n) => n + 1);
+    } else {
+      const seq = ++mainPollSeqRef.current;
+      setMainPollUrl(`/api/dwarf/stream-snapshot/${mainChannel}?t=${Date.now()}_${seq}`);
+    }
+    if (showPip) {
+      const pSeq = ++pipPollSeqRef.current;
+      setPipUrl(`/api/dwarf/stream-snapshot/${pipChannel}?t=${Date.now()}_${pSeq}`);
+    }
+  }, [isConnected, streamRefreshToken, effectiveMainMode, mainChannel, pipChannel, showPip]);
 
   // Continuous non-overlapping polling for Main (when simulated OR in stable polling mode)
   useEffect(() => {
@@ -166,7 +205,7 @@ export function DwarfLiveMonitorView({
 
       if (cancelled || !mountedRef.current) return;
       if (pollFailures > 0 && pollFailures % 3 === 0 && !status.isSimulated && onOpenCameraStream) {
-        await onOpenCameraStream(mainChannel, true).catch(() => false);
+        await onOpenCameraStream(mainChannel, true, true).catch(() => false);
       }
       const nextDelay =
         pollFailures > 0
@@ -232,9 +271,9 @@ export function DwarfLiveMonitorView({
       });
 
       if (cancelled || !mountedRef.current) return;
-      if (pipFailures === 2 && !status.isSimulated && onOpenCameraStream) {
-        // Wake secondary camera (e.g. wide) if its :8092 stream wasn't active yet
-        await onOpenCameraStream(pipChannel, true).catch(() => false);
+      if (pipFailures > 0 && pipFailures % 2 === 0 && !status.isSimulated && onOpenCameraStream) {
+        // Wake secondary camera (e.g. wide) & re-apply its saved params if its :8092 stream wasn't active yet
+        await onOpenCameraStream(pipChannel, true, true).catch(() => false);
       }
       const nextDelay =
         pipFailures > 0
@@ -301,7 +340,7 @@ export function DwarfLiveMonitorView({
       retryTimerRef.current = null;
       if (!mountedRef.current || !isConnected) return;
       if (onOpenCameraStream) {
-        await onOpenCameraStream(mainChannel, true).catch(() => false);
+        await onOpenCameraStream(mainChannel, true, true).catch(() => false);
       }
       if (mountedRef.current) {
         setStreamNonce((n) => n + 1);
@@ -316,7 +355,9 @@ export function DwarfLiveMonitorView({
     // Keep existing PIP frame as instant placeholder while swapping so there is zero harsh flash
     const prevMainPoll = mainPollUrl;
     const prevPip = pipUrl;
-    setMainChannel(nextMain);
+    if (controlledMainChannel === undefined) {
+      setInternalMainChannel(nextMain);
+    }
     if (effectiveMainMode === 'poll') {
       setMainPollUrl(prevPip);
       setMainReady(Boolean(prevPip));
@@ -330,17 +371,22 @@ export function DwarfLiveMonitorView({
       window.clearTimeout(retryTimerRef.current);
       retryTimerRef.current = null;
     }
-    if (isConnected && !status.isSimulated && onOpenCameraStream) {
-      void onOpenCameraStream(nextMain, true).finally(() => {
-        if (mountedRef.current) {
-          setStreamNonce((n) => n + 1);
-        }
-      });
-    } else {
-      setStreamNonce((n) => n + 1);
-    }
+
+    const applyAndReconnect = async () => {
+      if (onMainChannelChange) {
+        await Promise.resolve(onMainChannelChange(nextMain)).catch(() => undefined);
+      } else if (isConnected && !status.isSimulated && onOpenCameraStream) {
+        await onOpenCameraStream(nextMain, true, true).catch(() => false);
+      }
+      if (mountedRef.current) {
+        setStreamNonce((n) => n + 1);
+      }
+    };
+    void applyAndReconnect();
   }, [
     mainChannel,
+    controlledMainChannel,
+    onMainChannelChange,
     mainPollUrl,
     pipUrl,
     effectiveMainMode,
@@ -360,7 +406,7 @@ export function DwarfLiveMonitorView({
     }
     const run = async () => {
       if (onOpenCameraStream && !status.isSimulated) {
-        await onOpenCameraStream('both', true).catch(() => false);
+        await onOpenCameraStream('both', true, true).catch(() => false);
       }
       if (!mountedRef.current) return;
       if (effectiveMainMode === 'stream') {
@@ -571,19 +617,19 @@ export function DwarfLiveMonitorView({
                 ? `GoTo 이동 (${Math.round((status.gotoProgress ?? 0) * 100)}%)`
                 : status.captureState === 1
                 ? compact
-                  ? `스태킹 ${status.stackedCount}/${status.totalFrameCount || targetStackCount}`
-                  : `라이브 스태킹 ${status.stackedCount}/${status.totalFrameCount || targetStackCount}매 · ${exposureLabel}s G${gainValue}`
+                  ? `스태킹 ${status.stackedCount}/${status.totalFrameCount || activeTargetStackCount}`
+                  : `라이브 스태킹 ${status.stackedCount}/${status.totalFrameCount || activeTargetStackCount}매 · ${activeExposureLabel}s G${activeGainValue}`
                 : status.trackingState === 1
-                ? `추적 중 · ${exposureLabel}s G${gainValue}`
+                ? `추적 중 · ${activeExposureLabel}s G${activeGainValue}`
                 : status.isSimulated
-                ? `시뮬레이션 (#${mainFrameCount})`
+                ? `시뮬레이션 (#${mainFrameCount}) · ${activeExposureLabel}s G${activeGainValue}`
                 : mainReconnecting
                 ? '스트림 자동 재연결 중...'
                 : autoFallbackNotice
-                ? `안정 폴링 (#${mainFrameCount})`
+                ? `안정 폴링 (#${mainFrameCount}) · ${activeExposureLabel}s G${activeGainValue}`
                 : effectiveMainMode === 'poll'
-                ? `실시간 폴링 (#${mainFrameCount})`
-                : '실시간 스트림 (LIVE)'}
+                ? `실시간 폴링 (#${mainFrameCount}) · ${activeExposureLabel}s G${activeGainValue}`
+                : `LIVE · ${activeExposureLabel}s G${activeGainValue}`}
             </div>
 
             {/* Bottom-right Interactive PIP Thumbnail (Click to Swap Main ↔ PIP) */}

@@ -91,6 +91,10 @@ export interface DwarfControlModalProps {
   }) => Promise<boolean>;
   onStopGoto: () => Promise<boolean>;
   onApplyCaptureParams: () => Promise<boolean>;
+  onApplyWideCaptureParams?: () => Promise<boolean>;
+  onApplyBothCaptureParams?: () => Promise<boolean>;
+  onSwitchCameraChannel?: (next: 'tele' | 'wide') => Promise<boolean>;
+  streamRefreshToken?: number;
   onStartCapture: () => Promise<boolean>;
   onStopCapture: () => Promise<boolean>;
   onListDarks: (wide?: boolean) => Promise<boolean>;
@@ -124,7 +128,8 @@ export interface DwarfControlModalProps {
   onSaveAlbumPhoto?: (item: DwarfAlbumItem) => Promise<boolean>;
   onOpenCameraStream?: (
     channel: 'tele' | 'wide' | 'both',
-    silent?: boolean
+    silent?: boolean,
+    applyParams?: boolean
   ) => Promise<boolean>;
   onSaveLiveSnapshot?: (channel: 'tele' | 'wide') => Promise<boolean>;
   canPickNativeDirectory?: boolean;
@@ -166,6 +171,10 @@ export function DwarfControlModal({
   onGotoTarget,
   onStopGoto,
   onApplyCaptureParams,
+  onApplyWideCaptureParams,
+  onApplyBothCaptureParams,
+  onSwitchCameraChannel,
+  streamRefreshToken = 0,
   onStartCapture,
   onStopCapture,
   onListDarks,
@@ -308,8 +317,34 @@ export function DwarfControlModal({
       ? '연결 오류'
       : '연결 안 됨';
 
+  const teleExposures = status.exposures;
+  const teleGains = status.gains;
+  const wideExposures =
+    status.wideExposures && status.wideExposures.length > 0
+      ? status.wideExposures
+      : status.exposures.filter((e) => e.seconds <= 30);
+  const wideGains =
+    status.wideGains && status.wideGains.length > 0 ? status.wideGains : status.gains;
   const longExposures = status.exposures.filter((e) => e.seconds >= 0.5 || e.name === '1/30');
-  const gainOptions = status.gains.filter((g) => g.value === 0 || g.value >= 20);
+  const activeLens: 'tele' | 'wide' = prefs.activeCameraChannel === 'wide' ? 'wide' : 'tele';
+  const teleExpRangeLabel =
+    teleExposures.length > 0
+      ? `${teleExposures[0].name}s~${teleExposures[teleExposures.length - 1].name}s`
+      : '1/10000s~180s';
+  const wideExpRangeLabel =
+    wideExposures.length > 0
+      ? `${wideExposures[0].name}s~${wideExposures[wideExposures.length - 1].name}s`
+      : '1/10000s~30s';
+  const teleGainMax = teleGains.length > 0 ? teleGains[teleGains.length - 1].value : 240;
+  const wideGainMax = wideGains.length > 0 ? wideGains[wideGains.length - 1].value : 240;
+
+  const handleSelectLensChannel = (next: 'tele' | 'wide') => {
+    if (onSwitchCameraChannel) {
+      void onSwitchCameraChannel(next);
+    } else {
+      onChangePrefs((prev) => ({ ...prev, activeCameraChannel: next }));
+    }
+  };
 
   return (
     <div
@@ -1094,6 +1129,12 @@ export function DwarfControlModal({
                     exposureLabel={prefs.exposure}
                     gainValue={prefs.gain}
                     targetStackCount={prefs.stackCount}
+                    wideExposureLabel={prefs.wideExposure}
+                    wideGainValue={prefs.wideGain}
+                    wideTargetStackCount={prefs.wideStackCount}
+                    mainChannel={activeLens}
+                    onMainChannelChange={handleSelectLensChannel}
+                    streamRefreshToken={streamRefreshToken}
                     busyAction={busyAction}
                     onOpenCameraStream={onOpenCameraStream}
                     onSaveLiveSnapshot={onSaveLiveSnapshot}
@@ -1154,98 +1195,255 @@ export function DwarfControlModal({
               </div>
 
               <div
-                className={`p-2.5 border space-y-3 ${ui.panelMuted} ${ui.border}`}
+                className={`p-2.5 border space-y-2.5 ${ui.panelMuted} ${ui.border}`}
                 style={{ borderRadius: '6px' }}
               >
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                  <div>
-                    <label className={`block text-[9.5px] mb-1 ${ui.textMuted}`}>노출 시간 (초)</label>
-                    <select
-                      value={prefs.exposure}
-                      onChange={(e) =>
-                        onChangePrefs((prev) => ({ ...prev, exposure: e.target.value }))
-                      }
-                      className={`w-full px-2 py-1.5 border font-mono text-[11px] ${ui.input}`}
+                {/* Dual-lens (Tele / Wide) Parameter Header synced with Main/PIP Monitor */}
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-current/10">
+                  <div className="flex items-center gap-1.5">
+                    <div
+                      className={`inline-flex border overflow-hidden ${ui.border}`}
                       style={{ borderRadius: '4px' }}
+                      role="tablist"
+                      aria-label="카메라 파라미터 선택"
                     >
-                      {longExposures.map((exp) => (
-                        <option key={exp.index} value={exp.name}>
-                          {exp.name}s
-                        </option>
-                      ))}
-                    </select>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={activeLens === 'tele'}
+                        disabled={Boolean(busyAction)}
+                        onClick={() => handleSelectLensChannel('tele')}
+                        className={`px-2.5 py-1 text-[10.5px] font-semibold cursor-pointer disabled:opacity-60 transition-colors ${
+                          activeLens === 'tele' ? ui.buttonActive : ui.buttonIdle
+                        }`}
+                      >
+                        망원 (롱포커스)
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={activeLens === 'wide'}
+                        disabled={Boolean(busyAction)}
+                        onClick={() => handleSelectLensChannel('wide')}
+                        className={`px-2.5 py-1 text-[10.5px] font-semibold border-l cursor-pointer disabled:opacity-60 transition-colors ${ui.border} ${
+                          activeLens === 'wide' ? ui.buttonActive : ui.buttonIdle
+                        }`}
+                      >
+                        광각 (Wide)
+                      </button>
+                    </div>
+                    <span className={`text-[9.5px] font-mono tabular-nums ${ui.textMuted}`}>
+                      {activeLens === 'tele'
+                        ? `범위 ${teleExpRangeLabel} · G 0~${teleGainMax}`
+                        : `범위 ${wideExpRangeLabel} · G 0~${wideGainMax}`}
+                    </span>
                   </div>
 
-                  <div>
-                    <label className={`block text-[9.5px] mb-1 ${ui.textMuted}`}>
-                      게인 (권장 40~240)
-                    </label>
-                    <select
-                      value={prefs.gain}
-                      onChange={(e) =>
-                        onChangePrefs((prev) => ({ ...prev, gain: Number(e.target.value) }))
-                      }
-                      className={`w-full px-2 py-1.5 border font-mono text-[11px] ${ui.input}`}
-                      style={{ borderRadius: '4px' }}
-                    >
-                      {gainOptions.map((g) => (
-                        <option key={g.index} value={g.value}>
-                          {g.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className={`block text-[9.5px] mb-1 ${ui.textMuted}`}>광학 필터</label>
-                    <select
-                      value={prefs.filterKey}
-                      onChange={(e) =>
-                        onChangePrefs((prev) => ({
-                          ...prev,
-                          filterKey: e.target.value as 'vis' | 'astro' | 'duo',
-                        }))
-                      }
-                      className={`w-full px-2 py-1.5 border text-[11px] ${ui.input}`}
-                      style={{ borderRadius: '4px' }}
-                    >
-                      {status.filters.map((f) => (
-                        <option key={f.key} value={f.key}>
-                          {f.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className={`block text-[9.5px] mb-1 ${ui.textMuted}`}>목표 매수</label>
-                    <input
-                      type="number"
-                      min={1}
-                      max={999}
-                      value={prefs.stackCount}
-                      onChange={(e) =>
-                        onChangePrefs((prev) => ({
-                          ...prev,
-                          stackCount: Math.max(1, Math.min(999, Number(e.target.value) || 1)),
-                        }))
-                      }
-                      className={`w-full px-2 py-1.5 border font-mono text-[11px] ${ui.input}`}
-                      style={{ borderRadius: '4px' }}
-                    />
+                  <div className={`text-[9.5px] font-mono tabular-nums flex flex-wrap items-center gap-2 ${ui.textMuted}`}>
+                    <span>
+                      망원:{' '}
+                      <strong className={ui.textSecondary}>
+                        {status.lastCaptureParams
+                          ? `${status.lastCaptureParams.exposureName}s G${status.lastCaptureParams.gain}`
+                          : `${prefs.exposure}s G${prefs.gain}`}
+                      </strong>
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span>
+                      광각:{' '}
+                      <strong className={ui.textSecondary}>
+                        {status.lastWideCaptureParams
+                          ? `${status.lastWideCaptureParams.exposureName}s G${status.lastWideCaptureParams.gain}`
+                          : `${prefs.wideExposure}s G${prefs.wideGain}`}
+                      </strong>
+                    </span>
                   </div>
                 </div>
+
+                {/* Active Lens Parameter Inputs */}
+                {activeLens === 'tele' ? (
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    <div>
+                      <label className={`block text-[9.5px] mb-1 ${ui.textMuted}`}>
+                        망원 셔터 ({teleExpRangeLabel})
+                      </label>
+                      <select
+                        value={prefs.exposure}
+                        onChange={(e) =>
+                          onChangePrefs((prev) => ({ ...prev, exposure: e.target.value }))
+                        }
+                        className={`w-full px-2 py-1.5 border font-mono text-[11px] ${ui.input}`}
+                        style={{ borderRadius: '4px' }}
+                      >
+                        {teleExposures.map((exp) => (
+                          <option key={exp.index} value={exp.name}>
+                            {exp.name}s
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className={`block text-[9.5px] mb-1 ${ui.textMuted}`}>
+                        망원 게인 (0~{teleGainMax})
+                      </label>
+                      <select
+                        value={prefs.gain}
+                        onChange={(e) =>
+                          onChangePrefs((prev) => ({ ...prev, gain: Number(e.target.value) }))
+                        }
+                        className={`w-full px-2 py-1.5 border font-mono text-[11px] ${ui.input}`}
+                        style={{ borderRadius: '4px' }}
+                      >
+                        {teleGains.map((g) => (
+                          <option key={g.index} value={g.value}>
+                            {g.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className={`block text-[9.5px] mb-1 ${ui.textMuted}`}>광학 필터</label>
+                      <select
+                        value={prefs.filterKey}
+                        onChange={(e) =>
+                          onChangePrefs((prev) => ({
+                            ...prev,
+                            filterKey: e.target.value as 'vis' | 'astro' | 'duo',
+                          }))
+                        }
+                        className={`w-full px-2 py-1.5 border text-[11px] ${ui.input}`}
+                        style={{ borderRadius: '4px' }}
+                      >
+                        {status.filters.map((f) => (
+                          <option key={f.key} value={f.key}>
+                            {f.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className={`block text-[9.5px] mb-1 ${ui.textMuted}`}>망원 촬영 매수</label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={999}
+                        value={prefs.stackCount}
+                        onChange={(e) =>
+                          onChangePrefs((prev) => ({
+                            ...prev,
+                            stackCount: Math.max(1, Math.min(999, Number(e.target.value) || 1)),
+                          }))
+                        }
+                        className={`w-full px-2 py-1.5 border font-mono text-[11px] ${ui.input}`}
+                        style={{ borderRadius: '4px' }}
+                      />
+                    </div>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    <div>
+                      <label className={`block text-[9.5px] mb-1 ${ui.textMuted}`}>
+                        광각 셔터 ({wideExpRangeLabel})
+                      </label>
+                      <select
+                        value={prefs.wideExposure}
+                        onChange={(e) =>
+                          onChangePrefs((prev) => ({ ...prev, wideExposure: e.target.value }))
+                        }
+                        className={`w-full px-2 py-1.5 border font-mono text-[11px] ${ui.input}`}
+                        style={{ borderRadius: '4px' }}
+                      >
+                        {wideExposures.map((exp) => (
+                          <option key={exp.index} value={exp.name}>
+                            {exp.name}s
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className={`block text-[9.5px] mb-1 ${ui.textMuted}`}>
+                        광각 게인 (0~{wideGainMax})
+                      </label>
+                      <select
+                        value={prefs.wideGain}
+                        onChange={(e) =>
+                          onChangePrefs((prev) => ({ ...prev, wideGain: Number(e.target.value) }))
+                        }
+                        className={`w-full px-2 py-1.5 border font-mono text-[11px] ${ui.input}`}
+                        style={{ borderRadius: '4px' }}
+                      >
+                        {wideGains.map((g) => (
+                          <option key={g.index} value={g.value}>
+                            {g.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className={`block text-[9.5px] mb-1 ${ui.textMuted}`}>광각 필터</label>
+                      <div
+                        className={`w-full px-2 py-1.5 border text-[11px] opacity-70 ${ui.input}`}
+                        style={{ borderRadius: '4px' }}
+                      >
+                        고정 광학계 (필터 없음)
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className={`block text-[9.5px] mb-1 ${ui.textMuted}`}>광각 촬영 매수</label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={999}
+                        value={prefs.wideStackCount}
+                        onChange={(e) =>
+                          onChangePrefs((prev) => ({
+                            ...prev,
+                            wideStackCount: Math.max(1, Math.min(999, Number(e.target.value) || 1)),
+                          }))
+                        }
+                        className={`w-full px-2 py-1.5 border font-mono text-[11px] ${ui.input}`}
+                        style={{ borderRadius: '4px' }}
+                      />
+                    </div>
+                  </div>
+                )}
 
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     disabled={!isConnected || Boolean(busyAction)}
-                    onClick={() => void onApplyCaptureParams()}
+                    onClick={() =>
+                      activeLens === 'wide' && onApplyWideCaptureParams
+                        ? void onApplyWideCaptureParams()
+                        : void onApplyCaptureParams()
+                    }
                     className={`px-3 py-1.5 border font-semibold cursor-pointer disabled:opacity-45 ${ui.buttonIdle}`}
                     style={{ borderRadius: '4px' }}
                   >
-                    파라미터 적용
+                    {busyAction === 'params' || busyAction === 'paramsWide'
+                      ? '적용 중...'
+                      : activeLens === 'tele'
+                      ? '망원 파라미터 적용'
+                      : '광각 파라미터 적용'}
                   </button>
+                  {onApplyBothCaptureParams && (
+                    <button
+                      type="button"
+                      disabled={!isConnected || Boolean(busyAction)}
+                      onClick={() => void onApplyBothCaptureParams()}
+                      title="망원(롱포커스)과 광각(Wide) 파라미터를 동시에 적용하여 메인·PIP 스트림을 즉시 활성화합니다."
+                      className={`px-2.5 py-1.5 border font-medium cursor-pointer disabled:opacity-45 ${ui.buttonIdle}`}
+                      style={{ borderRadius: '4px' }}
+                    >
+                      {busyAction === 'paramsBoth' ? '동시 적용 중...' : '망원·광각 동시 적용'}
+                    </button>
+                  )}
                   {status.captureState === 1 ? (
                     <button
                       type="button"
@@ -1602,7 +1800,7 @@ export function DwarfControlModal({
                       className={`w-full px-2 py-1 border font-mono text-[11px] ${ui.input}`}
                       style={{ borderRadius: '4px' }}
                     >
-                      {longExposures.map((e) => (
+                      {(darkWide ? wideExposures : longExposures).map((e) => (
                         <option key={e.index} value={e.name}>
                           {e.name}s
                         </option>

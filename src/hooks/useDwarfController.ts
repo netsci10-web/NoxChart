@@ -78,6 +78,8 @@ export interface DwarfTelemetrySnapshot {
   filters: DwarfFilterOption[];
   exposures: Array<{ index: number; name: string; seconds: number }>;
   gains: Array<{ index: number; name: string; value: number }>;
+  wideExposures: Array<{ index: number; name: string; seconds: number }>;
+  wideGains: Array<{ index: number; name: string; value: number }>;
   wideAstro: boolean;
 
   batteryPct: number | null;
@@ -130,6 +132,11 @@ export interface DwarfTelemetrySnapshot {
     filterKey: string;
     stackCount: number;
   } | null;
+  lastWideCaptureParams: {
+    exposureName: string;
+    gain: number;
+    stackCount: number;
+  } | null;
 
   darkFramesTele: DwarfDarkFrameItem[];
   darkFramesWide: DwarfDarkFrameItem[];
@@ -155,6 +162,10 @@ export interface DwarfControllerPrefs {
   gain: number;
   filterKey: 'vis' | 'astro' | 'duo';
   stackCount: number;
+  wideExposure: string;
+  wideGain: number;
+  wideStackCount: number;
+  activeCameraChannel: 'tele' | 'wide';
   savedHosts: DwarfSavedHost[];
 }
 
@@ -163,12 +174,51 @@ const PREFS_KEY = 'noxchart_dwarf_prefs_v1';
 const DEFAULT_PREFS: DwarfControllerPrefs = {
   host: '192.168.88.1',
   modelOverride: 'auto',
-  exposure: '15',
-  gain: 80,
+  exposure: '1',
+  gain: 120,
   filterKey: 'astro',
   stackCount: 100,
+  wideExposure: '1/30',
+  wideGain: 120,
+  wideStackCount: 10,
+  activeCameraChannel: 'tele',
   savedHosts: [],
 };
+
+const DEFAULT_TELE_EXPOSURES: Array<{ index: number; name: string; seconds: number }> = [
+  { index: 0, name: '1/10000', seconds: 0.0001 },
+  { index: 24, name: '1/1000', seconds: 0.001 },
+  { index: 48, name: '1/250', seconds: 0.004 },
+  { index: 60, name: '1/100', seconds: 0.01 },
+  { index: 66, name: '1/60', seconds: 1 / 60 },
+  { index: 75, name: '1/30', seconds: 1 / 30 },
+  { index: 84, name: '1/15', seconds: 1 / 15 },
+  { index: 90, name: '1/10', seconds: 0.1 },
+  { index: 93, name: '1/8', seconds: 0.125 },
+  { index: 96, name: '1/6', seconds: 1 / 6 },
+  { index: 102, name: '1/4', seconds: 0.25 },
+  { index: 105, name: '1/3', seconds: 1 / 3 },
+  { index: 111, name: '0.5', seconds: 0.5 },
+  { index: 120, name: '1', seconds: 1 },
+  { index: 129, name: '2', seconds: 2 },
+  { index: 135, name: '3', seconds: 3 },
+  { index: 141, name: '5', seconds: 5 },
+  { index: 147, name: '8', seconds: 8 },
+  { index: 150, name: '10', seconds: 10 },
+  { index: 156, name: '15', seconds: 15 },
+  { index: 159, name: '30', seconds: 30 },
+  { index: 162, name: '60', seconds: 60 },
+  { index: 163, name: '90', seconds: 90 },
+  { index: 165, name: '120', seconds: 120 },
+  { index: 168, name: '180', seconds: 180 },
+];
+
+const DEFAULT_WIDE_EXPOSURES: Array<{ index: number; name: string; seconds: number }> =
+  DEFAULT_TELE_EXPOSURES.filter((e) => e.seconds <= 30);
+
+const DEFAULT_GAINS: Array<{ index: number; name: string; value: number }> = [
+  0, 2, 5, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 120, 130, 150, 180, 210, 240,
+].map((v) => ({ index: v, name: String(v), value: v }));
 
 const INITIAL_STATUS: DwarfTelemetrySnapshot = {
   connectionState: 'disconnected',
@@ -184,21 +234,10 @@ const INITIAL_STATUS: DwarfTelemetrySnapshot = {
     { key: 'astro', label: 'Astro 필터 (IR-Pass)', index: 1 },
     { key: 'duo', label: 'Duo-Band (듀오밴드)', index: 2 },
   ],
-  exposures: [
-    { index: 120, name: '1', seconds: 1 },
-    { index: 129, name: '2', seconds: 2 },
-    { index: 141, name: '5', seconds: 5 },
-    { index: 150, name: '10', seconds: 10 },
-    { index: 156, name: '15', seconds: 15 },
-    { index: 159, name: '30', seconds: 30 },
-    { index: 162, name: '60', seconds: 60 },
-    { index: 163, name: '90', seconds: 90 },
-    { index: 165, name: '120', seconds: 120 },
-    { index: 168, name: '180', seconds: 180 },
-  ],
-  gains: [0, 2, 5, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 120, 150, 180, 210, 240].map(
-    (v) => ({ index: v, name: String(v), value: v })
-  ),
+  exposures: DEFAULT_TELE_EXPOSURES,
+  gains: DEFAULT_GAINS,
+  wideExposures: DEFAULT_WIDE_EXPOSURES,
+  wideGains: DEFAULT_GAINS,
   wideAstro: true,
   batteryPct: null,
   chargingState: null,
@@ -241,6 +280,7 @@ const INITIAL_STATUS: DwarfTelemetrySnapshot = {
   currentFrameCount: 0,
   totalFrameCount: 0,
   lastCaptureParams: null,
+  lastWideCaptureParams: null,
   darkFramesTele: [],
   darkFramesWide: [],
   preparedAt: null,
@@ -311,6 +351,16 @@ function loadPrefs(): DwarfControllerPrefs {
         Number.isFinite(parsed.stackCount) && Number(parsed.stackCount) >= 1
           ? Math.min(999, Math.round(Number(parsed.stackCount)))
           : DEFAULT_PREFS.stackCount,
+      wideExposure:
+        typeof parsed.wideExposure === 'string' && parsed.wideExposure
+          ? parsed.wideExposure
+          : DEFAULT_PREFS.wideExposure,
+      wideGain: Number.isFinite(parsed.wideGain) ? Number(parsed.wideGain) : DEFAULT_PREFS.wideGain,
+      wideStackCount:
+        Number.isFinite(parsed.wideStackCount) && Number(parsed.wideStackCount) >= 1
+          ? Math.min(999, Math.round(Number(parsed.wideStackCount)))
+          : DEFAULT_PREFS.wideStackCount,
+      activeCameraChannel: parsed.activeCameraChannel === 'wide' ? 'wide' : 'tele',
       savedHosts: sanitizeSavedHosts(parsed.savedHosts),
     };
   } catch {
@@ -340,6 +390,7 @@ export function useDwarfController(
   const [folderPickerOpen, setFolderPickerOpen] = useState<boolean>(false);
   const [savedPhotos, setSavedPhotos] = useState<DwarfSavedPhotoFile[]>([]);
   const [albumItems, setAlbumItems] = useState<DwarfAlbumItem[]>([]);
+  const [streamRefreshToken, setStreamRefreshToken] = useState<number>(0);
   const eventSourceRef = useRef<EventSource | null>(null);
   const connectContextRef = useRef<DwarfConnectContextCoords | undefined>(connectContext);
   connectContextRef.current = connectContext;
@@ -351,6 +402,66 @@ export function useDwarfController(
       // ignore storage errors
     }
   }, [prefs]);
+
+  // Keep Tele & Wide preferences clamped within the currently connected model's valid parameter ranges
+  useEffect(() => {
+    const teleExps = status.exposures ?? [];
+    const teleGains = status.gains ?? [];
+    const wideExps = status.wideExposures ?? [];
+    const wideGains = status.wideGains ?? [];
+    const filters = status.filters ?? [];
+
+    setPrefs((prev) => {
+      let changed = false;
+      let nextExposure = prev.exposure;
+      let nextGain = prev.gain;
+      let nextFilter = prev.filterKey;
+      let nextWideExposure = prev.wideExposure;
+      let nextWideGain = prev.wideGain;
+
+      if (teleExps.length > 0 && !teleExps.some((e) => e.name === prev.exposure)) {
+        nextExposure =
+          teleExps.find((e) => e.name === '1')?.name ??
+          teleExps[teleExps.length - 1].name;
+        changed = true;
+      }
+      if (teleGains.length > 0 && !teleGains.some((g) => g.value === prev.gain)) {
+        const nearest = teleGains.reduce((best, cur) =>
+          Math.abs(cur.value - prev.gain) < Math.abs(best.value - prev.gain) ? cur : best
+        );
+        nextGain = nearest.value;
+        changed = true;
+      }
+      if (filters.length > 0 && !filters.some((f) => f.key === prev.filterKey)) {
+        nextFilter = filters[0].key;
+        changed = true;
+      }
+      if (wideExps.length > 0 && !wideExps.some((e) => e.name === prev.wideExposure)) {
+        nextWideExposure =
+          wideExps.find((e) => e.name === '1/30')?.name ??
+          wideExps.find((e) => e.name === '1')?.name ??
+          wideExps[wideExps.length - 1].name;
+        changed = true;
+      }
+      if (wideGains.length > 0 && !wideGains.some((g) => g.value === prev.wideGain)) {
+        const nearest = wideGains.reduce((best, cur) =>
+          Math.abs(cur.value - prev.wideGain) < Math.abs(best.value - prev.wideGain) ? cur : best
+        );
+        nextWideGain = nearest.value;
+        changed = true;
+      }
+
+      if (!changed) return prev;
+      return {
+        ...prev,
+        exposure: nextExposure,
+        gain: nextGain,
+        filterKey: nextFilter,
+        wideExposure: nextWideExposure,
+        wideGain: nextWideGain,
+      };
+    });
+  }, [status.modelKey, status.exposures, status.gains, status.wideExposures, status.wideGains, status.filters]);
 
   const refreshStatus = useCallback(async () => {
     try {
@@ -546,11 +657,23 @@ export function useDwarfController(
           lon,
           fallbackRaHours,
           fallbackDecDeg,
+          teleParams: {
+            exposure: prefs.exposure,
+            gain: prefs.gain,
+            filterKey: prefs.filterKey,
+            stackCount: prefs.stackCount,
+          },
+          wideParams: {
+            exposure: prefs.wideExposure,
+            gain: prefs.wideGain,
+            stackCount: prefs.wideStackCount,
+          },
         }),
       });
       if (res?.ok) {
         const detectedModelKey = res.status?.modelKey ?? undefined;
         const detectedLabel = res.status?.modelName || undefined;
+        setStreamRefreshToken((t) => t + 1);
         setPrefs((prev) => {
           const key = targetHost.toLowerCase();
           const idx = prev.savedHosts.findIndex((h) => h.host.toLowerCase() === key);
@@ -579,12 +702,23 @@ export function useDwarfController(
         });
         setActionNotice({
           type: 'ok',
-          text: `${res.status?.modelName || 'DWARF'} 연결 완료 (${targetHost})`,
+          text: `${res.status?.modelName || 'DWARF'} 연결 완료 (${targetHost}) — 망원·광각 파라미터 자동 적용`,
         });
       }
       return Boolean(res?.ok);
     },
-    [callApi, prefs.host, prefs.modelOverride]
+    [
+      callApi,
+      prefs.host,
+      prefs.modelOverride,
+      prefs.exposure,
+      prefs.gain,
+      prefs.filterKey,
+      prefs.stackCount,
+      prefs.wideExposure,
+      prefs.wideGain,
+      prefs.wideStackCount,
+    ]
   );
 
   const connectSimulator = useCallback(
@@ -609,9 +743,21 @@ export function useDwarfController(
           lon,
           fallbackRaHours,
           fallbackDecDeg,
+          teleParams: {
+            exposure: prefs.exposure,
+            gain: prefs.gain,
+            filterKey: prefs.filterKey,
+            stackCount: prefs.stackCount,
+          },
+          wideParams: {
+            exposure: prefs.wideExposure,
+            gain: prefs.wideGain,
+            stackCount: prefs.wideStackCount,
+          },
         }),
       });
       if (res?.ok) {
+        setStreamRefreshToken((t) => t + 1);
         setActionNotice({
           type: 'ok',
           text: `${res.status?.modelName || 'DWARF'} 시뮬레이션 모드로 연결했습니다.`,
@@ -619,7 +765,17 @@ export function useDwarfController(
       }
       return Boolean(res?.ok);
     },
-    [callApi, prefs.modelOverride]
+    [
+      callApi,
+      prefs.modelOverride,
+      prefs.exposure,
+      prefs.gain,
+      prefs.filterKey,
+      prefs.stackCount,
+      prefs.wideExposure,
+      prefs.wideGain,
+      prefs.wideStackCount,
+    ]
   );
 
   const disconnect = useCallback(async () => {
@@ -645,16 +801,41 @@ export function useDwarfController(
         lon: ctx?.lon,
         fallbackRaHours: ctx?.fallbackRaHours,
         fallbackDecDeg: ctx?.fallbackDecDeg,
+        teleParams: {
+          exposure: prefs.exposure,
+          gain: prefs.gain,
+          filterKey: prefs.filterKey,
+          stackCount: prefs.stackCount,
+        },
+        wideParams: {
+          exposure: prefs.wideExposure,
+          gain: prefs.wideGain,
+          stackCount: prefs.wideStackCount,
+        },
       }),
     });
     if (res?.ok) {
+      setStreamRefreshToken((t) => t + 1);
       setActionNotice({
         type: 'ok',
-        text: `${res.status?.modelName || 'DWARF'} 연결을 완전히 초기화하고 다시 연결했습니다.`,
+        text: `${res.status?.modelName || 'DWARF'} 연결을 완전히 초기화하고 망원·광각 파라미터를 다시 적용했습니다.`,
       });
     }
     return Boolean(res?.ok);
-  }, [callApi, prefs.host, prefs.modelOverride, status.host, status.isSimulated]);
+  }, [
+    callApi,
+    prefs.host,
+    prefs.modelOverride,
+    prefs.exposure,
+    prefs.gain,
+    prefs.filterKey,
+    prefs.stackCount,
+    prefs.wideExposure,
+    prefs.wideGain,
+    prefs.wideStackCount,
+    status.host,
+    status.isSimulated,
+  ]);
 
   const rebootDevice = useCallback(async () => {
     const res = await callApi('reboot', '/api/dwarf/power/reboot', {
@@ -826,21 +1007,115 @@ export function useDwarfController(
       filterKey?: string;
       stackCount?: number;
     }) => {
+      const exposure = override?.exposure ?? prefs.exposure;
+      const gain = override?.gain ?? prefs.gain;
+      const filterKey = override?.filterKey ?? prefs.filterKey;
+      const stackCount = override?.stackCount ?? prefs.stackCount;
       const res = await callApi('params', '/api/dwarf/capture/params', {
         method: 'POST',
         body: JSON.stringify({
-          exposure: override?.exposure ?? prefs.exposure,
-          gain: override?.gain ?? prefs.gain,
-          filterKey: override?.filterKey ?? prefs.filterKey,
-          stackCount: override?.stackCount ?? prefs.stackCount,
+          channel: 'tele',
+          exposure,
+          gain,
+          filterKey,
+          stackCount,
         }),
       });
       if (res?.ok) {
-        setActionNotice({ type: 'ok', text: '촬영 노출·게인·필터 설정을 적용했습니다.' });
+        setStreamRefreshToken((t) => t + 1);
+        setActionNotice({
+          type: 'ok',
+          text: `망원(롱포커스) 파라미터 적용: ${exposure}s · G${gain} · ${stackCount}장`,
+        });
       }
       return Boolean(res?.ok);
     },
     [callApi, prefs.exposure, prefs.filterKey, prefs.gain, prefs.stackCount]
+  );
+
+  const applyWideCaptureParams = useCallback(
+    async (override?: {
+      exposure?: string;
+      gain?: number;
+      stackCount?: number;
+    }) => {
+      const exposure = override?.exposure ?? prefs.wideExposure;
+      const gain = override?.gain ?? prefs.wideGain;
+      const stackCount = override?.stackCount ?? prefs.wideStackCount;
+      const res = await callApi('paramsWide', '/api/dwarf/capture/params', {
+        method: 'POST',
+        body: JSON.stringify({
+          channel: 'wide',
+          exposure,
+          gain,
+          stackCount,
+        }),
+      });
+      if (res?.ok) {
+        setStreamRefreshToken((t) => t + 1);
+        setActionNotice({
+          type: 'ok',
+          text: `광각(Wide) 파라미터 적용: ${exposure}s · G${gain} · ${stackCount}장`,
+        });
+      }
+      return Boolean(res?.ok);
+    },
+    [callApi, prefs.wideExposure, prefs.wideGain, prefs.wideStackCount]
+  );
+
+  const applyBothCaptureParams = useCallback(async () => {
+    const res = await callApi('paramsBoth', '/api/dwarf/capture/params', {
+      method: 'POST',
+      body: JSON.stringify({
+        channel: 'both',
+        tele: {
+          exposure: prefs.exposure,
+          gain: prefs.gain,
+          filterKey: prefs.filterKey,
+          stackCount: prefs.stackCount,
+        },
+        wide: {
+          exposure: prefs.wideExposure,
+          gain: prefs.wideGain,
+          stackCount: prefs.wideStackCount,
+        },
+      }),
+    });
+    if (res?.ok) {
+      setStreamRefreshToken((t) => t + 1);
+      setActionNotice({
+        type: 'ok',
+        text: `망원(${prefs.exposure}s G${prefs.gain}) · 광각(${prefs.wideExposure}s G${prefs.wideGain}) 동시 적용 완료`,
+      });
+    }
+    return Boolean(res?.ok);
+  }, [
+    callApi,
+    prefs.exposure,
+    prefs.gain,
+    prefs.filterKey,
+    prefs.stackCount,
+    prefs.wideExposure,
+    prefs.wideGain,
+    prefs.wideStackCount,
+  ]);
+
+  const switchCameraChannel = useCallback(
+    async (nextChannel: 'tele' | 'wide'): Promise<boolean> => {
+      setPrefs((prev) =>
+        prev.activeCameraChannel === nextChannel
+          ? prev
+          : { ...prev, activeCameraChannel: nextChannel }
+      );
+      if (status.connectionState !== 'connected') {
+        return true;
+      }
+      if (nextChannel === 'wide') {
+        return await applyWideCaptureParams();
+      }
+      return await applyCaptureParams();
+    },
+    [status.connectionState, applyCaptureParams, applyWideCaptureParams]
   );
 
   const startCapture = useCallback(
@@ -1099,14 +1374,24 @@ export function useDwarfController(
   }, []);
 
   const openCameraStream = useCallback(
-    async (channel: 'tele' | 'wide' | 'both' = 'tele', silent = false): Promise<boolean> => {
+    async (
+      channel: 'tele' | 'wide' | 'both' = 'tele',
+      silent = false,
+      applyParams = false
+    ): Promise<boolean> => {
       if (silent) {
         try {
           const resp = await fetch('/api/dwarf/stream/open', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ channel }),
+            body: JSON.stringify({ channel, applyParams }),
           });
+          if (resp.ok) {
+            const data = (await resp.json().catch(() => ({}))) as {
+              status?: DwarfTelemetrySnapshot;
+            };
+            if (data.status) setStatus(data.status);
+          }
           return resp.ok;
         } catch {
           return false;
@@ -1114,7 +1399,7 @@ export function useDwarfController(
       }
       const res = await callApi('streamOpen', '/api/dwarf/stream/open', {
         method: 'POST',
-        body: JSON.stringify({ channel }),
+        body: JSON.stringify({ channel, applyParams }),
       });
       return Boolean(res?.ok);
     },
@@ -1183,6 +1468,10 @@ export function useDwarfController(
     gotoTarget,
     stopGoto,
     applyCaptureParams,
+    applyWideCaptureParams,
+    applyBothCaptureParams,
+    switchCameraChannel,
+    streamRefreshToken,
     startCapture,
     stopCapture,
     listDarks,

@@ -31,6 +31,8 @@ export interface DwarfModelProfile {
   fovHeightDeg: number;
   exposures: Array<{ index: number; name: string; seconds: number }>;
   gains: Array<{ index: number; name: string; value: number }>;
+  wideExposures: Array<{ index: number; name: string; seconds: number }>;
+  wideGains: Array<{ index: number; name: string; value: number }>;
 }
 
 export const MODULE_ID = {
@@ -60,9 +62,17 @@ export const MESSAGE_TYPE = {
 export const DWARF_CMD = {
   CAMERA_TELE_OPEN_CAMERA: 10000,
   CAMERA_TELE_CLOSE_CAMERA: 10001,
+  CAMERA_TELE_SET_EXP_MODE: 10007,
+  CAMERA_TELE_SET_EXP: 10009,
+  CAMERA_TELE_SET_GAIN_MODE: 10011,
+  CAMERA_TELE_SET_GAIN: 10013,
+  CAMERA_TELE_SET_IRCUT: 10015,
   CAMERA_TELE_GET_ALL_PARAMS: 10035,
   CAMERA_WIDE_OPEN_CAMERA: 12000,
   CAMERA_WIDE_CLOSE_CAMERA: 12001,
+  CAMERA_WIDE_SET_EXP_MODE: 12002,
+  CAMERA_WIDE_SET_EXP: 12004,
+  CAMERA_WIDE_SET_GAIN: 12006,
   CAMERA_WIDE_GET_ALL_PARAMS: 12026,
 
   ASTRO_START_CALIBRATION: 11000,
@@ -153,6 +163,9 @@ export const PARAM_ID = {
   ASTRO_STACK_COUNT_TELE: 0x0202000000000010n,
   ASTRO_STACK_BINNING: 0x020100000000001en,
   ASTRO_STACK_FORMAT: 0x0202f0000000000fn,
+  ASTRO_EXPOSURE_WIDE: 0x0202000000000001n,
+  ASTRO_GAIN_WIDE: 0x0202000000000002n,
+  ASTRO_STACK_COUNT_WIDE: 0x0202000000000010n,
 } as const;
 
 export const SOLAR_SYSTEM_TARGET: Record<string, number> = {
@@ -167,15 +180,25 @@ export const SOLAR_SYSTEM_TARGET: Record<string, number> = {
   Sun: 9,
 };
 
-const BASE_EXPOSURES_D2: Array<{ index: number; name: string; seconds: number }> = [
+// Full DWARF firmware discrete exposure lookup table (verified against params_range.json)
+const SHORT_EXPOSURES_BASE: Array<{ index: number; name: string; seconds: number }> = [
   { index: 0, name: '1/10000', seconds: 0.0001 },
   { index: 30, name: '1/1000', seconds: 0.001 },
   { index: 60, name: '1/100', seconds: 0.01 },
+  { index: 66, name: '1/60', seconds: 1 / 60 },
   { index: 75, name: '1/30', seconds: 1 / 30 },
+  { index: 84, name: '1/15', seconds: 1 / 15 },
   { index: 90, name: '1/10', seconds: 0.1 },
+  { index: 93, name: '1/8', seconds: 0.125 },
+  { index: 96, name: '1/6', seconds: 1 / 6 },
+  { index: 102, name: '1/4', seconds: 0.25 },
   { index: 105, name: '1/3', seconds: 1 / 3 },
   { index: 111, name: '0.5', seconds: 0.5 },
   { index: 120, name: '1', seconds: 1 },
+];
+
+const BASE_EXPOSURES_D2: Array<{ index: number; name: string; seconds: number }> = [
+  ...SHORT_EXPOSURES_BASE,
   { index: 123, name: '1.3', seconds: 1.3 },
   { index: 126, name: '1.6', seconds: 1.6 },
   { index: 129, name: '2', seconds: 2 },
@@ -190,18 +213,35 @@ const BASE_EXPOSURES_D2: Array<{ index: number; name: string; seconds: number }>
   { index: 156, name: '15', seconds: 15 },
 ];
 
-const BASE_EXPOSURES_D3: Array<{ index: number; name: string; seconds: number }> = [
+// DWARF mini Wide range: 1/10000s ~ 30s
+const WIDE_EXPOSURES_MINI: Array<{ index: number; name: string; seconds: number }> = [
   ...BASE_EXPOSURES_D2,
   { index: 159, name: '30', seconds: 30 },
+];
+
+// DWARF 3 Wide range: 1/10000s ~ 90s
+const WIDE_EXPOSURES_D3: Array<{ index: number; name: string; seconds: number }> = [
+  ...WIDE_EXPOSURES_MINI,
   { index: 160, name: '45', seconds: 45 },
   { index: 162, name: '60', seconds: 60 },
   { index: 163, name: '90', seconds: 90 },
+];
+
+// DWARF 3 Tele range: 1/10000s ~ 120s
+const BASE_EXPOSURES_D3: Array<{ index: number; name: string; seconds: number }> = [
+  ...WIDE_EXPOSURES_D3,
   { index: 165, name: '120', seconds: 120 },
 ];
 
+// DWARF mini Tele range: 1/10000s ~ 180s
 const BASE_EXPOSURES_MINI: Array<{ index: number; name: string; seconds: number }> = [
   ...BASE_EXPOSURES_D3,
   { index: 168, name: '180', seconds: 180 },
+];
+
+// DWARF II Wide range: 1/10000s ~ 1s
+const WIDE_EXPOSURES_D2: Array<{ index: number; name: string; seconds: number }> = [
+  ...SHORT_EXPOSURES_BASE,
 ];
 
 const GAINS_D2: Array<{ index: number; name: string; value: number }> = Array.from(
@@ -240,6 +280,8 @@ export const DWARF_MODELS: Record<DwarfModelKey, DwarfModelProfile> = {
     fovHeightDeg: 1.21,
     exposures: BASE_EXPOSURES_MINI,
     gains: GAINS_D3_MINI,
+    wideExposures: WIDE_EXPOSURES_MINI,
+    wideGains: GAINS_D3_MINI,
   },
   dwarf3: {
     key: 'dwarf3',
@@ -261,6 +303,8 @@ export const DWARF_MODELS: Record<DwarfModelKey, DwarfModelProfile> = {
     fovHeightDeg: 1.65,
     exposures: BASE_EXPOSURES_D3,
     gains: GAINS_D3_MINI,
+    wideExposures: WIDE_EXPOSURES_D3,
+    wideGains: GAINS_D3_MINI,
   },
   dwarf2: {
     key: 'dwarf2',
@@ -281,6 +325,8 @@ export const DWARF_MODELS: Record<DwarfModelKey, DwarfModelProfile> = {
     fovHeightDeg: 1.79,
     exposures: BASE_EXPOSURES_D2,
     gains: GAINS_D2,
+    wideExposures: WIDE_EXPOSURES_D2,
+    wideGains: GAINS_D2,
   },
 };
 
@@ -569,8 +615,20 @@ export function encodeReqSwitchShootingMode(mode: number): Buffer {
 }
 
 export function encodeReqEnterCamera(encodeType = 1): Buffer {
-  const clientParams = fieldVarint(1, encodeType);
+  const clientParams = fieldVarint(1, encodeType, true);
   return fieldBytes(3, clientParams);
+}
+
+/** ReqOpenCamera: field 1 = binning (bool), field 2 = rtsp_encode_type (0=H264, 1=MJPEG) */
+export function encodeReqOpenCamera(binning = false, rtspEncodeType = 1): Buffer {
+  return Buffer.concat([
+    fieldVarint(1, binning ? 1 : 0, true),
+    fieldVarint(2, rtspEncodeType, true),
+  ]);
+}
+
+export function encodeReqSingleInt(value: number): Buffer {
+  return fieldVarint(1, value, true);
 }
 
 export function encodeReqSwitchShootingTech(tech: number): Buffer {

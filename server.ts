@@ -4242,12 +4242,39 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
         lon?: unknown;
         fallbackRaHours?: unknown;
         fallbackDecDeg?: unknown;
+        teleParams?: unknown;
+        wideParams?: unknown;
       };
       const validModels: DwarfModelKey[] = ['dwarfmini', 'dwarf3', 'dwarf2'];
       const modelOverride =
         typeof body.modelOverride === 'string' && validModels.includes(body.modelOverride as DwarfModelKey)
           ? (body.modelOverride as DwarfModelKey)
           : undefined;
+      const parseTeleParams = (raw: unknown) => {
+        if (!raw || typeof raw !== 'object') return undefined;
+        const obj = raw as Record<string, unknown>;
+        return {
+          exposure: typeof obj.exposure === 'string' ? obj.exposure : undefined,
+          gain: typeof obj.gain === 'number' && Number.isFinite(obj.gain) ? obj.gain : undefined,
+          filterKey: typeof obj.filterKey === 'string' ? obj.filterKey : undefined,
+          stackCount:
+            typeof obj.stackCount === 'number' && Number.isFinite(obj.stackCount)
+              ? obj.stackCount
+              : undefined,
+        };
+      };
+      const parseWideParams = (raw: unknown) => {
+        if (!raw || typeof raw !== 'object') return undefined;
+        const obj = raw as Record<string, unknown>;
+        return {
+          exposure: typeof obj.exposure === 'string' ? obj.exposure : undefined,
+          gain: typeof obj.gain === 'number' && Number.isFinite(obj.gain) ? obj.gain : undefined,
+          stackCount:
+            typeof obj.stackCount === 'number' && Number.isFinite(obj.stackCount)
+              ? obj.stackCount
+              : undefined,
+        };
+      };
       const status = await dwarfScopeManager.connect(
         String(body.host ?? ''),
         modelOverride,
@@ -4263,6 +4290,8 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
             typeof body.fallbackDecDeg === 'number' && Number.isFinite(body.fallbackDecDeg)
               ? body.fallbackDecDeg
               : undefined,
+          teleParams: parseTeleParams(body.teleParams),
+          wideParams: parseWideParams(body.wideParams),
         }
       );
       res.json({ ok: true, status });
@@ -4290,12 +4319,39 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
         lon?: unknown;
         fallbackRaHours?: unknown;
         fallbackDecDeg?: unknown;
+        teleParams?: unknown;
+        wideParams?: unknown;
       };
       const validModels: DwarfModelKey[] = ['dwarfmini', 'dwarf3', 'dwarf2'];
       const modelOverride =
         typeof body.modelOverride === 'string' && validModels.includes(body.modelOverride as DwarfModelKey)
           ? (body.modelOverride as DwarfModelKey)
           : undefined;
+      const parseTeleParams = (raw: unknown) => {
+        if (!raw || typeof raw !== 'object') return undefined;
+        const obj = raw as Record<string, unknown>;
+        return {
+          exposure: typeof obj.exposure === 'string' ? obj.exposure : undefined,
+          gain: typeof obj.gain === 'number' && Number.isFinite(obj.gain) ? obj.gain : undefined,
+          filterKey: typeof obj.filterKey === 'string' ? obj.filterKey : undefined,
+          stackCount:
+            typeof obj.stackCount === 'number' && Number.isFinite(obj.stackCount)
+              ? obj.stackCount
+              : undefined,
+        };
+      };
+      const parseWideParams = (raw: unknown) => {
+        if (!raw || typeof raw !== 'object') return undefined;
+        const obj = raw as Record<string, unknown>;
+        return {
+          exposure: typeof obj.exposure === 'string' ? obj.exposure : undefined,
+          gain: typeof obj.gain === 'number' && Number.isFinite(obj.gain) ? obj.gain : undefined,
+          stackCount:
+            typeof obj.stackCount === 'number' && Number.isFinite(obj.stackCount)
+              ? obj.stackCount
+              : undefined,
+        };
+      };
       const status = await dwarfScopeManager.reconnect({
         host: typeof body.host === 'string' ? body.host : undefined,
         modelOverride,
@@ -4310,6 +4366,8 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
           typeof body.fallbackDecDeg === 'number' && Number.isFinite(body.fallbackDecDeg)
             ? body.fallbackDecDeg
             : undefined,
+        teleParams: parseTeleParams(body.teleParams),
+        wideParams: parseWideParams(body.wideParams),
       });
       res.json({ ok: true, status });
     } catch (err) {
@@ -4471,15 +4529,68 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
   app.post('/api/dwarf/capture/params', dwarfJson, async (req, res) => {
     try {
       const body = (req.body ?? {}) as {
+        channel?: unknown;
         exposure?: unknown;
         gain?: unknown;
         filterKey?: unknown;
         stackCount?: unknown;
+        tele?: {
+          exposure?: unknown;
+          gain?: unknown;
+          filterKey?: unknown;
+          stackCount?: unknown;
+        };
+        wide?: {
+          exposure?: unknown;
+          gain?: unknown;
+          stackCount?: unknown;
+        };
       };
+      const rawChannel = typeof body.channel === 'string' ? body.channel.trim().toLowerCase() : 'tele';
+      if (rawChannel !== 'tele' && rawChannel !== 'wide' && rawChannel !== 'both') {
+        res.status(400).json({ error: '지원하지 않는 카메라 채널입니다 (tele | wide | both).' });
+        return;
+      }
+
+      if (rawChannel === 'wide') {
+        const status = await dwarfScopeManager.setWideCaptureParams({
+          exposure: String(body.exposure ?? '').trim(),
+          gain: Number(body.gain),
+          stackCount: body.stackCount !== undefined ? Number(body.stackCount) : undefined,
+        });
+        res.json({ ok: true, status });
+        return;
+      }
+
+      if (rawChannel === 'both') {
+        const tele =
+          body.tele && typeof body.tele === 'object'
+            ? {
+                exposure: String(body.tele.exposure ?? '').trim(),
+                gain: Number(body.tele.gain),
+                filterKey: String(body.tele.filterKey ?? '').trim(),
+                stackCount:
+                  body.tele.stackCount !== undefined ? Number(body.tele.stackCount) : undefined,
+              }
+            : undefined;
+        const wide =
+          body.wide && typeof body.wide === 'object'
+            ? {
+                exposure: String(body.wide.exposure ?? '').trim(),
+                gain: Number(body.wide.gain),
+                stackCount:
+                  body.wide.stackCount !== undefined ? Number(body.wide.stackCount) : undefined,
+              }
+            : undefined;
+        const status = await dwarfScopeManager.setBothCaptureParams({ tele, wide });
+        res.json({ ok: true, status });
+        return;
+      }
+
       const status = await dwarfScopeManager.setCaptureParams({
-        exposure: String(body.exposure ?? ''),
+        exposure: String(body.exposure ?? '').trim(),
         gain: Number(body.gain),
-        filterKey: String(body.filterKey ?? ''),
+        filterKey: String(body.filterKey ?? '').trim(),
         stackCount: body.stackCount !== undefined ? Number(body.stackCount) : undefined,
       });
       res.json({ ok: true, status });
@@ -5025,11 +5136,11 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
 
   app.post('/api/dwarf/stream/open', dwarfJson, async (req, res) => {
     try {
-      const body = (req.body ?? {}) as { channel?: unknown };
+      const body = (req.body ?? {}) as { channel?: unknown; applyParams?: unknown };
       const channel =
         body.channel === 'both' ? 'both' : body.channel === 'wide' ? 'wide' : 'tele';
-      await dwarfScopeManager.openCameraStream(channel);
-      res.json({ ok: true, channel });
+      await dwarfScopeManager.openCameraStream(channel, Boolean(body.applyParams));
+      res.json({ ok: true, channel, status: dwarfScopeManager.getSnapshot() });
     } catch (err) {
       handleDwarfRouteError(res, err);
     }
@@ -5057,6 +5168,7 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
     }
 
     const candidates = dwarfScopeManager.getStreamCandidateUrls(channel);
+    const dynamicTimeoutMs = dwarfScopeManager.getStreamTimeoutMs(channel);
     const requestController = new AbortController();
     activeDwarfStreamControllers.add(requestController);
     const onReqClose = () => {
@@ -5064,15 +5176,15 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
     };
     req.on('close', onReqClose);
 
-    // Use an isolated per-attempt AbortController so one candidate timing out
-    // never permanently aborts subsequent candidate URLs or the openCameraStream retry.
+    // Use an isolated per-attempt AbortController with exposure-aware timeout so long-exposure
+    // frames never time out prematurely and candidate #1 failure never cancels candidate #2.
     const tryOpen = async (): Promise<{ resp: Response; controller: AbortController } | null> => {
       for (const url of candidates) {
         if (requestController.signal.aborted) return null;
         const attemptController = new AbortController();
         const abortAttempt = () => attemptController.abort();
         requestController.signal.addEventListener('abort', abortAttempt, { once: true });
-        const connectTimer = setTimeout(() => attemptController.abort(), 4000);
+        const connectTimer = setTimeout(() => attemptController.abort(), Math.min(12000, dynamicTimeoutMs));
         try {
           const r = await fetch(url, { signal: attemptController.signal });
           clearTimeout(connectTimer);
@@ -5092,7 +5204,8 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
     try {
       let opened = await tryOpen();
       if (!opened && !requestController.signal.aborted) {
-        await dwarfScopeManager.openCameraStream(channel).catch(() => undefined);
+        // Re-open camera AND re-apply its configured exposure/gain so the sensor wakes up immediately
+        await dwarfScopeManager.openCameraStream(channel, true).catch(() => undefined);
         if (!requestController.signal.aborted) {
           opened = await tryOpen();
         }
@@ -5100,7 +5213,7 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
       if (!opened || !opened.resp.body) {
         if (!res.headersSent) {
           res.status(502).json({
-            error: 'DWARF 카메라 스트림(:8092)에 연결할 수 없습니다. 망원경 촬영 준비 또는 라이브 상태를 확인해 주세요.',
+            error: 'DWARF 카메라 스트림(:8092)에 연결할 수 없습니다. 망원경 촬영 준비 또는 파라미터 적용 상태를 확인해 주세요.',
           });
         }
         return;
@@ -5117,11 +5230,12 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
 
       const reader = upstreamBody.getReader();
       let stallTimer: NodeJS.Timeout | null = null;
+      const stallTimeoutMs = Math.max(12000, dynamicTimeoutMs + 4000);
       const armStallWatchdog = () => {
         if (stallTimer) clearTimeout(stallTimer);
         stallTimer = setTimeout(() => {
           streamController.abort();
-        }, 10000);
+        }, stallTimeoutMs);
       };
       try {
         while (!requestController.signal.aborted && !streamController.signal.aborted && !res.writableEnded) {
@@ -5177,8 +5291,9 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
         return;
       }
       const candidates = dwarfScopeManager.getStreamCandidateUrls(channel);
+      const snapTimeoutMs = dwarfScopeManager.getStreamTimeoutMs(channel);
       for (const url of candidates) {
-        const jpg = await captureSingleJpegFromStreamUrl(url);
+        const jpg = await captureSingleJpegFromStreamUrl(url, snapTimeoutMs);
         if (jpg) {
           res.setHeader('Content-Type', 'image/jpeg');
           res.setHeader('Cache-Control', 'no-store');
@@ -5186,9 +5301,9 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
           return;
         }
       }
-      await dwarfScopeManager.openCameraStream(channel).catch(() => undefined);
+      await dwarfScopeManager.openCameraStream(channel, true).catch(() => undefined);
       for (const url of candidates) {
-        const jpg = await captureSingleJpegFromStreamUrl(url);
+        const jpg = await captureSingleJpegFromStreamUrl(url, snapTimeoutMs);
         if (jpg) {
           res.setHeader('Content-Type', 'image/jpeg');
           res.setHeader('Cache-Control', 'no-store');
