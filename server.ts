@@ -4273,7 +4273,44 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
 
   app.post('/api/dwarf/disconnect', async (_req, res) => {
     try {
-      const status = await dwarfScopeManager.disconnect(true);
+      const status = await dwarfScopeManager.disconnect(true, true);
+      res.json({ ok: true, status });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+
+  app.post('/api/dwarf/reconnect', dwarfJson, async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as {
+        host?: unknown;
+        modelOverride?: unknown;
+        simulate?: unknown;
+        lat?: unknown;
+        lon?: unknown;
+        fallbackRaHours?: unknown;
+        fallbackDecDeg?: unknown;
+      };
+      const validModels: DwarfModelKey[] = ['dwarfmini', 'dwarf3', 'dwarf2'];
+      const modelOverride =
+        typeof body.modelOverride === 'string' && validModels.includes(body.modelOverride as DwarfModelKey)
+          ? (body.modelOverride as DwarfModelKey)
+          : undefined;
+      const status = await dwarfScopeManager.reconnect({
+        host: typeof body.host === 'string' ? body.host : undefined,
+        modelOverride,
+        simulate: body.simulate !== undefined ? Boolean(body.simulate) : undefined,
+        lat: typeof body.lat === 'number' && Number.isFinite(body.lat) ? body.lat : undefined,
+        lon: typeof body.lon === 'number' && Number.isFinite(body.lon) ? body.lon : undefined,
+        fallbackRaHours:
+          typeof body.fallbackRaHours === 'number' && Number.isFinite(body.fallbackRaHours)
+            ? body.fallbackRaHours
+            : undefined,
+        fallbackDecDeg:
+          typeof body.fallbackDecDeg === 'number' && Number.isFinite(body.fallbackDecDeg)
+            ? body.fallbackDecDeg
+            : undefined,
+      });
       res.json({ ok: true, status });
     } catch (err) {
       handleDwarfRouteError(res, err);
@@ -4325,6 +4362,45 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
   app.post('/api/dwarf/autofocus/stop', async (_req, res) => {
     try {
       const status = await dwarfScopeManager.stopAutofocus();
+      res.json({ ok: true, status });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+
+  app.post('/api/dwarf/focus/step', dwarfJson, async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as { direction?: unknown; steps?: unknown };
+      const dir = body.direction === 'near' ? 'near' : body.direction === 'far' ? 'far' : null;
+      if (!dir) {
+        throw new DwarfValidationError('초점 방향은 near 또는 far 여야 합니다.');
+      }
+      const steps = body.steps !== undefined ? Number(body.steps) : 1;
+      const status = await dwarfScopeManager.manualFocusStep(dir, steps);
+      res.json({ ok: true, status });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+
+  app.post('/api/dwarf/focus/start', dwarfJson, async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as { direction?: unknown; speed?: unknown };
+      const dir = body.direction === 'near' ? 'near' : body.direction === 'far' ? 'far' : null;
+      if (!dir) {
+        throw new DwarfValidationError('초점 방향은 near 또는 far 여야 합니다.');
+      }
+      const speed = body.speed !== undefined ? Number(body.speed) : 1;
+      const status = await dwarfScopeManager.startManualFocusStream(dir, speed);
+      res.json({ ok: true, status });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+
+  app.post('/api/dwarf/focus/stop', async (_req, res) => {
+    try {
+      const status = await dwarfScopeManager.stopManualFocusStream();
       res.json({ ok: true, status });
     } catch (err) {
       handleDwarfRouteError(res, err);
@@ -4598,6 +4674,7 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
     stackedCount?: number;
     channel?: 'tele' | 'wide';
     isSlewing?: boolean;
+    focusPosition?: number | null;
   }): Buffer => {
     const width = 480;
     const height = 270;
@@ -4610,12 +4687,38 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
     for (let i = 0; i < seedStr.length; i++) {
       seed = (seed * 31 + seedStr.charCodeAt(i)) >>> 0;
     }
-    const stackGain = Math.min(1.85, 0.72 + Math.sqrt(Math.max(1, stacked)) * 0.19);
+    const focusPos = typeof opts?.focusPosition === 'number' && Number.isFinite(opts.focusPosition)
+      ? opts.focusPosition
+      : 625;
+    const defocusAmt = Math.min(1, Math.abs(focusPos - 625) / 60);
+    const starSigma = 0.85 + defocusAmt * 5.2;
+    const stackGain = Math.min(1.85, 0.72 + Math.sqrt(Math.max(1, stacked)) * 0.19) * (1 - defocusAmt * 0.35);
     const noiseAmp = Math.max(2, Math.round(14 / Math.sqrt(Math.max(1, stacked + 1))));
-    const scaleX = channel === 'wide' ? 28 : 68;
-    const scaleY = channel === 'wide' ? 20 : 46;
+    const scaleX = (channel === 'wide' ? 28 : 68) * (1 + defocusAmt * 0.32);
+    const scaleY = (channel === 'wide' ? 20 : 46) * (1 + defocusAmt * 0.32);
     const hueShift = seed % 3;
     const tickSeed = Math.floor(Date.now() / 700) >>> 0;
+
+    // Pre-generate deterministic bright guide stars so manual focus sharpening/blurring is clearly visible
+    const brightStars: Array<{ x: number; y: number; br: number; tint: number }> = [];
+    const starCount = channel === 'wide' ? 32 : 18;
+    let sRng = (seed ^ 0x9e3779b9) >>> 0;
+    const nextRng = () => {
+      sRng = (Math.imul(sRng, 1664525) + 1013904223) >>> 0;
+      return sRng / 0xffffffff;
+    };
+    const slewShiftX = opts?.isSlewing ? (tickSeed % 9) * 3 : 0;
+    for (let i = 0; i < starCount; i++) {
+      brightStars.push({
+        x: (24 + nextRng() * (width - 48) + slewShiftX) % width,
+        y: 20 + nextRng() * (height - 40),
+        br: 0.65 + nextRng() * 0.85,
+        tint: i % 4,
+      });
+    }
+    const invTwoSigma2 = 1 / (2 * starSigma * starSigma);
+    const starCutR2 = (starSigma * 3.2) * (starSigma * 3.2);
+    const peakScale = 1 / (1 + defocusAmt * 1.65);
 
     for (let y = 0; y < height; y++) {
       const rowOff = y * stride;
@@ -4627,23 +4730,36 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
         const swirl = 1 + 0.22 * Math.sin(dx * 2.1 + dy * 1.4 + (seed % 7));
         const nebula = Math.exp(-r2 * 1.25) * swirl * stackGain;
         const noise = (((x * 1103515245 + y * 12345 + tickSeed * 65537) >>> 16) % noiseAmp) - noiseAmp * 0.5;
-        let r = Math.min(255, Math.max(4, Math.round(7 + noise + nebula * (hueShift === 0 ? 132 : hueShift === 1 ? 82 : 108))));
-        let g = Math.min(255, Math.max(5, Math.round(10 + noise + nebula * (hueShift === 0 ? 68 : hueShift === 1 ? 115 : 88))));
-        let b = Math.min(255, Math.max(10, Math.round(20 + noise + nebula * (hueShift === 0 ? 148 : hueShift === 1 ? 156 : 122))));
+        let r = 7 + noise + nebula * (hueShift === 0 ? 132 : hueShift === 1 ? 82 : 108);
+        let g = 10 + noise + nebula * (hueShift === 0 ? 68 : hueShift === 1 ? 115 : 88);
+        let b = 20 + noise + nebula * (hueShift === 0 ? 148 : hueShift === 1 ? 156 : 122);
+
+        for (let si = 0; si < brightStars.length; si++) {
+          const st = brightStars[si];
+          const sdx = x - st.x;
+          const sdy = y - st.y;
+          const d2 = sdx * sdx + sdy * sdy;
+          if (d2 <= starCutR2) {
+            const val = 235 * st.br * peakScale * Math.exp(-d2 * invTwoSigma2);
+            r += st.tint === 0 ? val : val * 0.92;
+            g += st.tint === 1 ? val * 0.9 : val * 0.96;
+            b += st.tint === 0 ? val * 0.82 : val;
+          }
+        }
 
         const starDensity = channel === 'wide' ? 211 : 419;
         const sx = opts?.isSlewing ? x + (tickSeed % 7) * 2 : x;
         const starHash = ((sx * 73856093) ^ (y * 19349663) ^ seed) >>> 0;
-        if (starHash % starDensity === 0) {
+        if (defocusAmt < 0.28 && starHash % starDensity === 0) {
           const tint = starHash % 5;
-          r = tint === 0 ? 255 : 238;
-          g = tint === 1 ? 235 : 246;
-          b = tint === 0 ? 210 : 255;
+          r = Math.max(r, tint === 0 ? 245 : 225);
+          g = Math.max(g, tint === 1 ? 225 : 235);
+          b = Math.max(b, tint === 0 ? 200 : 245);
         }
         const px = rowOff + 1 + x * 3;
-        raw[px] = r;
-        raw[px + 1] = g;
-        raw[px + 2] = b;
+        raw[px] = Math.min(255, Math.max(4, Math.round(r)));
+        raw[px + 1] = Math.min(255, Math.max(5, Math.round(g)));
+        raw[px + 2] = Math.min(255, Math.max(10, Math.round(b)));
       }
     }
     const ihdr = Buffer.alloc(13);
@@ -4891,6 +5007,7 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
         stackedCount: snap.stackedCount,
         channel,
         isSlewing: snap.gotoState === 1,
+        focusPosition: snap.focusPosition,
       });
       res.setHeader('Content-Type', 'image/png');
       res.setHeader('Cache-Control', 'no-store');
@@ -4969,6 +5086,7 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
           stackedCount: snap.stackedCount,
           channel,
           isSlewing: snap.gotoState === 1,
+          focusPosition: snap.focusPosition,
         });
         res.setHeader('Content-Type', 'image/png');
         res.setHeader('Cache-Control', 'no-store');

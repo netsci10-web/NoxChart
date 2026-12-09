@@ -1,0 +1,280 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { ChevronsLeft, ChevronsRight, Focus, Minus, Plus, Square } from 'lucide-react';
+import { ThemeMode } from '../types/astronomy';
+import { getUiTheme } from '../utils/themeClasses';
+
+export interface DwarfManualFocusPadProps {
+  theme: ThemeMode;
+  disabled?: boolean;
+  compact?: boolean;
+  focusPosition: number | null;
+  autofocusState?: number;
+  isLiveStacking?: boolean;
+  onStepFocus: (direction: 'near' | 'far', steps?: number) => Promise<boolean | void>;
+  onStartContinuousFocus: (direction: 'near' | 'far', speed?: number) => Promise<void>;
+  onStopContinuousFocus: () => Promise<void>;
+  onRunAutofocus?: (fast: boolean) => Promise<boolean>;
+  onStopAutofocus?: () => Promise<boolean>;
+}
+
+export function DwarfManualFocusPad({
+  theme,
+  disabled = false,
+  compact = false,
+  focusPosition,
+  autofocusState = 0,
+  isLiveStacking = false,
+  onStepFocus,
+  onStartContinuousFocus,
+  onStopContinuousFocus,
+  onRunAutofocus,
+  onStopAutofocus,
+}: DwarfManualFocusPadProps) {
+  const ui = getUiTheme(theme);
+  const [holdSpeed, setHoldSpeed] = useState<1 | 2 | 4>(2);
+  const [holdingDir, setHoldingDir] = useState<'near' | 'far' | null>(null);
+  const activeHoldRef = useRef<'near' | 'far' | null>(null);
+
+  const releaseHold = () => {
+    if (!activeHoldRef.current) return;
+    activeHoldRef.current = null;
+    setHoldingDir(null);
+    void onStopContinuousFocus();
+  };
+
+  useEffect(() => {
+    const onBlur = () => {
+      if (activeHoldRef.current) {
+        activeHoldRef.current = null;
+        setHoldingDir(null);
+        void onStopContinuousFocus();
+      }
+    };
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('blur', onBlur);
+      if (activeHoldRef.current) {
+        activeHoldRef.current = null;
+        void onStopContinuousFocus();
+      }
+    };
+  }, [onStopContinuousFocus]);
+
+  const handleHoldDown = (
+    dir: 'near' | 'far',
+    e: React.PointerEvent<HTMLButtonElement>
+  ) => {
+    if (disabled) return;
+    e.preventDefault();
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore if unsupported
+    }
+    activeHoldRef.current = dir;
+    setHoldingDir(dir);
+    void onStartContinuousFocus(dir, holdSpeed);
+  };
+
+  const handleHoldUp = (e: React.PointerEvent<HTMLButtonElement>) => {
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // ignore
+    }
+    releaseHold();
+  };
+
+  const focusPct =
+    focusPosition !== null ? Math.max(0, Math.min(100, (focusPosition / 1000) * 100)) : null;
+
+  return (
+    <div className={compact ? 'space-y-1.5' : 'space-y-2'}>
+      <div className="flex items-center justify-between gap-1.5">
+        <span
+          className={`font-semibold flex items-center gap-1 ${
+            compact ? 'text-[10px]' : 'text-[10.5px]'
+          } ${ui.textSecondary}`}
+        >
+          <Focus className="w-3 h-3 shrink-0" />
+          <span>수동 초점 (Manual Focus)</span>
+        </span>
+        <span className={`font-mono tabular-nums ${compact ? 'text-[10px]' : 'text-[10.5px]'} ${ui.textPrimary}`}>
+          위치: <strong>{focusPosition !== null ? focusPosition : '—'}</strong>
+        </span>
+      </div>
+
+      {focusPct !== null && (
+        <div
+          className={`w-full h-1.5 overflow-hidden border ${ui.border} bg-black/30`}
+          style={{ borderRadius: '2px' }}
+          title={`현재 초점 스텝 위치: ${focusPosition} / 1000`}
+        >
+          <div
+            className="h-full transition-all duration-100"
+            style={{
+              width: `${focusPct}%`,
+              background:
+                theme === 'red'
+                  ? '#ef4444'
+                  : theme === 'white'
+                  ? '#1d4ed8'
+                  : '#38bdf8',
+            }}
+          />
+        </div>
+      )}
+
+      {/* Discrete Micro & Coarse Step Buttons */}
+      <div className="grid grid-cols-4 gap-1">
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => void onStepFocus('near', 10)}
+          title="근거리(Near) 방향 -10 스텝 이동"
+          className={`py-1 border font-mono text-[10px] font-semibold flex items-center justify-center gap-0.5 cursor-pointer disabled:opacity-45 ${ui.buttonIdle}`}
+          style={{ borderRadius: '4px' }}
+        >
+          <span>-10</span>
+        </button>
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => void onStepFocus('near', 1)}
+          title="근거리(Near) 방향 -1 미세 스텝"
+          className={`py-1 border font-mono text-[10px] font-semibold flex items-center justify-center gap-0.5 cursor-pointer disabled:opacity-45 ${ui.buttonIdle}`}
+          style={{ borderRadius: '4px' }}
+        >
+          <Minus className="w-2.5 h-2.5" />
+          <span>1</span>
+        </button>
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => void onStepFocus('far', 1)}
+          title="원거리(Far) 방향 +1 미세 스텝"
+          className={`py-1 border font-mono text-[10px] font-semibold flex items-center justify-center gap-0.5 cursor-pointer disabled:opacity-45 ${ui.buttonIdle}`}
+          style={{ borderRadius: '4px' }}
+        >
+          <Plus className="w-2.5 h-2.5" />
+          <span>1</span>
+        </button>
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => void onStepFocus('far', 10)}
+          title="원거리(Far) 방향 +10 스텝 이동"
+          className={`py-1 border font-mono text-[10px] font-semibold flex items-center justify-center gap-0.5 cursor-pointer disabled:opacity-45 ${ui.buttonIdle}`}
+          style={{ borderRadius: '4px' }}
+        >
+          <span>+10</span>
+        </button>
+      </div>
+
+      {/* Continuous Press-and-Hold Near / Far Controls */}
+      <div className="grid grid-cols-2 gap-1.5">
+        <button
+          type="button"
+          disabled={disabled}
+          onPointerDown={(e) => handleHoldDown('near', e)}
+          onPointerUp={handleHoldUp}
+          onPointerCancel={handleHoldUp}
+          onLostPointerCapture={releaseHold}
+          title="누르고 있는 동안 근거리(Near)로 초점 연속 이동"
+          className={`py-1.5 px-2 border text-[10px] font-semibold flex items-center justify-center gap-1 select-none touch-none cursor-pointer disabled:opacity-45 ${
+            holdingDir === 'near' ? ui.buttonActive : ui.buttonIdle
+          }`}
+          style={{ borderRadius: '4px' }}
+        >
+          <ChevronsLeft className="w-3.5 h-3.5 shrink-0" />
+          <span>Near (홀드)</span>
+        </button>
+        <button
+          type="button"
+          disabled={disabled}
+          onPointerDown={(e) => handleHoldDown('far', e)}
+          onPointerUp={handleHoldUp}
+          onPointerCancel={handleHoldUp}
+          onLostPointerCapture={releaseHold}
+          title="누르고 있는 동안 원거리(Far)로 초점 연속 이동"
+          className={`py-1.5 px-2 border text-[10px] font-semibold flex items-center justify-center gap-1 select-none touch-none cursor-pointer disabled:opacity-45 ${
+            holdingDir === 'far' ? ui.buttonActive : ui.buttonIdle
+          }`}
+          style={{ borderRadius: '4px' }}
+        >
+          <span>Far (홀드)</span>
+          <ChevronsRight className="w-3.5 h-3.5 shrink-0" />
+        </button>
+      </div>
+
+      {/* Hold Speed & Optional Quick AF */}
+      <div className="flex flex-wrap items-center justify-between gap-1 text-[9.5px]">
+        <div className="flex items-center gap-1">
+          <span className={ui.textMuted}>홀드 속도:</span>
+          {([1, 2, 4] as const).map((spd) => (
+            <button
+              key={spd}
+              type="button"
+              disabled={disabled}
+              onClick={() => setHoldSpeed(spd)}
+              className={`px-1.5 py-0.5 border font-mono cursor-pointer disabled:opacity-45 ${
+                holdSpeed === spd ? ui.buttonActive : ui.buttonIdle
+              }`}
+              style={{ borderRadius: '3px' }}
+            >
+              {spd === 1 ? '미세' : spd === 2 ? '보통' : '빠름'}
+            </button>
+          ))}
+        </div>
+
+        {(onRunAutofocus || onStopAutofocus) && (
+          <div className="flex items-center gap-1">
+            {autofocusState === 1 && onStopAutofocus ? (
+              <button
+                type="button"
+                disabled={disabled}
+                onClick={() => void onStopAutofocus()}
+                className={`px-1.5 py-0.5 border font-semibold flex items-center gap-0.5 cursor-pointer ${ui.buttonActive}`}
+                style={{ borderRadius: '3px' }}
+              >
+                <Square className="w-2.5 h-2.5" />
+                <span>AF 중단</span>
+              </button>
+            ) : (
+              onRunAutofocus && (
+                <>
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    onClick={() => void onRunAutofocus(false)}
+                    className={`px-1.5 py-0.5 border font-medium cursor-pointer disabled:opacity-45 ${ui.buttonIdle}`}
+                    style={{ borderRadius: '3px' }}
+                  >
+                    정밀 AF
+                  </button>
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    onClick={() => void onRunAutofocus(true)}
+                    className={`px-1.5 py-0.5 border font-medium cursor-pointer disabled:opacity-45 ${ui.buttonIdle}`}
+                    style={{ borderRadius: '3px' }}
+                  >
+                    빠른 AF
+                  </button>
+                </>
+              )
+            )}
+          </div>
+        )}
+      </div>
+
+      {isLiveStacking && (
+        <div className={`text-[9.5px] leading-snug ${ui.accentText}`}>
+          • 라이브 스태킹 중에도 실시간 화면을 보며 미세 초점을 조정할 수 있습니다.
+        </div>
+      )}
+    </div>
+  );
+}

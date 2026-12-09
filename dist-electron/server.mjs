@@ -81,6 +81,8 @@ var DWARF_CMD = {
   STEP_MOTOR_GET_POSITION: 14011,
   FOCUS_AUTO_FOCUS: 15e3,
   FOCUS_MANUAL_SINGLE_STEP_FOCUS: 15001,
+  FOCUS_MANUAL_CONTINU_FOCUS: 15002,
+  FOCUS_STOP_MANUAL_CONTINU_FOCUS: 15003,
   FOCUS_START_ASTRO_AUTO_FOCUS: 15004,
   FOCUS_STOP_ASTRO_AUTO_FOCUS: 15005,
   NOTIFY_ELE: 15201,
@@ -483,6 +485,12 @@ function encodeReqSwitchShootingTech(tech) {
 function encodeReqAstroAutoFocus(mode) {
   return fieldVarint(1, mode);
 }
+function encodeReqManualSingleStepFocus(direction) {
+  return fieldVarint(1, direction, true);
+}
+function encodeReqManualContinuFocus(direction) {
+  return fieldVarint(1, direction, true);
+}
 function encodeReqGotoDso(raHours, decDeg, targetName, gotoOnly = false) {
   return Buffer.concat([
     fieldDouble(1, raHours),
@@ -697,6 +705,10 @@ var DwarfScopeManager = class extends EventEmitter {
     this.joystickTimer = null;
     this.joystickStreamTimer = null;
     this.activeJoystickVector = null;
+    this.focusStreamTimer = null;
+    this.focusStreamWatchdog = null;
+    this.activeFocusDirection = null;
+    this.lastConnectParams = null;
     this.simMode = false;
     this.simTelemetryTimer = null;
     this.simTimers = /* @__PURE__ */ new Set();
@@ -980,8 +992,17 @@ var DwarfScopeManager = class extends EventEmitter {
     }
     const trimmedRaw = typeof rawHost === "string" ? rawHost.trim() : "";
     const wantsSim = Boolean(options?.simulate) || trimmedRaw.toLowerCase() === "sim" || trimmedRaw.toLowerCase() === "__sim__";
+    this.lastConnectParams = {
+      host: wantsSim ? "sim" : trimmedRaw,
+      modelOverride,
+      simulate: wantsSim,
+      lat: this.observerLat,
+      lon: this.observerLon,
+      fallbackRaHours: options?.fallbackRaHours,
+      fallbackDecDeg: options?.fallbackDecDeg
+    };
     if (wantsSim) {
-      await this.disconnect(false);
+      await this.disconnect(false, true);
       this.simMode = true;
       this.model = DWARF_MODELS[modelOverride ?? "dwarfmini"];
       const simHost = `SIM-${this.model.key.toUpperCase()}`;
@@ -1037,7 +1058,16 @@ var DwarfScopeManager = class extends EventEmitter {
       return this.getSnapshot();
     }
     const host = validateDwarfHost(rawHost);
-    await this.disconnect(false);
+    this.lastConnectParams = {
+      host,
+      modelOverride,
+      simulate: false,
+      lat: this.observerLat,
+      lon: this.observerLon,
+      fallbackRaHours: options?.fallbackRaHours,
+      fallbackDecDeg: options?.fallbackDecDeg
+    };
+    await this.disconnect(false, true);
     this.simMode = false;
     this.state = {
       ...this.createInitialSnapshot(),
@@ -1168,17 +1198,25 @@ var DwarfScopeManager = class extends EventEmitter {
     });
     return this.getSnapshot();
   }
-  async disconnect(logAction = true) {
+  async disconnect(logAction = true, forceTerminate = false) {
+    this.activeJoystickVector = null;
     this.stopJoystickTimer();
+    this.stopFocusTimers();
     this.stopGotoTimers();
     const wasSim = this.simMode;
     this.clearSimTimers();
     this.simMode = false;
-    const hadSession = Boolean(this.ws) || wasSim;
-    this.cleanupSocketOnly();
+    const hadSession = Boolean(this.ws) || wasSim || this.state.connectionState !== "disconnected";
+    this.cleanupSocketOnly(forceTerminate);
     this.state.connectionState = "disconnected";
     this.state.isSimulated = false;
     this.state.lastError = null;
+    this.state.calibrationState = 0;
+    this.state.autofocusState = 0;
+    this.state.gotoState = 0;
+    this.state.trackingState = 0;
+    this.state.captureState = 0;
+    this.state.darkCaptureState = 0;
     this.state.pointingRaHours = null;
     this.state.pointingDecDeg = null;
     this.state.pointingSource = "unknown";
@@ -1188,30 +1226,66 @@ var DwarfScopeManager = class extends EventEmitter {
     this.state.gotoTargetDecDeg = null;
     this.state.gotoProgress = null;
     if (logAction && hadSession) {
-      this.pushLog("info", wasSim ? "\uC2DC\uBBAC\uB808\uC774\uC158 \uC5F0\uACB0\uC744 \uD574\uC81C\uD588\uC2B5\uB2C8\uB2E4." : "\uB9DD\uC6D0\uACBD \uC5F0\uACB0\uC744 \uD574\uC81C\uD588\uC2B5\uB2C8\uB2E4.");
+      this.pushLog(
+        "info",
+        forceTerminate ? "\uB9DD\uC6D0\uACBD \uC81C\uC5B4 \uC138\uC158\uC744 \uAC15\uC81C \uCD08\uAE30\uD654\uD558\uACE0 \uC5F0\uACB0\uC744 \uD574\uC81C\uD588\uC2B5\uB2C8\uB2E4." : wasSim ? "\uC2DC\uBBAC\uB808\uC774\uC158 \uC5F0\uACB0\uC744 \uD574\uC81C\uD588\uC2B5\uB2C8\uB2E4." : "\uB9DD\uC6D0\uACBD \uC5F0\uACB0\uC744 \uD574\uC81C\uD588\uC2B5\uB2C8\uB2E4."
+      );
     } else {
       this.emitStatus();
     }
     return this.getSnapshot();
   }
-  cleanupSocketOnly() {
+  async reconnect(override) {
+    const prev = this.lastConnectParams;
+    const isSim = override?.simulate !== void 0 ? Boolean(override.simulate) : Boolean(prev?.simulate || this.simMode);
+    const candidateHost = typeof override?.host === "string" && override.host.trim() || prev?.host || (!this.simMode && this.state.host ? this.state.host : "") || (isSim ? "sim" : "");
+    if (!isSim && !candidateHost) {
+      throw new DwarfValidationError("\uC7AC\uC5F0\uACB0\uD560 \uB9DD\uC6D0\uACBD IP \uC815\uBCF4\uAC00 \uC5C6\uC2B5\uB2C8\uB2E4. IP\uB97C \uC785\uB825\uD574 \uC5F0\uACB0\uD574 \uC8FC\uC138\uC694.");
+    }
+    const modelOverride = override?.modelOverride ?? prev?.modelOverride ?? this.state.modelKey ?? void 0;
+    const lat = override?.lat ?? prev?.lat ?? this.observerLat;
+    const lon = override?.lon ?? prev?.lon ?? this.observerLon;
+    const fallbackRaHours = override?.fallbackRaHours ?? prev?.fallbackRaHours;
+    const fallbackDecDeg = override?.fallbackDecDeg ?? prev?.fallbackDecDeg;
+    this.pushLog("warn", "\uB9DD\uC6D0\uACBD \uC5F0\uACB0 \uAC15\uC81C \uCD08\uAE30\uD654 \uD6C4 \uC0C8 \uC138\uC158\uC73C\uB85C \uC7AC\uC5F0\uACB0\uD569\uB2C8\uB2E4...");
+    await this.disconnect(false, true);
+    await new Promise((resolve) => setTimeout(resolve, isSim ? 120 : 380));
+    return this.connect(isSim ? "sim" : candidateHost, modelOverride, {
+      simulate: isSim,
+      lat,
+      lon,
+      fallbackRaHours,
+      fallbackDecDeg
+    });
+  }
+  cleanupSocketOnly(forceTerminate = false) {
     if (this.pingTimer) {
       clearInterval(this.pingTimer);
       this.pingTimer = null;
     }
     this.stopJoystickTimer();
+    this.stopFocusTimers();
     for (const waiter of this.waiters) {
       clearTimeout(waiter.timer);
       waiter.reject(new DwarfCommandError("\uC5F0\uACB0\uC774 \uC885\uB8CC\uB418\uC5B4 \uC751\uB2F5\uC744 \uAE30\uB2E4\uB9B4 \uC218 \uC5C6\uC2B5\uB2C8\uB2E4.", void 0, 502));
     }
     this.waiters.clear();
     if (this.ws) {
-      try {
-        this.ws.removeAllListeners();
-        this.ws.close();
-      } catch {
-      }
+      const sock = this.ws;
       this.ws = null;
+      try {
+        sock.removeAllListeners();
+        if (forceTerminate || sock.readyState === WebSocket.CONNECTING || sock.readyState === WebSocket.CLOSING) {
+          sock.terminate();
+        } else {
+          sock.close();
+        }
+      } catch {
+        try {
+          sock.terminate();
+        } catch {
+        }
+      }
     }
   }
   startPingLoop() {
@@ -1787,6 +1861,94 @@ var DwarfScopeManager = class extends EventEmitter {
     }
     this.state.autofocusState = 0;
     this.pushLog("info", "\uC790\uB3D9 \uCD08\uC810 \uC911\uB2E8 \uC694\uCCAD");
+    return this.getSnapshot();
+  }
+  async manualFocusStep(direction, steps = 1) {
+    this.ensureConnected();
+    if (direction !== "near" && direction !== "far") {
+      throw new DwarfValidationError("\uCD08\uC810 \uBC29\uD5A5\uC740 near \uB610\uB294 far \uC5EC\uC57C \uD569\uB2C8\uB2E4.");
+    }
+    const clampedSteps = Math.max(
+      1,
+      Math.min(50, Number.isFinite(steps) ? Math.round(steps) : 1)
+    );
+    this.stopFocusTimers();
+    const dirSign = direction === "far" ? 1 : -1;
+    const protoDir = direction === "far" ? 0 : 1;
+    if (this.simMode) {
+      const current = this.state.focusPosition ?? 625;
+      this.state.focusPosition = Math.max(0, Math.min(1e3, current + dirSign * clampedSteps));
+      this.state.lastPacketAt = Date.now();
+      this.emitStatus();
+      return this.getSnapshot();
+    }
+    const payload = encodeReqManualSingleStepFocus(protoDir);
+    for (let i = 0; i < clampedSteps; i++) {
+      if (!this.ws || this.ws.readyState !== WebSocket.OPEN) break;
+      this.sendRaw(MODULE_ID.FOCUS, DWARF_CMD.FOCUS_MANUAL_SINGLE_STEP_FOCUS, payload);
+      if (i + 1 < clampedSteps) {
+        await new Promise((resolve) => setTimeout(resolve, 32));
+      }
+    }
+    if (this.state.focusPosition !== null) {
+      this.state.focusPosition = Math.max(
+        0,
+        Math.min(1e3, this.state.focusPosition + dirSign * clampedSteps)
+      );
+    }
+    this.emitStatus();
+    return this.getSnapshot();
+  }
+  async startManualFocusStream(direction, speed = 1) {
+    this.ensureConnected();
+    if (direction !== "near" && direction !== "far") {
+      throw new DwarfValidationError("\uCD08\uC810 \uBC29\uD5A5\uC740 near \uB610\uB294 far \uC5EC\uC57C \uD569\uB2C8\uB2E4.");
+    }
+    const clampedSpeed = Math.max(
+      1,
+      Math.min(5, Number.isFinite(speed) ? Math.round(speed) : 1)
+    );
+    this.stopFocusTimers();
+    this.activeFocusDirection = direction;
+    const dirSign = direction === "far" ? 1 : -1;
+    const protoDir = direction === "far" ? 0 : 1;
+    if (this.simMode) {
+      const applySimStep = () => {
+        if (!this.simMode || this.state.connectionState !== "connected") {
+          this.stopFocusTimers();
+          return;
+        }
+        const cur = this.state.focusPosition ?? 625;
+        this.state.focusPosition = Math.max(0, Math.min(1e3, cur + dirSign * clampedSpeed));
+        this.state.lastPacketAt = Date.now();
+        this.emitStatus();
+      };
+      applySimStep();
+      this.focusStreamTimer = setInterval(applySimStep, 85);
+    } else {
+      this.sendRaw(
+        MODULE_ID.FOCUS,
+        DWARF_CMD.FOCUS_MANUAL_CONTINU_FOCUS,
+        encodeReqManualContinuFocus(protoDir)
+      );
+    }
+    this.focusStreamWatchdog = setTimeout(() => {
+      void this.stopManualFocusStream().catch(() => void 0);
+    }, 8e3);
+    return this.getSnapshot();
+  }
+  async stopManualFocusStream() {
+    const wasRunning = this.activeFocusDirection !== null;
+    this.stopFocusTimers();
+    if (!this.simMode && this.ws && this.ws.readyState === WebSocket.OPEN) {
+      try {
+        this.sendRaw(MODULE_ID.FOCUS, DWARF_CMD.FOCUS_STOP_MANUAL_CONTINU_FOCUS, Buffer.alloc(0));
+      } catch {
+      }
+    }
+    if (wasRunning) {
+      this.emitStatus();
+    }
     return this.getSnapshot();
   }
   async gotoTarget(params) {
@@ -2593,6 +2755,17 @@ var DwarfScopeManager = class extends EventEmitter {
     if (this.joystickTimer) {
       clearInterval(this.joystickTimer);
       this.joystickTimer = null;
+    }
+  }
+  stopFocusTimers() {
+    this.activeFocusDirection = null;
+    if (this.focusStreamTimer) {
+      clearInterval(this.focusStreamTimer);
+      this.focusStreamTimer = null;
+    }
+    if (this.focusStreamWatchdog) {
+      clearTimeout(this.focusStreamWatchdog);
+      this.focusStreamWatchdog = null;
     }
   }
 };
@@ -5745,7 +5918,26 @@ data: ${JSON.stringify(snap)}
   });
   app.post("/api/dwarf/disconnect", async (_req, res) => {
     try {
-      const status = await dwarfScopeManager.disconnect(true);
+      const status = await dwarfScopeManager.disconnect(true, true);
+      res.json({ ok: true, status });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+  app.post("/api/dwarf/reconnect", dwarfJson, async (req, res) => {
+    try {
+      const body = req.body ?? {};
+      const validModels = ["dwarfmini", "dwarf3", "dwarf2"];
+      const modelOverride = typeof body.modelOverride === "string" && validModels.includes(body.modelOverride) ? body.modelOverride : void 0;
+      const status = await dwarfScopeManager.reconnect({
+        host: typeof body.host === "string" ? body.host : void 0,
+        modelOverride,
+        simulate: body.simulate !== void 0 ? Boolean(body.simulate) : void 0,
+        lat: typeof body.lat === "number" && Number.isFinite(body.lat) ? body.lat : void 0,
+        lon: typeof body.lon === "number" && Number.isFinite(body.lon) ? body.lon : void 0,
+        fallbackRaHours: typeof body.fallbackRaHours === "number" && Number.isFinite(body.fallbackRaHours) ? body.fallbackRaHours : void 0,
+        fallbackDecDeg: typeof body.fallbackDecDeg === "number" && Number.isFinite(body.fallbackDecDeg) ? body.fallbackDecDeg : void 0
+      });
       res.json({ ok: true, status });
     } catch (err) {
       handleDwarfRouteError(res, err);
@@ -5792,6 +5984,42 @@ data: ${JSON.stringify(snap)}
   app.post("/api/dwarf/autofocus/stop", async (_req, res) => {
     try {
       const status = await dwarfScopeManager.stopAutofocus();
+      res.json({ ok: true, status });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+  app.post("/api/dwarf/focus/step", dwarfJson, async (req, res) => {
+    try {
+      const body = req.body ?? {};
+      const dir = body.direction === "near" ? "near" : body.direction === "far" ? "far" : null;
+      if (!dir) {
+        throw new DwarfValidationError("\uCD08\uC810 \uBC29\uD5A5\uC740 near \uB610\uB294 far \uC5EC\uC57C \uD569\uB2C8\uB2E4.");
+      }
+      const steps = body.steps !== void 0 ? Number(body.steps) : 1;
+      const status = await dwarfScopeManager.manualFocusStep(dir, steps);
+      res.json({ ok: true, status });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+  app.post("/api/dwarf/focus/start", dwarfJson, async (req, res) => {
+    try {
+      const body = req.body ?? {};
+      const dir = body.direction === "near" ? "near" : body.direction === "far" ? "far" : null;
+      if (!dir) {
+        throw new DwarfValidationError("\uCD08\uC810 \uBC29\uD5A5\uC740 near \uB610\uB294 far \uC5EC\uC57C \uD569\uB2C8\uB2E4.");
+      }
+      const speed = body.speed !== void 0 ? Number(body.speed) : 1;
+      const status = await dwarfScopeManager.startManualFocusStream(dir, speed);
+      res.json({ ok: true, status });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+  app.post("/api/dwarf/focus/stop", async (_req, res) => {
+    try {
+      const status = await dwarfScopeManager.stopManualFocusStream();
       res.json({ ok: true, status });
     } catch (err) {
       handleDwarfRouteError(res, err);
@@ -6023,12 +6251,34 @@ data: ${JSON.stringify(snap)}
     for (let i = 0; i < seedStr.length; i++) {
       seed = seed * 31 + seedStr.charCodeAt(i) >>> 0;
     }
-    const stackGain = Math.min(1.85, 0.72 + Math.sqrt(Math.max(1, stacked)) * 0.19);
+    const focusPos = typeof opts?.focusPosition === "number" && Number.isFinite(opts.focusPosition) ? opts.focusPosition : 625;
+    const defocusAmt = Math.min(1, Math.abs(focusPos - 625) / 60);
+    const starSigma = 0.85 + defocusAmt * 5.2;
+    const stackGain = Math.min(1.85, 0.72 + Math.sqrt(Math.max(1, stacked)) * 0.19) * (1 - defocusAmt * 0.35);
     const noiseAmp = Math.max(2, Math.round(14 / Math.sqrt(Math.max(1, stacked + 1))));
-    const scaleX = channel === "wide" ? 28 : 68;
-    const scaleY = channel === "wide" ? 20 : 46;
+    const scaleX = (channel === "wide" ? 28 : 68) * (1 + defocusAmt * 0.32);
+    const scaleY = (channel === "wide" ? 20 : 46) * (1 + defocusAmt * 0.32);
     const hueShift = seed % 3;
     const tickSeed = Math.floor(Date.now() / 700) >>> 0;
+    const brightStars = [];
+    const starCount = channel === "wide" ? 32 : 18;
+    let sRng = (seed ^ 2654435769) >>> 0;
+    const nextRng = () => {
+      sRng = Math.imul(sRng, 1664525) + 1013904223 >>> 0;
+      return sRng / 4294967295;
+    };
+    const slewShiftX = opts?.isSlewing ? tickSeed % 9 * 3 : 0;
+    for (let i = 0; i < starCount; i++) {
+      brightStars.push({
+        x: (24 + nextRng() * (width - 48) + slewShiftX) % width,
+        y: 20 + nextRng() * (height - 40),
+        br: 0.65 + nextRng() * 0.85,
+        tint: i % 4
+      });
+    }
+    const invTwoSigma2 = 1 / (2 * starSigma * starSigma);
+    const starCutR2 = starSigma * 3.2 * (starSigma * 3.2);
+    const peakScale = 1 / (1 + defocusAmt * 1.65);
     for (let y = 0; y < height; y++) {
       const rowOff = y * stride;
       raw[rowOff] = 0;
@@ -6039,22 +6289,34 @@ data: ${JSON.stringify(snap)}
         const swirl = 1 + 0.22 * Math.sin(dx * 2.1 + dy * 1.4 + seed % 7);
         const nebula = Math.exp(-r2 * 1.25) * swirl * stackGain;
         const noise = (x * 1103515245 + y * 12345 + tickSeed * 65537 >>> 16) % noiseAmp - noiseAmp * 0.5;
-        let r = Math.min(255, Math.max(4, Math.round(7 + noise + nebula * (hueShift === 0 ? 132 : hueShift === 1 ? 82 : 108))));
-        let g = Math.min(255, Math.max(5, Math.round(10 + noise + nebula * (hueShift === 0 ? 68 : hueShift === 1 ? 115 : 88))));
-        let b = Math.min(255, Math.max(10, Math.round(20 + noise + nebula * (hueShift === 0 ? 148 : hueShift === 1 ? 156 : 122))));
+        let r = 7 + noise + nebula * (hueShift === 0 ? 132 : hueShift === 1 ? 82 : 108);
+        let g = 10 + noise + nebula * (hueShift === 0 ? 68 : hueShift === 1 ? 115 : 88);
+        let b = 20 + noise + nebula * (hueShift === 0 ? 148 : hueShift === 1 ? 156 : 122);
+        for (let si = 0; si < brightStars.length; si++) {
+          const st = brightStars[si];
+          const sdx = x - st.x;
+          const sdy = y - st.y;
+          const d2 = sdx * sdx + sdy * sdy;
+          if (d2 <= starCutR2) {
+            const val = 235 * st.br * peakScale * Math.exp(-d2 * invTwoSigma2);
+            r += st.tint === 0 ? val : val * 0.92;
+            g += st.tint === 1 ? val * 0.9 : val * 0.96;
+            b += st.tint === 0 ? val * 0.82 : val;
+          }
+        }
         const starDensity = channel === "wide" ? 211 : 419;
         const sx = opts?.isSlewing ? x + tickSeed % 7 * 2 : x;
         const starHash = (sx * 73856093 ^ y * 19349663 ^ seed) >>> 0;
-        if (starHash % starDensity === 0) {
+        if (defocusAmt < 0.28 && starHash % starDensity === 0) {
           const tint = starHash % 5;
-          r = tint === 0 ? 255 : 238;
-          g = tint === 1 ? 235 : 246;
-          b = tint === 0 ? 210 : 255;
+          r = Math.max(r, tint === 0 ? 245 : 225);
+          g = Math.max(g, tint === 1 ? 225 : 235);
+          b = Math.max(b, tint === 0 ? 200 : 245);
         }
         const px = rowOff + 1 + x * 3;
-        raw[px] = r;
-        raw[px + 1] = g;
-        raw[px + 2] = b;
+        raw[px] = Math.min(255, Math.max(4, Math.round(r)));
+        raw[px + 1] = Math.min(255, Math.max(5, Math.round(g)));
+        raw[px + 2] = Math.min(255, Math.max(10, Math.round(b)));
       }
     }
     const ihdr = Buffer.alloc(13);
@@ -6281,7 +6543,8 @@ data: ${JSON.stringify(snap)}
         targetName: snap.activeTargetName,
         stackedCount: snap.stackedCount,
         channel,
-        isSlewing: snap.gotoState === 1
+        isSlewing: snap.gotoState === 1,
+        focusPosition: snap.focusPosition
       });
       res.setHeader("Content-Type", "image/png");
       res.setHeader("Cache-Control", "no-store");
@@ -6352,7 +6615,8 @@ data: ${JSON.stringify(snap)}
           targetName: snap.activeTargetName,
           stackedCount: snap.stackedCount,
           channel,
-          isSlewing: snap.gotoState === 1
+          isSlewing: snap.gotoState === 1,
+          focusPosition: snap.focusPosition
         });
         res.setHeader("Content-Type", "image/png");
         res.setHeader("Cache-Control", "no-store");

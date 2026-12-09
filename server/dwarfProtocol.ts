@@ -105,6 +105,8 @@ export const DWARF_CMD = {
 
   FOCUS_AUTO_FOCUS: 15000,
   FOCUS_MANUAL_SINGLE_STEP_FOCUS: 15001,
+  FOCUS_MANUAL_CONTINU_FOCUS: 15002,
+  FOCUS_STOP_MANUAL_CONTINU_FOCUS: 15003,
   FOCUS_START_ASTRO_AUTO_FOCUS: 15004,
   FOCUS_STOP_ASTRO_AUTO_FOCUS: 15005,
 
@@ -575,6 +577,16 @@ export function encodeReqSwitchShootingTech(tech: number): Buffer {
 
 export function encodeReqAstroAutoFocus(mode: 0 | 1): Buffer {
   return fieldVarint(1, mode);
+}
+
+/** direction: 0 = far (+), 1 = near (-) */
+export function encodeReqManualSingleStepFocus(direction: 0 | 1): Buffer {
+  return fieldVarint(1, direction, true);
+}
+
+/** direction: 0 = far (+), 1 = near (-) */
+export function encodeReqManualContinuFocus(direction: 0 | 1): Buffer {
+  return fieldVarint(1, direction, true);
 }
 
 export function encodeReqGotoDso(raHours: number, decDeg: number, targetName: string, gotoOnly = false): Buffer {

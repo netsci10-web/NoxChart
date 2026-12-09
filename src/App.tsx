@@ -1632,6 +1632,11 @@ export default function App() {
     fallbackDecDeg: view.dec,
   });
 
+  const [dwarfScopeLocked, setDwarfScopeLocked] = useState(false);
+  const dwarfScopeLockedRef = useRef(false);
+  dwarfScopeLockedRef.current = dwarfScopeLocked;
+  const slewingToDwarfLockRef = useRef(false);
+
   const prevDwarfConnStateRef = useRef(dwarf.status.connectionState);
   const prevOpticsBeforeDwarfRef = useRef<OpticsSettings | null>(null);
   const prevViewBeforeDwarfRef = useRef<{ ra: number; dec: number; fsz: number } | null>(null);
@@ -1688,6 +1693,11 @@ export default function App() {
       }
     } else if (prev === 'connected' && curr !== 'connected') {
       prevDwarfGotoKeyRef.current = '';
+      slewingToDwarfLockRef.current = false;
+      if (dwarfScopeLockedRef.current) {
+        dwarfScopeLockedRef.current = false;
+        setDwarfScopeLocked(false);
+      }
       if (prevOpticsBeforeDwarfRef.current) {
         setOptics(prevOpticsBeforeDwarfRef.current);
         prevOpticsBeforeDwarfRef.current = null;
@@ -1711,7 +1721,87 @@ export default function App() {
     dwarf.status.pointingDecDeg,
   ]);
 
-  // Smoothly frame DWARF's slew path whenever GoTo starts
+  // SkySafari-style Lock: keep star chart centered on telescope live pointing while locked
+  useEffect(() => {
+    if (
+      !dwarfScopeLocked ||
+      dwarf.status.connectionState !== 'connected' ||
+      dwarf.status.pointingRaHours === null ||
+      dwarf.status.pointingDecDeg === null ||
+      slewingToDwarfLockRef.current
+    ) {
+      return;
+    }
+    const targetRaHours = ((dwarf.status.pointingRaHours % 24) + 24) % 24;
+    const targetDecDeg = Math.max(-89.999, Math.min(89.999, dwarf.status.pointingDecDeg));
+    setView((prev) => {
+      if (
+        Math.abs(prev.ra - targetRaHours) < 1e-5 &&
+        Math.abs(prev.dec - targetDecDeg) < 1e-4
+      ) {
+        return prev;
+      }
+      return {
+        ...prev,
+        ra: targetRaHours,
+        dec: targetDecDeg,
+      };
+    });
+  }, [
+    dwarfScopeLocked,
+    dwarf.status.connectionState,
+    dwarf.status.pointingRaHours,
+    dwarf.status.pointingDecDeg,
+  ]);
+
+  const handleToggleDwarfScopeLock = useCallback(() => {
+    if (dwarf.status.connectionState !== 'connected') {
+      slewingToDwarfLockRef.current = false;
+      dwarfScopeLockedRef.current = false;
+      setDwarfScopeLocked(false);
+      return;
+    }
+    if (dwarfScopeLockedRef.current) {
+      slewingToDwarfLockRef.current = false;
+      dwarfScopeLockedRef.current = false;
+      setDwarfScopeLocked(false);
+      return;
+    }
+    if (centerLockedRef.current) {
+      centerLockedRef.current = false;
+      setCenterLocked(false);
+    }
+    lockedHzRef.current = null;
+    dwarfScopeLockedRef.current = true;
+    setDwarfScopeLocked(true);
+
+    const pRaHours = dwarf.status.pointingRaHours;
+    const pDecDeg = dwarf.status.pointingDecDeg;
+    if (pRaHours !== null && pDecDeg !== null) {
+      const targetRaDeg = ((pRaHours * 15) % 360 + 360) % 360;
+      if (canvasHandleRef.current) {
+        slewingToDwarfLockRef.current = true;
+        canvasHandleRef.current.smoothCenterOn(targetRaDeg, pDecDeg, {
+          durationMs: 420,
+          onComplete: () => {
+            slewingToDwarfLockRef.current = false;
+          },
+        });
+      } else {
+        setView((prev) => ({
+          ...prev,
+          ra: ((pRaHours % 24) + 24) % 24,
+          dec: Math.max(-89.999, Math.min(89.999, pDecDeg)),
+        }));
+      }
+    }
+  }, [
+    dwarf.status.connectionState,
+    dwarf.status.pointingRaHours,
+    dwarf.status.pointingDecDeg,
+  ]);
+
+  // Smoothly frame DWARF's slew path whenever GoTo starts (only when Unlocked; Locked mode tracks reticle continuously)
   useEffect(() => {
     const s = dwarf.status;
     if (
@@ -1729,6 +1819,7 @@ export default function App() {
     if (prevDwarfGotoKeyRef.current === gotoKey) return;
     prevDwarfGotoKeyRef.current = gotoKey;
 
+    if (dwarfScopeLockedRef.current) return;
     if (!canvasHandleRef.current) return;
     if (centerLockedRef.current) {
       centerLockedRef.current = false;
@@ -4021,9 +4112,14 @@ export default function App() {
 
   const handleUnlockCenter = useCallback(() => {
     slewingToCenterRef.current = false;
+    slewingToDwarfLockRef.current = false;
     if (centerLockedRef.current) {
       centerLockedRef.current = false;
       setCenterLocked(false);
+    }
+    if (dwarfScopeLockedRef.current) {
+      dwarfScopeLockedRef.current = false;
+      setDwarfScopeLocked(false);
     }
   }, []);
 
@@ -4092,6 +4188,11 @@ export default function App() {
       prev.showSelectionMark ? { ...prev, showSelectionMark: false } : prev
     );
 
+    if (dwarfScopeLockedRef.current) {
+      slewingToDwarfLockRef.current = false;
+      dwarfScopeLockedRef.current = false;
+      setDwarfScopeLocked(false);
+    }
     centerLockedRef.current = true;
     setCenterLocked(true);
     lockedHzRef.current = null;
@@ -10005,6 +10106,7 @@ export default function App() {
               dwarfCalibrating={
                 dwarf.status.calibrationState === 1 || dwarf.status.calibrationState === 4
               }
+              dwarfScopeLocked={dwarfScopeLocked}
               onOpenDwarfControl={handleOpenDwarfControl}
               onDwarfStartCalibration={() => {
                 setDwarfHudOpen(true);
@@ -10013,6 +10115,10 @@ export default function App() {
               onDwarfStopCalibration={() => {
                 setDwarfHudOpen(true);
                 void dwarf.stopCalibration();
+              }}
+              onToggleDwarfScopeLock={handleToggleDwarfScopeLock}
+              onDwarfDisconnect={() => {
+                void dwarf.disconnect();
               }}
               onDwarfGotoPoint={handleDwarfGotoPoint}
               asterismMode={asterismMode}
@@ -10260,6 +10366,8 @@ export default function App() {
               observer={observer}
               selected={selected}
               dwarf={dwarf}
+              dwarfScopeLocked={dwarfScopeLocked}
+              onToggleDwarfScopeLock={handleToggleDwarfScopeLock}
               leftDrawerOpen={leftOpen}
               rightDrawerOpen={rightOpen}
             />
@@ -10278,11 +10386,15 @@ export default function App() {
               onConnect={dwarf.connect}
               onConnectSimulator={dwarf.connectSimulator}
               onDisconnect={dwarf.disconnect}
+              onReconnect={dwarf.reconnect}
               onPrepare={dwarf.prepare}
               onStartCalibration={dwarf.startCalibration}
               onStopCalibration={dwarf.stopCalibration}
               onRunAutofocus={dwarf.runAutofocus}
               onStopAutofocus={dwarf.stopAutofocus}
+              onManualFocusStep={dwarf.manualFocusStep}
+              onStartManualFocus={dwarf.startManualFocus}
+              onStopManualFocus={dwarf.stopManualFocus}
               onGotoTarget={dwarf.gotoTarget}
               onStopGoto={dwarf.stopGoto}
               onApplyCaptureParams={() => dwarf.applyCaptureParams()}

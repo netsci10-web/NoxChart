@@ -626,6 +626,32 @@ export function useDwarfController(
     return Boolean(res?.ok);
   }, [callApi]);
 
+  const reconnect = useCallback(async () => {
+    const ctx = connectContextRef.current;
+    const isSim = status.isSimulated;
+    const targetHost = isSim ? 'sim' : (status.host || prefs.host || '').trim();
+    const targetModel = prefs.modelOverride === 'auto' ? undefined : prefs.modelOverride;
+    const res = await callApi('reconnect', '/api/dwarf/reconnect', {
+      method: 'POST',
+      body: JSON.stringify({
+        host: targetHost || undefined,
+        modelOverride: targetModel,
+        simulate: isSim ? true : undefined,
+        lat: ctx?.lat,
+        lon: ctx?.lon,
+        fallbackRaHours: ctx?.fallbackRaHours,
+        fallbackDecDeg: ctx?.fallbackDecDeg,
+      }),
+    });
+    if (res?.ok) {
+      setActionNotice({
+        type: 'ok',
+        text: `${res.status?.modelName || 'DWARF'} 연결을 완전히 초기화하고 다시 연결했습니다.`,
+      });
+    }
+    return Boolean(res?.ok);
+  }, [callApi, prefs.host, prefs.modelOverride, status.host, status.isSimulated]);
+
   const prepare = useCallback(
     async (lat: number, lon: number) => {
       const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
@@ -676,6 +702,61 @@ export function useDwarfController(
   const stopAutofocus = useCallback(async () => {
     return Boolean(await callApi('afStop', '/api/dwarf/autofocus/stop', { method: 'POST' }));
   }, [callApi]);
+
+  const manualFocusStep = useCallback(async (direction: 'near' | 'far', steps = 1) => {
+    try {
+      const resp = await fetch('/api/dwarf/focus/step', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ direction, steps }),
+      });
+      const data = (await resp.json().catch(() => ({}))) as {
+        ok?: boolean;
+        status?: DwarfTelemetrySnapshot;
+        error?: string;
+      };
+      if (data.status) setStatus(data.status);
+      if (!resp.ok || data.error) {
+        setActionNotice({ type: 'error', text: data.error || '수동 초점 이동에 실패했습니다.' });
+        return false;
+      }
+      return Boolean(data.ok);
+    } catch {
+      setActionNotice({ type: 'error', text: '수동 초점 명령 전송 중 통신 오류가 발생했습니다.' });
+      return false;
+    }
+  }, []);
+
+  const startManualFocus = useCallback(async (direction: 'near' | 'far', speed = 1) => {
+    try {
+      const resp = await fetch('/api/dwarf/focus/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ direction, speed }),
+      });
+      if (resp.ok) {
+        const data = (await resp.json().catch(() => ({}))) as { status?: DwarfTelemetrySnapshot };
+        if (data.status) setStatus(data.status);
+      }
+    } catch {
+      // ignore stream transient error
+    }
+  }, []);
+
+  const stopManualFocus = useCallback(async () => {
+    try {
+      const resp = await fetch('/api/dwarf/focus/stop', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+      });
+      if (resp.ok) {
+        const data = (await resp.json().catch(() => ({}))) as { status?: DwarfTelemetrySnapshot };
+        if (data.status) setStatus(data.status);
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
 
   const gotoTarget = useCallback(
     async (payload: {
@@ -1044,11 +1125,15 @@ export function useDwarfController(
     connect,
     connectSimulator,
     disconnect,
+    reconnect,
     prepare,
     startCalibration,
     stopCalibration,
     runAutofocus,
     stopAutofocus,
+    manualFocusStep,
+    startManualFocus,
+    stopManualFocus,
     gotoTarget,
     stopGoto,
     applyCaptureParams,

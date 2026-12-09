@@ -12,6 +12,7 @@ import {
   Hexagon,
   Info,
   Layers,
+  Lock,
   Map as MapIcon,
   MapPin,
   Minus,
@@ -32,7 +33,9 @@ import {
   Trophy,
   Type,
   Undo2,
+  Unlock,
   Waypoints,
+  WifiOff,
   X,
 } from 'lucide-react';
 import { CatalogSnapshot, GAIA_LIVE_MAX_FSZ } from '../data/catalogLoader';
@@ -201,10 +204,13 @@ interface StarChartCanvasProps {
   onJumpCardinal?: (azDeg: number) => void;
   dwarfConnected?: boolean;
   dwarfCalibrating?: boolean;
+  dwarfScopeLocked?: boolean;
   dwarfOverlay?: DwarfChartOverlayState | null;
   onOpenDwarfControl?: () => void;
   onDwarfStartCalibration?: () => void;
   onDwarfStopCalibration?: () => void;
+  onToggleDwarfScopeLock?: () => void;
+  onDwarfDisconnect?: () => void;
   onDwarfGotoPoint?: (payload: {
     name: string;
     raHours: number;
@@ -575,10 +581,13 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
       onJumpCardinal,
       dwarfConnected = false,
       dwarfCalibrating = false,
+      dwarfScopeLocked = false,
       dwarfOverlay = null,
       onOpenDwarfControl,
       onDwarfStartCalibration,
       onDwarfStopCalibration,
+      onToggleDwarfScopeLock,
+      onDwarfDisconnect,
       onDwarfGotoPoint,
       asterismMode,
       asterismStore,
@@ -3532,6 +3541,8 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
                     )}
                     {dwarfConnected &&
                       ((onDwarfStartCalibration || onDwarfStopCalibration) ||
+                        onToggleDwarfScopeLock ||
+                        onDwarfDisconnect ||
                         (onDwarfGotoPoint &&
                           (target ||
                             (contextMenu.raDeg !== undefined &&
@@ -3605,6 +3616,49 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
                                 </span>
                               </button>
                             )}
+                          {onToggleDwarfScopeLock && (
+                            <button
+                              type="button"
+                              role="menuitem"
+                              title={
+                                dwarfScopeLocked
+                                  ? '현재 성도 중심이 망원경 시야에 고정되어 있습니다. 누르면 고정이 해제됩니다.'
+                                  : '성도 중심을 망원경 현재 시야에 고정합니다. 망원경 이동 시 배경 밤하늘이 따라 움직입니다.'
+                              }
+                              onClick={() => {
+                                onToggleDwarfScopeLock();
+                                setContextMenu(null);
+                              }}
+                              className={`w-full px-2 ${rowPad} flex items-center justify-between gap-2 text-left text-[11px] font-medium rounded-sm transition-colors cursor-pointer ${
+                                dwarfScopeLocked
+                                  ? 'text-[var(--ui-accent-text)] bg-[var(--ui-bg-hover)]'
+                                  : 'text-[var(--ui-text-primary)] hover:bg-[var(--ui-bg-hover)] hover:text-[var(--ui-accent-text)]'
+                              }`}
+                            >
+                              <span className="flex items-center gap-1.5">
+                                {dwarfScopeLocked ? (
+                                  <Unlock className="w-3 h-3 shrink-0 opacity-90" />
+                                ) : (
+                                  <Lock className="w-3 h-3 shrink-0 opacity-85" />
+                                )}
+                                <span>{dwarfScopeLocked ? 'Unlock (고정 해제)' : 'Lock (시야 고정)'}</span>
+                              </span>
+                            </button>
+                          )}
+                          {onDwarfDisconnect && (
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                onDwarfDisconnect();
+                                setContextMenu(null);
+                              }}
+                              className={`w-full px-2 ${rowPad} flex items-center gap-1.5 text-left text-[11px] font-medium rounded-sm text-rose-400 hover:bg-rose-500/15 transition-colors cursor-pointer`}
+                            >
+                              <WifiOff className="w-3 h-3 shrink-0 opacity-90" />
+                              <span>망원경 연결 끊기</span>
+                            </button>
+                          )}
                         </div>
                       )}
                     {(onOpenQuickSearch ||
@@ -3904,6 +3958,14 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
                         selected.data.bayer || selected.data.id,
                         nameLang
                       )}
+                </span>
+              </>
+            )}
+            {dwarfConnected && dwarfScopeLocked && (
+              <>
+                <span aria-hidden="true" className={`shrink-0 ${ui.textMuted}`}>·</span>
+                <span className={`shrink-0 ${ui.accentText}`}>
+                  망원경 시야 고정 (Lock)
                 </span>
               </>
             )}
