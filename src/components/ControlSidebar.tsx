@@ -1258,13 +1258,6 @@ export function ControlSidebar({
             {/* 0.5. 성도 표기 설정 (Constellations · Stars · DSOs · Cardinals) */}
             {(() => {
               const conStyle: ConstellationNameStyle = layers.constellationNameStyle ?? 'name_abbr';
-              const conProjMode: ConstellationProjectionMode =
-                layers.constellationProjectionMode ??
-                (layers.showConstellationArt ? 'classical' : 'modern');
-              const conArtLayerEnabled =
-                layers.showConstellationArt ?? conProjMode === 'classical';
-              const conArtScope = layers.constellationArtScope ?? 'all';
-              const conArtOpacity = layers.constellationArtOpacity ?? 0.45;
               const starStyle: StarNameStyle = layers.starNameStyle ?? 'traditional';
               const dsoStyle: DsoNameStyle = layers.dsoNameStyle ?? 'code_name';
 
@@ -1397,13 +1390,15 @@ export function ControlSidebar({
                         })}
                       </div>
 
-                      {/* Batch Presets (전통 / 약어 / 번호 / 이름) */}
-                      <div className={`pt-2 border-t space-y-1 ${ui.divider}`}>
-                        <div className="flex items-center justify-between text-[10px]">
-                          <span className={`font-medium ${ui.textSecondary}`}>일괄 표기법</span>
-                          <span className={`text-[9px] ${ui.textMuted}`}>전체 천체 한번에 적용</span>
-                        </div>
-                        <div className="grid grid-cols-4 gap-1">
+                      {/* Batch Presets (전통 / 약어 / 번호 / 이름) - Single Line */}
+                      <div className={`pt-2 border-t flex items-center justify-between gap-1.5 ${ui.divider}`}>
+                        <span
+                          title="전체 천체 한번에 적용"
+                          className={`text-[10px] font-medium whitespace-nowrap tracking-[-0.05em] shrink-0 ${ui.textSecondary}`}
+                        >
+                          일괄 표기법
+                        </span>
+                        <div className="flex items-center gap-0.5 shrink-0">
                           {batchPresets.map((preset) => {
                             const isMatch =
                               conStyle === preset.con &&
@@ -1423,7 +1418,7 @@ export function ControlSidebar({
                                   }))
                                 }
                                 aria-pressed={isMatch}
-                                className={`py-1.5 px-1 border rounded text-[10px] font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+                                className={`py-0.5 px-1.5 border rounded text-[9.5px] font-semibold whitespace-nowrap tracking-[-0.04em] transition-colors cursor-pointer ${
                                   isMatch ? ui.buttonActive : ui.buttonIdle
                                 }`}
                               >
@@ -1434,13 +1429,15 @@ export function ControlSidebar({
                         </div>
                       </div>
 
-                      {/* Global Language Notation (한글 / 영어 / 한글(영어)) */}
-                      <div className={`pt-2 border-t space-y-1 ${ui.divider}`}>
-                        <div className="flex items-center justify-between text-[10px]">
-                          <span className={`font-medium ${ui.textSecondary}`}>표기 언어</span>
-                          <span className={`text-[9px] ${ui.textMuted}`}>천체 · 동서남북 방위</span>
-                        </div>
-                        <div className="grid grid-cols-3 gap-1">
+                      {/* Global Language Notation (한글 / 영어 / 한글(영어)) - Single Line */}
+                      <div className={`pt-1.5 border-t flex items-center justify-between gap-1.5 ${ui.divider}`}>
+                        <span
+                          title="천체 · 동서남북 방위 표기 언어"
+                          className={`text-[10px] font-medium whitespace-nowrap tracking-[-0.05em] shrink-0 ${ui.textSecondary}`}
+                        >
+                          표기 언어
+                        </span>
+                        <div className="flex items-center gap-0.5 shrink-0">
                           {(
                             [
                               { id: 'ko', label: '한글' },
@@ -1457,7 +1454,7 @@ export function ControlSidebar({
                                   onChangeLayers((p) => ({ ...p, starLabelLanguage: opt.id }))
                                 }
                                 aria-pressed={active}
-                                className={`py-1 px-1 border rounded text-[10px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                                className={`py-0.5 px-1.5 border rounded text-[9.5px] font-medium whitespace-nowrap tracking-[-0.04em] transition-colors cursor-pointer ${
                                   active ? ui.buttonActive : ui.buttonIdle
                                 }`}
                               >
@@ -1468,232 +1465,54 @@ export function ControlSidebar({
                         </div>
                       </div>
 
-                      {/* Per-Category Detailed Notation Controls */}
-                      <div className={`pt-2 border-t space-y-2 ${ui.divider}`}>
-                        {/* 1. 별자리 섹션 (이름 표기 + 투영 모드 현대/고전 도안 + 독립 렌더링 레이어) */}
-                        <div className="space-y-2">
-                          <div className="space-y-1">
-                            <div className={`text-[10px] font-medium ${ui.textSecondary}`}>
-                              별자리 이름 표기
-                            </div>
-                            <div className="grid grid-cols-4 gap-1">
-                              {(
-                                [
-                                  { id: 'traditional', label: '전통' },
-                                  { id: 'abbr', label: '약어' },
-                                  { id: 'name', label: '이름' },
-                                  { id: 'name_abbr', label: '이름+약어' },
-                                ] as const
-                              ).map((opt) => (
-                                <button
-                                  key={opt.id}
-                                  type="button"
-                                  onClick={() =>
-                                    onChangeLayers((p) => ({
-                                      ...p,
-                                      constellationNameStyle: opt.id,
-                                    }))
-                                  }
-                                  aria-pressed={conStyle === opt.id}
-                                  className={`py-1 px-0.5 border rounded text-[9.5px] font-medium whitespace-nowrap tracking-[-0.05em] transition-colors cursor-pointer ${
-                                    conStyle === opt.id ? ui.buttonActive : ui.buttonIdle
-                                  }`}
-                                >
-                                  {opt.label}
-                                </button>
-                              ))}
-                            </div>
-                          </div>
-
-                          {/* 투영 모드 (현대 / 고전 도안) */}
-                          <div className="space-y-1">
-                            <div className="flex items-center justify-between gap-1 text-[10px]">
-                              <span className={`font-medium ${ui.textSecondary}`}>
-                                별자리 투영 모드
-                              </span>
-                              <span className={`text-[9px] tracking-[-0.03em] ${ui.textMuted}`}>
-                                IAU 경계선 내부 투영
-                              </span>
-                            </div>
-                            <div className="grid grid-cols-2 gap-1">
-                              {(
-                                [
-                                  {
-                                    id: 'modern' as ConstellationProjectionMode,
-                                    label: '현대',
-                                    title: '현대 기하학 성도 (별자리선 및 경계선 중심)',
-                                  },
-                                  {
-                                    id: 'classical' as ConstellationProjectionMode,
-                                    label: '고전 도안',
-                                    title: 'IAU 별자리 경계선 내부에 고전 성도 도안을 연하게 투영',
-                                  },
-                                ] as const
-                              ).map((opt) => {
-                                const active = conProjMode === opt.id;
-                                return (
-                                  <button
-                                    key={opt.id}
-                                    type="button"
-                                    title={opt.title}
-                                    onClick={() =>
-                                      onChangeLayers((p) => ({
-                                        ...p,
-                                        constellationProjectionMode: opt.id,
-                                        showConstellationArt: opt.id === 'classical',
-                                      }))
-                                    }
-                                    aria-pressed={active}
-                                    className={`py-1 px-1.5 border rounded text-[10px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
-                                      active ? ui.buttonActive : ui.buttonIdle
-                                    }`}
-                                  >
-                                    {opt.label}
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          </div>
-
-                          {/* 독립 렌더링 레이어: 고전 도안 레이어 ON/OFF + 투영 진하기 */}
-                          <div className={`rounded border px-2 py-1.5 space-y-1.5 ${ui.panelMuted} ${ui.border}`}>
-                            <div className="flex items-center justify-between gap-1.5">
-                              <label className="flex items-center gap-1.5 cursor-pointer min-w-0">
-                                <input
-                                  type="checkbox"
-                                  checked={conArtLayerEnabled}
-                                  onChange={(e) => {
-                                    const checked = e.target.checked;
-                                    onChangeLayers((p) => ({
-                                      ...p,
-                                      showConstellationArt: checked,
-                                      ...(checked
-                                        ? {
-                                            constellationProjectionMode:
-                                              'classical' as ConstellationProjectionMode,
-                                          }
-                                        : {}),
-                                    }));
-                                  }}
-                                  className="w-3.5 h-3.5 shrink-0 accent-cyan-500 cursor-pointer"
-                                />
-                                <span
-                                  className={`text-[10px] font-medium whitespace-nowrap tracking-[-0.04em] ${ui.textSecondary}`}
-                                >
-                                  고전 도안 렌더링 레이어
-                                </span>
-                              </label>
+                      {/* Per-Category Detailed Notation Controls - Each Single Line */}
+                      <div className={`pt-1.5 border-t space-y-1.5 ${ui.divider}`}>
+                        {/* 1. 별자리 이름 표기 */}
+                        <div className="flex items-center justify-between gap-1">
+                          <span
+                            title="별자리 이름 표기"
+                            className={`text-[10px] font-medium whitespace-nowrap tracking-[-0.06em] shrink-0 ${ui.textSecondary}`}
+                          >
+                            별자리 이름
+                          </span>
+                          <div className="flex items-center gap-0.5 shrink-0">
+                            {(
+                              [
+                                { id: 'traditional', label: '전통' },
+                                { id: 'abbr', label: '약어' },
+                                { id: 'name', label: '이름' },
+                                { id: 'name_abbr', label: '이름+약어' },
+                              ] as const
+                            ).map((opt) => (
                               <button
+                                key={opt.id}
                                 type="button"
                                 onClick={() =>
                                   onChangeLayers((p) => ({
                                     ...p,
-                                    showConstellationBoundaries: !p.showConstellationBoundaries,
+                                    constellationNameStyle: opt.id,
                                   }))
                                 }
-                                aria-pressed={layers.showConstellationBoundaries}
-                                title="별자리 IAU 경계선 함께 표시/숨김"
-                                className={`px-1.5 py-0.5 border rounded text-[9px] font-medium whitespace-nowrap tracking-[-0.04em] transition-colors cursor-pointer ${
-                                  layers.showConstellationBoundaries
-                                    ? ui.buttonActive
-                                    : ui.buttonIdle
+                                aria-pressed={conStyle === opt.id}
+                                className={`py-0.5 px-1 border rounded text-[9px] font-medium whitespace-nowrap tracking-[-0.06em] transition-colors cursor-pointer ${
+                                  conStyle === opt.id ? ui.buttonActive : ui.buttonIdle
                                 }`}
                               >
-                                경계선 {layers.showConstellationBoundaries ? 'ON' : 'OFF'}
+                                {opt.label}
                               </button>
-                            </div>
-
-                            {/* 표시 범위: 전체 / 중심 */}
-                            <div
-                              className={`space-y-1 transition-opacity ${
-                                conArtLayerEnabled ? '' : 'opacity-45 cursor-not-allowed'
-                              }`}
-                            >
-                              <div className="flex items-center justify-between text-[9.5px]">
-                                <span className={ui.textMuted}>표시 범위</span>
-                                <span className={`text-[9px] tracking-[-0.03em] ${ui.textMuted}`}>
-                                  {conArtScope === 'center' ? '화면 중심 별자리만' : '모든 별자리 표시'}
-                                </span>
-                              </div>
-                              <div className="grid grid-cols-2 gap-1">
-                                {(
-                                  [
-                                    {
-                                      id: 'all' as const,
-                                      label: '전체',
-                                      title: '화면에 보이는 모든 별자리 도안을 표시합니다',
-                                    },
-                                    {
-                                      id: 'center' as const,
-                                      label: '중심',
-                                      title: '현재 화면 중심에 해당하는 별자리 도안만 표시합니다',
-                                    },
-                                  ] as const
-                                ).map((opt) => {
-                                  const active = conArtScope === opt.id;
-                                  return (
-                                    <button
-                                      key={opt.id}
-                                      type="button"
-                                      disabled={!conArtLayerEnabled}
-                                      title={opt.title}
-                                      onClick={() =>
-                                        onChangeLayers((p) => ({
-                                          ...p,
-                                          constellationArtScope: opt.id,
-                                        }))
-                                      }
-                                      aria-pressed={active}
-                                      className={`py-1 px-1.5 border rounded text-[10px] font-medium whitespace-nowrap transition-colors ${
-                                        conArtLayerEnabled ? 'cursor-pointer' : 'cursor-not-allowed'
-                                      } ${active ? ui.buttonActive : ui.buttonIdle}`}
-                                    >
-                                      {opt.label}
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                            </div>
-
-                            <div
-                              className={`space-y-0.5 transition-opacity ${
-                                conArtLayerEnabled ? '' : 'opacity-45 cursor-not-allowed'
-                              }`}
-                            >
-                              <div className="flex items-center justify-between text-[9.5px]">
-                                <span className={ui.textMuted}>도안 투영 진하기</span>
-                                <span className={`font-mono tabular-nums ${ui.textSecondary}`}>
-                                  {Math.round(conArtOpacity * 100)}%
-                                </span>
-                              </div>
-                              <input
-                                type="range"
-                                min={0.05}
-                                max={1}
-                                step={0.05}
-                                disabled={!conArtLayerEnabled}
-                                value={conArtOpacity}
-                                onChange={(e) =>
-                                  onChangeLayers((p) => ({
-                                    ...p,
-                                    constellationArtOpacity: Number(e.target.value),
-                                  }))
-                                }
-                                aria-label="고전 도안 투영 진하기"
-                                className={`w-full h-1.5 [accent-color:var(--ui-accent)] ${
-                                  conArtLayerEnabled ? 'cursor-pointer' : 'cursor-not-allowed'
-                                }`}
-                              />
-                            </div>
+                            ))}
                           </div>
                         </div>
 
                         {/* 2. 항성 이름 표기 */}
-                        <div className="space-y-1">
-                          <div className={`text-[10px] font-medium ${ui.textSecondary}`}>
-                            항성 이름 표기
-                          </div>
-                          <div className="grid grid-cols-4 gap-1">
+                        <div className="flex items-center justify-between gap-1">
+                          <span
+                            title="항성 이름 표기"
+                            className={`text-[10px] font-medium whitespace-nowrap tracking-[-0.06em] shrink-0 ${ui.textSecondary}`}
+                          >
+                            항성 이름
+                          </span>
+                          <div className="flex items-center gap-0.5 shrink-0">
                             {(
                               [
                                 { id: 'traditional', label: '전통' },
@@ -1712,7 +1531,7 @@ export function ControlSidebar({
                                   }))
                                 }
                                 aria-pressed={starStyle === opt.id}
-                                className={`py-1 px-0.5 border rounded text-[9.5px] font-medium whitespace-nowrap tracking-[-0.05em] transition-colors cursor-pointer ${
+                                className={`py-0.5 px-1 border rounded text-[9px] font-medium whitespace-nowrap tracking-[-0.06em] transition-colors cursor-pointer ${
                                   starStyle === opt.id ? ui.buttonActive : ui.buttonIdle
                                 }`}
                               >
@@ -1723,11 +1542,14 @@ export function ControlSidebar({
                         </div>
 
                         {/* 3. 성운·심우주(DSO) 표기 */}
-                        <div className="space-y-1">
-                          <div className={`text-[10px] font-medium ${ui.textSecondary}`}>
-                            성운·심우주 표기
-                          </div>
-                          <div className="grid grid-cols-4 gap-1">
+                        <div className="flex items-center justify-between gap-1">
+                          <span
+                            title="성운·심우주 표기"
+                            className={`text-[10px] font-medium whitespace-nowrap tracking-[-0.06em] shrink-0 ${ui.textSecondary}`}
+                          >
+                            성운·심우주
+                          </span>
+                          <div className="flex items-center gap-0.5 shrink-0">
                             {(
                               [
                                 { id: 'name', label: '전통·이름' },
@@ -1746,7 +1568,7 @@ export function ControlSidebar({
                                   }))
                                 }
                                 aria-pressed={dsoStyle === opt.id}
-                                className={`py-1 px-0.5 border rounded text-[9.5px] font-medium whitespace-nowrap tracking-[-0.05em] transition-colors cursor-pointer ${
+                                className={`py-0.5 px-1 border rounded text-[9px] font-medium whitespace-nowrap tracking-[-0.06em] transition-colors cursor-pointer ${
                                   dsoStyle === opt.id ? ui.buttonActive : ui.buttonIdle
                                 }`}
                               >
@@ -1840,14 +1662,42 @@ export function ControlSidebar({
               <div className="flex items-center justify-between gap-1.5 py-0.5">
                 <label
                   htmlFor="layers-chk-constellation-lines"
-                  className="flex-1 min-w-0 cursor-pointer"
+                  className="shrink-0 cursor-pointer"
                 >
-                  <span className={`flex items-center gap-1.5 whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
+                  <span className={`flex items-center gap-1 whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
                     <span aria-hidden="true" className="text-[13px] leading-none opacity-80 shrink-0">•</span>
-                    <span>별자리 선 (Stick Figures)</span>
+                    <span>별자리 선</span>
                   </span>
                 </label>
-                <div className="flex items-center gap-1.5 shrink-0">
+                <div
+                  className={`flex-1 min-w-[44px] flex items-center gap-1 transition-opacity ${
+                    layers.showConstellationLines ? '' : 'opacity-45 cursor-not-allowed'
+                  }`}
+                >
+                  <input
+                    type="range"
+                    min={0.05}
+                    max={1}
+                    step={0.05}
+                    disabled={!layers.showConstellationLines}
+                    value={layers.constellationLineOpacity ?? 0.35}
+                    onChange={(e) =>
+                      onChangeLayers((p) => ({
+                        ...p,
+                        constellationLineOpacity: Number(e.target.value),
+                      }))
+                    }
+                    title={`별자리 선 진하기 (${Math.round((layers.constellationLineOpacity ?? 0.35) * 100)}%)`}
+                    aria-label="별자리 선 진하기"
+                    className={`w-full min-w-0 h-1 accent-cyan-500 ${
+                      layers.showConstellationLines ? 'cursor-pointer' : 'cursor-not-allowed'
+                    }`}
+                  />
+                  <span className={`font-mono text-[9.5px] tabular-nums w-[27px] text-right shrink-0 ${ui.textSecondary}`}>
+                    {Math.round((layers.constellationLineOpacity ?? 0.35) * 100)}%
+                  </span>
+                </div>
+                <div className="flex items-center gap-1 shrink-0">
                   <ColorCirclePopover
                     theme={theme}
                     targetName="별자리 선"
@@ -1875,67 +1725,47 @@ export function ControlSidebar({
                 </div>
               </div>
 
-              <div
-                className={`pl-3 pb-0.5 space-y-0.5 transition-opacity ${
-                  layers.showConstellationLines ? '' : 'opacity-45 cursor-not-allowed'
-                }`}
-              >
-                <div className="flex items-center justify-between text-[9.5px]">
-                  <span className={`whitespace-nowrap tracking-[-0.05em] ${ui.textMuted}`}>
-                    별자리 선 진하기
+              <div className="flex items-center justify-between gap-1.5 py-0.5">
+                <label
+                  htmlFor="layers-chk-constellation-boundaries"
+                  className="shrink-0 cursor-pointer"
+                >
+                  <span className={`flex items-center gap-1 whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
+                    <span aria-hidden="true" className="text-[13px] leading-none opacity-80 shrink-0">•</span>
+                    <span>별자리 경계선</span>
                   </span>
-                  <span className={`font-mono tabular-nums ${ui.textSecondary}`}>
-                    {Math.round((layers.constellationLineOpacity ?? 0.35) * 100)}%
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={0.05}
-                  max={1}
-                  step={0.05}
-                  disabled={!layers.showConstellationLines}
-                  value={layers.constellationLineOpacity ?? 0.35}
-                  onChange={(e) =>
-                    onChangeLayers((p) => ({
-                      ...p,
-                      constellationLineOpacity: Number(e.target.value),
-                    }))
-                  }
-                  aria-label="별자리 선 진하기"
-                  className={`w-full h-1 accent-cyan-500 ${
-                    layers.showConstellationLines ? 'cursor-pointer' : 'cursor-not-allowed'
+                </label>
+                <div
+                  className={`flex-1 min-w-[44px] flex items-center gap-1 transition-opacity ${
+                    layers.showConstellationBoundaries ? '' : 'opacity-45 cursor-not-allowed'
                   }`}
-                />
-              </div>
-
-              <label className="flex items-center justify-between gap-1.5 py-0.5 cursor-pointer">
-                <span className={`flex items-center gap-1.5 whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
-                  <span aria-hidden="true" className="text-[13px] leading-none opacity-80 shrink-0">•</span>
-                  <span>별자리 경계선 (IAU Boundaries)</span>
-                </span>
-                <input
-                  type="checkbox"
-                  checked={layers.showConstellationBoundaries}
-                  onChange={(e) =>
-                    onChangeLayers((p) => ({
-                      ...p,
-                      showConstellationBoundaries: e.target.checked,
-                    }))
-                  }
-                  className="w-3.5 h-3.5 shrink-0 accent-cyan-500"
-                />
-              </label>
-
-              <div
-                className={`pl-3 pb-0.5 space-y-0.5 transition-opacity ${
-                  layers.showConstellationBoundaries ? '' : 'opacity-45 cursor-not-allowed'
-                }`}
-              >
-                <div className="flex items-center justify-between text-[9.5px]">
-                  <span className={`whitespace-nowrap tracking-[-0.05em] ${ui.textMuted}`}>
-                    별자리 경계선 진하기
-                  </span>
-                  <span className={`font-mono tabular-nums ${ui.textSecondary}`}>
+                >
+                  <input
+                    type="range"
+                    min={0.05}
+                    max={1}
+                    step={0.05}
+                    disabled={!layers.showConstellationBoundaries}
+                    value={
+                      layers.constellationBoundaryOpacity ?? layers.constellationLineOpacity ?? 0.35
+                    }
+                    onChange={(e) =>
+                      onChangeLayers((p) => ({
+                        ...p,
+                        constellationBoundaryOpacity: Number(e.target.value),
+                      }))
+                    }
+                    title={`별자리 경계선 진하기 (${Math.round(
+                      (layers.constellationBoundaryOpacity ??
+                        layers.constellationLineOpacity ??
+                        0.35) * 100
+                    )}%)`}
+                    aria-label="별자리 경계선 진하기"
+                    className={`w-full min-w-0 h-1 accent-cyan-500 ${
+                      layers.showConstellationBoundaries ? 'cursor-pointer' : 'cursor-not-allowed'
+                    }`}
+                  />
+                  <span className={`font-mono text-[9.5px] tabular-nums w-[27px] text-right shrink-0 ${ui.textSecondary}`}>
                     {Math.round(
                       (layers.constellationBoundaryOpacity ??
                         layers.constellationLineOpacity ??
@@ -1945,35 +1775,67 @@ export function ControlSidebar({
                   </span>
                 </div>
                 <input
-                  type="range"
-                  min={0.05}
-                  max={1}
-                  step={0.05}
-                  disabled={!layers.showConstellationBoundaries}
-                  value={
-                    layers.constellationBoundaryOpacity ?? layers.constellationLineOpacity ?? 0.35
-                  }
+                  id="layers-chk-constellation-boundaries"
+                  type="checkbox"
+                  checked={layers.showConstellationBoundaries}
                   onChange={(e) =>
                     onChangeLayers((p) => ({
                       ...p,
-                      constellationBoundaryOpacity: Number(e.target.value),
+                      showConstellationBoundaries: e.target.checked,
                     }))
                   }
-                  aria-label="별자리 경계선 진하기"
-                  className={`w-full h-1 accent-cyan-500 ${
-                    layers.showConstellationBoundaries ? 'cursor-pointer' : 'cursor-not-allowed'
-                  }`}
+                  className="w-3.5 h-3.5 shrink-0 accent-cyan-500 cursor-pointer"
                 />
               </div>
 
-              <div className="flex items-center justify-between gap-1.5 py-0.5">
-                <label className="flex items-center gap-1.5 cursor-pointer min-w-0">
-                  <span className={`flex items-center gap-1.5 whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
+              <div className="flex items-center justify-between gap-1 py-0.5">
+                <label
+                  htmlFor="layers-chk-constellation-names"
+                  className="shrink-0 cursor-pointer"
+                >
+                  <span className={`flex items-center gap-1 whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
                     <span aria-hidden="true" className="text-[13px] leading-none opacity-80 shrink-0">•</span>
                     <span>별자리 이름 라벨</span>
                   </span>
                 </label>
-                <div className="flex items-center gap-1.5 shrink-0">
+                <div
+                  className={`flex-1 min-w-[38px] flex items-center gap-1 transition-opacity ${
+                    layers.showConstellationNames ? '' : 'opacity-45 cursor-not-allowed'
+                  }`}
+                >
+                  <input
+                    type="range"
+                    min={0.05}
+                    max={1}
+                    step={0.05}
+                    disabled={!layers.showConstellationNames}
+                    value={layers.constellationNameOpacity ?? layers.constellationLineOpacity ?? 0.35}
+                    onChange={(e) =>
+                      onChangeLayers((p) => ({
+                        ...p,
+                        constellationNameOpacity: Number(e.target.value),
+                      }))
+                    }
+                    title={`별자리 이름 진하기 (${Math.round(
+                      (layers.constellationNameOpacity ??
+                        layers.constellationLineOpacity ??
+                        0.35) * 100
+                    )}%)`}
+                    aria-label="별자리 이름 진하기"
+                    className={`w-full min-w-0 h-1 accent-cyan-500 ${
+                      layers.showConstellationNames ? 'cursor-pointer' : 'cursor-not-allowed'
+                    }`}
+                  />
+                  <span className={`font-mono text-[9px] tabular-nums w-[25px] text-right shrink-0 ${ui.textSecondary}`}>
+                    {Math.round(
+                      (layers.constellationNameOpacity ??
+                        layers.constellationLineOpacity ??
+                        0.35) * 100
+                    )}
+                    %
+                  </span>
+                </div>
+                <div className="flex items-center gap-1 shrink-0">
                   <button
                     type="button"
                     onClick={() => {
@@ -1983,11 +1845,12 @@ export function ControlSidebar({
                         ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
                     }}
                     title="표시 탭 상단의 성도 표기 설정에서 표기법(전통·약어·이름) 변경"
-                    className={`px-1.5 py-0.5 border rounded text-[9.5px] tracking-[-0.04em] cursor-pointer ${ui.buttonIdle}`}
+                    className={`px-1 py-0.5 border rounded text-[9px] tracking-[-0.05em] whitespace-nowrap cursor-pointer ${ui.buttonIdle}`}
                   >
-                    표기 설정
+                    표기
                   </button>
                   <input
+                    id="layers-chk-constellation-names"
                     type="checkbox"
                     checked={layers.showConstellationNames}
                     onChange={(e) =>
@@ -1996,44 +1859,6 @@ export function ControlSidebar({
                     className="w-3.5 h-3.5 shrink-0 accent-cyan-500 cursor-pointer"
                   />
                 </div>
-              </div>
-
-              <div
-                className={`pl-3 pb-0.5 space-y-0.5 transition-opacity ${
-                  layers.showConstellationNames ? '' : 'opacity-45 cursor-not-allowed'
-                }`}
-              >
-                <div className="flex items-center justify-between text-[9.5px]">
-                  <span className={`whitespace-nowrap tracking-[-0.05em] ${ui.textMuted}`}>
-                    별자리 이름 진하기
-                  </span>
-                  <span className={`font-mono tabular-nums ${ui.textSecondary}`}>
-                    {Math.round(
-                      (layers.constellationNameOpacity ??
-                        layers.constellationLineOpacity ??
-                        0.35) * 100
-                    )}
-                    %
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={0.05}
-                  max={1}
-                  step={0.05}
-                  disabled={!layers.showConstellationNames}
-                  value={layers.constellationNameOpacity ?? layers.constellationLineOpacity ?? 0.35}
-                  onChange={(e) =>
-                    onChangeLayers((p) => ({
-                      ...p,
-                      constellationNameOpacity: Number(e.target.value),
-                    }))
-                  }
-                  aria-label="별자리 이름 진하기"
-                  className={`w-full h-1 accent-cyan-500 ${
-                    layers.showConstellationNames ? 'cursor-pointer' : 'cursor-not-allowed'
-                  }`}
-                />
               </div>
 
               {/* Independent Rendering Layer: Classical Constellation Art (IAU Boundary Clipped) */}
@@ -2052,19 +1877,6 @@ export function ControlSidebar({
                         </span>
                       </label>
                       <div className="flex items-center gap-1.5 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            openSection('settings_notation');
-                            document
-                              .getElementById('layers-notation-section')
-                              ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                          }}
-                          title="표시 탭 상단의 성도 표기 설정 > 별자리 투영 모드 열기"
-                          className={`px-1.5 py-0.5 border rounded text-[9.5px] tracking-[-0.04em] cursor-pointer ${ui.buttonIdle}`}
-                        >
-                          투영 모드
-                        </button>
                         <input
                           type="checkbox"
                           checked={artVisible}
@@ -2985,9 +2797,14 @@ export function ControlSidebar({
                     id="layers-chk-double-stars"
                     type="checkbox"
                     checked={layers.showDoubleStars}
-                    onChange={(e) =>
-                      onChangeLayers((p) => ({ ...p, showDoubleStars: e.target.checked }))
-                    }
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      onChangeLayers((p) => ({
+                        ...p,
+                        showDoubleStars: checked,
+                        ...(checked ? { showDoublePairs: true, showMultipleStars: true } : {}),
+                      }));
+                    }}
                     className="w-3.5 h-3.5 shrink-0 accent-cyan-500 cursor-pointer"
                   />
                 </div>
@@ -2995,62 +2812,6 @@ export function ControlSidebar({
 
               {layers.showDoubleStars && (
                 <div className="space-y-2 pt-0.5">
-                  <div className="grid grid-cols-2 gap-1">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onChangeLayers((p) => ({ ...p, showDoublePairs: !p.showDoublePairs }))
-                      }
-                      className={`py-1.5 px-1 border text-[10px] tracking-[-0.06em] font-medium flex items-center justify-center gap-1 whitespace-nowrap shrink-0 ${
-                        layers.showDoublePairs ? ui.buttonActive : ui.buttonIdle
-                      }`}
-                      style={{ borderRadius: '4px' }}
-                    >
-                      <svg viewBox="0 0 18 10" className="w-4 h-2.5 shrink-0" aria-hidden="true">
-                        <line
-                          x1="1"
-                          y1="5"
-                          x2="17"
-                          y2="5"
-                          stroke={theme === 'red' ? '#EF4444' : theme === 'white' ? '#B45309' : '#FCD34D'}
-                          strokeWidth="1.5"
-                        />
-                        <circle cx="9" cy="5" r="2.2" fill="currentColor" />
-                      </svg>
-                      <span>이중성 (2성)</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onChangeLayers((p) => ({ ...p, showMultipleStars: !p.showMultipleStars }))
-                      }
-                      className={`py-1.5 px-1 border text-[10px] tracking-[-0.06em] font-medium flex items-center justify-center gap-1 whitespace-nowrap shrink-0 ${
-                        layers.showMultipleStars ? ui.buttonActive : ui.buttonIdle
-                      }`}
-                      style={{ borderRadius: '4px' }}
-                    >
-                      <svg viewBox="0 0 18 10" className="w-4 h-2.5 shrink-0" aria-hidden="true">
-                        <line
-                          x1="1"
-                          y1="5"
-                          x2="17"
-                          y2="5"
-                          stroke={theme === 'red' ? '#FCA5A5' : theme === 'white' ? '#1D4ED8' : '#38BDF8'}
-                          strokeWidth="1.4"
-                        />
-                        <circle
-                          cx="9"
-                          cy="5"
-                          r="3.8"
-                          fill="none"
-                          stroke={theme === 'red' ? '#FCA5A5' : theme === 'white' ? '#1D4ED8' : '#38BDF8'}
-                          strokeWidth="1.2"
-                        />
-                        <circle cx="9" cy="5" r="1.8" fill="currentColor" />
-                      </svg>
-                      <span>다중성 (3성+)</span>
-                    </button>
-                  </div>
 
                   <div className="pl-2 pb-0.5 grid grid-cols-2 gap-2">
                     <div className="min-w-0 space-y-0.5">
@@ -5092,8 +4853,9 @@ export function ControlSidebar({
                 </div>
               </div>
 
+              <div className={`pt-1.5 mt-1 border-t space-y-0.5 ${ui.divider}`}>
               {/* FOV Ring Label Toggle */}
-              <label className="flex items-center justify-between gap-1.5 pt-1 px-1 cursor-pointer">
+              <label className="flex items-center justify-between gap-1.5 pt-0.5 px-1 cursor-pointer">
                 <span className={`flex items-center gap-1.5 whitespace-nowrap tracking-[-0.05em] ${ui.textMuted}`}>
                   <span aria-hidden="true" className="text-[13px] leading-none opacity-80 shrink-0">•</span>
                   <span>시야링 옆 종류·시야각 표시</span>
@@ -5146,6 +4908,7 @@ export function ControlSidebar({
                   className="w-3.5 h-3.5 shrink-0 accent-cyan-500"
                 />
               </label>
+              </div>
               </div>
               )}
             </div>

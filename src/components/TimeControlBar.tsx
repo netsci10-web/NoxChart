@@ -229,7 +229,7 @@ export function TimeControlBar({
             title="시간 조절바 아래로 숨기기"
             aria-label="시간 조절바 숨기기"
             aria-expanded={true}
-            className={`h-7 w-7 rounded-md border flex items-center justify-center transition-colors shrink-0 cursor-pointer ${collapseBtnCls}`}
+            className={`h-7 w-7 mr-2.5 rounded-md border flex items-center justify-center transition-colors shrink-0 cursor-pointer ${collapseBtnCls}`}
           >
             <ChevronDown className="w-4 h-4 stroke-[2.5]" />
           </button>

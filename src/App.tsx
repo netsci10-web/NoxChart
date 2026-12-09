@@ -8424,7 +8424,7 @@ export default function App() {
           {/* Terrain Visibility Checkbox next to Horizontal Coordinate System */}
           {headerToolbarVisibility.terrain && (
           <label
-            title="지평선 아래 지형 실루엣 표시"
+            title="지평선 및 아래 지형 실루엣 표시"
             className={`h-8 px-2 rounded-lg border flex items-center gap-1.5 text-[11px] font-medium cursor-pointer select-none whitespace-nowrap shrink-0 transition-colors ${
               layers.showTerrain
                 ? 'bg-[var(--ui-bg-hover)] border-[var(--ui-accent)] text-[var(--ui-accent-text)]'
@@ -8439,7 +8439,7 @@ export default function App() {
                 setLayers((prev) => ({
                   ...prev,
                   showTerrain: checked,
-                  showHorizon: checked ? true : prev.showHorizon,
+                  showHorizon: checked,
                 }));
               }}
               className="w-3.5 h-3.5 cursor-pointer"

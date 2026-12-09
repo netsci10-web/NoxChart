@@ -232,6 +232,27 @@ function scoreSearchMatch(
   return best;
 }
 
+function getUniqueStarKey(star: Star): string {
+  if (star.supernova?.snId) return `star:sn:${star.supernova.snId}`;
+  if (star.hip && star.hip > 0) return `star:hip:${star.hip}`;
+  if (star.gaiaId) return `star:gaia:${star.gaiaId}`;
+  return `star:${star.id}:${star.ra.toFixed(4)}:${star.dec.toFixed(4)}`;
+}
+
+function uniquifyReactKey(rawKey: string, used: Set<string>): string {
+  if (!used.has(rawKey)) {
+    used.add(rawKey);
+    return rawKey;
+  }
+  let idx = 2;
+  while (used.has(`${rawKey}#${idx}`)) {
+    idx++;
+  }
+  const unique = `${rawKey}#${idx}`;
+  used.add(unique);
+  return unique;
+}
+
 export interface ExplorePanelProps {
   mode: 'sidebar' | 'modal';
   view: ChartViewState;
@@ -1033,7 +1054,7 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
 
       const seenHip = new Set<number>();
       const seenGaia = new Set<string>();
-      const seenIds = new Set<string>();
+      const seenKeys = new Set<string>();
       const seenPos = new Set<string>();
       const vpStars: { star: Star; badge?: string }[] = [];
       let extraUncollectedLocal = 0;
@@ -1042,12 +1063,13 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
         if (star.mag < magMin || star.mag > magMax) return;
         if (star.hip && seenHip.has(star.hip)) return;
         if (star.gaiaId && seenGaia.has(star.gaiaId)) return;
-        if (seenIds.has(star.id)) return;
+        const uKey = getUniqueStarKey(star);
+        if (seenKeys.has(uKey)) return;
         const posKey = `${Math.round(star.ra * 300)}_${Math.round((star.dec + 90) * 300)}`;
         if (seenPos.has(posKey)) return;
         if (star.hip) seenHip.add(star.hip);
         if (star.gaiaId) seenGaia.add(star.gaiaId);
-        seenIds.add(star.id);
+        seenKeys.add(uKey);
         seenPos.add(posKey);
         vpStars.push({ star, badge });
       };
@@ -1138,11 +1160,12 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
         return a.star.mag - b.star.mag;
       });
       const totalMatches = vpStars.length + extraUncollectedLocal;
+      const usedVpKeys = new Set<string>();
       const items: GlobalSearchItem[] = vpStars
         .slice(0, viewportResultLimit)
         .map(({ star, badge }) => ({
           kind: 'star' as const,
-          key: `star:${star.id}`,
+          key: uniquifyReactKey(getUniqueStarKey(star), usedVpKeys),
           score: 100,
           mag: star.mag,
           star,
@@ -1207,11 +1230,11 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
 
     // 3. Stars (Bright + Deep + Local + Loaded Gaia + Remote Gaia + Supernovae + Selected + Remote HIP)
     const seenStarHip = new Set<number>();
-    const seenStarIds = new Set<string>();
+    const seenStarKeys = new Set<string>();
     const wantsHip = qCompact.startsWith('hip') || /^\d{2,}$/.test(qCompact);
     for (const star of catalogs.brightStars) {
       if (star.hip) seenStarHip.add(star.hip);
-      seenStarIds.add(star.id);
+      seenStarKeys.add(getUniqueStarKey(star));
       const score = scoreSearchMatch(
         getStarSearchPrimaryFields(star),
         getStarSearchSecondaryFields(star),
@@ -1221,7 +1244,7 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
       if (score > 0) {
         results.push({
           kind: 'star',
-          key: `star:${star.id}`,
+          key: getUniqueStarKey(star),
           score,
           mag: star.mag,
           star,
@@ -1233,7 +1256,8 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
       for (const star of catalogs.deepStars) {
         if (!wantsHip && !star.flamsteed && !star.bayer && !star.name && !star.koName) continue;
         if (star.hip && seenStarHip.has(star.hip)) continue;
-        if (seenStarIds.has(star.id)) continue;
+        const uKey = getUniqueStarKey(star);
+        if (seenStarKeys.has(uKey)) continue;
         const score = scoreSearchMatch(
           getStarSearchPrimaryFields(star),
           getStarSearchSecondaryFields(star),
@@ -1242,10 +1266,10 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
         );
         if (score > 0) {
           if (star.hip) seenStarHip.add(star.hip);
-          seenStarIds.add(star.id);
+          seenStarKeys.add(uKey);
           results.push({
             kind: 'star',
-            key: `star:${star.id}`,
+            key: uKey,
             score,
             mag: star.mag,
             star,
@@ -1259,7 +1283,7 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
     const seenGaiaIds = new Set<string>();
     const registerStarSeen = (st: Star) => {
       if (st.hip) seenStarHip.add(st.hip);
-      seenStarIds.add(st.id);
+      seenStarKeys.add(getUniqueStarKey(st));
       if (st.gaiaId) seenGaiaIds.add(st.gaiaId);
     };
     if (catalogs.localStarCount > 0 || localStarState.totalStars > 0) {
@@ -1270,12 +1294,12 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
       );
       for (const hit of localHits) {
         if (hit.star.hip && seenStarHip.has(hit.star.hip)) continue;
-        if (seenStarIds.has(hit.star.id)) continue;
+        if (seenStarKeys.has(getUniqueStarKey(hit.star))) continue;
         if (hit.star.gaiaId && seenGaiaIds.has(hit.star.gaiaId)) continue;
         registerStarSeen(hit.star);
         results.push({
           kind: 'star',
-          key: `star:${hit.star.id}`,
+          key: getUniqueStarKey(hit.star),
           score: hit.score,
           mag: hit.star.mag,
           star: hit.star,
@@ -1288,7 +1312,7 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
     const loadedGaiaHits = searchLoadedGaiaStars(query, catalogs.gaiaStars, 35);
     const gaiaDigitsClean = qCompact.replace(/^gaia(?:dr3)?/i, '');
     for (const star of loadedGaiaHits) {
-      if (seenStarIds.has(star.id)) continue;
+      if (seenStarKeys.has(getUniqueStarKey(star))) continue;
       if (star.gaiaId && seenGaiaIds.has(star.gaiaId)) continue;
       registerStarSeen(star);
       const exactMatch =
@@ -1297,7 +1321,7 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
         (star.gaiaId === gaiaDigitsClean || star.gaiaId!.endsWith(gaiaDigitsClean));
       results.push({
         kind: 'star',
-        key: `star:${star.id}`,
+        key: getUniqueStarKey(star),
         score: exactMatch ? 124 : 98,
         mag: star.mag,
         star,
@@ -1307,7 +1331,7 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
 
     if (remoteGaiaHits.length > 0) {
       for (const star of remoteGaiaHits) {
-        if (seenStarIds.has(star.id)) continue;
+        if (seenStarKeys.has(getUniqueStarKey(star))) continue;
         if (star.gaiaId && seenGaiaIds.has(star.gaiaId)) continue;
         registerStarSeen(star);
         const exactMatch =
@@ -1316,7 +1340,7 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
           (star.gaiaId === gaiaDigitsClean || star.gaiaId!.endsWith(gaiaDigitsClean));
         results.push({
           kind: 'star',
-          key: `star:${star.id}`,
+          key: getUniqueStarKey(star),
           score: exactMatch ? 123 : 95,
           mag: star.mag,
           star,
@@ -1327,7 +1351,7 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
 
     if (catalogs.supernovae && catalogs.supernovae.length > 0) {
       for (const sn of catalogs.supernovae) {
-        if (seenStarIds.has(sn.id)) continue;
+        if (seenStarKeys.has(getUniqueStarKey(sn))) continue;
         const meta = sn.supernova;
         if (!meta) continue;
         const conMeta = sn.con ? conLookupByAbbr.get(sn.con.toLowerCase()) : undefined;
@@ -1368,7 +1392,7 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
             .join(' · ');
           results.push({
             kind: 'star',
-            key: `star:${sn.id}`,
+            key: getUniqueStarKey(sn),
             score: score + 4,
             mag: sn.mag,
             star: sn,
@@ -1382,7 +1406,7 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
     if (selected?.kind === 'star') {
       const st = selected.data;
       if (
-        !seenStarIds.has(st.id) &&
+        !seenStarKeys.has(getUniqueStarKey(st)) &&
         !(st.hip && seenStarHip.has(st.hip)) &&
         !(st.gaiaId && seenGaiaIds.has(st.gaiaId))
       ) {
@@ -1396,7 +1420,7 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
           registerStarSeen(st);
           results.push({
             kind: 'star',
-            key: `star:${st.id}`,
+            key: getUniqueStarKey(st),
             score: Math.max(100, score),
             mag: st.mag,
             star: st,
@@ -1409,7 +1433,7 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
     if (wantsHip && remoteHipHits.length > 0) {
       for (const star of remoteHipHits) {
         if (star.hip && seenStarHip.has(star.hip)) continue;
-        if (seenStarIds.has(star.id)) continue;
+        if (seenStarKeys.has(getUniqueStarKey(star))) continue;
         registerStarSeen(star);
         const score = Math.max(
           85,
@@ -1422,7 +1446,7 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
         );
         results.push({
           kind: 'star',
-          key: `star:${star.id}`,
+          key: getUniqueStarKey(star),
           score,
           mag: star.mag,
           star,
@@ -1677,8 +1701,13 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
       }
       return b.score - a.score || a.mag - b.mag;
     });
+    const usedGlobalKeys = new Set<string>();
+    const topResults = results.slice(0, 80).map((item) => ({
+      ...item,
+      key: uniquifyReactKey(item.key, usedGlobalKeys),
+    }));
     return {
-      items: results.slice(0, 80),
+      items: topResults,
       totalMatches: results.length,
       isViewportMode: false,
       viewportMagLimit: 0,
@@ -1824,7 +1853,7 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
 
       const seenHip = new Set<number>();
       const seenGaia = new Set<string>();
-      const seenIds = new Set<string>();
+      const seenKeys = new Set<string>();
       const seenPos = new Set<string>();
       const vpEntries: StarBrowseEntry[] = [];
       let extraUncollectedLocal = 0;
@@ -1834,7 +1863,8 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
         if (star.mag < magMin || star.mag > magMax) return;
         if (star.hip && seenHip.has(star.hip)) return;
         if (star.gaiaId && seenGaia.has(star.gaiaId)) return;
-        if (seenIds.has(star.id)) return;
+        const uKey = getUniqueStarKey(star);
+        if (seenKeys.has(uKey)) return;
         const posKey = `${Math.round(star.ra * 300)}_${Math.round((star.dec + 90) * 300)}`;
         if (seenPos.has(posKey)) return;
         let sc = 100;
@@ -1849,10 +1879,10 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
         }
         if (star.hip) seenHip.add(star.hip);
         if (star.gaiaId) seenGaia.add(star.gaiaId);
-        seenIds.add(star.id);
+        seenKeys.add(uKey);
         seenPos.add(posKey);
         vpEntries.push({
-          key: `star:${star.id}`,
+          key: uKey,
           star,
           score: sc,
           sourceBadge: badge,
@@ -1912,8 +1942,13 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
       }
 
       sortStarEntries(vpEntries, Boolean(textSubFilter));
+      const usedVpEntryKeys = new Set<string>();
+      const safeVpEntries = vpEntries.slice(0, viewportResultLimit).map((entry) => ({
+        ...entry,
+        key: uniquifyReactKey(entry.key, usedVpEntryKeys),
+      }));
       return {
-        items: vpEntries.slice(0, viewportResultLimit),
+        items: safeVpEntries,
         totalMatches: vpEntries.length + extraUncollectedLocal,
         isViewportMode: true,
         viewportMagLimit: magMax,
@@ -1922,11 +1957,11 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
 
     const entries: StarBrowseEntry[] = [];
     const seenHip = new Set<number>();
-    const seenIds = new Set<string>();
+    const seenKeys = new Set<string>();
     const seenGaia = new Set<string>();
     const registerSeen = (st: Star) => {
       if (st.hip) seenHip.add(st.hip);
-      seenIds.add(st.id);
+      seenKeys.add(getUniqueStarKey(st));
       if (st.gaiaId) seenGaia.add(st.gaiaId);
     };
 
@@ -1993,7 +2028,7 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
         if (score > 0) {
           registerSeen(sn);
           entries.push({
-            key: `star:${sn.id}`,
+            key: getUniqueStarKey(sn),
             star: sn,
             score,
             sourceBadge:
@@ -2005,8 +2040,12 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
         }
       }
       sortStarEntries(entries, Boolean(q));
+      const usedSnKeys = new Set<string>();
       return {
-        items: entries.slice(0, viewportResultLimit),
+        items: entries.slice(0, viewportResultLimit).map((entry) => ({
+          ...entry,
+          key: uniquifyReactKey(entry.key, usedSnKeys),
+        })),
         totalMatches: entries.length,
         isViewportMode: false,
         viewportMagLimit: 0,
@@ -2021,12 +2060,12 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
 
     if (q && starFilter === 'all' && catalogs.supernovae && catalogs.supernovae.length > 0) {
       for (const sn of catalogs.supernovae) {
-        if (!sn.supernova || seenIds.has(sn.id)) continue;
+        if (!sn.supernova || seenKeys.has(getUniqueStarKey(sn))) continue;
         const score = scoreSupernova(sn);
         if (score > 0) {
           registerSeen(sn);
           entries.push({
-            key: `star:${sn.id}`,
+            key: getUniqueStarKey(sn),
             star: sn,
             score: score + 4,
             sourceBadge: '초신성',
@@ -2040,7 +2079,7 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
       if (!matchesSubFilter(star)) continue;
       if (!q) {
         registerSeen(star);
-        entries.push({ key: `star:${star.id}`, star, score: 100 });
+        entries.push({ key: getUniqueStarKey(star), star, score: 100 });
         continue;
       }
       const score = scoreSearchMatch(
@@ -2051,7 +2090,7 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
       );
       if (score > 0) {
         registerSeen(star);
-        entries.push({ key: `star:${star.id}`, star, score });
+        entries.push({ key: getUniqueStarKey(star), star, score });
       }
     }
 
@@ -2063,7 +2102,8 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
         if (!wantsHip && !star.flamsteed && !star.bayer && !star.name && !star.koName) continue;
         if (!matchesSubFilter(star)) continue;
         if (star.hip && seenHip.has(star.hip)) continue;
-        if (seenIds.has(star.id)) continue;
+        const uKey = getUniqueStarKey(star);
+        if (seenKeys.has(uKey)) continue;
         const score = scoreSearchMatch(
           getStarSearchPrimaryFields(star),
           getStarSearchSecondaryFields(star),
@@ -2072,7 +2112,7 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
         );
         if (score > 0) {
           registerSeen(star);
-          entries.push({ key: `star:${star.id}`, star, score });
+          entries.push({ key: uKey, star, score });
           deepHits++;
           if (deepHits >= 40) break;
         }
@@ -2090,11 +2130,11 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
         );
         for (const hit of localHits) {
           if (hit.star.hip && seenHip.has(hit.star.hip)) continue;
-          if (seenIds.has(hit.star.id)) continue;
+          if (seenKeys.has(getUniqueStarKey(hit.star))) continue;
           if (hit.star.gaiaId && seenGaia.has(hit.star.gaiaId)) continue;
           registerSeen(hit.star);
           entries.push({
-            key: `star:${hit.star.id}`,
+            key: getUniqueStarKey(hit.star),
             star: hit.star,
             score: hit.score,
             sourceBadge: hit.badge,
@@ -2106,7 +2146,7 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
       const loadedGaiaHits = searchLoadedGaiaStars(query, catalogs.gaiaStars, 40);
       const gaiaDigitsClean = qCompact.replace(/^gaia(?:dr3)?/i, '');
       for (const star of loadedGaiaHits) {
-        if (seenIds.has(star.id)) continue;
+        if (seenKeys.has(getUniqueStarKey(star))) continue;
         if (star.gaiaId && seenGaia.has(star.gaiaId)) continue;
         registerSeen(star);
         const exactMatch =
@@ -2114,7 +2154,7 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
           Boolean(gaiaDigitsClean) &&
           (star.gaiaId === gaiaDigitsClean || star.gaiaId!.endsWith(gaiaDigitsClean));
         entries.push({
-          key: `star:${star.id}`,
+          key: getUniqueStarKey(star),
           star,
           score: exactMatch ? 124 : 98,
           sourceBadge: 'Gaia DR3',
@@ -2123,7 +2163,7 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
 
       if (remoteGaiaHits.length > 0) {
         for (const star of remoteGaiaHits) {
-          if (seenIds.has(star.id)) continue;
+          if (seenKeys.has(getUniqueStarKey(star))) continue;
           if (star.gaiaId && seenGaia.has(star.gaiaId)) continue;
           registerSeen(star);
           const exactMatch =
@@ -2131,7 +2171,7 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
             Boolean(gaiaDigitsClean) &&
             (star.gaiaId === gaiaDigitsClean || star.gaiaId!.endsWith(gaiaDigitsClean));
           entries.push({
-            key: `star:${star.id}`,
+            key: getUniqueStarKey(star),
             star,
             score: exactMatch ? 123 : 95,
             sourceBadge: 'Gaia DR3',
@@ -2142,7 +2182,7 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
       if (selected?.kind === 'star') {
         const st = selected.data;
         if (
-          !seenIds.has(st.id) &&
+          !seenKeys.has(getUniqueStarKey(st)) &&
           !(st.hip && seenHip.has(st.hip)) &&
           !(st.gaiaId && seenGaia.has(st.gaiaId))
         ) {
@@ -2155,7 +2195,7 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
           if (score > 0) {
             registerSeen(st);
             entries.push({
-              key: `star:${st.id}`,
+              key: getUniqueStarKey(st),
               star: st,
               score: Math.max(100, score),
               sourceBadge: st.gaiaId ? 'Gaia DR3' : undefined,
@@ -2167,7 +2207,7 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
       if (wantsHip && remoteHipHits.length > 0) {
         for (const star of remoteHipHits) {
           if (star.hip && seenHip.has(star.hip)) continue;
-          if (seenIds.has(star.id)) continue;
+          if (seenKeys.has(getUniqueStarKey(star))) continue;
           registerSeen(star);
           const score = Math.max(
             85,
@@ -2178,14 +2218,19 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
               qCompact
             )
           );
-          entries.push({ key: `star:${star.id}`, star, score });
+          entries.push({ key: getUniqueStarKey(star), star, score });
         }
       }
     }
 
     sortStarEntries(entries, Boolean(q));
+    const usedStarKeys = new Set<string>();
+    const safeItems = entries.slice(0, viewportResultLimit).map((entry) => ({
+      ...entry,
+      key: uniquifyReactKey(entry.key, usedStarKeys),
+    }));
     return {
-      items: entries.slice(0, viewportResultLimit),
+      items: safeItems,
       totalMatches: entries.length,
       isViewportMode: false,
       viewportMagLimit: 0,
@@ -2368,26 +2413,11 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
     onAfterJump?.();
   };
 
-  const segTrackCls =
-    theme === 'white'
-      ? 'bg-slate-100 border-slate-200'
-      : theme === 'red'
-      ? 'bg-[#120000] border-[#3B0808]'
-      : 'bg-[#152033] border-[#24324B]';
+  const segTrackCls = `${ui.panelMuted} ${ui.border}`;
 
-  const segActiveCls =
-    theme === 'white'
-      ? 'bg-white text-blue-700 shadow-xs'
-      : theme === 'red'
-      ? 'bg-[#260000] text-[#FF3B3B]'
-      : 'bg-[#080E1B] text-[#22D3EE]';
+  const segActiveCls = `${ui.buttonActive} shadow-xs`;
 
-  const segIdleCls =
-    theme === 'white'
-      ? 'text-slate-500 hover:text-slate-800'
-      : theme === 'red'
-      ? 'text-[#A03030] hover:text-[#FF6B6B]'
-      : 'text-slate-400 hover:text-slate-200';
+  const segIdleCls = `${ui.textMuted} border-transparent hover:text-[var(--ui-text-primary)] hover:bg-[var(--ui-bg-hover)]`;
 
   const cardIdleCls =
     theme === 'white'
@@ -2457,7 +2487,12 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
       } tracking-[-0.04em]`}
     >
       {/* 7-Category Segmented Bar ('별' right before '메시에') */}
-      <div className={`flex items-center gap-0.5 p-0.5 border rounded-lg shrink-0 ${segTrackCls}`}>
+      <div
+        role="tablist"
+        aria-label="천체 탐색 분류"
+        onMouseDown={(e) => e.stopPropagation()}
+        className={`flex items-center gap-0.5 p-0.5 border rounded-lg shrink-0 ${segTrackCls}`}
+      >
         {(
           [
             { id: 'all', label: '전체' },
@@ -2468,24 +2503,29 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
             { id: 'solar', label: '태양계' },
             { id: 'constellation', label: '별자리' },
           ] as const
-        ).map((cat) => (
-          <button
-            key={cat.id}
-            type="button"
-            onClick={() => {
-              setExploreCategory(cat.id);
-              setQuery('');
-              onSearchActiveChange(cat.id === 'ngcic');
-            }}
-            className={`flex-auto ${
-              isModal ? 'py-1.5 px-2 text-[11px]' : 'py-1.5 px-1 text-[9.5px] tracking-[-0.07em]'
-            } font-semibold rounded-md transition-colors whitespace-nowrap text-center cursor-pointer ${
-              exploreCategory === cat.id ? segActiveCls : segIdleCls
-            }`}
-          >
-            {cat.label}
-          </button>
-        ))}
+        ).map((cat) => {
+          const isCatActive = exploreCategory === cat.id;
+          return (
+            <button
+              key={cat.id}
+              type="button"
+              role="tab"
+              aria-selected={isCatActive}
+              onClick={() => {
+                setExploreCategory(cat.id);
+                setQuery('');
+                onSearchActiveChange(cat.id === 'ngcic');
+              }}
+              className={`flex-auto ${
+                isModal ? 'py-1.5 px-2 text-[11px]' : 'py-1.5 px-1 text-[9.5px] tracking-[-0.07em]'
+              } font-semibold border rounded-md transition-colors whitespace-nowrap text-center cursor-pointer ${
+                isCatActive ? segActiveCls : segIdleCls
+              }`}
+            >
+              {cat.label}
+            </button>
+          );
+        })}
       </div>
 
       {/* Search Input */}
@@ -3423,7 +3463,9 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
                         below ? belowHorizonSubCls : ui.textMuted
                       }`}
                     >
-                      {dso.mag.toFixed(1)}m
+                      {typeof dso.mag === 'number' && Number.isFinite(dso.mag) && dso.mag < 90
+                        ? `${dso.mag.toFixed(1)}m`
+                        : dso.type}
                     </span>
                   </div>
                   <div
@@ -3490,7 +3532,9 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
                         below ? belowHorizonSubCls : ui.textMuted
                       }`}
                     >
-                      {entry.mag.toFixed(1)}m
+                      {typeof entry.mag === 'number' && Number.isFinite(entry.mag) && entry.mag < 90
+                        ? `${entry.mag.toFixed(1)}m`
+                        : entry.type}
                     </span>
                   </div>
                   <div

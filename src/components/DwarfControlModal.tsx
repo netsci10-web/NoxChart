@@ -7,8 +7,11 @@ import {
   Camera,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Compass,
+  Copy,
   Crosshair,
   Download,
   Film,
@@ -16,6 +19,7 @@ import {
   FolderOpen,
   HardDrive,
   Image as ImageIcon,
+  Info,
   Layers,
   Loader2,
   Moon,
@@ -30,6 +34,7 @@ import {
   Sun,
   Thermometer,
   Trash2,
+  Usb,
   Video,
   Wifi,
   WifiOff,
@@ -286,6 +291,26 @@ export function DwarfControlModal({
   const [previewAlbumItem, setPreviewAlbumItem] = useState<DwarfAlbumItem | null>(null);
   const [confirmPowerAction, setConfirmPowerAction] = useState<'reboot' | 'shutdown' | null>(null);
   const [confirmSunGoto, setConfirmSunGoto] = useState(false);
+  const [showRtspGuide, setShowRtspGuide] = useState(false);
+  const [copiedRtspUrl, setCopiedRtspUrl] = useState<string | null>(null);
+
+  const rtspHost = (prefs.host.trim() || status.host || '192.168.88.1').replace(/^https?:\/\//i, '').split(/[/:]/)[0] || '192.168.88.1';
+  const teleRtspUrl = `rtsp://${rtspHost}/ch0/stream0`;
+  const wideRtspUrl = `rtsp://${rtspHost}/ch1/stream0`;
+
+  const handleCopyRtspUrl = async (url: string) => {
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(url);
+        setCopiedRtspUrl(url);
+        window.setTimeout(() => {
+          setCopiedRtspUrl((prev) => (prev === url ? null : prev));
+        }, 1800);
+      }
+    } catch {
+      // Ignore clipboard write restrictions
+    }
+  };
 
   useEffect(() => {
     setPhotoDirDraft(photoSaveDir);
@@ -844,6 +869,122 @@ export function DwarfControlModal({
                 </span>
               </div>
             )}
+
+            {/* DWARF mini RTSP Streaming URLs & USB-C Port Guide */}
+            <div className={`pt-1.5 border-t ${ui.divider}`}>
+              <button
+                type="button"
+                aria-expanded={showRtspGuide}
+                onClick={() => setShowRtspGuide((prev) => !prev)}
+                className={`w-full flex items-center justify-between gap-2 text-left text-[10px] py-0.5 cursor-pointer transition-colors ${ui.textSecondary} hover:opacity-90`}
+              >
+                <span className="flex items-center gap-1.5 font-semibold min-w-0">
+                  <Info className="w-3 h-3 shrink-0" />
+                  <span className="truncate">
+                    DWARF mini 실시간 RTSP 스트리밍 주소(:554) · USB-C 포트 안내
+                  </span>
+                </span>
+                <span className="flex items-center gap-1 shrink-0 font-mono text-[9.5px] opacity-80">
+                  <span>{showRtspGuide ? '접기' : '보기'}</span>
+                  {showRtspGuide ? (
+                    <ChevronUp className="w-3 h-3" />
+                  ) : (
+                    <ChevronDown className="w-3 h-3" />
+                  )}
+                </span>
+              </button>
+
+              {showRtspGuide && (
+                <div
+                  className={`mt-1.5 p-2.5 border space-y-2 text-[10.5px] leading-relaxed ${ui.panel} ${ui.border}`}
+                  style={{ borderRadius: '5px' }}
+                >
+                  <div className="space-y-1.5">
+                    <div className={`font-semibold flex items-center gap-1.5 ${ui.textPrimary}`}>
+                      <Video className="w-3.5 h-3.5 shrink-0" />
+                      <span>1. 실시간 라이브 뷰 스트리밍 주소 (RTSP, 기본 포트 554)</span>
+                    </div>
+                    <p className={`text-[10px] ${ui.textMuted}`}>
+                      별도의 포트 번호를 입력하지 않으면 RTSP 표준 포트인 554번으로 자동 연결됩니다.
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                      {[
+                        { label: '망원 렌즈 (Telephoto)', url: teleRtspUrl },
+                        { label: '광각 렌즈 (Wide-angle)', url: wideRtspUrl },
+                      ].map((row) => {
+                        const copied = copiedRtspUrl === row.url;
+                        return (
+                          <div
+                            key={row.url}
+                            className={`px-2 py-1.5 border flex items-center justify-between gap-2 ${ui.panelMuted} ${ui.border}`}
+                            style={{ borderRadius: '4px' }}
+                          >
+                            <div className="min-w-0">
+                              <div className={`text-[9.5px] font-medium ${ui.textMuted}`}>
+                                {row.label}
+                              </div>
+                              <div className={`font-mono text-[10px] truncate ${ui.textPrimary}`}>
+                                {row.url}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => void handleCopyRtspUrl(row.url)}
+                              title={`${row.url} 복사`}
+                              className={`px-1.5 py-0.5 border text-[9.5px] font-medium inline-flex items-center gap-1 shrink-0 cursor-pointer ${
+                                copied ? ui.buttonActive : ui.buttonIdle
+                              }`}
+                              style={{ borderRadius: '3px' }}
+                            >
+                              {copied ? (
+                                <>
+                                  <Check className="w-2.5 h-2.5" />
+                                  <span>복사됨</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="w-2.5 h-2.5" />
+                                  <span>복사</span>
+                                </>
+                              )}
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                    <p className={`text-[10px] ${ui.textMuted}`}>
+                      ※ 가정용 공유기(STA) 모드 사용 시 <code className="font-mono">192.168.88.1</code> 대신{' '}
+                      <strong className={ui.textSecondary}>
+                        DWARFLAB 앱 &gt; 설정(Settings) &gt; 내 기기(My Device) &gt; IP 주소
+                      </strong>
+                      에 표시된 기기 IP를 입력해야 합니다.
+                    </p>
+                  </div>
+
+                  <div className={`pt-2 border-t space-y-1 ${ui.divider}`}>
+                    <div className={`font-semibold flex items-center gap-1.5 ${ui.textPrimary}`}>
+                      <Usb className="w-3.5 h-3.5 shrink-0" />
+                      <span>2. 물리적 연결 포트 (USB-C) 및 외부 플레이어 주의사항</span>
+                    </div>
+                    <p className={`text-[10px] ${ui.textSecondary}`}>
+                      드워프 미니 본체 측면에는 <strong className={ui.textPrimary}>USB-C 포트 1개</strong>만 탑재되어 있으며,
+                      충전 및 PC/스마트폰 데이터 전송(RAW 파일 백업 등) 용도로 사용됩니다. HDMI 같은 별도의 영상 출력 단자는 없으며
+                      라이브 뷰는 <strong className={ui.textPrimary}>Wi-Fi(RTSP/HTTP) 네트워크 스트리밍</strong>을 통해서만 지원됩니다.
+                    </p>
+                    <ul className={`text-[10px] space-y-0.5 list-disc pl-4 ${ui.textMuted}`}>
+                      <li>
+                        <strong className={ui.textSecondary}>앱 실행 필수:</strong> 외부 플레이어(VLC 등)에서 RTSP 주소를 열기 전에,
+                        먼저 스마트폰 DWARFLAB 앱에서 기기를 연결하고 <strong className={ui.textSecondary}>[LIVE]</strong> 버튼을 눌러
+                        카메라 화면을 띄워둔 상태여야 스트림이 활성화됩니다.
+                      </li>
+                      <li>
+                        <strong className={ui.textSecondary}>동일 네트워크:</strong> 드워프 미니와 영상을 볼 PC/태블릿이 반드시 같은 Wi-Fi 네트워크에 연결되어 있어야 합니다.
+                      </li>
+                    </ul>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
 
           {/* Action Notice / Error Banner */}
