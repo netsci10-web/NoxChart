@@ -10402,6 +10402,9 @@ export default function App() {
               onApplyCaptureParams={() => dwarf.applyCaptureParams()}
               onApplyWideCaptureParams={() => dwarf.applyWideCaptureParams()}
               onApplyBothCaptureParams={() => dwarf.applyBothCaptureParams()}
+              onToggleExposureMode={dwarf.toggleExposureMode}
+              onSelectShootingMode={dwarf.selectShootingMode}
+              onTriggerGeneralShoot={dwarf.triggerGeneralShoot}
               onSwitchCameraChannel={dwarf.switchCameraChannel}
               streamRefreshToken={dwarf.streamRefreshToken}
               onStartCapture={() => dwarf.startCapture()}

@@ -4255,6 +4255,12 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
         const obj = raw as Record<string, unknown>;
         return {
           exposure: typeof obj.exposure === 'string' ? obj.exposure : undefined,
+          expMode:
+            obj.expMode === 'auto'
+              ? ('auto' as const)
+              : obj.expMode === 'manual'
+              ? ('manual' as const)
+              : undefined,
           gain: typeof obj.gain === 'number' && Number.isFinite(obj.gain) ? obj.gain : undefined,
           filterKey: typeof obj.filterKey === 'string' ? obj.filterKey : undefined,
           stackCount:
@@ -4268,6 +4274,12 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
         const obj = raw as Record<string, unknown>;
         return {
           exposure: typeof obj.exposure === 'string' ? obj.exposure : undefined,
+          expMode:
+            obj.expMode === 'auto'
+              ? ('auto' as const)
+              : obj.expMode === 'manual'
+              ? ('manual' as const)
+              : undefined,
           gain: typeof obj.gain === 'number' && Number.isFinite(obj.gain) ? obj.gain : undefined,
           stackCount:
             typeof obj.stackCount === 'number' && Number.isFinite(obj.stackCount)
@@ -4332,6 +4344,12 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
         const obj = raw as Record<string, unknown>;
         return {
           exposure: typeof obj.exposure === 'string' ? obj.exposure : undefined,
+          expMode:
+            obj.expMode === 'auto'
+              ? ('auto' as const)
+              : obj.expMode === 'manual'
+              ? ('manual' as const)
+              : undefined,
           gain: typeof obj.gain === 'number' && Number.isFinite(obj.gain) ? obj.gain : undefined,
           filterKey: typeof obj.filterKey === 'string' ? obj.filterKey : undefined,
           stackCount:
@@ -4345,6 +4363,12 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
         const obj = raw as Record<string, unknown>;
         return {
           exposure: typeof obj.exposure === 'string' ? obj.exposure : undefined,
+          expMode:
+            obj.expMode === 'auto'
+              ? ('auto' as const)
+              : obj.expMode === 'manual'
+              ? ('manual' as const)
+              : undefined,
           gain: typeof obj.gain === 'number' && Number.isFinite(obj.gain) ? obj.gain : undefined,
           stackCount:
             typeof obj.stackCount === 'number' && Number.isFinite(obj.stackCount)
@@ -4531,17 +4555,20 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
       const body = (req.body ?? {}) as {
         channel?: unknown;
         exposure?: unknown;
+        expMode?: unknown;
         gain?: unknown;
         filterKey?: unknown;
         stackCount?: unknown;
         tele?: {
           exposure?: unknown;
+          expMode?: unknown;
           gain?: unknown;
           filterKey?: unknown;
           stackCount?: unknown;
         };
         wide?: {
           exposure?: unknown;
+          expMode?: unknown;
           gain?: unknown;
           stackCount?: unknown;
         };
@@ -4552,9 +4579,16 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
         return;
       }
 
+      const parseExpMode = (raw: unknown): 'auto' | 'manual' | undefined => {
+        if (raw === undefined || raw === null || raw === '') return undefined;
+        if (raw === 'auto' || raw === 'manual') return raw;
+        return undefined;
+      };
+
       if (rawChannel === 'wide') {
         const status = await dwarfScopeManager.setWideCaptureParams({
           exposure: String(body.exposure ?? '').trim(),
+          expMode: parseExpMode(body.expMode),
           gain: Number(body.gain),
           stackCount: body.stackCount !== undefined ? Number(body.stackCount) : undefined,
         });
@@ -4567,6 +4601,7 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
           body.tele && typeof body.tele === 'object'
             ? {
                 exposure: String(body.tele.exposure ?? '').trim(),
+                expMode: parseExpMode(body.tele.expMode),
                 gain: Number(body.tele.gain),
                 filterKey: String(body.tele.filterKey ?? '').trim(),
                 stackCount:
@@ -4577,6 +4612,7 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
           body.wide && typeof body.wide === 'object'
             ? {
                 exposure: String(body.wide.exposure ?? '').trim(),
+                expMode: parseExpMode(body.wide.expMode),
                 gain: Number(body.wide.gain),
                 stackCount:
                   body.wide.stackCount !== undefined ? Number(body.wide.stackCount) : undefined,
@@ -4589,9 +4625,92 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
 
       const status = await dwarfScopeManager.setCaptureParams({
         exposure: String(body.exposure ?? '').trim(),
+        expMode: parseExpMode(body.expMode),
         gain: Number(body.gain),
         filterKey: String(body.filterKey ?? '').trim(),
         stackCount: body.stackCount !== undefined ? Number(body.stackCount) : undefined,
+      });
+      res.json({ ok: true, status });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+
+  app.post('/api/dwarf/mode', dwarfJson, async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as {
+        mode?: unknown;
+        generalSubMode?: unknown;
+        starTrailDurationMin?: unknown;
+        timelapseIntervalSec?: unknown;
+        timelapseCount?: unknown;
+      };
+      const allowedModes = new Set([
+        'general',
+        'deep_sky',
+        'solar_system',
+        'milky_way',
+        'star_trails',
+      ]);
+      const mode = typeof body.mode === 'string' ? body.mode.trim() : '';
+      if (!allowedModes.has(mode)) {
+        res.status(400).json({ error: '지원하지 않는 촬영 모드입니다.' });
+        return;
+      }
+      const allowedSubModes = new Set(['photo', 'burst', 'video', 'timelapse']);
+      let generalSubMode: 'photo' | 'burst' | 'video' | 'timelapse' | undefined;
+      if (body.generalSubMode !== undefined) {
+        const sub = typeof body.generalSubMode === 'string' ? body.generalSubMode.trim() : '';
+        if (!allowedSubModes.has(sub)) {
+          res.status(400).json({ error: '지원하지 않는 일반 촬영 서브 모드입니다.' });
+          return;
+        }
+        generalSubMode = sub as 'photo' | 'burst' | 'video' | 'timelapse';
+      }
+      const status = await dwarfScopeManager.setShootingMode({
+        mode: mode as 'general' | 'deep_sky' | 'solar_system' | 'milky_way' | 'star_trails',
+        generalSubMode,
+        starTrailDurationMin:
+          body.starTrailDurationMin !== undefined ? Number(body.starTrailDurationMin) : undefined,
+        timelapseIntervalSec:
+          body.timelapseIntervalSec !== undefined ? Number(body.timelapseIntervalSec) : undefined,
+        timelapseCount:
+          body.timelapseCount !== undefined ? Number(body.timelapseCount) : undefined,
+      });
+      res.json({ ok: true, status });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+
+  app.post('/api/dwarf/shoot', dwarfJson, async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as { action?: unknown; channel?: unknown };
+      const allowedActions = new Set([
+        'photo',
+        'burst_start',
+        'burst_stop',
+        'record_start',
+        'record_stop',
+        'timelapse_start',
+        'timelapse_stop',
+      ]);
+      const action = typeof body.action === 'string' ? body.action.trim() : '';
+      if (!allowedActions.has(action)) {
+        res.status(400).json({ error: '지원하지 않는 촬영 동작입니다.' });
+        return;
+      }
+      const channel = body.channel === 'wide' ? 'wide' : 'tele';
+      const status = await dwarfScopeManager.triggerGeneralShoot({
+        action: action as
+          | 'photo'
+          | 'burst_start'
+          | 'burst_stop'
+          | 'record_start'
+          | 'record_stop'
+          | 'timelapse_start'
+          | 'timelapse_stop',
+        channel,
       });
       res.json({ ok: true, status });
     } catch (err) {

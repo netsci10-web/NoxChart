@@ -6,8 +6,11 @@ import {
   DWARF_CMD,
   DWARF_MODELS,
   DecodedWsPacket,
+  DwarfExposureMode,
+  DwarfGeneralSubMode,
   DwarfModelKey,
   DwarfModelProfile,
+  DwarfShootingModeKey,
   MESSAGE_TYPE,
   MODULE_ID,
   PARAM_ID,
@@ -105,6 +108,14 @@ export interface DwarfTelemetrySnapshot {
   storageSource: 'emmc' | 'sdcard' | 'deviceInfo' | 'sim' | 'unknown';
   bodyMode: 'eq' | 'azi' | 'unknown';
   shootingMode: number | null;
+  activeMode: DwarfShootingModeKey;
+  generalSubMode: DwarfGeneralSubMode;
+  isRecording: boolean;
+  isBursting: boolean;
+  isTimelapsing: boolean;
+  starTrailDurationMin: number;
+  timelapseIntervalSec: number;
+  timelapseCount: number;
 
   rotationDeg: number | null;
   pitchDeg: number | null;
@@ -141,12 +152,14 @@ export interface DwarfTelemetrySnapshot {
   totalFrameCount: number;
   lastCaptureParams: {
     exposureName: string;
+    expMode: DwarfExposureMode;
     gain: number;
     filterKey: string;
     stackCount: number;
   } | null;
   lastWideCaptureParams: {
     exposureName: string;
+    expMode: DwarfExposureMode;
     gain: number;
     stackCount: number;
   } | null;
@@ -362,24 +375,28 @@ export class DwarfScopeManager extends EventEmitter {
     fallbackDecDeg?: number;
     teleParams?: {
       exposure?: string;
+      expMode?: DwarfExposureMode;
       gain?: number;
       filterKey?: string;
       stackCount?: number;
     };
     wideParams?: {
       exposure?: string;
+      expMode?: DwarfExposureMode;
       gain?: number;
       stackCount?: number;
     };
   } | null = null;
   private pendingInitTeleParams: {
     exposure?: string;
+    expMode?: DwarfExposureMode;
     gain?: number;
     filterKey?: string;
     stackCount?: number;
   } | null = null;
   private pendingInitWideParams: {
     exposure?: string;
+    expMode?: DwarfExposureMode;
     gain?: number;
     stackCount?: number;
   } | null = null;
@@ -429,6 +446,14 @@ export class DwarfScopeManager extends EventEmitter {
       storageSource: 'unknown',
       bodyMode: 'unknown',
       shootingMode: null,
+      activeMode: 'deep_sky',
+      generalSubMode: 'photo',
+      isRecording: false,
+      isBursting: false,
+      isTimelapsing: false,
+      starTrailDurationMin: 120,
+      timelapseIntervalSec: 5,
+      timelapseCount: 100,
       rotationDeg: null,
       pitchDeg: null,
       rotationLocked: false,
@@ -681,15 +706,23 @@ export class DwarfScopeManager extends EventEmitter {
 
   private resolveTeleParamsForModel(override?: {
     exposure?: string;
+    expMode?: DwarfExposureMode;
     gain?: number;
     filterKey?: string;
     stackCount?: number;
-  } | null): { exposure: string; gain: number; filterKey: string; stackCount: number } {
+  } | null): {
+    exposure: string;
+    expMode: DwarfExposureMode;
+    gain: number;
+    filterKey: string;
+    stackCount: number;
+  } {
     const reqExp = override?.exposure ? String(override.exposure).trim() : '';
     const expOpt =
       this.model.exposures.find((e) => e.name === reqExp) ??
       this.model.exposures.find((e) => e.name === '1') ??
       this.model.exposures[0];
+    const expMode: DwarfExposureMode = override?.expMode === 'auto' ? 'auto' : 'manual';
     const reqGain = typeof override?.gain === 'number' && Number.isFinite(override.gain) ? override.gain : 80;
     const gainOpt =
       this.model.gains.find((g) => g.value === reqGain) ??
@@ -707,6 +740,7 @@ export class DwarfScopeManager extends EventEmitter {
     const stackCount = Math.max(1, Math.min(999, rawCount));
     return {
       exposure: expOpt.name,
+      expMode,
       gain: gainOpt.value,
       filterKey: filterOpt.key,
       stackCount,
@@ -715,15 +749,22 @@ export class DwarfScopeManager extends EventEmitter {
 
   private resolveWideParamsForModel(override?: {
     exposure?: string;
+    expMode?: DwarfExposureMode;
     gain?: number;
     stackCount?: number;
-  } | null): { exposure: string; gain: number; stackCount: number } {
+  } | null): {
+    exposure: string;
+    expMode: DwarfExposureMode;
+    gain: number;
+    stackCount: number;
+  } {
     const reqExp = override?.exposure ? String(override.exposure).trim() : '';
     const expOpt =
       this.model.wideExposures.find((e) => e.name === reqExp) ??
       this.model.wideExposures.find((e) => e.name === '1/30') ??
       this.model.wideExposures.find((e) => e.name === '1') ??
       this.model.wideExposures[0];
+    const expMode: DwarfExposureMode = override?.expMode === 'auto' ? 'auto' : 'manual';
     const reqGain = typeof override?.gain === 'number' && Number.isFinite(override.gain) ? override.gain : 120;
     const gainOpt =
       this.model.wideGains.find((g) => g.value === reqGain) ??
@@ -737,6 +778,7 @@ export class DwarfScopeManager extends EventEmitter {
     const stackCount = Math.max(1, Math.min(999, rawCount));
     return {
       exposure: expOpt.name,
+      expMode,
       gain: gainOpt.value,
       stackCount,
     };
@@ -753,12 +795,14 @@ export class DwarfScopeManager extends EventEmitter {
       fallbackDecDeg?: number;
       teleParams?: {
         exposure?: string;
+        expMode?: DwarfExposureMode;
         gain?: number;
         filterKey?: string;
         stackCount?: number;
       };
       wideParams?: {
         exposure?: string;
+        expMode?: DwarfExposureMode;
         gain?: number;
         stackCount?: number;
       };
@@ -838,12 +882,14 @@ export class DwarfScopeManager extends EventEmitter {
         pointingSource: 'sim',
         lastCaptureParams: {
           exposureName: initTele.exposure,
+          expMode: initTele.expMode,
           gain: initTele.gain,
           filterKey: initTele.filterKey,
           stackCount: initTele.stackCount,
         },
         lastWideCaptureParams: {
           exposureName: initWide.exposure,
+          expMode: initWide.expMode,
           gain: initWide.gain,
           stackCount: initWide.stackCount,
         },
@@ -2517,6 +2563,7 @@ export class DwarfScopeManager extends EventEmitter {
   public async setCaptureParams(
     params: {
       exposure: string;
+      expMode?: DwarfExposureMode;
       gain: number;
       filterKey: string;
       stackCount?: number;
@@ -2524,6 +2571,7 @@ export class DwarfScopeManager extends EventEmitter {
     silent = false
   ): Promise<DwarfTelemetrySnapshot> {
     this.ensureConnected();
+    const expMode: DwarfExposureMode = params.expMode === 'auto' ? 'auto' : 'manual';
     const expOption = this.model.exposures.find((e) => e.name === String(params.exposure).trim());
     if (!expOption) {
       throw new DwarfValidationError(
@@ -2552,6 +2600,8 @@ export class DwarfScopeManager extends EventEmitter {
       stackCount = sc;
     }
 
+    const firmwareExpMode = expMode === 'auto' ? 0 : 1;
+
     if (!this.simMode) {
       // Ensure Tele camera & MJPEG pipeline are awake before applying Tele parameters
       await this.callCommand(
@@ -2573,7 +2623,7 @@ export class DwarfScopeManager extends EventEmitter {
         const rExp = await this.callCommand(
           MODULE_ID.CAMERA_PARAMS,
           DWARF_CMD.PARAM_SET_EXPOSURE,
-          encodeReqSetExposureOrGain(PARAM_ID.ASTRO_EXPOSURE, expOption.index, 1),
+          encodeReqSetExposureOrGain(PARAM_ID.ASTRO_EXPOSURE, expOption.index, firmwareExpMode),
           6000
         );
         this.assertReplyOk('망원 노출 설정', rExp);
@@ -2615,22 +2665,24 @@ export class DwarfScopeManager extends EventEmitter {
         }
       }
 
-      // Legacy DWARF II / native Tele camera module fallback
-      if (!v3Applied) {
+      // Legacy DWARF II / native Tele camera module fallback (or General Mode AE)
+      if (!v3Applied || this.state.activeMode === 'general') {
         await this.callCommand(
           MODULE_ID.CAMERA_TELE,
           DWARF_CMD.CAMERA_TELE_SET_EXP_MODE,
-          encodeReqSingleInt(1),
+          encodeReqSingleInt(firmwareExpMode),
           3500
         ).catch(() => undefined);
         await this.delay(100);
-        await this.callCommand(
-          MODULE_ID.CAMERA_TELE,
-          DWARF_CMD.CAMERA_TELE_SET_EXP,
-          encodeReqSingleInt(expOption.index),
-          3500
-        ).catch(() => undefined);
-        await this.delay(100);
+        if (expMode === 'manual') {
+          await this.callCommand(
+            MODULE_ID.CAMERA_TELE,
+            DWARF_CMD.CAMERA_TELE_SET_EXP,
+            encodeReqSingleInt(expOption.index),
+            3500
+          ).catch(() => undefined);
+          await this.delay(100);
+        }
         await this.callCommand(
           MODULE_ID.CAMERA_TELE,
           DWARF_CMD.CAMERA_TELE_SET_GAIN_MODE,
@@ -2651,12 +2703,13 @@ export class DwarfScopeManager extends EventEmitter {
           encodeReqSingleInt(filterOption.index),
           3500
         ).catch(() => undefined);
-        await this.delay(240);
+        await this.delay(200);
       }
     }
 
     this.state.lastCaptureParams = {
       exposureName: expOption.name,
+      expMode,
       gain: gainOption.value,
       filterKey: filterOption.key,
       stackCount,
@@ -2665,7 +2718,7 @@ export class DwarfScopeManager extends EventEmitter {
     if (!silent) {
       this.pushLog(
         'ok',
-        `망원 파라미터 적용: 노출 ${expOption.name}s · 게인 ${gainOption.value} · ${filterOption.label} · ${stackCount}장`
+        `망원 파라미터 적용: ${expMode === 'auto' ? 'AE(자동)' : `${expOption.name}s`} · 게인 ${gainOption.value} · ${filterOption.label} · ${stackCount}장`
       );
     } else {
       this.emitStatus();
@@ -2676,12 +2729,14 @@ export class DwarfScopeManager extends EventEmitter {
   public async setWideCaptureParams(
     params: {
       exposure: string;
+      expMode?: DwarfExposureMode;
       gain: number;
       stackCount?: number;
     },
     silent = false
   ): Promise<DwarfTelemetrySnapshot> {
     this.ensureConnected();
+    const expMode: DwarfExposureMode = params.expMode === 'auto' ? 'auto' : 'manual';
     const expOption = this.model.wideExposures.find(
       (e) => e.name === String(params.exposure).trim()
     );
@@ -2706,6 +2761,8 @@ export class DwarfScopeManager extends EventEmitter {
       stackCount = sc;
     }
 
+    const firmwareExpMode = expMode === 'auto' ? 0 : 1;
+
     if (!this.simMode) {
       // 1. Ensure MJPEG pipeline & Wide camera sensor are open
       await this.callCommand(
@@ -2723,22 +2780,24 @@ export class DwarfScopeManager extends EventEmitter {
       ).catch(() => undefined);
       await this.delay(180);
 
-      // 2. Apply native CAMERA_WIDE (module 2) manual exposure + exposure index + gain index
+      // 2. Apply native CAMERA_WIDE (module 2) AE/Manual mode + exposure index + gain index
       await this.callCommand(
         MODULE_ID.CAMERA_WIDE,
         DWARF_CMD.CAMERA_WIDE_SET_EXP_MODE,
-        encodeReqSingleInt(1),
+        encodeReqSingleInt(firmwareExpMode),
         4000
       ).catch(() => undefined);
       await this.delay(120);
 
-      await this.callCommand(
-        MODULE_ID.CAMERA_WIDE,
-        DWARF_CMD.CAMERA_WIDE_SET_EXP,
-        encodeReqSingleInt(expOption.index),
-        4000
-      ).catch(() => undefined);
-      await this.delay(140);
+      if (expMode === 'manual') {
+        await this.callCommand(
+          MODULE_ID.CAMERA_WIDE,
+          DWARF_CMD.CAMERA_WIDE_SET_EXP,
+          encodeReqSingleInt(expOption.index),
+          4000
+        ).catch(() => undefined);
+        await this.delay(140);
+      }
 
       await this.callCommand(
         MODULE_ID.CAMERA_WIDE,
@@ -2753,7 +2812,7 @@ export class DwarfScopeManager extends EventEmitter {
         await this.callCommand(
           MODULE_ID.CAMERA_PARAMS,
           DWARF_CMD.PARAM_SET_EXPOSURE,
-          encodeReqSetExposureOrGain(PARAM_ID.ASTRO_EXPOSURE_WIDE, expOption.index, 1),
+          encodeReqSetExposureOrGain(PARAM_ID.ASTRO_EXPOSURE_WIDE, expOption.index, firmwareExpMode),
           3500
         ).catch(() => undefined);
         await this.delay(120);
@@ -2780,13 +2839,14 @@ export class DwarfScopeManager extends EventEmitter {
 
     this.state.lastWideCaptureParams = {
       exposureName: expOption.name,
+      expMode,
       gain: gainOption.value,
       stackCount,
     };
     if (!silent) {
       this.pushLog(
         'ok',
-        `광각 파라미터 적용: 노출 ${expOption.name}s · 게인 ${gainOption.value} · ${stackCount}장`
+        `광각 파라미터 적용: ${expMode === 'auto' ? 'AE(자동)' : `${expOption.name}s`} · 게인 ${gainOption.value} · ${stackCount}장`
       );
     } else {
       this.emitStatus();
@@ -2795,8 +2855,19 @@ export class DwarfScopeManager extends EventEmitter {
   }
 
   public async setBothCaptureParams(params: {
-    tele?: { exposure: string; gain: number; filterKey: string; stackCount?: number };
-    wide?: { exposure: string; gain: number; stackCount?: number };
+    tele?: {
+      exposure: string;
+      expMode?: DwarfExposureMode;
+      gain: number;
+      filterKey: string;
+      stackCount?: number;
+    };
+    wide?: {
+      exposure: string;
+      expMode?: DwarfExposureMode;
+      gain: number;
+      stackCount?: number;
+    };
   }): Promise<DwarfTelemetrySnapshot> {
     this.ensureConnected();
     const teleCfg = params.tele
@@ -2805,6 +2876,7 @@ export class DwarfScopeManager extends EventEmitter {
           this.state.lastCaptureParams
             ? {
                 exposure: this.state.lastCaptureParams.exposureName,
+                expMode: this.state.lastCaptureParams.expMode,
                 gain: this.state.lastCaptureParams.gain,
                 filterKey: this.state.lastCaptureParams.filterKey,
                 stackCount: this.state.lastCaptureParams.stackCount,
@@ -2817,6 +2889,7 @@ export class DwarfScopeManager extends EventEmitter {
           this.state.lastWideCaptureParams
             ? {
                 exposure: this.state.lastWideCaptureParams.exposureName,
+                expMode: this.state.lastWideCaptureParams.expMode,
                 gain: this.state.lastWideCaptureParams.gain,
                 stackCount: this.state.lastWideCaptureParams.stackCount,
               }
@@ -2826,6 +2899,202 @@ export class DwarfScopeManager extends EventEmitter {
     await this.setCaptureParams(teleCfg, false);
     await this.delay(180);
     await this.setWideCaptureParams(wideCfg, false);
+    return this.getSnapshot();
+  }
+
+  public async setShootingMode(params: {
+    mode: DwarfShootingModeKey;
+    generalSubMode?: DwarfGeneralSubMode;
+    starTrailDurationMin?: number;
+    timelapseIntervalSec?: number;
+    timelapseCount?: number;
+  }): Promise<DwarfTelemetrySnapshot> {
+    this.ensureConnected();
+
+    const modeLabels: Record<DwarfShootingModeKey, string> = {
+      general: '일반 모드 (주간·풍경)',
+      deep_sky: '딥 스카이 모드 (심우주)',
+      solar_system: '태양계 모드 (태양·달·행성)',
+      milky_way: '은하수 모드 (광각)',
+      star_trails: '별 궤적 모드 (광각)',
+    };
+    const subLabels: Record<DwarfGeneralSubMode, string> = {
+      photo: '촬영',
+      burst: '연사',
+      video: '동영상',
+      timelapse: '타임랩스',
+    };
+
+    const nextSubMode: DwarfGeneralSubMode = params.generalSubMode ?? this.state.generalSubMode;
+    if (params.starTrailDurationMin !== undefined) {
+      const mins = Math.trunc(Number(params.starTrailDurationMin));
+      if (!Number.isInteger(mins) || mins < 10 || mins > 480) {
+        throw new DwarfValidationError('별 궤적 촬영 시간은 10~480분 사이여야 합니다.');
+      }
+      this.state.starTrailDurationMin = mins;
+    }
+    if (params.timelapseIntervalSec !== undefined) {
+      const iv = Math.trunc(Number(params.timelapseIntervalSec));
+      if (!Number.isInteger(iv) || iv < 1 || iv > 300) {
+        throw new DwarfValidationError('타임랩스 간격은 1~300초 사이여야 합니다.');
+      }
+      this.state.timelapseIntervalSec = iv;
+    }
+    if (params.timelapseCount !== undefined) {
+      const cnt = Math.trunc(Number(params.timelapseCount));
+      if (!Number.isInteger(cnt) || cnt < 1 || cnt > 999) {
+        throw new DwarfValidationError('타임랩스 촬영 매수는 1~999 사이여야 합니다.');
+      }
+      this.state.timelapseCount = cnt;
+    }
+
+    const firmwareMode = params.mode === 'general' ? 1 : 2;
+    const firmwareTech =
+      params.mode === 'general'
+        ? nextSubMode === 'burst'
+          ? 1
+          : nextSubMode === 'video'
+          ? 2
+          : nextSubMode === 'timelapse'
+          ? 3
+          : 0
+        : params.mode === 'deep_sky'
+        ? 2
+        : params.mode === 'solar_system'
+        ? 3
+        : params.mode === 'milky_way'
+        ? 4
+        : 5;
+
+    if (!this.simMode) {
+      if (params.mode !== 'general') {
+        await this.callCommand(MODULE_ID.ASTRO, DWARF_CMD.ASTRO_GO_LIVE, Buffer.alloc(0), 4000).catch(
+          () => undefined
+        );
+        await this.delay(140);
+      }
+
+      await this.callCommand(
+        MODULE_ID.DEVICE_CONFIG,
+        DWARF_CMD.DEVICE_CONFIG_SWITCH_SHOOTING_MODE,
+        encodeReqSwitchShootingMode(firmwareMode),
+        5000
+      ).catch(() => undefined);
+      await this.delay(180);
+
+      await this.callCommand(
+        MODULE_ID.DEVICE_CONFIG,
+        DWARF_CMD.DEVICE_CONFIG_ENTER_CAMERA,
+        encodeReqEnterCamera(1),
+        4000
+      ).catch(() => undefined);
+      await this.delay(140);
+
+      await this.callCommand(
+        MODULE_ID.DEVICE_CONFIG,
+        DWARF_CMD.DEVICE_CONFIG_SWITCH_SHOOTING_TECH,
+        encodeReqSwitchShootingTech(firmwareTech),
+        4000
+      ).catch(() => undefined);
+      await this.delay(140);
+    }
+
+    this.state.activeMode = params.mode;
+    this.state.shootingMode = firmwareMode;
+    this.state.generalSubMode = nextSubMode;
+    this.state.isRecording = false;
+    this.state.isBursting = false;
+    this.state.isTimelapsing = false;
+
+    const detail =
+      params.mode === 'general'
+        ? ` · ${subLabels[nextSubMode]}`
+        : params.mode === 'star_trails'
+        ? ` · ${this.state.starTrailDurationMin}분`
+        : '';
+    this.pushLog('ok', `촬영 모드 전환: ${modeLabels[params.mode]}${detail}`);
+    return this.getSnapshot();
+  }
+
+  public async triggerGeneralShoot(params: {
+    action:
+      | 'photo'
+      | 'burst_start'
+      | 'burst_stop'
+      | 'record_start'
+      | 'record_stop'
+      | 'timelapse_start'
+      | 'timelapse_stop';
+    channel: 'tele' | 'wide';
+  }): Promise<DwarfTelemetrySnapshot> {
+    this.ensureConnected();
+    const isWide = params.channel === 'wide';
+    const lensLabel = isWide ? '광각' : '망원';
+
+    if (!this.simMode) {
+      let moduleId: number = isWide ? MODULE_ID.CAMERA_WIDE : MODULE_ID.CAMERA_TELE;
+      let cmd: number = DWARF_CMD.CAMERA_TELE_PHOTOGRAPH;
+      switch (params.action) {
+        case 'photo':
+          cmd = isWide ? DWARF_CMD.CAMERA_WIDE_PHOTOGRAPH : DWARF_CMD.CAMERA_TELE_PHOTOGRAPH;
+          break;
+        case 'burst_start':
+          cmd = isWide ? DWARF_CMD.CAMERA_WIDE_BURST : DWARF_CMD.CAMERA_TELE_BURST;
+          break;
+        case 'burst_stop':
+          cmd = isWide ? DWARF_CMD.CAMERA_WIDE_STOP_BURST : DWARF_CMD.CAMERA_TELE_STOP_BURST;
+          break;
+        case 'record_start':
+          moduleId = MODULE_ID.CAMERA_TELE;
+          cmd = DWARF_CMD.CAMERA_TELE_START_RECORD;
+          break;
+        case 'record_stop':
+          moduleId = MODULE_ID.CAMERA_TELE;
+          cmd = DWARF_CMD.CAMERA_TELE_STOP_RECORD;
+          break;
+        case 'timelapse_start':
+          cmd = isWide ? DWARF_CMD.CAMERA_WIDE_START_TIMELAPSE : DWARF_CMD.CAMERA_TELE_START_TIMELAPSE;
+          break;
+        case 'timelapse_stop':
+          cmd = isWide ? DWARF_CMD.CAMERA_WIDE_STOP_TIMELAPSE : DWARF_CMD.CAMERA_TELE_STOP_TIMELAPSE;
+          break;
+      }
+      await this.callCommand(moduleId, cmd, Buffer.alloc(0), 5000).catch(() => undefined);
+    }
+
+    switch (params.action) {
+      case 'photo':
+        this.pushLog('ok', `${lensLabel} 단일 사진 촬영 명령을 전송했습니다.`);
+        break;
+      case 'burst_start':
+        this.state.isBursting = true;
+        this.pushLog('ok', `${lensLabel} 연사(Burst) 촬영을 시작했습니다.`);
+        break;
+      case 'burst_stop':
+        this.state.isBursting = false;
+        this.pushLog('info', `${lensLabel} 연사(Burst) 촬영을 중지했습니다.`);
+        break;
+      case 'record_start':
+        this.state.isRecording = true;
+        this.pushLog('ok', `${lensLabel} 1080p 동영상 녹화를 시작했습니다.`);
+        break;
+      case 'record_stop':
+        this.state.isRecording = false;
+        this.pushLog('info', `${lensLabel} 동영상 녹화를 종료했습니다.`);
+        break;
+      case 'timelapse_start':
+        this.state.isTimelapsing = true;
+        this.pushLog(
+          'ok',
+          `${lensLabel} 타임랩스 시작 (${this.state.timelapseIntervalSec}초 간격 · 목표 ${this.state.timelapseCount}매)`
+        );
+        break;
+      case 'timelapse_stop':
+        this.state.isTimelapsing = false;
+        this.pushLog('info', `${lensLabel} 타임랩스를 중지했습니다.`);
+        break;
+    }
+
     return this.getSnapshot();
   }
 

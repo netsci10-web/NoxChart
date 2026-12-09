@@ -1,6 +1,22 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 export type DwarfModelKey = 'dwarfmini' | 'dwarf3' | 'dwarf2';
+export type DwarfShootingModeKey =
+  | 'general'
+  | 'deep_sky'
+  | 'solar_system'
+  | 'milky_way'
+  | 'star_trails';
+export type DwarfGeneralSubMode = 'photo' | 'burst' | 'video' | 'timelapse';
+export type DwarfExposureMode = 'auto' | 'manual';
+export type DwarfGeneralShootAction =
+  | 'photo'
+  | 'burst_start'
+  | 'burst_stop'
+  | 'record_start'
+  | 'record_stop'
+  | 'timelapse_start'
+  | 'timelapse_stop';
 export type DwarfConnectionState =
   | 'disconnected'
   | 'connecting'
@@ -92,6 +108,14 @@ export interface DwarfTelemetrySnapshot {
   storageSource: 'emmc' | 'sdcard' | 'deviceInfo' | 'sim' | 'unknown';
   bodyMode: 'eq' | 'azi' | 'unknown';
   shootingMode: number | null;
+  activeMode: DwarfShootingModeKey;
+  generalSubMode: DwarfGeneralSubMode;
+  isRecording: boolean;
+  isBursting: boolean;
+  isTimelapsing: boolean;
+  starTrailDurationMin: number;
+  timelapseIntervalSec: number;
+  timelapseCount: number;
 
   rotationDeg: number | null;
   pitchDeg: number | null;
@@ -128,12 +152,14 @@ export interface DwarfTelemetrySnapshot {
   totalFrameCount: number;
   lastCaptureParams: {
     exposureName: string;
+    expMode: DwarfExposureMode;
     gain: number;
     filterKey: string;
     stackCount: number;
   } | null;
   lastWideCaptureParams: {
     exposureName: string;
+    expMode: DwarfExposureMode;
     gain: number;
     stackCount: number;
   } | null;
@@ -159,13 +185,20 @@ export interface DwarfControllerPrefs {
   host: string;
   modelOverride: 'auto' | DwarfModelKey;
   exposure: string;
+  teleExpMode: DwarfExposureMode;
   gain: number;
   filterKey: 'vis' | 'astro' | 'duo';
   stackCount: number;
   wideExposure: string;
+  wideExpMode: DwarfExposureMode;
   wideGain: number;
   wideStackCount: number;
   activeCameraChannel: 'tele' | 'wide';
+  shootingMode: DwarfShootingModeKey;
+  generalSubMode: DwarfGeneralSubMode;
+  starTrailDurationMin: number;
+  timelapseIntervalSec: number;
+  timelapseCount: number;
   savedHosts: DwarfSavedHost[];
 }
 
@@ -175,13 +208,20 @@ const DEFAULT_PREFS: DwarfControllerPrefs = {
   host: '192.168.88.1',
   modelOverride: 'auto',
   exposure: '1',
+  teleExpMode: 'manual',
   gain: 120,
   filterKey: 'astro',
   stackCount: 100,
   wideExposure: '1/30',
+  wideExpMode: 'manual',
   wideGain: 120,
   wideStackCount: 10,
   activeCameraChannel: 'tele',
+  shootingMode: 'deep_sky',
+  generalSubMode: 'photo',
+  starTrailDurationMin: 120,
+  timelapseIntervalSec: 5,
+  timelapseCount: 100,
   savedHosts: [],
 };
 
@@ -249,6 +289,14 @@ const INITIAL_STATUS: DwarfTelemetrySnapshot = {
   storageSource: 'unknown',
   bodyMode: 'unknown',
   shootingMode: null,
+  activeMode: 'deep_sky',
+  generalSubMode: 'photo',
+  isRecording: false,
+  isBursting: false,
+  isTimelapsing: false,
+  starTrailDurationMin: 120,
+  timelapseIntervalSec: 5,
+  timelapseCount: 100,
   rotationDeg: null,
   pitchDeg: null,
   rotationLocked: false,
@@ -342,6 +390,7 @@ function loadPrefs(): DwarfControllerPrefs {
         typeof parsed.exposure === 'string' && parsed.exposure
           ? parsed.exposure
           : DEFAULT_PREFS.exposure,
+      teleExpMode: parsed.teleExpMode === 'auto' ? 'auto' : 'manual',
       gain: Number.isFinite(parsed.gain) ? Number(parsed.gain) : DEFAULT_PREFS.gain,
       filterKey:
         parsed.filterKey === 'vis' || parsed.filterKey === 'astro' || parsed.filterKey === 'duo'
@@ -355,12 +404,40 @@ function loadPrefs(): DwarfControllerPrefs {
         typeof parsed.wideExposure === 'string' && parsed.wideExposure
           ? parsed.wideExposure
           : DEFAULT_PREFS.wideExposure,
+      wideExpMode: parsed.wideExpMode === 'auto' ? 'auto' : 'manual',
       wideGain: Number.isFinite(parsed.wideGain) ? Number(parsed.wideGain) : DEFAULT_PREFS.wideGain,
       wideStackCount:
         Number.isFinite(parsed.wideStackCount) && Number(parsed.wideStackCount) >= 1
           ? Math.min(999, Math.round(Number(parsed.wideStackCount)))
           : DEFAULT_PREFS.wideStackCount,
       activeCameraChannel: parsed.activeCameraChannel === 'wide' ? 'wide' : 'tele',
+      shootingMode:
+        parsed.shootingMode === 'general' ||
+        parsed.shootingMode === 'deep_sky' ||
+        parsed.shootingMode === 'solar_system' ||
+        parsed.shootingMode === 'milky_way' ||
+        parsed.shootingMode === 'star_trails'
+          ? parsed.shootingMode
+          : DEFAULT_PREFS.shootingMode,
+      generalSubMode:
+        parsed.generalSubMode === 'photo' ||
+        parsed.generalSubMode === 'burst' ||
+        parsed.generalSubMode === 'video' ||
+        parsed.generalSubMode === 'timelapse'
+          ? parsed.generalSubMode
+          : DEFAULT_PREFS.generalSubMode,
+      starTrailDurationMin:
+        Number.isFinite(parsed.starTrailDurationMin) && Number(parsed.starTrailDurationMin) >= 10
+          ? Math.min(480, Math.round(Number(parsed.starTrailDurationMin)))
+          : DEFAULT_PREFS.starTrailDurationMin,
+      timelapseIntervalSec:
+        Number.isFinite(parsed.timelapseIntervalSec) && Number(parsed.timelapseIntervalSec) >= 1
+          ? Math.min(300, Math.round(Number(parsed.timelapseIntervalSec)))
+          : DEFAULT_PREFS.timelapseIntervalSec,
+      timelapseCount:
+        Number.isFinite(parsed.timelapseCount) && Number(parsed.timelapseCount) >= 1
+          ? Math.min(999, Math.round(Number(parsed.timelapseCount)))
+          : DEFAULT_PREFS.timelapseCount,
       savedHosts: sanitizeSavedHosts(parsed.savedHosts),
     };
   } catch {
@@ -659,12 +736,14 @@ export function useDwarfController(
           fallbackDecDeg,
           teleParams: {
             exposure: prefs.exposure,
+            expMode: prefs.teleExpMode,
             gain: prefs.gain,
             filterKey: prefs.filterKey,
             stackCount: prefs.stackCount,
           },
           wideParams: {
             exposure: prefs.wideExposure,
+            expMode: prefs.wideExpMode,
             gain: prefs.wideGain,
             stackCount: prefs.wideStackCount,
           },
@@ -712,10 +791,12 @@ export function useDwarfController(
       prefs.host,
       prefs.modelOverride,
       prefs.exposure,
+      prefs.teleExpMode,
       prefs.gain,
       prefs.filterKey,
       prefs.stackCount,
       prefs.wideExposure,
+      prefs.wideExpMode,
       prefs.wideGain,
       prefs.wideStackCount,
     ]
@@ -745,12 +826,14 @@ export function useDwarfController(
           fallbackDecDeg,
           teleParams: {
             exposure: prefs.exposure,
+            expMode: prefs.teleExpMode,
             gain: prefs.gain,
             filterKey: prefs.filterKey,
             stackCount: prefs.stackCount,
           },
           wideParams: {
             exposure: prefs.wideExposure,
+            expMode: prefs.wideExpMode,
             gain: prefs.wideGain,
             stackCount: prefs.wideStackCount,
           },
@@ -769,10 +852,12 @@ export function useDwarfController(
       callApi,
       prefs.modelOverride,
       prefs.exposure,
+      prefs.teleExpMode,
       prefs.gain,
       prefs.filterKey,
       prefs.stackCount,
       prefs.wideExposure,
+      prefs.wideExpMode,
       prefs.wideGain,
       prefs.wideStackCount,
     ]
@@ -803,12 +888,14 @@ export function useDwarfController(
         fallbackDecDeg: ctx?.fallbackDecDeg,
         teleParams: {
           exposure: prefs.exposure,
+          expMode: prefs.teleExpMode,
           gain: prefs.gain,
           filterKey: prefs.filterKey,
           stackCount: prefs.stackCount,
         },
         wideParams: {
           exposure: prefs.wideExposure,
+          expMode: prefs.wideExpMode,
           gain: prefs.wideGain,
           stackCount: prefs.wideStackCount,
         },
@@ -827,10 +914,12 @@ export function useDwarfController(
     prefs.host,
     prefs.modelOverride,
     prefs.exposure,
+    prefs.teleExpMode,
     prefs.gain,
     prefs.filterKey,
     prefs.stackCount,
     prefs.wideExposure,
+    prefs.wideExpMode,
     prefs.wideGain,
     prefs.wideStackCount,
     status.host,
@@ -1003,11 +1092,13 @@ export function useDwarfController(
   const applyCaptureParams = useCallback(
     async (override?: {
       exposure?: string;
+      expMode?: DwarfExposureMode;
       gain?: number;
       filterKey?: string;
       stackCount?: number;
     }) => {
       const exposure = override?.exposure ?? prefs.exposure;
+      const expMode = override?.expMode ?? prefs.teleExpMode;
       const gain = override?.gain ?? prefs.gain;
       const filterKey = override?.filterKey ?? prefs.filterKey;
       const stackCount = override?.stackCount ?? prefs.stackCount;
@@ -1016,6 +1107,7 @@ export function useDwarfController(
         body: JSON.stringify({
           channel: 'tele',
           exposure,
+          expMode,
           gain,
           filterKey,
           stackCount,
@@ -1025,21 +1117,23 @@ export function useDwarfController(
         setStreamRefreshToken((t) => t + 1);
         setActionNotice({
           type: 'ok',
-          text: `망원(롱포커스) 파라미터 적용: ${exposure}s · G${gain} · ${stackCount}장`,
+          text: `망원(롱포커스) 파라미터 적용: ${expMode === 'auto' ? 'AE(자동)' : `${exposure}s`} · G${gain} · ${stackCount}장`,
         });
       }
       return Boolean(res?.ok);
     },
-    [callApi, prefs.exposure, prefs.filterKey, prefs.gain, prefs.stackCount]
+    [callApi, prefs.exposure, prefs.teleExpMode, prefs.filterKey, prefs.gain, prefs.stackCount]
   );
 
   const applyWideCaptureParams = useCallback(
     async (override?: {
       exposure?: string;
+      expMode?: DwarfExposureMode;
       gain?: number;
       stackCount?: number;
     }) => {
       const exposure = override?.exposure ?? prefs.wideExposure;
+      const expMode = override?.expMode ?? prefs.wideExpMode;
       const gain = override?.gain ?? prefs.wideGain;
       const stackCount = override?.stackCount ?? prefs.wideStackCount;
       const res = await callApi('paramsWide', '/api/dwarf/capture/params', {
@@ -1047,6 +1141,7 @@ export function useDwarfController(
         body: JSON.stringify({
           channel: 'wide',
           exposure,
+          expMode,
           gain,
           stackCount,
         }),
@@ -1055,12 +1150,12 @@ export function useDwarfController(
         setStreamRefreshToken((t) => t + 1);
         setActionNotice({
           type: 'ok',
-          text: `광각(Wide) 파라미터 적용: ${exposure}s · G${gain} · ${stackCount}장`,
+          text: `광각(Wide) 파라미터 적용: ${expMode === 'auto' ? 'AE(자동)' : `${exposure}s`} · G${gain} · ${stackCount}장`,
         });
       }
       return Boolean(res?.ok);
     },
-    [callApi, prefs.wideExposure, prefs.wideGain, prefs.wideStackCount]
+    [callApi, prefs.wideExposure, prefs.wideExpMode, prefs.wideGain, prefs.wideStackCount]
   );
 
   const applyBothCaptureParams = useCallback(async () => {
@@ -1070,12 +1165,14 @@ export function useDwarfController(
         channel: 'both',
         tele: {
           exposure: prefs.exposure,
+          expMode: prefs.teleExpMode,
           gain: prefs.gain,
           filterKey: prefs.filterKey,
           stackCount: prefs.stackCount,
         },
         wide: {
           exposure: prefs.wideExposure,
+          expMode: prefs.wideExpMode,
           gain: prefs.wideGain,
           stackCount: prefs.wideStackCount,
         },
@@ -1085,20 +1182,234 @@ export function useDwarfController(
       setStreamRefreshToken((t) => t + 1);
       setActionNotice({
         type: 'ok',
-        text: `망원(${prefs.exposure}s G${prefs.gain}) · 광각(${prefs.wideExposure}s G${prefs.wideGain}) 동시 적용 완료`,
+        text: `망원(${prefs.teleExpMode === 'auto' ? 'AE' : `${prefs.exposure}s`} G${prefs.gain}) · 광각(${prefs.wideExpMode === 'auto' ? 'AE' : `${prefs.wideExposure}s`} G${prefs.wideGain}) 동시 적용 완료`,
       });
     }
     return Boolean(res?.ok);
   }, [
     callApi,
     prefs.exposure,
+    prefs.teleExpMode,
     prefs.gain,
     prefs.filterKey,
     prefs.stackCount,
     prefs.wideExposure,
+    prefs.wideExpMode,
     prefs.wideGain,
     prefs.wideStackCount,
   ]);
+
+  const toggleExposureMode = useCallback(
+    async (channel: 'tele' | 'wide'): Promise<boolean> => {
+      const nextExpMode: DwarfExposureMode =
+        channel === 'wide'
+          ? prefs.wideExpMode === 'auto'
+            ? 'manual'
+            : 'auto'
+          : prefs.teleExpMode === 'auto'
+          ? 'manual'
+          : 'auto';
+
+      setPrefs((prev) =>
+        channel === 'wide'
+          ? { ...prev, wideExpMode: nextExpMode }
+          : { ...prev, teleExpMode: nextExpMode }
+      );
+
+      if (status.connectionState !== 'connected') {
+        return true;
+      }
+      if (channel === 'wide') {
+        return await applyWideCaptureParams({ expMode: nextExpMode });
+      }
+      return await applyCaptureParams({ expMode: nextExpMode });
+    },
+    [
+      prefs.teleExpMode,
+      prefs.wideExpMode,
+      status.connectionState,
+      applyCaptureParams,
+      applyWideCaptureParams,
+    ]
+  );
+
+  const selectShootingMode = useCallback(
+    async (
+      mode: DwarfShootingModeKey,
+      options?: {
+        generalSubMode?: DwarfGeneralSubMode;
+        starTrailDurationMin?: number;
+        timelapseIntervalSec?: number;
+        timelapseCount?: number;
+      }
+    ): Promise<boolean> => {
+      const nextSubMode = options?.generalSubMode ?? prefs.generalSubMode;
+      const nextStarTrailMin = options?.starTrailDurationMin ?? prefs.starTrailDurationMin;
+      const nextTlInterval = options?.timelapseIntervalSec ?? prefs.timelapseIntervalSec;
+      const nextTlCount = options?.timelapseCount ?? prefs.timelapseCount;
+
+      const wideExps =
+        status.wideExposures && status.wideExposures.length > 0
+          ? status.wideExposures
+          : DEFAULT_WIDE_EXPOSURES;
+      const wideGains =
+        status.wideGains && status.wideGains.length > 0 ? status.wideGains : DEFAULT_GAINS;
+      const pickWide10s =
+        wideExps.find((e) => e.name === '10')?.name ??
+        wideExps.reduce((best, cur) =>
+          Math.abs(cur.seconds - 10) < Math.abs(best.seconds - 10) ? cur : best
+        ).name;
+      const pickWideGain40 =
+        wideGains.find((g) => g.value === 40)?.value ??
+        wideGains.reduce((best, cur) =>
+          Math.abs(cur.value - 40) < Math.abs(best.value - 40) ? cur : best
+        ).value;
+
+      let nextChannel: 'tele' | 'wide' = prefs.activeCameraChannel;
+      let nextTeleExpMode: DwarfExposureMode = prefs.teleExpMode;
+      let nextWideExpMode: DwarfExposureMode = prefs.wideExpMode;
+      let nextWideExposure = prefs.wideExposure;
+      let nextWideGain = prefs.wideGain;
+      let nextWideStackCount = prefs.wideStackCount;
+
+      const enteringMode = mode !== prefs.shootingMode;
+      if (mode === 'general') {
+        if (enteringMode) {
+          nextTeleExpMode = 'auto';
+          nextWideExpMode = 'auto';
+        }
+      } else if (mode === 'deep_sky') {
+        if (enteringMode) {
+          nextTeleExpMode = 'manual';
+        }
+      } else if (mode === 'solar_system') {
+        nextChannel = 'tele';
+        if (enteringMode) {
+          nextTeleExpMode = 'auto';
+        }
+      } else if (mode === 'milky_way') {
+        nextChannel = 'wide';
+        nextWideExpMode = 'manual';
+        nextWideExposure = pickWide10s;
+        nextWideGain = pickWideGain40;
+        nextWideStackCount = 100;
+      } else if (mode === 'star_trails') {
+        nextChannel = 'wide';
+        nextWideExpMode = 'manual';
+        nextWideExposure = pickWide10s;
+        nextWideGain = pickWideGain40;
+      }
+
+      setPrefs((prev) => ({
+        ...prev,
+        shootingMode: mode,
+        generalSubMode: nextSubMode,
+        starTrailDurationMin: nextStarTrailMin,
+        timelapseIntervalSec: nextTlInterval,
+        timelapseCount: nextTlCount,
+        activeCameraChannel: nextChannel,
+        teleExpMode: nextTeleExpMode,
+        wideExpMode: nextWideExpMode,
+        wideExposure: nextWideExposure,
+        wideGain: nextWideGain,
+        wideStackCount: nextWideStackCount,
+      }));
+
+      const modeLabelMap: Record<DwarfShootingModeKey, string> = {
+        general: '일반 (주간·풍경)',
+        deep_sky: '딥 스카이 (DSO)',
+        solar_system: '태양계 (태양·달·행성)',
+        milky_way: '은하수 (광각)',
+        star_trails: `별 궤적 (${nextStarTrailMin}분)`,
+      };
+
+      if (status.connectionState !== 'connected') {
+        setActionNotice({
+          type: 'ok',
+          text: `${modeLabelMap[mode]} 모드로 설정했습니다.`,
+        });
+        return true;
+      }
+
+      const res = await callApi('mode', '/api/dwarf/mode', {
+        method: 'POST',
+        body: JSON.stringify({
+          mode,
+          generalSubMode: nextSubMode,
+          starTrailDurationMin: nextStarTrailMin,
+          timelapseIntervalSec: nextTlInterval,
+          timelapseCount: nextTlCount,
+        }),
+      });
+      if (!res?.ok) return false;
+
+      if (nextChannel === 'wide') {
+        await applyWideCaptureParams({
+          exposure: nextWideExposure,
+          expMode: nextWideExpMode,
+          gain: nextWideGain,
+          stackCount: nextWideStackCount,
+        });
+      } else {
+        await applyCaptureParams({
+          expMode: nextTeleExpMode,
+        });
+      }
+      setStreamRefreshToken((t) => t + 1);
+      setActionNotice({
+        type: 'ok',
+        text: `${modeLabelMap[mode]} 모드 전환 완료`,
+      });
+      return true;
+    },
+    [
+      callApi,
+      prefs.shootingMode,
+      prefs.generalSubMode,
+      prefs.starTrailDurationMin,
+      prefs.timelapseIntervalSec,
+      prefs.timelapseCount,
+      prefs.activeCameraChannel,
+      prefs.teleExpMode,
+      prefs.wideExpMode,
+      prefs.wideExposure,
+      prefs.wideGain,
+      prefs.wideStackCount,
+      status.connectionState,
+      status.wideExposures,
+      status.wideGains,
+      applyCaptureParams,
+      applyWideCaptureParams,
+    ]
+  );
+
+  const triggerGeneralShoot = useCallback(
+    async (
+      action: DwarfGeneralShootAction,
+      channelOverride?: 'tele' | 'wide'
+    ): Promise<boolean> => {
+      const channel = channelOverride ?? prefs.activeCameraChannel;
+      const res = await callApi(`shoot_${action}`, '/api/dwarf/shoot', {
+        method: 'POST',
+        body: JSON.stringify({ action, channel }),
+      });
+      if (res?.ok) {
+        const chLabel = channel === 'wide' ? '광각' : '망원';
+        const labels: Record<DwarfGeneralShootAction, string> = {
+          photo: `${chLabel} 사진 1매 촬영 완료`,
+          burst_start: `${chLabel} 연사(Burst) 촬영을 시작했습니다.`,
+          burst_stop: `${chLabel} 연사(Burst) 촬영을 중지했습니다.`,
+          record_start: `${chLabel} 1080p 동영상 녹화를 시작했습니다.`,
+          record_stop: `${chLabel} 동영상 녹화를 중지하고 저장했습니다.`,
+          timelapse_start: `${chLabel} 타임랩스 촬영을 시작했습니다.`,
+          timelapse_stop: `${chLabel} 타임랩스 촬영을 중지했습니다.`,
+        };
+        setActionNotice({ type: 'ok', text: labels[action] });
+      }
+      return Boolean(res?.ok);
+    },
+    [callApi, prefs.activeCameraChannel]
+  );
 
   const switchCameraChannel = useCallback(
     async (nextChannel: 'tele' | 'wide'): Promise<boolean> => {
@@ -1470,6 +1781,9 @@ export function useDwarfController(
     applyCaptureParams,
     applyWideCaptureParams,
     applyBothCaptureParams,
+    toggleExposureMode,
+    selectShootingMode,
+    triggerGeneralShoot,
     switchCameraChannel,
     streamRefreshToken,
     startCapture,

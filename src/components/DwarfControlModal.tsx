@@ -1,27 +1,36 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
+  Aperture,
   Battery,
   BookmarkPlus,
   Camera,
   Check,
   CheckCircle2,
+  Clock,
   Compass,
   Crosshair,
   Download,
+  Film,
   Focus,
   FolderOpen,
   HardDrive,
   Image as ImageIcon,
+  Layers,
   Loader2,
   Moon,
+  Orbit,
   Play,
   Power,
   RefreshCw,
   RotateCcw,
   Sliders,
+  Sparkles,
   Square,
+  Sun,
   Thermometer,
   Trash2,
+  Video,
   Wifi,
   WifiOff,
   X,
@@ -34,9 +43,12 @@ import { getUiTheme } from '../utils/themeClasses';
 import type {
   DwarfAlbumItem,
   DwarfControllerPrefs,
+  DwarfGeneralShootAction,
+  DwarfGeneralSubMode,
   DwarfModelKey,
   DwarfSavedHost,
   DwarfSavedPhotoFile,
+  DwarfShootingModeKey,
   DwarfTelemetrySnapshot,
 } from '../hooks/useDwarfController';
 import { DwarfJoystickPad } from './DwarfJoystickPad';
@@ -54,6 +66,46 @@ const SOLAR_SYSTEM_IDS = new Set([
   'Moon',
   'Sun',
 ]);
+
+const DWARF_SHOOTING_MODES: Array<{
+  key: DwarfShootingModeKey;
+  label: string;
+  hint: string;
+}> = [
+  { key: 'general', label: '일반', hint: '주간·풍경 · 촬영/연사/동영상/타임랩스 (AE)' },
+  { key: 'deep_sky', label: '딥 스카이', hint: '심우주 DSO 도입 · 캘리브레이션 · 라이브 스태킹' },
+  { key: 'solar_system', label: '태양계', hint: '태양·달·행성 전용 GoTo 및 자동 노출' },
+  { key: 'milky_way', label: '은하수', hint: '광각(Wide) 10s · G40 · EQ 모드 권장' },
+  { key: 'star_trails', label: '별 궤적', hint: '광각(Wide) 일주운동 장노출 합성' },
+];
+
+const DWARF_GENERAL_SUB_MODES: Array<{
+  key: DwarfGeneralSubMode;
+  label: string;
+}> = [
+  { key: 'photo', label: '촬영' },
+  { key: 'burst', label: '연사' },
+  { key: 'video', label: '동영상 1080p' },
+  { key: 'timelapse', label: '타임랩스' },
+];
+
+const SOLAR_SYSTEM_QUICK_TARGETS: Array<{
+  id: string;
+  label: string;
+  requiresNdFilter?: boolean;
+}> = [
+  { id: 'Sun', label: '태양', requiresNdFilter: true },
+  { id: 'Moon', label: '달' },
+  { id: 'Mercury', label: '수성' },
+  { id: 'Venus', label: '금성' },
+  { id: 'Mars', label: '화성' },
+  { id: 'Jupiter', label: '목성' },
+  { id: 'Saturn', label: '토성' },
+  { id: 'Uranus', label: '천왕성' },
+  { id: 'Neptune', label: '해왕성' },
+];
+
+const STAR_TRAIL_DURATION_PRESETS = [60, 120, 180, 240];
 
 export interface DwarfControlModalProps {
   open: boolean;
@@ -93,6 +145,20 @@ export interface DwarfControlModalProps {
   onApplyCaptureParams: () => Promise<boolean>;
   onApplyWideCaptureParams?: () => Promise<boolean>;
   onApplyBothCaptureParams?: () => Promise<boolean>;
+  onToggleExposureMode?: (channel: 'tele' | 'wide') => Promise<boolean>;
+  onSelectShootingMode?: (
+    mode: DwarfShootingModeKey,
+    options?: {
+      generalSubMode?: DwarfGeneralSubMode;
+      starTrailDurationMin?: number;
+      timelapseIntervalSec?: number;
+      timelapseCount?: number;
+    }
+  ) => Promise<boolean>;
+  onTriggerGeneralShoot?: (
+    action: DwarfGeneralShootAction,
+    channelOverride?: 'tele' | 'wide'
+  ) => Promise<boolean>;
   onSwitchCameraChannel?: (next: 'tele' | 'wide') => Promise<boolean>;
   streamRefreshToken?: number;
   onStartCapture: () => Promise<boolean>;
@@ -173,6 +239,9 @@ export function DwarfControlModal({
   onApplyCaptureParams,
   onApplyWideCaptureParams,
   onApplyBothCaptureParams,
+  onToggleExposureMode,
+  onSelectShootingMode,
+  onTriggerGeneralShoot,
   onSwitchCameraChannel,
   streamRefreshToken = 0,
   onStartCapture,
@@ -199,7 +268,7 @@ export function DwarfControlModal({
   canPickNativeDirectory = false,
 }: DwarfControlModalProps) {
   const ui = getUiTheme(theme);
-  const [activeTab, setActiveTab] = useState<'goto' | 'capture' | 'motor' | 'dark'>('goto');
+  const [activeTab, setActiveTab] = useState<'goto' | 'capture' | 'motor' | 'dark'>('capture');
   const [hostLabelInput, setHostLabelInput] = useState('');
   const [manualTargetName, setManualTargetName] = useState('M 42');
   const [manualRaHours, setManualRaHours] = useState('5.5881');
@@ -211,6 +280,7 @@ export function DwarfControlModal({
   const [darkWide, setDarkWide] = useState(false);
   const [previewAlbumItem, setPreviewAlbumItem] = useState<DwarfAlbumItem | null>(null);
   const [confirmPowerAction, setConfirmPowerAction] = useState<'reboot' | 'shutdown' | null>(null);
+  const [confirmSunGoto, setConfirmSunGoto] = useState(false);
 
   useEffect(() => {
     setPhotoDirDraft(photoSaveDir);
@@ -226,8 +296,15 @@ export function DwarfControlModal({
   useEffect(() => {
     if (!isConnected) {
       setConfirmPowerAction(null);
+      setConfirmSunGoto(false);
     }
   }, [isConnected]);
+
+  useEffect(() => {
+    if (prefs.shootingMode !== 'solar_system') {
+      setConfirmSunGoto(false);
+    }
+  }, [prefs.shootingMode]);
 
   const isRemoteHttps = useMemo(() => {
     if (typeof window === 'undefined') return false;
@@ -1113,12 +1190,317 @@ export function DwarfControlModal({
             </div>
           )}
 
-          {/* Tab 2: Live Camera Monitor + Live Manual Focus + Live Motor Joystick + Capture */}
+          {/* Tab 2: Live Camera Monitor + Shooting Modes + Live Manual Focus + Motor Joystick + Capture */}
           {activeTab === 'capture' && (
-            <div className="space-y-3">
+            <div className="space-y-2.5">
+              {/* Official DWARF mini 5-Mode Bar + Mode-Specific Controls */}
+              <div
+                className={`p-2.5 border space-y-2 ${ui.panelMuted} ${ui.border}`}
+                style={{ borderRadius: '6px' }}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className={`text-[10px] font-semibold mr-1 ${ui.textSecondary}`}>
+                      촬영 모드
+                    </span>
+                    <div
+                      className={`inline-flex flex-wrap border overflow-hidden ${ui.border}`}
+                      style={{ borderRadius: '4px' }}
+                      role="tablist"
+                      aria-label="DWARF mini 촬영 모드 선택"
+                    >
+                      {DWARF_SHOOTING_MODES.map((m, idx) => {
+                        const active = prefs.shootingMode === m.key;
+                        return (
+                          <button
+                            key={m.key}
+                            type="button"
+                            role="tab"
+                            aria-selected={active}
+                            disabled={Boolean(busyAction)}
+                            onClick={() => {
+                              if (onSelectShootingMode) {
+                                void onSelectShootingMode(m.key);
+                              } else {
+                                onChangePrefs((prev) => ({ ...prev, shootingMode: m.key }));
+                              }
+                            }}
+                            title={m.hint}
+                            className={`px-2.5 py-1 text-[10.5px] font-semibold cursor-pointer whitespace-nowrap disabled:opacity-55 transition-colors ${
+                              idx > 0 ? `border-l ${ui.border}` : ''
+                            } ${active ? ui.buttonActive : ui.buttonIdle}`}
+                          >
+                            {m.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                  <span className={`text-[10px] ${ui.textMuted}`}>
+                    {DWARF_SHOOTING_MODES.find((m) => m.key === prefs.shootingMode)?.hint}
+                  </span>
+                </div>
+
+                {/* Contextual Controls per Selected Mode */}
+                {prefs.shootingMode === 'general' && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-current/10">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className={`text-[9.5px] font-semibold ${ui.textMuted}`}>일반 서브모드:</span>
+                      {DWARF_GENERAL_SUB_MODES.map((sub) => {
+                        const active = prefs.generalSubMode === sub.key;
+                        return (
+                          <button
+                            key={sub.key}
+                            type="button"
+                            disabled={Boolean(busyAction)}
+                            onClick={() => {
+                              if (onSelectShootingMode) {
+                                void onSelectShootingMode('general', { generalSubMode: sub.key });
+                              } else {
+                                onChangePrefs((prev) => ({ ...prev, generalSubMode: sub.key }));
+                              }
+                            }}
+                            className={`px-2 py-0.5 border text-[10px] font-semibold flex items-center gap-1 cursor-pointer whitespace-nowrap disabled:opacity-50 ${
+                              active ? ui.buttonActive : ui.buttonIdle
+                            }`}
+                            style={{ borderRadius: '4px' }}
+                          >
+                            {sub.key === 'photo' && <Camera className="w-3 h-3" />}
+                            {sub.key === 'burst' && <Layers className="w-3 h-3" />}
+                            {sub.key === 'video' && <Video className="w-3 h-3" />}
+                            {sub.key === 'timelapse' && <Clock className="w-3 h-3" />}
+                            <span>{sub.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {prefs.generalSubMode === 'timelapse' && (
+                      <div className="flex items-center gap-1.5 text-[10px] font-mono tabular-nums">
+                        <label className={ui.textMuted}>간격(초)</label>
+                        <input
+                          type="number"
+                          min={1}
+                          max={300}
+                          value={prefs.timelapseIntervalSec}
+                          onChange={(e) =>
+                            onChangePrefs((prev) => ({
+                              ...prev,
+                              timelapseIntervalSec: Math.max(
+                                1,
+                                Math.min(300, Number(e.target.value) || 1)
+                              ),
+                            }))
+                          }
+                          className={`w-14 px-1.5 py-0.5 border text-[10.5px] ${ui.input}`}
+                          style={{ borderRadius: '3px' }}
+                        />
+                        <label className={ui.textMuted}>매수</label>
+                        <input
+                          type="number"
+                          min={1}
+                          max={999}
+                          value={prefs.timelapseCount}
+                          onChange={(e) =>
+                            onChangePrefs((prev) => ({
+                              ...prev,
+                              timelapseCount: Math.max(1, Math.min(999, Number(e.target.value) || 1)),
+                            }))
+                          }
+                          className={`w-16 px-1.5 py-0.5 border text-[10.5px] ${ui.input}`}
+                          style={{ borderRadius: '3px' }}
+                        />
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {prefs.shootingMode === 'solar_system' && (
+                  <div className="space-y-1.5 pt-1.5 border-t border-current/10">
+                    <div className="flex flex-wrap items-center gap-1">
+                      <span className={`text-[9.5px] font-semibold mr-1 flex items-center gap-1 ${ui.textMuted}`}>
+                        <Orbit className="w-3 h-3" />
+                        <span>빠른 GoTo:</span>
+                      </span>
+                      {SOLAR_SYSTEM_QUICK_TARGETS.map((target) => (
+                        <button
+                          key={target.id}
+                          type="button"
+                          disabled={!isConnected || Boolean(busyAction)}
+                          onClick={() => {
+                            if (target.requiresNdFilter) {
+                              setConfirmSunGoto(true);
+                              return;
+                            }
+                            setConfirmSunGoto(false);
+                            void onGotoTarget({
+                              name: target.label,
+                              raHours: 0,
+                              decDeg: 0,
+                              solarSystemId: target.id,
+                              lat: observer.lat,
+                              lon: observer.lon,
+                            });
+                          }}
+                          className={`px-2 py-0.5 border text-[10px] font-semibold flex items-center gap-1 cursor-pointer whitespace-nowrap disabled:opacity-45 ${
+                            target.requiresNdFilter
+                              ? theme === 'white'
+                                ? 'border-amber-400 bg-amber-50 text-amber-900 hover:bg-amber-100'
+                                : 'border-amber-500/50 bg-amber-950/30 text-amber-200 hover:bg-amber-950/50'
+                              : ui.buttonIdle
+                          }`}
+                          style={{ borderRadius: '4px' }}
+                        >
+                          {target.id === 'Sun' && <Sun className="w-2.5 h-2.5" />}
+                          {target.id === 'Moon' && <Moon className="w-2.5 h-2.5" />}
+                          <span>{target.label}</span>
+                        </button>
+                      ))}
+                    </div>
+
+                    {confirmSunGoto && (
+                      <div
+                        className={`px-2.5 py-1.5 border flex flex-wrap items-center justify-between gap-2 text-[10.5px] ${
+                          theme === 'white'
+                            ? 'border-amber-400 bg-amber-50 text-amber-950'
+                            : 'border-amber-500/60 bg-amber-950/40 text-amber-200'
+                        }`}
+                        style={{ borderRadius: '4px' }}
+                      >
+                        <span className="flex items-center gap-1.5">
+                          <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                          <span>
+                            태양 관측 전 <strong>전용 ND 태양 필터</strong>를 망원·광각 렌즈에 장착했는지 반드시 확인하세요. 미장착 시 센서가 영구 손상됩니다.
+                          </span>
+                        </span>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setConfirmSunGoto(false);
+                              void onGotoTarget({
+                                name: '태양',
+                                raHours: 0,
+                                decDeg: 0,
+                                solarSystemId: 'Sun',
+                                lat: observer.lat,
+                                lon: observer.lon,
+                              });
+                            }}
+                            className={`px-2 py-0.5 border text-[10px] font-semibold cursor-pointer ${
+                              theme === 'white'
+                                ? 'border-amber-600 bg-amber-600 text-white'
+                                : 'border-amber-400 bg-amber-500/25 text-amber-100'
+                            }`}
+                            style={{ borderRadius: '3px' }}
+                          >
+                            ND 필터 장착 확인 · 태양 GoTo
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmSunGoto(false)}
+                            className={`px-2 py-0.5 border text-[10px] cursor-pointer ${ui.buttonIdle}`}
+                            style={{ borderRadius: '3px' }}
+                          >
+                            취소
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {prefs.shootingMode === 'milky_way' && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-current/10 text-[10px]">
+                    <span className={`flex items-center gap-1.5 ${ui.textSecondary}`}>
+                      <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        은하수 모드: 광각 렌즈 자동 전환 · 권장 노출 <strong>10s / G40</strong> · 별점상 촬영을 위해 <strong>EQ 모드</strong>를 권장합니다.
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={onClose}
+                      className={`px-2 py-0.5 border text-[10px] font-semibold cursor-pointer whitespace-nowrap ${ui.buttonIdle}`}
+                      style={{ borderRadius: '4px' }}
+                    >
+                      별 지도(성도)에서 구도 잡기
+                    </button>
+                  </div>
+                )}
+
+                {prefs.shootingMode === 'star_trails' && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-current/10 text-[10px]">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className={`font-semibold flex items-center gap-1 ${ui.textSecondary}`}>
+                        <Film className="w-3.5 h-3.5" />
+                        <span>별 궤적 총 촬영 시간:</span>
+                      </span>
+                      {STAR_TRAIL_DURATION_PRESETS.map((mins) => {
+                        const active = prefs.starTrailDurationMin === mins;
+                        return (
+                          <button
+                            key={mins}
+                            type="button"
+                            disabled={Boolean(busyAction)}
+                            onClick={() => {
+                              if (onSelectShootingMode) {
+                                void onSelectShootingMode('star_trails', {
+                                  starTrailDurationMin: mins,
+                                });
+                              } else {
+                                onChangePrefs((prev) => ({
+                                  ...prev,
+                                  starTrailDurationMin: mins,
+                                }));
+                              }
+                            }}
+                            className={`px-2 py-0.5 border font-mono tabular-nums text-[10px] font-semibold cursor-pointer whitespace-nowrap ${
+                              active ? ui.buttonActive : ui.buttonIdle
+                            }`}
+                            style={{ borderRadius: '4px' }}
+                          >
+                            {mins}분
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <span className={ui.textMuted}>
+                      광각(Wide) 10s · G40 자동 적용 (키 파라미터 바에 {prefs.starTrailDurationMin}min 표시)
+                    </span>
+                  </div>
+                )}
+
+                {prefs.shootingMode === 'deep_sky' && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-current/10 text-[10px]">
+                    <span className={ui.textMuted}>
+                      심우주 딥 스카이 촬영: 별 정렬 후 대상을 GoTo하고 라이브 스태킹을 시작하세요.
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('goto')}
+                        className={`px-2 py-0.5 border text-[10px] font-semibold cursor-pointer whitespace-nowrap ${ui.buttonIdle}`}
+                        style={{ borderRadius: '4px' }}
+                      >
+                        GoTo 대상 탭
+                      </button>
+                      <button
+                        type="button"
+                        onClick={onClose}
+                        className={`px-2 py-0.5 border text-[10px] font-semibold cursor-pointer whitespace-nowrap ${ui.buttonIdle}`}
+                        style={{ borderRadius: '4px' }}
+                      >
+                        별 지도로 이동
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
               {/* Side-by-side Live Monitor (Left) + Live Manual Focus & Motor Joystick (Right) */}
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-2.5 items-start">
-                {/* Live Camera Monitor & Live Stacking Preview (Main + PIP Tele/Wide) */}
+                {/* Live Camera Monitor & Live Stacking Preview (Main + PIP Tele/Wide + Key Parameter Bar) */}
                 <div
                   className={`lg:col-span-7 p-2.5 border ${ui.panelMuted} ${ui.border}`}
                   style={{ borderRadius: '6px' }}
@@ -1127,13 +1509,20 @@ export function DwarfControlModal({
                     theme={theme}
                     status={status}
                     exposureLabel={prefs.exposure}
+                    expMode={prefs.teleExpMode}
                     gainValue={prefs.gain}
+                    filterKey={prefs.filterKey}
                     targetStackCount={prefs.stackCount}
                     wideExposureLabel={prefs.wideExposure}
+                    wideExpMode={prefs.wideExpMode}
                     wideGainValue={prefs.wideGain}
                     wideTargetStackCount={prefs.wideStackCount}
+                    activeMode={prefs.shootingMode}
+                    generalSubMode={prefs.generalSubMode}
+                    starTrailDurationMin={prefs.starTrailDurationMin}
                     mainChannel={activeLens}
                     onMainChannelChange={handleSelectLensChannel}
+                    onToggleExpMode={onToggleExposureMode}
                     streamRefreshToken={streamRefreshToken}
                     busyAction={busyAction}
                     onOpenCameraStream={onOpenCameraStream}
@@ -1244,8 +1633,8 @@ export function DwarfControlModal({
                       망원:{' '}
                       <strong className={ui.textSecondary}>
                         {status.lastCaptureParams
-                          ? `${status.lastCaptureParams.exposureName}s G${status.lastCaptureParams.gain}`
-                          : `${prefs.exposure}s G${prefs.gain}`}
+                          ? `${status.lastCaptureParams.expMode === 'auto' ? 'AE' : `${status.lastCaptureParams.exposureName}s`} G${status.lastCaptureParams.gain}`
+                          : `${prefs.teleExpMode === 'auto' ? 'AE' : `${prefs.exposure}s`} G${prefs.gain}`}
                       </strong>
                     </span>
                     <span aria-hidden="true">·</span>
@@ -1253,8 +1642,8 @@ export function DwarfControlModal({
                       광각:{' '}
                       <strong className={ui.textSecondary}>
                         {status.lastWideCaptureParams
-                          ? `${status.lastWideCaptureParams.exposureName}s G${status.lastWideCaptureParams.gain}`
-                          : `${prefs.wideExposure}s G${prefs.wideGain}`}
+                          ? `${status.lastWideCaptureParams.expMode === 'auto' ? 'AE' : `${status.lastWideCaptureParams.exposureName}s`} G${status.lastWideCaptureParams.gain}`
+                          : `${prefs.wideExpMode === 'auto' ? 'AE' : `${prefs.wideExposure}s`} G${prefs.wideGain}`}
                       </strong>
                     </span>
                   </div>
@@ -1264,15 +1653,40 @@ export function DwarfControlModal({
                 {activeLens === 'tele' ? (
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                     <div>
-                      <label className={`block text-[9.5px] mb-1 ${ui.textMuted}`}>
-                        망원 셔터 ({teleExpRangeLabel})
-                      </label>
+                      <div className="flex items-center justify-between gap-1 mb-1">
+                        <label className={`text-[9.5px] ${ui.textMuted}`}>
+                          망원 셔터 ({teleExpRangeLabel})
+                        </label>
+                        <button
+                          type="button"
+                          disabled={Boolean(busyAction)}
+                          onClick={() => {
+                            if (onToggleExposureMode) {
+                              void onToggleExposureMode('tele');
+                            } else {
+                              onChangePrefs((prev) => ({
+                                ...prev,
+                                teleExpMode: prev.teleExpMode === 'auto' ? 'manual' : 'auto',
+                              }));
+                            }
+                          }}
+                          title="망원 자동 노출(AE) / 수동 셔터 전환"
+                          className={`px-1.5 py-[1px] border font-mono text-[9px] font-semibold flex items-center gap-0.5 cursor-pointer ${
+                            prefs.teleExpMode === 'auto' ? ui.buttonActive : ui.buttonIdle
+                          }`}
+                          style={{ borderRadius: '3px' }}
+                        >
+                          <Aperture className="w-2.5 h-2.5" />
+                          <span>{prefs.teleExpMode === 'auto' ? 'AE' : '수동'}</span>
+                        </button>
+                      </div>
                       <select
                         value={prefs.exposure}
+                        disabled={prefs.teleExpMode === 'auto'}
                         onChange={(e) =>
                           onChangePrefs((prev) => ({ ...prev, exposure: e.target.value }))
                         }
-                        className={`w-full px-2 py-1.5 border font-mono text-[11px] ${ui.input}`}
+                        className={`w-full px-2 py-1.5 border font-mono text-[11px] disabled:opacity-55 ${ui.input}`}
                         style={{ borderRadius: '4px' }}
                       >
                         {teleExposures.map((exp) => (
@@ -1345,15 +1759,40 @@ export function DwarfControlModal({
                 ) : (
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                     <div>
-                      <label className={`block text-[9.5px] mb-1 ${ui.textMuted}`}>
-                        광각 셔터 ({wideExpRangeLabel})
-                      </label>
+                      <div className="flex items-center justify-between gap-1 mb-1">
+                        <label className={`text-[9.5px] ${ui.textMuted}`}>
+                          광각 셔터 ({wideExpRangeLabel})
+                        </label>
+                        <button
+                          type="button"
+                          disabled={Boolean(busyAction)}
+                          onClick={() => {
+                            if (onToggleExposureMode) {
+                              void onToggleExposureMode('wide');
+                            } else {
+                              onChangePrefs((prev) => ({
+                                ...prev,
+                                wideExpMode: prev.wideExpMode === 'auto' ? 'manual' : 'auto',
+                              }));
+                            }
+                          }}
+                          title="광각 자동 노출(AE) / 수동 셔터 전환"
+                          className={`px-1.5 py-[1px] border font-mono text-[9px] font-semibold flex items-center gap-0.5 cursor-pointer ${
+                            prefs.wideExpMode === 'auto' ? ui.buttonActive : ui.buttonIdle
+                          }`}
+                          style={{ borderRadius: '3px' }}
+                        >
+                          <Aperture className="w-2.5 h-2.5" />
+                          <span>{prefs.wideExpMode === 'auto' ? 'AE' : '수동'}</span>
+                        </button>
+                      </div>
                       <select
                         value={prefs.wideExposure}
+                        disabled={prefs.wideExpMode === 'auto'}
                         onChange={(e) =>
                           onChangePrefs((prev) => ({ ...prev, wideExposure: e.target.value }))
                         }
-                        className={`w-full px-2 py-1.5 border font-mono text-[11px] ${ui.input}`}
+                        className={`w-full px-2 py-1.5 border font-mono text-[11px] disabled:opacity-55 ${ui.input}`}
                         style={{ borderRadius: '4px' }}
                       >
                         {wideExposures.map((exp) => (
@@ -1444,7 +1883,97 @@ export function DwarfControlModal({
                       {busyAction === 'paramsBoth' ? '동시 적용 중...' : '망원·광각 동시 적용'}
                     </button>
                   )}
-                  {status.captureState === 1 ? (
+
+                  {/* Mode-Aware Primary Shutter / Stacking Button */}
+                  {prefs.shootingMode === 'general' && onTriggerGeneralShoot ? (
+                    prefs.generalSubMode === 'photo' ? (
+                      <button
+                        type="button"
+                        disabled={!isConnected || Boolean(busyAction)}
+                        onClick={() => void onTriggerGeneralShoot('photo', activeLens)}
+                        className={`px-3.5 py-1.5 border font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-45 ${ui.buttonActive}`}
+                        style={{ borderRadius: '4px' }}
+                      >
+                        <Camera className="w-3.5 h-3.5" />
+                        <span>{activeLens === 'wide' ? '광각 사진 촬영' : '망원 사진 촬영'}</span>
+                      </button>
+                    ) : prefs.generalSubMode === 'burst' ? (
+                      <button
+                        type="button"
+                        disabled={!isConnected || Boolean(busyAction)}
+                        onClick={() =>
+                          void onTriggerGeneralShoot(
+                            status.isBursting ? 'burst_stop' : 'burst_start',
+                            activeLens
+                          )
+                        }
+                        className={`px-3.5 py-1.5 border font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-45 ${ui.buttonActive}`}
+                        style={{ borderRadius: '4px' }}
+                      >
+                        {status.isBursting ? (
+                          <>
+                            <Square className="w-3.5 h-3.5" />
+                            <span>연사 중지</span>
+                          </>
+                        ) : (
+                          <>
+                            <Layers className="w-3.5 h-3.5" />
+                            <span>연사 시작</span>
+                          </>
+                        )}
+                      </button>
+                    ) : prefs.generalSubMode === 'video' ? (
+                      <button
+                        type="button"
+                        disabled={!isConnected || Boolean(busyAction)}
+                        onClick={() =>
+                          void onTriggerGeneralShoot(
+                            status.isRecording ? 'record_stop' : 'record_start',
+                            activeLens
+                          )
+                        }
+                        className={`px-3.5 py-1.5 border font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-45 ${ui.buttonActive}`}
+                        style={{ borderRadius: '4px' }}
+                      >
+                        {status.isRecording ? (
+                          <>
+                            <Square className="w-3.5 h-3.5" />
+                            <span>녹화 중지</span>
+                          </>
+                        ) : (
+                          <>
+                            <Video className="w-3.5 h-3.5" />
+                            <span>동영상 녹화 시작</span>
+                          </>
+                        )}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={!isConnected || Boolean(busyAction)}
+                        onClick={() =>
+                          void onTriggerGeneralShoot(
+                            status.isTimelapsing ? 'timelapse_stop' : 'timelapse_start',
+                            activeLens
+                          )
+                        }
+                        className={`px-3.5 py-1.5 border font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-45 ${ui.buttonActive}`}
+                        style={{ borderRadius: '4px' }}
+                      >
+                        {status.isTimelapsing ? (
+                          <>
+                            <Square className="w-3.5 h-3.5" />
+                            <span>타임랩스 중지</span>
+                          </>
+                        ) : (
+                          <>
+                            <Clock className="w-3.5 h-3.5" />
+                            <span>타임랩스 시작</span>
+                          </>
+                        )}
+                      </button>
+                    )
+                  ) : status.captureState === 1 ? (
                     <button
                       type="button"
                       disabled={!isConnected}
@@ -1453,7 +1982,11 @@ export function DwarfControlModal({
                       style={{ borderRadius: '4px' }}
                     >
                       <Square className="w-3.5 h-3.5" />
-                      <span>스태킹 촬영 중지</span>
+                      <span>
+                        {prefs.shootingMode === 'star_trails'
+                          ? '별 궤적 촬영 중지'
+                          : '스태킹 촬영 중지'}
+                      </span>
                     </button>
                   ) : (
                     <button
@@ -1464,13 +1997,34 @@ export function DwarfControlModal({
                       style={{ borderRadius: '4px' }}
                     >
                       <Play className="w-3.5 h-3.5" />
-                      <span>라이브 스태킹 시작</span>
+                      <span>
+                        {prefs.shootingMode === 'star_trails'
+                          ? `별 궤적 촬영 시작 (${prefs.starTrailDurationMin}분)`
+                          : prefs.shootingMode === 'milky_way'
+                          ? '은하수 스태킹 시작'
+                          : '라이브 스태킹 시작'}
+                      </span>
                     </button>
                   )}
-                  <span className={`text-[10px] font-mono tabular-nums ${ui.textMuted}`}>
-                    진행: {status.stackedCount} 스택 / {status.currentFrameCount} 촬영 (목표{' '}
-                    {status.totalFrameCount || prefs.stackCount}장)
-                  </span>
+
+                  {prefs.shootingMode !== 'general' ? (
+                    <span className={`text-[10px] font-mono tabular-nums ${ui.textMuted}`}>
+                      진행: {status.stackedCount} 스택 / {status.currentFrameCount} 촬영 (목표{' '}
+                      {status.totalFrameCount ||
+                        (activeLens === 'wide' ? prefs.wideStackCount : prefs.stackCount)}
+                      장)
+                    </span>
+                  ) : (
+                    <span className={`text-[10px] font-mono tabular-nums ${ui.textMuted}`}>
+                      {status.isRecording
+                        ? '● 1080p 동영상 녹화 중'
+                        : status.isBursting
+                        ? '● 연사 촬영 중'
+                        : status.isTimelapsing
+                        ? `● 타임랩스 진행 중 (${prefs.timelapseIntervalSec}s · ${prefs.timelapseCount}매)`
+                        : `일반 모드 (${activeLens === 'wide' ? '광각' : '망원'}) 대기`}
+                    </span>
+                  )}
                 </div>
               </div>
 

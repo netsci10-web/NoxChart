@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Aperture,
   Battery,
   BookmarkPlus,
   Camera,
@@ -7,11 +8,13 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Clock,
   Crosshair,
   Eye,
   Focus,
   FolderOpen,
   GripHorizontal,
+  Layers,
   Loader2,
   Lock,
   Maximize2,
@@ -25,6 +28,7 @@ import {
   Thermometer,
   Trash2,
   Unlock,
+  Video,
   WifiOff,
   X,
 } from 'lucide-react';
@@ -33,10 +37,29 @@ import { equatorialToHorizontal, formatDec, formatRA, getLSTDeg } from '../utils
 import { formatObjectDisplayName } from '../utils/catalogNames';
 import { resolveSelectedCenterCoords } from '../utils/solarSystem';
 import { getUiTheme } from '../utils/themeClasses';
-import type { DwarfControllerHandle } from '../hooks/useDwarfController';
+import type {
+  DwarfControllerHandle,
+  DwarfGeneralSubMode,
+  DwarfShootingModeKey,
+} from '../hooks/useDwarfController';
 import { DwarfJoystickPad } from './DwarfJoystickPad';
 import { DwarfLiveMonitorView } from './DwarfLiveMonitorView';
 import { DwarfManualFocusPad } from './DwarfManualFocusPad';
+
+const FLOATING_MODES: Array<{ key: DwarfShootingModeKey; label: string }> = [
+  { key: 'general', label: '일반' },
+  { key: 'deep_sky', label: '딥스카이' },
+  { key: 'solar_system', label: '태양계' },
+  { key: 'milky_way', label: '은하수' },
+  { key: 'star_trails', label: '별궤적' },
+];
+
+const FLOATING_GENERAL_SUBS: Array<{ key: DwarfGeneralSubMode; label: string }> = [
+  { key: 'photo', label: '촬영' },
+  { key: 'burst', label: '연사' },
+  { key: 'video', label: '동영상' },
+  { key: 'timelapse', label: '타임랩스' },
+];
 
 const SOLAR_SYSTEM_IDS = new Set([
   'Mercury',
@@ -702,13 +725,64 @@ export function DwarfFloatingWindow({
             )}
           </div>
 
-          {/* Quick Capture & Stacking Controls (Tele / Wide Dual-Lens) */}
+          {/* Compact 5-Mode Selector + Quick Capture & Stacking Controls (Tele / Wide Dual-Lens) */}
           <div className={`p-2 border space-y-1.5 ${ui.panelMuted} ${ui.border}`} style={{ borderRadius: '5px' }}>
+            {/* 5 Shooting Modes Row */}
+            <div
+              className={`grid grid-cols-5 border overflow-hidden ${ui.border}`}
+              style={{ borderRadius: '4px' }}
+              role="tablist"
+              aria-label="촬영 모드"
+            >
+              {FLOATING_MODES.map((m, idx) => {
+                const active = prefs.shootingMode === m.key;
+                return (
+                  <button
+                    key={m.key}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    disabled={Boolean(busyAction)}
+                    onClick={() => void dwarf.selectShootingMode(m.key)}
+                    className={`py-1 text-[9.5px] font-semibold cursor-pointer whitespace-nowrap disabled:opacity-50 ${
+                      idx > 0 ? `border-l ${ui.border}` : ''
+                    } ${active ? ui.buttonActive : ui.buttonIdle}`}
+                  >
+                    {m.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {prefs.shootingMode === 'general' && (
+              <div className="grid grid-cols-4 gap-1">
+                {FLOATING_GENERAL_SUBS.map((sub) => {
+                  const active = prefs.generalSubMode === sub.key;
+                  return (
+                    <button
+                      key={sub.key}
+                      type="button"
+                      disabled={Boolean(busyAction)}
+                      onClick={() =>
+                        void dwarf.selectShootingMode('general', { generalSubMode: sub.key })
+                      }
+                      className={`py-0.5 border text-[9.5px] font-semibold cursor-pointer whitespace-nowrap ${
+                        active ? ui.buttonActive : ui.buttonIdle
+                      }`}
+                      style={{ borderRadius: '3px' }}
+                    >
+                      {sub.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
             <div className="flex items-center justify-between gap-1.5">
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1">
                 <span className={`text-[10px] font-semibold flex items-center gap-1 ${ui.textSecondary}`}>
                   <Camera className="w-3 h-3" />
-                  <span>노출·스태킹</span>
+                  <span>파라미터</span>
                 </span>
                 <div
                   className={`inline-flex border overflow-hidden ${ui.border}`}
@@ -735,11 +809,30 @@ export function DwarfFloatingWindow({
                     광각
                   </button>
                 </div>
+                <button
+                  type="button"
+                  disabled={Boolean(busyAction)}
+                  onClick={() => void dwarf.toggleExposureMode(activeLens)}
+                  title="자동 노출(AE) / 수동 셔터 전환"
+                  className={`px-1.5 py-[1px] border font-mono text-[9px] font-semibold flex items-center gap-0.5 cursor-pointer ${
+                    (activeLens === 'wide' ? prefs.wideExpMode : prefs.teleExpMode) === 'auto'
+                      ? ui.buttonActive
+                      : ui.buttonIdle
+                  }`}
+                  style={{ borderRadius: '3px' }}
+                >
+                  <Aperture className="w-2.5 h-2.5" />
+                  <span>
+                    {(activeLens === 'wide' ? prefs.wideExpMode : prefs.teleExpMode) === 'auto'
+                      ? 'AE'
+                      : '수동'}
+                  </span>
+                </button>
               </div>
               <span className={`text-[9.5px] font-mono tabular-nums ${ui.textMuted}`}>
                 {activeLens === 'tele'
-                  ? `${prefs.exposure}s · G${prefs.gain} · ${prefs.stackCount}매`
-                  : `${prefs.wideExposure}s · G${prefs.wideGain} · ${prefs.wideStackCount}매`}
+                  ? `${prefs.teleExpMode === 'auto' ? 'AE' : `${prefs.exposure}s`} · G${prefs.gain}`
+                  : `${prefs.wideExpMode === 'auto' ? 'AE' : `${prefs.wideExposure}s`} · G${prefs.wideGain}`}
               </span>
             </div>
 
@@ -747,9 +840,10 @@ export function DwarfFloatingWindow({
               <div className="grid grid-cols-3 gap-1">
                 <select
                   value={prefs.exposure}
+                  disabled={prefs.teleExpMode === 'auto'}
                   onChange={(e) => setPrefs((p) => ({ ...p, exposure: e.target.value }))}
                   aria-label="망원 노출 시간"
-                  className={`px-1.5 py-1 border font-mono text-[10.5px] ${ui.input}`}
+                  className={`px-1.5 py-1 border font-mono text-[10.5px] disabled:opacity-55 ${ui.input}`}
                   style={{ borderRadius: '4px' }}
                 >
                   {teleExposures.map((exp) => (
@@ -791,9 +885,10 @@ export function DwarfFloatingWindow({
               <div className="grid grid-cols-3 gap-1">
                 <select
                   value={prefs.wideExposure}
+                  disabled={prefs.wideExpMode === 'auto'}
                   onChange={(e) => setPrefs((p) => ({ ...p, wideExposure: e.target.value }))}
                   aria-label="광각 노출 시간"
-                  className={`px-1.5 py-1 border font-mono text-[10.5px] ${ui.input}`}
+                  className={`px-1.5 py-1 border font-mono text-[10.5px] disabled:opacity-55 ${ui.input}`}
                   style={{ borderRadius: '4px' }}
                 >
                   {wideExposures.map((exp) => (
@@ -848,7 +943,69 @@ export function DwarfFloatingWindow({
               >
                 동시
               </button>
-              {status.captureState === 1 ? (
+
+              {prefs.shootingMode === 'general' ? (
+                prefs.generalSubMode === 'photo' ? (
+                  <button
+                    type="button"
+                    disabled={!isConnected || Boolean(busyAction)}
+                    onClick={() => void dwarf.triggerGeneralShoot('photo', activeLens)}
+                    className={`flex-1 py-1.5 border text-[10.5px] font-semibold flex items-center justify-center gap-1 cursor-pointer disabled:opacity-45 whitespace-nowrap ${ui.buttonActive}`}
+                    style={{ borderRadius: '4px' }}
+                  >
+                    <Camera className="w-3 h-3" />
+                    <span>사진 촬영</span>
+                  </button>
+                ) : prefs.generalSubMode === 'burst' ? (
+                  <button
+                    type="button"
+                    disabled={!isConnected || Boolean(busyAction)}
+                    onClick={() =>
+                      void dwarf.triggerGeneralShoot(
+                        status.isBursting ? 'burst_stop' : 'burst_start',
+                        activeLens
+                      )
+                    }
+                    className={`flex-1 py-1.5 border text-[10.5px] font-semibold flex items-center justify-center gap-1 cursor-pointer disabled:opacity-45 whitespace-nowrap ${ui.buttonActive}`}
+                    style={{ borderRadius: '4px' }}
+                  >
+                    {status.isBursting ? <Square className="w-3 h-3" /> : <Layers className="w-3 h-3" />}
+                    <span>{status.isBursting ? '연사 중지' : '연사 시작'}</span>
+                  </button>
+                ) : prefs.generalSubMode === 'video' ? (
+                  <button
+                    type="button"
+                    disabled={!isConnected || Boolean(busyAction)}
+                    onClick={() =>
+                      void dwarf.triggerGeneralShoot(
+                        status.isRecording ? 'record_stop' : 'record_start',
+                        activeLens
+                      )
+                    }
+                    className={`flex-1 py-1.5 border text-[10.5px] font-semibold flex items-center justify-center gap-1 cursor-pointer disabled:opacity-45 whitespace-nowrap ${ui.buttonActive}`}
+                    style={{ borderRadius: '4px' }}
+                  >
+                    {status.isRecording ? <Square className="w-3 h-3" /> : <Video className="w-3 h-3" />}
+                    <span>{status.isRecording ? '녹화 중지' : '동영상 녹화'}</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={!isConnected || Boolean(busyAction)}
+                    onClick={() =>
+                      void dwarf.triggerGeneralShoot(
+                        status.isTimelapsing ? 'timelapse_stop' : 'timelapse_start',
+                        activeLens
+                      )
+                    }
+                    className={`flex-1 py-1.5 border text-[10.5px] font-semibold flex items-center justify-center gap-1 cursor-pointer disabled:opacity-45 whitespace-nowrap ${ui.buttonActive}`}
+                    style={{ borderRadius: '4px' }}
+                  >
+                    {status.isTimelapsing ? <Square className="w-3 h-3" /> : <Clock className="w-3 h-3" />}
+                    <span>{status.isTimelapsing ? '타임랩스 중지' : '타임랩스 시작'}</span>
+                  </button>
+                )
+              ) : status.captureState === 1 ? (
                 <button
                   type="button"
                   disabled={!isConnected}
@@ -868,13 +1025,15 @@ export function DwarfFloatingWindow({
                   style={{ borderRadius: '4px' }}
                 >
                   <Play className="w-3 h-3" />
-                  <span>스태킹 시작</span>
+                  <span>
+                    {prefs.shootingMode === 'star_trails' ? '별 궤적 시작' : '스태킹 시작'}
+                  </span>
                 </button>
               )}
             </div>
           </div>
 
-          {/* Toggleable Compact Live Camera & Stacking Monitor (Main + PIP Tele/Wide) */}
+          {/* Toggleable Compact Live Camera & Stacking Monitor (Main + PIP Tele/Wide + Key Parameter Bar) */}
           {showMonitor && (
             <div className={`p-2 border ${ui.panelMuted} ${ui.border}`} style={{ borderRadius: '5px' }}>
               <DwarfLiveMonitorView
@@ -882,13 +1041,20 @@ export function DwarfFloatingWindow({
                 theme={theme}
                 status={status}
                 exposureLabel={prefs.exposure}
+                expMode={prefs.teleExpMode}
                 gainValue={prefs.gain}
+                filterKey={prefs.filterKey}
                 targetStackCount={prefs.stackCount}
                 wideExposureLabel={prefs.wideExposure}
+                wideExpMode={prefs.wideExpMode}
                 wideGainValue={prefs.wideGain}
                 wideTargetStackCount={prefs.wideStackCount}
+                activeMode={prefs.shootingMode}
+                generalSubMode={prefs.generalSubMode}
+                starTrailDurationMin={prefs.starTrailDurationMin}
                 mainChannel={activeLens}
                 onMainChannelChange={dwarf.switchCameraChannel}
+                onToggleExpMode={dwarf.toggleExposureMode}
                 streamRefreshToken={dwarf.streamRefreshToken}
                 busyAction={busyAction}
                 onOpenCameraStream={dwarf.openCameraStream}

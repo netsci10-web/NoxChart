@@ -41,18 +41,30 @@ var MESSAGE_TYPE = {
 var DWARF_CMD = {
   CAMERA_TELE_OPEN_CAMERA: 1e4,
   CAMERA_TELE_CLOSE_CAMERA: 10001,
+  CAMERA_TELE_PHOTOGRAPH: 10002,
+  CAMERA_TELE_BURST: 10003,
+  CAMERA_TELE_STOP_BURST: 10004,
+  CAMERA_TELE_START_RECORD: 10005,
+  CAMERA_TELE_STOP_RECORD: 10006,
   CAMERA_TELE_SET_EXP_MODE: 10007,
   CAMERA_TELE_SET_EXP: 10009,
   CAMERA_TELE_SET_GAIN_MODE: 10011,
   CAMERA_TELE_SET_GAIN: 10013,
   CAMERA_TELE_SET_IRCUT: 10015,
+  CAMERA_TELE_START_TIMELAPSE: 10025,
+  CAMERA_TELE_STOP_TIMELAPSE: 10026,
   CAMERA_TELE_GET_ALL_PARAMS: 10035,
   CAMERA_WIDE_OPEN_CAMERA: 12e3,
   CAMERA_WIDE_CLOSE_CAMERA: 12001,
   CAMERA_WIDE_SET_EXP_MODE: 12002,
   CAMERA_WIDE_SET_EXP: 12004,
   CAMERA_WIDE_SET_GAIN: 12006,
+  CAMERA_WIDE_PHOTOGRAPH: 12022,
+  CAMERA_WIDE_BURST: 12023,
+  CAMERA_WIDE_STOP_BURST: 12024,
   CAMERA_WIDE_GET_ALL_PARAMS: 12026,
+  CAMERA_WIDE_START_TIMELAPSE: 12027,
+  CAMERA_WIDE_STOP_TIMELAPSE: 12028,
   ASTRO_START_CALIBRATION: 11e3,
   ASTRO_STOP_CALIBRATION: 11001,
   ASTRO_START_GOTO_DSO: 11002,
@@ -802,6 +814,14 @@ var DwarfScopeManager = class extends EventEmitter {
       storageSource: "unknown",
       bodyMode: "unknown",
       shootingMode: null,
+      activeMode: "deep_sky",
+      generalSubMode: "photo",
+      isRecording: false,
+      isBursting: false,
+      isTimelapsing: false,
+      starTrailDurationMin: 120,
+      timelapseIntervalSec: 5,
+      timelapseCount: 100,
       rotationDeg: null,
       pitchDeg: null,
       rotationLocked: false,
@@ -1039,6 +1059,7 @@ var DwarfScopeManager = class extends EventEmitter {
   resolveTeleParamsForModel(override) {
     const reqExp = override?.exposure ? String(override.exposure).trim() : "";
     const expOpt = this.model.exposures.find((e) => e.name === reqExp) ?? this.model.exposures.find((e) => e.name === "1") ?? this.model.exposures[0];
+    const expMode = override?.expMode === "auto" ? "auto" : "manual";
     const reqGain = typeof override?.gain === "number" && Number.isFinite(override.gain) ? override.gain : 80;
     const gainOpt = this.model.gains.find((g) => g.value === reqGain) ?? this.model.gains.reduce(
       (best, cur) => Math.abs(cur.value - reqGain) < Math.abs(best.value - reqGain) ? cur : best
@@ -1048,6 +1069,7 @@ var DwarfScopeManager = class extends EventEmitter {
     const stackCount = Math.max(1, Math.min(999, rawCount));
     return {
       exposure: expOpt.name,
+      expMode,
       gain: gainOpt.value,
       filterKey: filterOpt.key,
       stackCount
@@ -1056,6 +1078,7 @@ var DwarfScopeManager = class extends EventEmitter {
   resolveWideParamsForModel(override) {
     const reqExp = override?.exposure ? String(override.exposure).trim() : "";
     const expOpt = this.model.wideExposures.find((e) => e.name === reqExp) ?? this.model.wideExposures.find((e) => e.name === "1/30") ?? this.model.wideExposures.find((e) => e.name === "1") ?? this.model.wideExposures[0];
+    const expMode = override?.expMode === "auto" ? "auto" : "manual";
     const reqGain = typeof override?.gain === "number" && Number.isFinite(override.gain) ? override.gain : 120;
     const gainOpt = this.model.wideGains.find((g) => g.value === reqGain) ?? this.model.wideGains.reduce(
       (best, cur) => Math.abs(cur.value - reqGain) < Math.abs(best.value - reqGain) ? cur : best
@@ -1064,6 +1087,7 @@ var DwarfScopeManager = class extends EventEmitter {
     const stackCount = Math.max(1, Math.min(999, rawCount));
     return {
       exposure: expOpt.name,
+      expMode,
       gain: gainOpt.value,
       stackCount
     };
@@ -1137,12 +1161,14 @@ var DwarfScopeManager = class extends EventEmitter {
         pointingSource: "sim",
         lastCaptureParams: {
           exposureName: initTele.exposure,
+          expMode: initTele.expMode,
           gain: initTele.gain,
           filterKey: initTele.filterKey,
           stackCount: initTele.stackCount
         },
         lastWideCaptureParams: {
           exposureName: initWide.exposure,
+          expMode: initWide.expMode,
           gain: initWide.gain,
           stackCount: initWide.stackCount
         },
@@ -2576,6 +2602,7 @@ var DwarfScopeManager = class extends EventEmitter {
   }
   async setCaptureParams(params, silent = false) {
     this.ensureConnected();
+    const expMode = params.expMode === "auto" ? "auto" : "manual";
     const expOption = this.model.exposures.find((e) => e.name === String(params.exposure).trim());
     if (!expOption) {
       throw new DwarfValidationError(
@@ -2602,6 +2629,7 @@ var DwarfScopeManager = class extends EventEmitter {
       }
       stackCount = sc;
     }
+    const firmwareExpMode = expMode === "auto" ? 0 : 1;
     if (!this.simMode) {
       await this.callCommand(
         MODULE_ID.DEVICE_CONFIG,
@@ -2621,7 +2649,7 @@ var DwarfScopeManager = class extends EventEmitter {
         const rExp = await this.callCommand(
           MODULE_ID.CAMERA_PARAMS,
           DWARF_CMD.PARAM_SET_EXPOSURE,
-          encodeReqSetExposureOrGain(PARAM_ID.ASTRO_EXPOSURE, expOption.index, 1),
+          encodeReqSetExposureOrGain(PARAM_ID.ASTRO_EXPOSURE, expOption.index, firmwareExpMode),
           6e3
         );
         this.assertReplyOk("\uB9DD\uC6D0 \uB178\uCD9C \uC124\uC815", rExp);
@@ -2658,21 +2686,23 @@ var DwarfScopeManager = class extends EventEmitter {
           throw err;
         }
       }
-      if (!v3Applied) {
+      if (!v3Applied || this.state.activeMode === "general") {
         await this.callCommand(
           MODULE_ID.CAMERA_TELE,
           DWARF_CMD.CAMERA_TELE_SET_EXP_MODE,
-          encodeReqSingleInt(1),
+          encodeReqSingleInt(firmwareExpMode),
           3500
         ).catch(() => void 0);
         await this.delay(100);
-        await this.callCommand(
-          MODULE_ID.CAMERA_TELE,
-          DWARF_CMD.CAMERA_TELE_SET_EXP,
-          encodeReqSingleInt(expOption.index),
-          3500
-        ).catch(() => void 0);
-        await this.delay(100);
+        if (expMode === "manual") {
+          await this.callCommand(
+            MODULE_ID.CAMERA_TELE,
+            DWARF_CMD.CAMERA_TELE_SET_EXP,
+            encodeReqSingleInt(expOption.index),
+            3500
+          ).catch(() => void 0);
+          await this.delay(100);
+        }
         await this.callCommand(
           MODULE_ID.CAMERA_TELE,
           DWARF_CMD.CAMERA_TELE_SET_GAIN_MODE,
@@ -2693,11 +2723,12 @@ var DwarfScopeManager = class extends EventEmitter {
           encodeReqSingleInt(filterOption.index),
           3500
         ).catch(() => void 0);
-        await this.delay(240);
+        await this.delay(200);
       }
     }
     this.state.lastCaptureParams = {
       exposureName: expOption.name,
+      expMode,
       gain: gainOption.value,
       filterKey: filterOption.key,
       stackCount
@@ -2706,7 +2737,7 @@ var DwarfScopeManager = class extends EventEmitter {
     if (!silent) {
       this.pushLog(
         "ok",
-        `\uB9DD\uC6D0 \uD30C\uB77C\uBBF8\uD130 \uC801\uC6A9: \uB178\uCD9C ${expOption.name}s \xB7 \uAC8C\uC778 ${gainOption.value} \xB7 ${filterOption.label} \xB7 ${stackCount}\uC7A5`
+        `\uB9DD\uC6D0 \uD30C\uB77C\uBBF8\uD130 \uC801\uC6A9: ${expMode === "auto" ? "AE(\uC790\uB3D9)" : `${expOption.name}s`} \xB7 \uAC8C\uC778 ${gainOption.value} \xB7 ${filterOption.label} \xB7 ${stackCount}\uC7A5`
       );
     } else {
       this.emitStatus();
@@ -2715,6 +2746,7 @@ var DwarfScopeManager = class extends EventEmitter {
   }
   async setWideCaptureParams(params, silent = false) {
     this.ensureConnected();
+    const expMode = params.expMode === "auto" ? "auto" : "manual";
     const expOption = this.model.wideExposures.find(
       (e) => e.name === String(params.exposure).trim()
     );
@@ -2737,6 +2769,7 @@ var DwarfScopeManager = class extends EventEmitter {
       }
       stackCount = sc;
     }
+    const firmwareExpMode = expMode === "auto" ? 0 : 1;
     if (!this.simMode) {
       await this.callCommand(
         MODULE_ID.DEVICE_CONFIG,
@@ -2755,17 +2788,19 @@ var DwarfScopeManager = class extends EventEmitter {
       await this.callCommand(
         MODULE_ID.CAMERA_WIDE,
         DWARF_CMD.CAMERA_WIDE_SET_EXP_MODE,
-        encodeReqSingleInt(1),
+        encodeReqSingleInt(firmwareExpMode),
         4e3
       ).catch(() => void 0);
       await this.delay(120);
-      await this.callCommand(
-        MODULE_ID.CAMERA_WIDE,
-        DWARF_CMD.CAMERA_WIDE_SET_EXP,
-        encodeReqSingleInt(expOption.index),
-        4e3
-      ).catch(() => void 0);
-      await this.delay(140);
+      if (expMode === "manual") {
+        await this.callCommand(
+          MODULE_ID.CAMERA_WIDE,
+          DWARF_CMD.CAMERA_WIDE_SET_EXP,
+          encodeReqSingleInt(expOption.index),
+          4e3
+        ).catch(() => void 0);
+        await this.delay(140);
+      }
       await this.callCommand(
         MODULE_ID.CAMERA_WIDE,
         DWARF_CMD.CAMERA_WIDE_SET_GAIN,
@@ -2777,7 +2812,7 @@ var DwarfScopeManager = class extends EventEmitter {
         await this.callCommand(
           MODULE_ID.CAMERA_PARAMS,
           DWARF_CMD.PARAM_SET_EXPOSURE,
-          encodeReqSetExposureOrGain(PARAM_ID.ASTRO_EXPOSURE_WIDE, expOption.index, 1),
+          encodeReqSetExposureOrGain(PARAM_ID.ASTRO_EXPOSURE_WIDE, expOption.index, firmwareExpMode),
           3500
         ).catch(() => void 0);
         await this.delay(120);
@@ -2801,13 +2836,14 @@ var DwarfScopeManager = class extends EventEmitter {
     }
     this.state.lastWideCaptureParams = {
       exposureName: expOption.name,
+      expMode,
       gain: gainOption.value,
       stackCount
     };
     if (!silent) {
       this.pushLog(
         "ok",
-        `\uAD11\uAC01 \uD30C\uB77C\uBBF8\uD130 \uC801\uC6A9: \uB178\uCD9C ${expOption.name}s \xB7 \uAC8C\uC778 ${gainOption.value} \xB7 ${stackCount}\uC7A5`
+        `\uAD11\uAC01 \uD30C\uB77C\uBBF8\uD130 \uC801\uC6A9: ${expMode === "auto" ? "AE(\uC790\uB3D9)" : `${expOption.name}s`} \xB7 \uAC8C\uC778 ${gainOption.value} \xB7 ${stackCount}\uC7A5`
       );
     } else {
       this.emitStatus();
@@ -2819,6 +2855,7 @@ var DwarfScopeManager = class extends EventEmitter {
     const teleCfg = params.tele ? params.tele : this.resolveTeleParamsForModel(
       this.state.lastCaptureParams ? {
         exposure: this.state.lastCaptureParams.exposureName,
+        expMode: this.state.lastCaptureParams.expMode,
         gain: this.state.lastCaptureParams.gain,
         filterKey: this.state.lastCaptureParams.filterKey,
         stackCount: this.state.lastCaptureParams.stackCount
@@ -2827,6 +2864,7 @@ var DwarfScopeManager = class extends EventEmitter {
     const wideCfg = params.wide ? params.wide : this.resolveWideParamsForModel(
       this.state.lastWideCaptureParams ? {
         exposure: this.state.lastWideCaptureParams.exposureName,
+        expMode: this.state.lastWideCaptureParams.expMode,
         gain: this.state.lastWideCaptureParams.gain,
         stackCount: this.state.lastWideCaptureParams.stackCount
       } : null
@@ -2834,6 +2872,152 @@ var DwarfScopeManager = class extends EventEmitter {
     await this.setCaptureParams(teleCfg, false);
     await this.delay(180);
     await this.setWideCaptureParams(wideCfg, false);
+    return this.getSnapshot();
+  }
+  async setShootingMode(params) {
+    this.ensureConnected();
+    const modeLabels = {
+      general: "\uC77C\uBC18 \uBAA8\uB4DC (\uC8FC\uAC04\xB7\uD48D\uACBD)",
+      deep_sky: "\uB525 \uC2A4\uCE74\uC774 \uBAA8\uB4DC (\uC2EC\uC6B0\uC8FC)",
+      solar_system: "\uD0DC\uC591\uACC4 \uBAA8\uB4DC (\uD0DC\uC591\xB7\uB2EC\xB7\uD589\uC131)",
+      milky_way: "\uC740\uD558\uC218 \uBAA8\uB4DC (\uAD11\uAC01)",
+      star_trails: "\uBCC4 \uADA4\uC801 \uBAA8\uB4DC (\uAD11\uAC01)"
+    };
+    const subLabels = {
+      photo: "\uCD2C\uC601",
+      burst: "\uC5F0\uC0AC",
+      video: "\uB3D9\uC601\uC0C1",
+      timelapse: "\uD0C0\uC784\uB7A9\uC2A4"
+    };
+    const nextSubMode = params.generalSubMode ?? this.state.generalSubMode;
+    if (params.starTrailDurationMin !== void 0) {
+      const mins = Math.trunc(Number(params.starTrailDurationMin));
+      if (!Number.isInteger(mins) || mins < 10 || mins > 480) {
+        throw new DwarfValidationError("\uBCC4 \uADA4\uC801 \uCD2C\uC601 \uC2DC\uAC04\uC740 10~480\uBD84 \uC0AC\uC774\uC5EC\uC57C \uD569\uB2C8\uB2E4.");
+      }
+      this.state.starTrailDurationMin = mins;
+    }
+    if (params.timelapseIntervalSec !== void 0) {
+      const iv = Math.trunc(Number(params.timelapseIntervalSec));
+      if (!Number.isInteger(iv) || iv < 1 || iv > 300) {
+        throw new DwarfValidationError("\uD0C0\uC784\uB7A9\uC2A4 \uAC04\uACA9\uC740 1~300\uCD08 \uC0AC\uC774\uC5EC\uC57C \uD569\uB2C8\uB2E4.");
+      }
+      this.state.timelapseIntervalSec = iv;
+    }
+    if (params.timelapseCount !== void 0) {
+      const cnt = Math.trunc(Number(params.timelapseCount));
+      if (!Number.isInteger(cnt) || cnt < 1 || cnt > 999) {
+        throw new DwarfValidationError("\uD0C0\uC784\uB7A9\uC2A4 \uCD2C\uC601 \uB9E4\uC218\uB294 1~999 \uC0AC\uC774\uC5EC\uC57C \uD569\uB2C8\uB2E4.");
+      }
+      this.state.timelapseCount = cnt;
+    }
+    const firmwareMode = params.mode === "general" ? 1 : 2;
+    const firmwareTech = params.mode === "general" ? nextSubMode === "burst" ? 1 : nextSubMode === "video" ? 2 : nextSubMode === "timelapse" ? 3 : 0 : params.mode === "deep_sky" ? 2 : params.mode === "solar_system" ? 3 : params.mode === "milky_way" ? 4 : 5;
+    if (!this.simMode) {
+      if (params.mode !== "general") {
+        await this.callCommand(MODULE_ID.ASTRO, DWARF_CMD.ASTRO_GO_LIVE, Buffer.alloc(0), 4e3).catch(
+          () => void 0
+        );
+        await this.delay(140);
+      }
+      await this.callCommand(
+        MODULE_ID.DEVICE_CONFIG,
+        DWARF_CMD.DEVICE_CONFIG_SWITCH_SHOOTING_MODE,
+        encodeReqSwitchShootingMode(firmwareMode),
+        5e3
+      ).catch(() => void 0);
+      await this.delay(180);
+      await this.callCommand(
+        MODULE_ID.DEVICE_CONFIG,
+        DWARF_CMD.DEVICE_CONFIG_ENTER_CAMERA,
+        encodeReqEnterCamera(1),
+        4e3
+      ).catch(() => void 0);
+      await this.delay(140);
+      await this.callCommand(
+        MODULE_ID.DEVICE_CONFIG,
+        DWARF_CMD.DEVICE_CONFIG_SWITCH_SHOOTING_TECH,
+        encodeReqSwitchShootingTech(firmwareTech),
+        4e3
+      ).catch(() => void 0);
+      await this.delay(140);
+    }
+    this.state.activeMode = params.mode;
+    this.state.shootingMode = firmwareMode;
+    this.state.generalSubMode = nextSubMode;
+    this.state.isRecording = false;
+    this.state.isBursting = false;
+    this.state.isTimelapsing = false;
+    const detail = params.mode === "general" ? ` \xB7 ${subLabels[nextSubMode]}` : params.mode === "star_trails" ? ` \xB7 ${this.state.starTrailDurationMin}\uBD84` : "";
+    this.pushLog("ok", `\uCD2C\uC601 \uBAA8\uB4DC \uC804\uD658: ${modeLabels[params.mode]}${detail}`);
+    return this.getSnapshot();
+  }
+  async triggerGeneralShoot(params) {
+    this.ensureConnected();
+    const isWide = params.channel === "wide";
+    const lensLabel = isWide ? "\uAD11\uAC01" : "\uB9DD\uC6D0";
+    if (!this.simMode) {
+      let moduleId = isWide ? MODULE_ID.CAMERA_WIDE : MODULE_ID.CAMERA_TELE;
+      let cmd = DWARF_CMD.CAMERA_TELE_PHOTOGRAPH;
+      switch (params.action) {
+        case "photo":
+          cmd = isWide ? DWARF_CMD.CAMERA_WIDE_PHOTOGRAPH : DWARF_CMD.CAMERA_TELE_PHOTOGRAPH;
+          break;
+        case "burst_start":
+          cmd = isWide ? DWARF_CMD.CAMERA_WIDE_BURST : DWARF_CMD.CAMERA_TELE_BURST;
+          break;
+        case "burst_stop":
+          cmd = isWide ? DWARF_CMD.CAMERA_WIDE_STOP_BURST : DWARF_CMD.CAMERA_TELE_STOP_BURST;
+          break;
+        case "record_start":
+          moduleId = MODULE_ID.CAMERA_TELE;
+          cmd = DWARF_CMD.CAMERA_TELE_START_RECORD;
+          break;
+        case "record_stop":
+          moduleId = MODULE_ID.CAMERA_TELE;
+          cmd = DWARF_CMD.CAMERA_TELE_STOP_RECORD;
+          break;
+        case "timelapse_start":
+          cmd = isWide ? DWARF_CMD.CAMERA_WIDE_START_TIMELAPSE : DWARF_CMD.CAMERA_TELE_START_TIMELAPSE;
+          break;
+        case "timelapse_stop":
+          cmd = isWide ? DWARF_CMD.CAMERA_WIDE_STOP_TIMELAPSE : DWARF_CMD.CAMERA_TELE_STOP_TIMELAPSE;
+          break;
+      }
+      await this.callCommand(moduleId, cmd, Buffer.alloc(0), 5e3).catch(() => void 0);
+    }
+    switch (params.action) {
+      case "photo":
+        this.pushLog("ok", `${lensLabel} \uB2E8\uC77C \uC0AC\uC9C4 \uCD2C\uC601 \uBA85\uB839\uC744 \uC804\uC1A1\uD588\uC2B5\uB2C8\uB2E4.`);
+        break;
+      case "burst_start":
+        this.state.isBursting = true;
+        this.pushLog("ok", `${lensLabel} \uC5F0\uC0AC(Burst) \uCD2C\uC601\uC744 \uC2DC\uC791\uD588\uC2B5\uB2C8\uB2E4.`);
+        break;
+      case "burst_stop":
+        this.state.isBursting = false;
+        this.pushLog("info", `${lensLabel} \uC5F0\uC0AC(Burst) \uCD2C\uC601\uC744 \uC911\uC9C0\uD588\uC2B5\uB2C8\uB2E4.`);
+        break;
+      case "record_start":
+        this.state.isRecording = true;
+        this.pushLog("ok", `${lensLabel} 1080p \uB3D9\uC601\uC0C1 \uB179\uD654\uB97C \uC2DC\uC791\uD588\uC2B5\uB2C8\uB2E4.`);
+        break;
+      case "record_stop":
+        this.state.isRecording = false;
+        this.pushLog("info", `${lensLabel} \uB3D9\uC601\uC0C1 \uB179\uD654\uB97C \uC885\uB8CC\uD588\uC2B5\uB2C8\uB2E4.`);
+        break;
+      case "timelapse_start":
+        this.state.isTimelapsing = true;
+        this.pushLog(
+          "ok",
+          `${lensLabel} \uD0C0\uC784\uB7A9\uC2A4 \uC2DC\uC791 (${this.state.timelapseIntervalSec}\uCD08 \uAC04\uACA9 \xB7 \uBAA9\uD45C ${this.state.timelapseCount}\uB9E4)`
+        );
+        break;
+      case "timelapse_stop":
+        this.state.isTimelapsing = false;
+        this.pushLog("info", `${lensLabel} \uD0C0\uC784\uB7A9\uC2A4\uB97C \uC911\uC9C0\uD588\uC2B5\uB2C8\uB2E4.`);
+        break;
+    }
     return this.getSnapshot();
   }
   async startCapture(filterKey) {
@@ -6726,6 +6910,7 @@ data: ${JSON.stringify(snap)}
         const obj = raw;
         return {
           exposure: typeof obj.exposure === "string" ? obj.exposure : void 0,
+          expMode: obj.expMode === "auto" ? "auto" : obj.expMode === "manual" ? "manual" : void 0,
           gain: typeof obj.gain === "number" && Number.isFinite(obj.gain) ? obj.gain : void 0,
           filterKey: typeof obj.filterKey === "string" ? obj.filterKey : void 0,
           stackCount: typeof obj.stackCount === "number" && Number.isFinite(obj.stackCount) ? obj.stackCount : void 0
@@ -6736,6 +6921,7 @@ data: ${JSON.stringify(snap)}
         const obj = raw;
         return {
           exposure: typeof obj.exposure === "string" ? obj.exposure : void 0,
+          expMode: obj.expMode === "auto" ? "auto" : obj.expMode === "manual" ? "manual" : void 0,
           gain: typeof obj.gain === "number" && Number.isFinite(obj.gain) ? obj.gain : void 0,
           stackCount: typeof obj.stackCount === "number" && Number.isFinite(obj.stackCount) ? obj.stackCount : void 0
         };
@@ -6776,6 +6962,7 @@ data: ${JSON.stringify(snap)}
         const obj = raw;
         return {
           exposure: typeof obj.exposure === "string" ? obj.exposure : void 0,
+          expMode: obj.expMode === "auto" ? "auto" : obj.expMode === "manual" ? "manual" : void 0,
           gain: typeof obj.gain === "number" && Number.isFinite(obj.gain) ? obj.gain : void 0,
           filterKey: typeof obj.filterKey === "string" ? obj.filterKey : void 0,
           stackCount: typeof obj.stackCount === "number" && Number.isFinite(obj.stackCount) ? obj.stackCount : void 0
@@ -6786,6 +6973,7 @@ data: ${JSON.stringify(snap)}
         const obj = raw;
         return {
           exposure: typeof obj.exposure === "string" ? obj.exposure : void 0,
+          expMode: obj.expMode === "auto" ? "auto" : obj.expMode === "manual" ? "manual" : void 0,
           gain: typeof obj.gain === "number" && Number.isFinite(obj.gain) ? obj.gain : void 0,
           stackCount: typeof obj.stackCount === "number" && Number.isFinite(obj.stackCount) ? obj.stackCount : void 0
         };
@@ -6945,9 +7133,15 @@ data: ${JSON.stringify(snap)}
         res.status(400).json({ error: "\uC9C0\uC6D0\uD558\uC9C0 \uC54A\uB294 \uCE74\uBA54\uB77C \uCC44\uB110\uC785\uB2C8\uB2E4 (tele | wide | both)." });
         return;
       }
+      const parseExpMode = (raw) => {
+        if (raw === void 0 || raw === null || raw === "") return void 0;
+        if (raw === "auto" || raw === "manual") return raw;
+        return void 0;
+      };
       if (rawChannel === "wide") {
         const status2 = await dwarfScopeManager.setWideCaptureParams({
           exposure: String(body.exposure ?? "").trim(),
+          expMode: parseExpMode(body.expMode),
           gain: Number(body.gain),
           stackCount: body.stackCount !== void 0 ? Number(body.stackCount) : void 0
         });
@@ -6957,12 +7151,14 @@ data: ${JSON.stringify(snap)}
       if (rawChannel === "both") {
         const tele = body.tele && typeof body.tele === "object" ? {
           exposure: String(body.tele.exposure ?? "").trim(),
+          expMode: parseExpMode(body.tele.expMode),
           gain: Number(body.tele.gain),
           filterKey: String(body.tele.filterKey ?? "").trim(),
           stackCount: body.tele.stackCount !== void 0 ? Number(body.tele.stackCount) : void 0
         } : void 0;
         const wide = body.wide && typeof body.wide === "object" ? {
           exposure: String(body.wide.exposure ?? "").trim(),
+          expMode: parseExpMode(body.wide.expMode),
           gain: Number(body.wide.gain),
           stackCount: body.wide.stackCount !== void 0 ? Number(body.wide.stackCount) : void 0
         } : void 0;
@@ -6972,9 +7168,74 @@ data: ${JSON.stringify(snap)}
       }
       const status = await dwarfScopeManager.setCaptureParams({
         exposure: String(body.exposure ?? "").trim(),
+        expMode: parseExpMode(body.expMode),
         gain: Number(body.gain),
         filterKey: String(body.filterKey ?? "").trim(),
         stackCount: body.stackCount !== void 0 ? Number(body.stackCount) : void 0
+      });
+      res.json({ ok: true, status });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+  app.post("/api/dwarf/mode", dwarfJson, async (req, res) => {
+    try {
+      const body = req.body ?? {};
+      const allowedModes = /* @__PURE__ */ new Set([
+        "general",
+        "deep_sky",
+        "solar_system",
+        "milky_way",
+        "star_trails"
+      ]);
+      const mode = typeof body.mode === "string" ? body.mode.trim() : "";
+      if (!allowedModes.has(mode)) {
+        res.status(400).json({ error: "\uC9C0\uC6D0\uD558\uC9C0 \uC54A\uB294 \uCD2C\uC601 \uBAA8\uB4DC\uC785\uB2C8\uB2E4." });
+        return;
+      }
+      const allowedSubModes = /* @__PURE__ */ new Set(["photo", "burst", "video", "timelapse"]);
+      let generalSubMode;
+      if (body.generalSubMode !== void 0) {
+        const sub = typeof body.generalSubMode === "string" ? body.generalSubMode.trim() : "";
+        if (!allowedSubModes.has(sub)) {
+          res.status(400).json({ error: "\uC9C0\uC6D0\uD558\uC9C0 \uC54A\uB294 \uC77C\uBC18 \uCD2C\uC601 \uC11C\uBE0C \uBAA8\uB4DC\uC785\uB2C8\uB2E4." });
+          return;
+        }
+        generalSubMode = sub;
+      }
+      const status = await dwarfScopeManager.setShootingMode({
+        mode,
+        generalSubMode,
+        starTrailDurationMin: body.starTrailDurationMin !== void 0 ? Number(body.starTrailDurationMin) : void 0,
+        timelapseIntervalSec: body.timelapseIntervalSec !== void 0 ? Number(body.timelapseIntervalSec) : void 0,
+        timelapseCount: body.timelapseCount !== void 0 ? Number(body.timelapseCount) : void 0
+      });
+      res.json({ ok: true, status });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+  app.post("/api/dwarf/shoot", dwarfJson, async (req, res) => {
+    try {
+      const body = req.body ?? {};
+      const allowedActions = /* @__PURE__ */ new Set([
+        "photo",
+        "burst_start",
+        "burst_stop",
+        "record_start",
+        "record_stop",
+        "timelapse_start",
+        "timelapse_stop"
+      ]);
+      const action = typeof body.action === "string" ? body.action.trim() : "";
+      if (!allowedActions.has(action)) {
+        res.status(400).json({ error: "\uC9C0\uC6D0\uD558\uC9C0 \uC54A\uB294 \uCD2C\uC601 \uB3D9\uC791\uC785\uB2C8\uB2E4." });
+        return;
+      }
+      const channel = body.channel === "wide" ? "wide" : "tele";
+      const status = await dwarfScopeManager.triggerGeneralShoot({
+        action,
+        channel
       });
       res.json({ ok: true, status });
     } catch (err) {

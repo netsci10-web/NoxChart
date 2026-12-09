@@ -1,28 +1,72 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Aperture,
   ArrowLeftRight,
+  Battery,
   Download,
   Eye,
+  HardDrive,
   Loader2,
   PictureInPicture2,
   RefreshCw,
+  Sun,
+  Thermometer,
 } from 'lucide-react';
 import { ThemeMode } from '../types/astronomy';
 import { getUiTheme } from '../utils/themeClasses';
-import type { DwarfTelemetrySnapshot } from '../hooks/useDwarfController';
+import type {
+  DwarfExposureMode,
+  DwarfGeneralSubMode,
+  DwarfShootingModeKey,
+  DwarfTelemetrySnapshot,
+} from '../hooks/useDwarfController';
+
+const MODE_SHORT_LABEL: Record<DwarfShootingModeKey, string> = {
+  general: '일반',
+  deep_sky: '딥 스카이',
+  solar_system: '태양계',
+  milky_way: '은하수',
+  star_trails: '별 궤적',
+};
+
+const GENERAL_SUB_SHORT_LABEL: Record<DwarfGeneralSubMode, string> = {
+  photo: '촬영',
+  burst: '연사',
+  video: '동영상',
+  timelapse: '타임랩스',
+};
+
+function formatFilterShortLabel(filterKey?: string): string {
+  if (filterKey === 'duo') return '듀오밴드';
+  if (filterKey === 'vis') return 'VIS';
+  return '천체';
+}
+
+function formatClockHHMM(date: Date): string {
+  const hh = String(date.getHours()).padStart(2, '0');
+  const mm = String(date.getMinutes()).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
 
 export interface DwarfLiveMonitorViewProps {
   theme: ThemeMode;
   compact?: boolean;
   status: DwarfTelemetrySnapshot;
   exposureLabel: string;
+  expMode?: DwarfExposureMode;
   gainValue: number;
+  filterKey?: string;
   targetStackCount: number;
   wideExposureLabel?: string;
+  wideExpMode?: DwarfExposureMode;
   wideGainValue?: number;
   wideTargetStackCount?: number;
+  activeMode?: DwarfShootingModeKey;
+  generalSubMode?: DwarfGeneralSubMode;
+  starTrailDurationMin?: number;
   mainChannel?: 'tele' | 'wide';
   onMainChannelChange?: (next: 'tele' | 'wide') => Promise<boolean> | void;
+  onToggleExpMode?: (channel: 'tele' | 'wide') => Promise<boolean> | void;
   streamRefreshToken?: number;
   busyAction?: string | null;
   onOpenCameraStream?: (
@@ -38,13 +82,20 @@ export function DwarfLiveMonitorView({
   compact = false,
   status,
   exposureLabel,
+  expMode = 'manual',
   gainValue,
+  filterKey = 'astro',
   targetStackCount,
   wideExposureLabel,
+  wideExpMode = 'manual',
   wideGainValue,
   wideTargetStackCount,
+  activeMode,
+  generalSubMode,
+  starTrailDurationMin,
   mainChannel: controlledMainChannel,
   onMainChannelChange,
+  onToggleExpMode,
   streamRefreshToken = 0,
   busyAction = null,
   onOpenCameraStream,
@@ -58,13 +109,36 @@ export function DwarfLiveMonitorView({
   const mainChannel: 'tele' | 'wide' = controlledMainChannel ?? internalMainChannel;
   const pipChannel: 'tele' | 'wide' = mainChannel === 'tele' ? 'wide' : 'tele';
   const [showPip, setShowPip] = useState(true);
+  const [clockText, setClockText] = useState<string>(() => formatClockHHMM(new Date()));
 
+  useEffect(() => {
+    const tick = () => setClockText(formatClockHHMM(new Date()));
+    const timer = window.setInterval(tick, 15000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const activeExpMode: DwarfExposureMode =
+    mainChannel === 'wide' ? wideExpMode : expMode;
   const activeExposureLabel =
     mainChannel === 'wide' ? wideExposureLabel ?? exposureLabel : exposureLabel;
   const activeGainValue =
     mainChannel === 'wide' ? wideGainValue ?? gainValue : gainValue;
   const activeTargetStackCount =
     mainChannel === 'wide' ? wideTargetStackCount ?? targetStackCount : targetStackCount;
+  const resolvedMode: DwarfShootingModeKey = activeMode ?? status.activeMode ?? 'deep_sky';
+  const resolvedGeneralSub: DwarfGeneralSubMode =
+    generalSubMode ?? status.generalSubMode ?? 'photo';
+  const resolvedStarTrailMin = starTrailDurationMin ?? status.starTrailDurationMin ?? 120;
+  const activeShutterDisplay =
+    activeExpMode === 'auto' ? 'AE' : `${activeExposureLabel}s`;
+  const activeTempC =
+    mainChannel === 'wide'
+      ? status.cmosTempWideC ?? status.temperatureC
+      : status.cmosTempTeleC ?? status.temperatureC;
+  const storageGbText =
+    status.sdAvailableMb !== null && status.sdAvailableMb > 0
+      ? `${Math.round(status.sdAvailableMb / 1024)}GB`
+      : null;
 
   const [feedMode, setFeedMode] = useState<'stream' | 'poll'>('stream');
   const [streamNonce, setStreamNonce] = useState(1);
@@ -533,153 +607,263 @@ export function DwarfLiveMonitorView({
         </div>
       </div>
 
-      {/* Main Viewport + DWARF Mini-style Interactive PIP Overlay */}
+      {/* Main Viewport + Attached DWARF mini Key Parameter Bar (§2.7) */}
       <div
-        className={`relative w-full aspect-video bg-[#040711] border overflow-hidden flex items-center justify-center ${ui.border}`}
+        className={`w-full border overflow-hidden ${ui.border}`}
         style={{ borderRadius: compact ? '4px' : '5px' }}
       >
-        {!isConnected ? (
-          <span
-            className={`px-3 text-center ${compact ? 'text-[10px]' : 'text-[11px]'} ${ui.textMuted}`}
-          >
-            {compact
-              ? '망원경 연결 후 망원(메인)·광각(PIP) 실시간 영상이 표시됩니다.'
-              : 'DWARF 망원경(또는 시뮬레이션)에 연결하면 망원·광각 메인/PIP 화면과 스태킹 결과를 보며 조이스틱·초점을 실시간 조정할 수 있습니다.'}
-          </span>
-        ) : (
-          <>
-            {activeMainSrc && (
-              <img
-                key={
-                  effectiveMainMode === 'stream'
-                    ? `${mainChannel}-mjpeg-${streamNonce}`
-                    : `${mainChannel}-poll`
-                }
-                src={activeMainSrc}
-                alt={`DWARF ${mainChannel === 'tele' ? '망원' : '광각'} 메인 모니터`}
-                onLoad={() => {
-                  consecutiveErrorsRef.current = 0;
-                  setMainReady(true);
-                  setMainReconnecting(false);
-                }}
-                onError={effectiveMainMode === 'stream' ? handleMainStreamError : undefined}
-                className="w-full h-full object-contain"
-              />
-            )}
-
-            {!mainReady && (
-              <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-black/70 px-3 text-center">
-                <Loader2 className="w-4 h-4 animate-spin text-sky-300" />
-                <span className={`${compact ? 'text-[10px]' : 'text-[11px]'} text-slate-200`}>
-                  {mainChannel === 'tele' ? '망원' : '광각'} 카메라 스트림(:8092) 연결 중...
-                </span>
-              </div>
-            )}
-
-            {/* Top-left Main Camera Tag */}
-            <div
-              className={`pointer-events-none absolute ${
-                compact
-                  ? 'top-1 left-1 px-1.5 text-[9px]'
-                  : 'top-2 left-2 px-2 text-[10px] border border-white/15'
-              } py-0.5 bg-black/70 font-mono tabular-nums text-slate-100`}
-              style={{ borderRadius: '3px' }}
+        <div className="relative w-full aspect-video bg-[#040711] overflow-hidden flex items-center justify-center">
+          {!isConnected ? (
+            <span
+              className={`px-3 text-center ${compact ? 'text-[10px]' : 'text-[11px]'} ${ui.textMuted}`}
             >
-              {mainChannel === 'tele' ? 'TELE 망원' : 'WIDE 광각'}
-              {!compact && status.activeTargetName ? ` · ${status.activeTargetName}` : ''}
-            </div>
+              {compact
+                ? '망원경 연결 후 망원(메인)·광각(PIP) 실시간 영상이 표시됩니다.'
+                : 'DWARF 망원경(또는 시뮬레이션)에 연결하면 망원·광각 메인/PIP 화면과 스태킹 결과를 보며 조이스틱·초점을 실시간 조정할 수 있습니다.'}
+            </span>
+          ) : (
+            <>
+              {activeMainSrc && (
+                <img
+                  key={
+                    effectiveMainMode === 'stream'
+                      ? `${mainChannel}-mjpeg-${streamNonce}`
+                      : `${mainChannel}-poll`
+                  }
+                  src={activeMainSrc}
+                  alt={`DWARF ${mainChannel === 'tele' ? '망원' : '광각'} 메인 모니터`}
+                  onLoad={() => {
+                    consecutiveErrorsRef.current = 0;
+                    setMainReady(true);
+                    setMainReconnecting(false);
+                  }}
+                  onError={effectiveMainMode === 'stream' ? handleMainStreamError : undefined}
+                  className="w-full h-full object-contain"
+                />
+              )}
 
-            {/* Top-right Focus Position HUD */}
-            {status.focusPosition !== null && (
+              {!mainReady && (
+                <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-black/70 px-3 text-center">
+                  <Loader2 className="w-4 h-4 animate-spin text-sky-300" />
+                  <span className={`${compact ? 'text-[10px]' : 'text-[11px]'} text-slate-200`}>
+                    {mainChannel === 'tele' ? '망원' : '광각'} 카메라 스트림(:8092) 연결 중...
+                  </span>
+                </div>
+              )}
+
+              {/* Top-left Main Camera Tag */}
               <div
                 className={`pointer-events-none absolute ${
                   compact
-                    ? 'top-1 right-1 px-1.5 text-[9.5px]'
-                    : 'top-2 right-2 px-2 text-[10px] border border-white/15'
-                } py-0.5 bg-black/70 font-mono tabular-nums text-sky-300`}
+                    ? 'top-1 left-1 px-1.5 text-[9px]'
+                    : 'top-2 left-2 px-2 text-[10px] border border-white/15'
+                } py-0.5 bg-black/70 font-mono tabular-nums text-slate-100`}
                 style={{ borderRadius: '3px' }}
               >
-                초점 {status.focusPosition}
-                {status.focusMoving ? ' · 이동' : ''}
+                {mainChannel === 'tele' ? 'TELE 망원' : 'WIDE 광각'}
+                {!compact && status.activeTargetName ? ` · ${status.activeTargetName}` : ''}
               </div>
-            )}
 
-            {/* Bottom-left Live Operation Readout */}
-            <div
-              className={`pointer-events-none absolute ${
-                compact
-                  ? 'bottom-1 left-1 px-1.5 text-[9px]'
-                  : 'bottom-2 left-2 px-2 text-[10px] border border-white/15'
-              } py-0.5 bg-black/70 font-mono tabular-nums text-emerald-300 max-w-[62%] truncate`}
-              style={{ borderRadius: '3px' }}
-            >
-              {status.gotoState === 1
-                ? `GoTo 이동 (${Math.round((status.gotoProgress ?? 0) * 100)}%)`
-                : status.captureState === 1
-                ? compact
-                  ? `스태킹 ${status.stackedCount}/${status.totalFrameCount || activeTargetStackCount}`
-                  : `라이브 스태킹 ${status.stackedCount}/${status.totalFrameCount || activeTargetStackCount}매 · ${activeExposureLabel}s G${activeGainValue}`
-                : status.trackingState === 1
-                ? `추적 중 · ${activeExposureLabel}s G${activeGainValue}`
-                : status.isSimulated
-                ? `시뮬레이션 (#${mainFrameCount}) · ${activeExposureLabel}s G${activeGainValue}`
-                : mainReconnecting
-                ? '스트림 자동 재연결 중...'
-                : autoFallbackNotice
-                ? `안정 폴링 (#${mainFrameCount}) · ${activeExposureLabel}s G${activeGainValue}`
-                : effectiveMainMode === 'poll'
-                ? `실시간 폴링 (#${mainFrameCount}) · ${activeExposureLabel}s G${activeGainValue}`
-                : `LIVE · ${activeExposureLabel}s G${activeGainValue}`}
-            </div>
+              {/* Top-right Focus Position HUD */}
+              {status.focusPosition !== null && (
+                <div
+                  className={`pointer-events-none absolute ${
+                    compact
+                      ? 'top-1 right-1 px-1.5 text-[9.5px]'
+                      : 'top-2 right-2 px-2 text-[10px] border border-white/15'
+                  } py-0.5 bg-black/70 font-mono tabular-nums text-sky-300`}
+                  style={{ borderRadius: '3px' }}
+                >
+                  초점 {status.focusPosition}
+                  {status.focusMoving ? ' · 이동' : ''}
+                </div>
+              )}
 
-            {/* Bottom-right Interactive PIP Thumbnail (Click to Swap Main ↔ PIP) */}
-            {showPip && (
+              {/* Bottom-left Live Operation Readout */}
+              <div
+                className={`pointer-events-none absolute ${
+                  compact
+                    ? 'bottom-1 left-1 px-1.5 text-[9px]'
+                    : 'bottom-2 left-2 px-2 text-[10px] border border-white/15'
+                } py-0.5 bg-black/70 font-mono tabular-nums text-emerald-300 max-w-[62%] truncate`}
+                style={{ borderRadius: '3px' }}
+              >
+                {status.isRecording
+                  ? '● REC 동영상 녹화 중'
+                  : status.isBursting
+                  ? '● 연사(Burst) 촬영 중'
+                  : status.isTimelapsing
+                  ? '● 타임랩스 촬영 중'
+                  : status.gotoState === 1
+                  ? `GoTo 이동 (${Math.round((status.gotoProgress ?? 0) * 100)}%)`
+                  : status.captureState === 1
+                  ? compact
+                    ? `스태킹 ${status.stackedCount}/${status.totalFrameCount || activeTargetStackCount}`
+                    : `라이브 스태킹 ${status.stackedCount}/${status.totalFrameCount || activeTargetStackCount}매 · ${activeShutterDisplay} G${activeGainValue}`
+                  : status.trackingState === 1
+                  ? `추적 중 · ${activeShutterDisplay} G${activeGainValue}`
+                  : status.isSimulated
+                  ? `시뮬레이션 (#${mainFrameCount}) · ${activeShutterDisplay} G${activeGainValue}`
+                  : mainReconnecting
+                  ? '스트림 자동 재연결 중...'
+                  : autoFallbackNotice
+                  ? `안정 폴링 (#${mainFrameCount}) · ${activeShutterDisplay} G${activeGainValue}`
+                  : effectiveMainMode === 'poll'
+                  ? `실시간 폴링 (#${mainFrameCount}) · ${activeShutterDisplay} G${activeGainValue}`
+                  : `LIVE · ${activeShutterDisplay} G${activeGainValue}`}
+              </div>
+
+              {/* Bottom-right Interactive PIP Thumbnail (Click to Swap Main ↔ PIP) */}
+              {showPip && (
+                <button
+                  type="button"
+                  onClick={swapMainAndPip}
+                  title={`클릭하여 ${pipChannel === 'wide' ? '광각' : '망원'} 화면을 메인으로 전환`}
+                  aria-label={`PIP ${pipChannel === 'wide' ? '광각' : '망원'} 화면 — 클릭하여 메인과 전환`}
+                  className={`group absolute ${
+                    compact
+                      ? 'bottom-1.5 right-1.5 w-[34%] min-w-[88px] max-w-[116px]'
+                      : 'bottom-2 right-2 w-[31%] min-w-[112px] max-w-[176px]'
+                  } aspect-video bg-[#070d1b] border border-white/35 hover:border-sky-300 shadow-lg overflow-hidden flex items-center justify-center cursor-pointer transition-colors`}
+                  style={{ borderRadius: '4px' }}
+                >
+                  {pipUrl ? (
+                    <img
+                      src={pipUrl}
+                      alt={`DWARF ${pipChannel === 'wide' ? '광각' : '망원'} PIP 화면`}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <div className="flex flex-col items-center justify-center gap-0.5 text-[9px] text-slate-300 px-1">
+                      <Loader2 className="w-3 h-3 animate-spin text-sky-300" />
+                      <span>{pipChannel === 'wide' ? '광각 준비' : '망원 준비'}</span>
+                    </div>
+                  )}
+
+                  <span
+                    className="pointer-events-none absolute top-0.5 left-0.5 px-1 py-[1px] bg-black/75 font-mono text-[8.5px] font-semibold text-slate-100"
+                    style={{ borderRadius: '2px' }}
+                  >
+                    {pipChannel === 'wide' ? '광각' : '망원'}
+                  </span>
+
+                  <span
+                    className="pointer-events-none absolute bottom-0.5 right-0.5 p-0.5 bg-black/75 text-sky-300 opacity-80 group-hover:opacity-100"
+                    style={{ borderRadius: '2px' }}
+                  >
+                    <ArrowLeftRight className="w-2.5 h-2.5" />
+                  </span>
+
+                  {!pipReady && pipUrl && (
+                    <span className="sr-only">PIP 로딩 중</span>
+                  )}
+                </button>
+              )}
+            </>
+          )}
+        </div>
+
+        {/* Official DWARF mini Key Parameter Bar (§2.7) — directly below main viewport */}
+        <div
+          aria-label="현재 화면 키 파라미터 바"
+          className={`px-2.5 py-1.5 border-t flex items-center justify-between gap-2 font-mono tabular-nums ${
+            compact ? 'text-[9.5px]' : 'text-[10.5px]'
+          } ${
+            theme === 'white'
+              ? 'bg-slate-900 text-slate-100 border-slate-300'
+              : theme === 'red'
+              ? 'bg-[#120405] text-red-100 border-red-900/60'
+              : 'bg-[#070b14] text-slate-100 border-white/10'
+          }`}
+        >
+          {/* Left: Current Main Camera Key Parameters (Shutter/AE · Gain · Tele Filter · Mode) */}
+          <div className="flex items-center gap-2 min-w-0 overflow-hidden whitespace-nowrap">
+            {onToggleExpMode ? (
               <button
                 type="button"
-                onClick={swapMainAndPip}
-                title={`클릭하여 ${pipChannel === 'wide' ? '광각' : '망원'} 화면을 메인으로 전환`}
-                aria-label={`PIP ${pipChannel === 'wide' ? '광각' : '망원'} 화면 — 클릭하여 메인과 전환`}
-                className={`group absolute ${
-                  compact
-                    ? 'bottom-1.5 right-1.5 w-[34%] min-w-[88px] max-w-[116px]'
-                    : 'bottom-2 right-2 w-[31%] min-w-[112px] max-w-[176px]'
-                } aspect-video bg-[#070d1b] border border-white/35 hover:border-sky-300 shadow-lg overflow-hidden flex items-center justify-center cursor-pointer transition-colors`}
-                style={{ borderRadius: '4px' }}
+                disabled={Boolean(busyAction)}
+                onClick={() => void onToggleExpMode(mainChannel)}
+                title={
+                  activeExpMode === 'auto'
+                    ? '자동 노출(AE) 활성 — 클릭하여 수동 셔터로 전환'
+                    : `수동 셔터(${activeExposureLabel}s) — 클릭하여 자동 노출(AE)로 전환`
+                }
+                className={`inline-flex items-center gap-1 font-semibold cursor-pointer hover:opacity-80 disabled:opacity-50 ${
+                  activeExpMode === 'auto'
+                    ? theme === 'red'
+                      ? 'text-red-300'
+                      : 'text-emerald-300'
+                    : ''
+                }`}
               >
-                {pipUrl ? (
-                  <img
-                    src={pipUrl}
-                    alt={`DWARF ${pipChannel === 'wide' ? '광각' : '망원'} PIP 화면`}
-                    className="w-full h-full object-cover"
-                  />
-                ) : (
-                  <div className="flex flex-col items-center justify-center gap-0.5 text-[9px] text-slate-300 px-1">
-                    <Loader2 className="w-3 h-3 animate-spin text-sky-300" />
-                    <span>{pipChannel === 'wide' ? '광각 준비' : '망원 준비'}</span>
-                  </div>
-                )}
-
-                <span
-                  className="pointer-events-none absolute top-0.5 left-0.5 px-1 py-[1px] bg-black/75 font-mono text-[8.5px] font-semibold text-slate-100"
-                  style={{ borderRadius: '2px' }}
-                >
-                  {pipChannel === 'wide' ? '광각' : '망원'}
-                </span>
-
-                <span
-                  className="pointer-events-none absolute bottom-0.5 right-0.5 p-0.5 bg-black/75 text-sky-300 opacity-80 group-hover:opacity-100"
-                  style={{ borderRadius: '2px' }}
-                >
-                  <ArrowLeftRight className="w-2.5 h-2.5" />
-                </span>
-
-                {!pipReady && pipUrl && (
-                  <span className="sr-only">PIP 로딩 중</span>
-                )}
+                <Aperture className="w-3 h-3 shrink-0 opacity-85" />
+                <span>{activeShutterDisplay}</span>
               </button>
+            ) : (
+              <span className="inline-flex items-center gap-1 font-semibold">
+                <Aperture className="w-3 h-3 shrink-0 opacity-85" />
+                <span>{activeShutterDisplay}</span>
+              </span>
             )}
-          </>
-        )}
+
+            <span className="inline-flex items-center gap-1">
+              <Sun className="w-3 h-3 shrink-0 opacity-80" />
+              <span>{activeGainValue}</span>
+            </span>
+
+            {mainChannel === 'tele' && (
+              <span className="font-sans font-semibold opacity-90">
+                {formatFilterShortLabel(filterKey)}
+              </span>
+            )}
+
+            {resolvedMode === 'star_trails' && (
+              <span className="opacity-80">{resolvedStarTrailMin}min</span>
+            )}
+
+            <span aria-hidden="true" className="opacity-30">|</span>
+            <span className="font-sans text-[10px] opacity-80 truncate">
+              {resolvedMode === 'general'
+                ? `${MODE_SHORT_LABEL.general}·${GENERAL_SUB_SHORT_LABEL[resolvedGeneralSub]}`
+                : MODE_SHORT_LABEL[resolvedMode]}
+            </span>
+          </div>
+
+          {/* Right: Device Status Bar (Temp · Battery · Storage · Clock) */}
+          <div className="flex items-center gap-2 shrink-0 whitespace-nowrap opacity-90">
+            <span
+              className="inline-flex items-center gap-0.5"
+              title="활성 센서/본체 온도"
+            >
+              <Thermometer className="w-2.5 h-2.5 shrink-0 opacity-75" />
+              <span>{activeTempC !== null ? `${activeTempC}°C` : '—'}</span>
+            </span>
+            <span
+              className="inline-flex items-center gap-0.5"
+              title="망원경 배터리 잔량"
+            >
+              <Battery className="w-3 h-3 shrink-0 opacity-75" />
+              <span>{status.batteryPct !== null ? `${status.batteryPct}%` : '—'}</span>
+            </span>
+            {!compact && storageGbText && (
+              <span
+                className="hidden sm:inline-flex items-center gap-0.5"
+                title="남은 저장 공간"
+              >
+                <HardDrive className="w-2.5 h-2.5 shrink-0 opacity-75" />
+                <span>{storageGbText}</span>
+              </span>
+            )}
+            {!compact && (
+              <>
+                <span aria-hidden="true" className="hidden sm:inline opacity-30">|</span>
+                <span className="hidden sm:inline opacity-80" title="현재 로컬 시각">
+                  {clockText}
+                </span>
+              </>
+            )}
+          </div>
+        </div>
       </div>
     </div>
   );
