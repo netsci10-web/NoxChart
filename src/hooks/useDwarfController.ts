@@ -1717,10 +1717,13 @@ export function useDwarfController(
         return true;
       }
       try {
+        // Swapping Main/PIP is a display change: both cameras are already open, so only ask
+        // the server to make sure the channel was opened once (no params, no restart).
+        // Re-applying exposure/gain here sent a burst of camera commands on every swap.
         await fetch('/api/dwarf/stream/open', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ channel: nextChannel, applyParams: true }),
+          body: JSON.stringify({ channel: nextChannel, applyParams: false }),
         });
       } catch {
         // non-fatal wake failure; stream client will still connect cleanly

@@ -124,10 +124,41 @@ interface ChannelWorker {
   exited: boolean;
 }
 
+/** Resolve with null as soon as `signal` aborts, without cancelling the shared work. */
+function raceAbort<T>(work: Promise<T>, signal?: AbortSignal): Promise<T | null> {
+  if (!signal) return work;
+  if (signal.aborted) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const onAbort = () => resolve(null);
+    signal.addEventListener('abort', onAbort, { once: true });
+    work.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      () => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(null);
+      }
+    );
+  });
+}
+
+type LiveWorkerResult = { worker: ChannelWorker; initialFrame: Buffer } | null;
+
 export class DwarfRtspHub {
   private workers = new Map<DwarfStreamChannel, ChannelWorker>();
   private lastErrors = new Map<DwarfStreamChannel, string | null>();
   private generationSeq = 0;
+  /**
+   * One FFmpeg start per channel at a time. Without this, two requests for the same channel
+   * (main MJPEG + PIP snapshot, or an old and a new MJPEG request during a Main/PIP swap)
+   * each called spawnWorker(), and spawnWorker() kills the existing worker — so the two
+   * requests kept killing each other's FFmpeg and no frame ever arrived.
+   */
+  private pendingStarts = new Map<DwarfStreamChannel, Promise<LiveWorkerResult>>();
+  /** Bumped by stopChannel() so an in-flight start stops retrying after a restart/abort. */
+  private channelEpoch: Record<DwarfStreamChannel, number> = { tele: 0, wide: 0 };
 
   public isFfmpegAvailable(): boolean {
     return resolveFfmpegPath() !== null;
@@ -163,6 +194,7 @@ export class DwarfRtspHub {
   public stopChannel(channel: DwarfStreamChannel | 'both'): void {
     const targets: DwarfStreamChannel[] = channel === 'both' ? ['tele', 'wide'] : [channel];
     for (const ch of targets) {
+      this.channelEpoch[ch] += 1;
       const w = this.workers.get(ch);
       if (w) {
         this.destroyWorker(w);
@@ -388,26 +420,48 @@ export class DwarfRtspHub {
     rtspUrls: string[],
     firstFrameTimeoutMs: number,
     signal?: AbortSignal
-  ): Promise<{ worker: ChannelWorker; initialFrame: Buffer } | null> {
+  ): Promise<LiveWorkerResult> {
     if (!this.isFfmpegAvailable() || rtspUrls.length === 0) return null;
+    if (signal?.aborted) return null;
 
+    let pending = this.pendingStarts.get(channel);
+    if (!pending) {
+      const started = this.startLiveWorker(host, channel, rtspUrls, firstFrameTimeoutMs);
+      pending = started;
+      this.pendingStarts.set(channel, started);
+      void started.finally(() => {
+        if (this.pendingStarts.get(channel) === started) this.pendingStarts.delete(channel);
+      });
+    }
+    // Each caller may give up (client closed the tab/img) without cancelling the shared start.
+    const result = await raceAbort(pending, signal);
+    if (!result || result.worker.exited) return null;
+    return {
+      worker: result.worker,
+      initialFrame: result.worker.latestFrame ?? result.initialFrame,
+    };
+  }
+
+  private async startLiveWorker(
+    host: string,
+    channel: DwarfStreamChannel,
+    rtspUrls: string[],
+    firstFrameTimeoutMs: number
+  ): Promise<LiveWorkerResult> {
+    const epoch = this.channelEpoch[channel];
     const existing = this.workers.get(channel);
     if (existing && !existing.exited && existing.host === host) {
       if (existing.latestFrame && Date.now() - existing.latestFrameAt < 3000) {
-        if (existing.idleTimer) {
-          clearTimeout(existing.idleTimer);
-          existing.idleTimer = null;
-        }
+        // Restart the idle countdown (subscribe() cancels it when a client attaches).
+        this.scheduleIdleCheck(existing);
         return { worker: existing, initialFrame: existing.latestFrame };
       }
-      const next = await this.waitForNextFrame(
-        existing,
-        Math.min(firstFrameTimeoutMs, 6500),
-        signal
-      );
+      const next = await this.waitForNextFrame(existing, Math.min(firstFrameTimeoutMs, 6500));
       if (next && !existing.exited) {
+        this.scheduleIdleCheck(existing);
         return { worker: existing, initialFrame: next };
       }
+      if (epoch !== this.channelEpoch[channel]) return null;
       this.destroyWorker(existing);
     }
 
@@ -421,11 +475,13 @@ export class DwarfRtspHub {
 
     const perAttemptMs = Math.max(4500, Math.min(9000, firstFrameTimeoutMs));
     for (const attempt of attempts) {
-      if (signal?.aborted) return null;
+      if (epoch !== this.channelEpoch[channel]) return null;
       const worker = this.spawnWorker(host, channel, attempt.url, attempt.transport);
       if (!worker) return null;
-      const firstFrame = await this.waitForNextFrame(worker, perAttemptMs, signal);
+      const firstFrame = await this.waitForNextFrame(worker, perAttemptMs);
       if (firstFrame && !worker.exited) {
+        // Nobody may be left to subscribe (all callers gave up); let it idle out.
+        this.scheduleIdleCheck(worker);
         return { worker, initialFrame: firstFrame };
       }
       this.destroyWorker(worker);
