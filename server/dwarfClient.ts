@@ -1930,7 +1930,7 @@ export class DwarfScopeManager extends EventEmitter {
       } else if (rotCode !== 0) {
         this.state.rotationErrorCode = rotCode;
         if (rotCode === -14511) {
-          this.state.rotationLocked = true;
+          this.state.rotationLocked = this.state.bodyMode === 'eq';
         }
         if (manualTrigger || prevRotErr !== rotCode) {
           if (rotCode === -14520 && !manualTrigger) {
@@ -3564,8 +3564,13 @@ export class DwarfScopeManager extends EventEmitter {
       // deltas from the angles at GoTo start are used. If the motors cannot be read, fall
       // back to the old timed great-circle animation.
       const lst0 = getLstDeg(this.realGotoStartedAt, this.observerLon);
-      const startHz = equatorialHoursToHorizontal(startRa, startDec, lst0, this.observerLat);
-      const destHz = equatorialHoursToHorizontal(validTargetRa, validTargetDec, lst0, this.observerLat);
+      const eqMount = this.state.bodyMode === 'eq'; // rotation = hour angle, pitch = Dec
+      const startHz = eqMount
+        ? { azDeg: wrapDeg360(lst0 - startRa * 15), altDeg: startDec }
+        : equatorialHoursToHorizontal(startRa, startDec, lst0, this.observerLat);
+      const destHz = eqMount
+        ? { azDeg: wrapDeg360(lst0 - validTargetRa * 15), altDeg: validTargetDec }
+        : equatorialHoursToHorizontal(validTargetRa, validTargetDec, lst0, this.observerLat);
       const needAz = shortestSignedDegDiff(startHz.azDeg, destHz.azDeg);
       const needAlt = destHz.altDeg - startHz.altDeg;
       const baseRot = this.state.rotationDeg;
@@ -3623,6 +3628,11 @@ export class DwarfScopeManager extends EventEmitter {
           const eq =
             shownFracAz >= 1 && shownFracAlt >= 1
               ? { raHours: validTargetRa, decDeg: validTargetDec }
+              : eqMount
+              ? {
+                  raHours: wrapDeg360(lst - az) / 15,
+                  decDeg: Math.max(-90, Math.min(90, startHz.altDeg + needAlt * shownFracAlt)),
+                }
               : horizontalToEquatorialHours(alt, az, lst, this.observerLat);
           this.state.pointingRaHours = Number(eq.raHours.toFixed(5));
           this.state.pointingDecDeg = Number(eq.decDeg.toFixed(4));
@@ -3813,10 +3823,26 @@ export class DwarfScopeManager extends EventEmitter {
     const token = ++this.syncedSlewToken;
     const nowMs = Date.now();
     const lst = getLstDeg(nowMs, this.observerLon);
-    const curHz = equatorialHoursToHorizontal(startRaHours, startDecDeg, lst, this.observerLat);
-    const destHz = equatorialHoursToHorizontal(targetRaHours, targetDecDeg, lst, this.observerLat);
+    // Alt-az mount: rotation = azimuth, pitch = altitude. EQ mode (on a wedge): rotation turns
+    // about the polar axis (hour angle) and pitch moves in declination.
+    const eqMount = this.state.bodyMode === 'eq';
+    const toAxes = (raH: number, decD: number) =>
+      eqMount
+        ? { azDeg: wrapDeg360(lst - raH * 15), altDeg: decD }
+        : equatorialHoursToHorizontal(raH, decD, lst, this.observerLat);
+    const curHz = toAxes(startRaHours, startDecDeg);
+    const destHz = toAxes(targetRaHours, targetDecDeg);
     const deltaAz = shortestSignedDegDiff(curHz.azDeg, destHz.azDeg);
     const deltaAlt = destHz.altDeg - curHz.altDeg;
+    // Joystick at 0.75: measured on a DWARF mini, a 90° burst planned at 16°/s and cut at
+    // 3.5 s turned ~45°, i.e. ~13°/s. Long bursts are no longer cut at 3.5 s.
+    const joyDegPerSec = 13;
+    const joyMs = (deg: number) => Math.max(150, Math.min(40000, Math.round((Math.abs(deg) / joyDegPerSec) * 1000)));
+    this.pushLog(
+      'info',
+      `성도 동기화 기반 이동 계획: ${eqMount ? '시간각' : '방위'} ${deltaAz >= 0 ? '+' : ''}${deltaAz.toFixed(1)}°, ${eqMount ? '적위' : '고도'} ${deltaAlt >= 0 ? '+' : ''}${deltaAlt.toFixed(1)}°` +
+        (this.state.rotationDeg === null ? ` (방위축 각도 미확인 → 조이스틱 ${(joyMs(deltaAz) / 1000).toFixed(1)}초)` : '')
+    );
 
     this.state.activeTargetName = cleanName;
     this.state.gotoState = 1;
@@ -3828,7 +3854,7 @@ export class DwarfScopeManager extends EventEmitter {
     const startedAt = Date.now();
     const estDurationMs = Math.max(
       1400,
-      Math.min(15000, Math.round((Math.max(Math.abs(deltaAz), Math.abs(deltaAlt)) / 18) * 1000))
+      Math.min(60000, Math.round(((Math.abs(deltaAz) + Math.abs(deltaAlt)) / joyDegPerSec) * 1000))
     );
 
     this.realGotoTimer = setInterval(() => {
@@ -3851,6 +3877,7 @@ export class DwarfScopeManager extends EventEmitter {
 
     void (async () => {
       try {
+        const pitchStart = this.state.pitchDeg;
         if (this.state.pitchDeg !== null && Math.abs(deltaAlt) > 0.05) {
           const targetPitch = Math.max(0, Math.min(90, this.state.pitchDeg + deltaAlt));
           await this.callCommand(
@@ -3861,9 +3888,8 @@ export class DwarfScopeManager extends EventEmitter {
           ).catch(() => undefined);
           if (token !== this.syncedSlewToken) return;
         } else if (this.state.pitchDeg === null && Math.abs(deltaAlt) > 0.2) {
-          const burstMs = Math.max(150, Math.min(8000, Math.round((Math.abs(deltaAlt) / 14) * 1000)));
           const angle = deltaAlt >= 0 ? 90 : 270;
-          await this.motorJoystick(angle, 0.75, burstMs).catch(() => undefined);
+          await this.motorJoystick(angle, 0.75, joyMs(deltaAlt), 40000).catch(() => undefined);
           if (token !== this.syncedSlewToken) return;
         }
 
@@ -3878,9 +3904,8 @@ export class DwarfScopeManager extends EventEmitter {
             ).catch(() => undefined);
             if (token !== this.syncedSlewToken) return;
           } else if (this.state.rotationDeg === null && Math.abs(deltaAz) > 0.2) {
-            const burstMs = Math.max(150, Math.min(10000, Math.round((Math.abs(deltaAz) / 16) * 1000)));
             const angle = deltaAz >= 0 ? 0 : 180;
-            await this.motorJoystick(angle, 0.75, burstMs).catch(() => undefined);
+            await this.motorJoystick(angle, 0.75, joyMs(deltaAz), 40000).catch(() => undefined);
             if (token !== this.syncedSlewToken) return;
           }
         }
@@ -3893,6 +3918,12 @@ export class DwarfScopeManager extends EventEmitter {
         if (token !== this.syncedSlewToken || this.state.connectionState !== 'connected') {
           return;
         }
+        if (pitchStart !== null && this.state.pitchDeg !== null && Math.abs(deltaAlt) > 0.5) {
+          this.pushLog(
+            'info',
+            `고도축 이동 확인: 계획 ${deltaAlt >= 0 ? '+' : ''}${deltaAlt.toFixed(1)}° → 모터 ${this.state.pitchDeg - pitchStart >= 0 ? '+' : ''}${(this.state.pitchDeg - pitchStart).toFixed(1)}°`
+          );
+        }
 
         const arriveLst = getLstDeg(Date.now(), this.observerLon);
         const arriveHz = equatorialHoursToHorizontal(
@@ -3901,17 +3932,19 @@ export class DwarfScopeManager extends EventEmitter {
           arriveLst,
           this.observerLat
         );
-        if (this.state.rotationDeg !== null) {
-          this.syncAzOffsetDeg = shortestSignedDegDiff(this.state.rotationDeg, arriveHz.azDeg);
-          this.virtualPointingAzDeg = null;
-        } else {
-          this.virtualPointingAzDeg = wrapDeg360(arriveHz.azDeg);
-        }
-        if (this.state.pitchDeg !== null) {
-          this.syncAltOffsetDeg = arriveHz.altDeg - pitchToAltitudeDeg(this.state.pitchDeg);
-          this.virtualPointingAltDeg = null;
-        } else {
-          this.virtualPointingAltDeg = Math.max(-5, Math.min(89.5, arriveHz.altDeg));
+        if (!eqMount) {
+          if (this.state.rotationDeg !== null) {
+            this.syncAzOffsetDeg = shortestSignedDegDiff(this.state.rotationDeg, arriveHz.azDeg);
+            this.virtualPointingAzDeg = null;
+          } else {
+            this.virtualPointingAzDeg = wrapDeg360(arriveHz.azDeg);
+          }
+          if (this.state.pitchDeg !== null) {
+            this.syncAltOffsetDeg = arriveHz.altDeg - pitchToAltitudeDeg(this.state.pitchDeg);
+            this.virtualPointingAltDeg = null;
+          } else {
+            this.virtualPointingAltDeg = Math.max(-5, Math.min(89.5, arriveHz.altDeg));
+          }
         }
 
         this.stopGotoTimers();
@@ -5082,9 +5115,18 @@ export class DwarfScopeManager extends EventEmitter {
       );
       const rotCode = toInt(rot.get(2), 0);
       if (rotCode === -14511) {
-        this.state.rotationLocked = true;
+        // -14511 is CODE_STEP_MOTOR_OVERTIME_GET_RESET_RETURN (the reset did not report back in
+        // time). The firmware also answers it in EQ mode, but only the scope's own body status
+        // (16405) says whether it really is in EQ mode.
+        const eq = this.state.bodyMode === 'eq';
+        this.state.rotationLocked = eq;
         this.state.rotationErrorCode = -14511;
-        this.pushLog('warn', '적도의(EQ) 모드에서는 회전축 리셋이 잠겨 있어 건너뜁니다.');
+        this.pushLog(
+          'warn',
+          eq
+            ? '적도의(EQ) 모드에서는 회전축 리셋이 잠겨 있어 건너뜁니다.'
+            : '방위축 원점 리셋이 끝나지 않았습니다 (-14511: 리셋 응답 시간 초과). 방위축이 걸리는 곳 없이 돌 수 있는지 확인한 뒤 다시 시도하세요.'
+        );
       } else {
         this.state.rotationLocked = false;
         this.state.rotationErrorCode = null;
@@ -5492,7 +5534,8 @@ export class DwarfScopeManager extends EventEmitter {
   public async motorJoystick(
     angleDeg: number,
     length: number,
-    durationMs = 450
+    durationMs = 450,
+    maxDurationMs = 3500
   ): Promise<DwarfTelemetrySnapshot> {
     this.ensureConnected();
     if (!Number.isFinite(angleDeg) || angleDeg < 0 || angleDeg > 360) {
@@ -5501,7 +5544,7 @@ export class DwarfScopeManager extends EventEmitter {
     if (!Number.isFinite(length) || length <= 0 || length > 1) {
       throw new DwarfValidationError('조이스틱 강도는 0 초과 ~ 1.0 이하 범위여야 합니다.');
     }
-    const clampedMs = Math.max(100, Math.min(3500, Math.trunc(durationMs)));
+    const clampedMs = Math.max(100, Math.min(maxDurationMs, Math.trunc(durationMs)));
     this.releaseGotoPointing();
     this.stopJoystickTimer();
     this.state.motorBusy = true;

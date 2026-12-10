@@ -1216,8 +1216,10 @@ export function DwarfControlModal({
               <div className={`mt-0.5 font-mono text-[13px] font-bold tabular-nums ${ui.textPrimary}`}>
                 {status.rotationDeg !== null
                   ? `${status.rotationDeg.toFixed(1)}°`
-                  : status.rotationLocked || status.rotationErrorCode === -14511
+                  : status.rotationLocked
                   ? '잠김(EQ)'
+                  : status.rotationErrorCode === -14511
+                  ? '리셋 실패'
                   : status.rotationErrorCode === -14520
                   ? '원점 필요'
                   : '—'}{' '}
@@ -2931,8 +2933,10 @@ export function DwarfControlModal({
                 {isConnected && status.rotationDeg === null && (
                   <p className={`text-[10px] leading-relaxed ${ui.textMuted}`}>
                     방위축 각도가 표시되지 않는 것은 별 정렬 여부가 아니라{' '}
-                    {status.rotationLocked || status.rotationErrorCode === -14511
+                    {status.rotationLocked
                       ? 'EQ(적도의) 모드에서 회전축이 잠겨 있기 때문입니다.'
+                      : status.rotationErrorCode === -14511
+                      ? '방위축 원점 리셋이 끝나지 않았기(-14511) 때문입니다. 방위축이 걸리지 않고 돌 수 있는지 확인한 뒤 원점 리셋을 다시 눌러 주세요.'
                       : '전원 켠 직후 모터 원점 리셋이 필요(-14520)하기 때문입니다. 위 원점 리셋을 누르면 각도가 표시됩니다.'}
                   </p>
                 )}
