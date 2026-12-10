@@ -3557,6 +3557,35 @@ export class DwarfScopeManager extends EventEmitter {
     const startRealGotoProgress = () => {
       this.realGotoStartedAt = Date.now();
       this.realMotorPollCounter = 0;
+      // Follow the real slew: the DWARF moves its two axes (rotation = azimuth, pitch =
+      // altitude) independently, so the chart frame is driven by how far each motor has
+      // actually turned compared with the az/alt distance it has to cover. Raw motor angles
+      // are not sky az/alt (zero points differ per model), but their *change* is, so only
+      // deltas from the angles at GoTo start are used. If the motors cannot be read, fall
+      // back to the old timed great-circle animation.
+      const lst0 = getLstDeg(this.realGotoStartedAt, this.observerLon);
+      const startHz = equatorialHoursToHorizontal(startRa, startDec, lst0, this.observerLat);
+      const destHz = equatorialHoursToHorizontal(validTargetRa, validTargetDec, lst0, this.observerLat);
+      const needAz = shortestSignedDegDiff(startHz.azDeg, destHz.azDeg);
+      const needAlt = destHz.altDeg - startHz.altDeg;
+      const baseRot = this.state.rotationDeg;
+      const basePitch = this.state.pitchDeg;
+      let motorDriven = baseRot !== null && basePitch !== null;
+      let lastMotorKey = `${baseRot}|${basePitch}`;
+      let sawMotorMove = false;
+      let animStartedAt = this.realGotoStartedAt;
+      let shownFracAz = 0;
+      let shownFracAlt = 0;
+      const axisFrac = (base: number | null, now: number | null, need: number, prev: number) => {
+        if (Math.abs(need) < 0.05) return 1;
+        if (base === null || now === null) return prev;
+        const moved = Math.abs(shortestSignedDegDiff(base, now));
+        // Never step backwards (a stale reply must not pull the frame back).
+        return Math.max(prev, Math.min(1, moved / Math.abs(need)));
+      };
+      if (motorDriven) {
+        void this.queryMotorPositions().catch(() => undefined);
+      }
       this.realGotoTimer = setInterval(() => {
         if (this.simMode || this.state.connectionState !== 'connected') {
           this.stopGotoTimers();
@@ -3566,22 +3595,57 @@ export class DwarfScopeManager extends EventEmitter {
           this.stopGotoTimers();
           return;
         }
-        const elapsed = Date.now() - this.realGotoStartedAt;
-        // Smoothly slew visual reticle along great-circle path toward target (~8s typical slew),
-        // pausing at 94% until hardware plate-solving / tracking confirms arrival.
-        const rawT = Math.min(0.94, elapsed / 7500);
-        const eased = 1 - Math.pow(1 - rawT, 2);
-        const pos = slerpEquatorialHours(startRa, startDec, validTargetRa, validTargetDec, eased);
-        this.state.pointingRaHours = Number(pos.raHours.toFixed(5));
-        this.state.pointingDecDeg = Number(pos.decDeg.toFixed(4));
-        this.state.pointingSource = 'goto';
-        this.state.gotoProgress = Number(eased.toFixed(3));
+        const now = Date.now();
+        const elapsed = now - this.realGotoStartedAt;
         this.realMotorPollCounter += 1;
-        if (this.realMotorPollCounter % 4 === 0) {
-          void this.queryMotorPositions().catch(() => undefined);
-        } else {
-          this.emitStatus();
+        const pollNow = this.realMotorPollCounter % 2 === 0;
+
+        if (motorDriven) {
+          const key = `${this.state.rotationDeg}|${this.state.pitchDeg}`;
+          if (key !== lastMotorKey) {
+            lastMotorKey = key;
+            sawMotorMove = true;
+          }
+          // Motors never report movement (unsupported query / no replies) → timed animation.
+          if (!sawMotorMove && elapsed > 3000) {
+            motorDriven = false;
+            animStartedAt = now; // start the estimated path from here, without a jump
+            this.pushLog('info', '모터 위치를 읽을 수 없어 GoTo 경로를 예상 이동으로 표시합니다.');
+          }
         }
+
+        if (motorDriven) {
+          shownFracAz = axisFrac(baseRot, this.state.rotationDeg, needAz, shownFracAz);
+          shownFracAlt = axisFrac(basePitch, this.state.pitchDeg, needAlt, shownFracAlt);
+          const lst = getLstDeg(now, this.observerLon);
+          const az = wrapDeg360(startHz.azDeg + needAz * shownFracAz);
+          const alt = Math.max(-5, Math.min(89.9, startHz.altDeg + needAlt * shownFracAlt));
+          const eq =
+            shownFracAz >= 1 && shownFracAlt >= 1
+              ? { raHours: validTargetRa, decDeg: validTargetDec }
+              : horizontalToEquatorialHours(alt, az, lst, this.observerLat);
+          this.state.pointingRaHours = Number(eq.raHours.toFixed(5));
+          this.state.pointingDecDeg = Number(eq.decDeg.toFixed(4));
+          const wAz = Math.abs(needAz);
+          const wAlt = Math.abs(needAlt);
+          const progress =
+            wAz + wAlt > 0.05 ? (shownFracAz * wAz + shownFracAlt * wAlt) / (wAz + wAlt) : 1;
+          this.state.gotoProgress = Number(Math.min(0.99, progress).toFixed(3));
+        } else {
+          // Smoothly slew visual reticle along great-circle path toward target (~8s typical slew),
+          // pausing at 94% until hardware plate-solving / tracking confirms arrival.
+          const rawT = Math.min(0.94, (now - animStartedAt) / 7500);
+          const eased = 1 - Math.pow(1 - rawT, 2);
+          const pos = slerpEquatorialHours(startRa, startDec, validTargetRa, validTargetDec, eased);
+          this.state.pointingRaHours = Number(pos.raHours.toFixed(5));
+          this.state.pointingDecDeg = Number(pos.decDeg.toFixed(4));
+          this.state.gotoProgress = Number(eased.toFixed(3));
+        }
+        this.state.pointingSource = 'goto';
+        if (pollNow && (motorDriven || this.realMotorPollCounter % 4 === 0)) {
+          void this.queryMotorPositions().catch(() => undefined);
+        }
+        this.emitStatus();
       }, 150);
     };
 

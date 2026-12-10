@@ -1920,6 +1920,23 @@ export default function App() {
     };
   }, [dwarf.status, dwarf.prefs.activeCameraChannel]);
 
+  // While a GoTo slews (and during the plate-solve that follows), keep the chart centred on
+  // the scope so the chart's field moves together with the telescope. Following ends when
+  // the GoTo finishes; the chart then stays where the scope arrived.
+  const dwarfGotoActive =
+    dwarf.status.connectionState === 'connected' &&
+    (dwarf.status.gotoState === 1 || dwarf.status.gotoState === 4);
+  const dwarfFollowRa = dwarfGotoActive ? dwarf.status.pointingRaHours : null;
+  const dwarfFollowDec = dwarfGotoActive ? dwarf.status.pointingDecDeg : null;
+  useEffect(() => {
+    if (dwarfFollowRa === null || dwarfFollowDec === null) return;
+    const ra = ((dwarfFollowRa % 24) + 24) % 24;
+    const dec = Math.max(-89.999, Math.min(89.999, dwarfFollowDec));
+    setView((v) =>
+      Math.abs(v.ra - ra) < 1e-5 && Math.abs(v.dec - dec) < 1e-4 ? v : { ...v, ra, dec }
+    );
+  }, [dwarfFollowRa, dwarfFollowDec]);
+
   // When the wide camera becomes Main in the live monitor, show the chart at a wide-camera
   // scale (whole 45° × 26° frame visible, centred on the scope); switching back to the tele
   // camera restores the field size the chart had before.
