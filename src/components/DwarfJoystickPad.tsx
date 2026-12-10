@@ -323,7 +323,12 @@ export function DwarfJoystickPad({
           if (disabled || (e.key !== 'Enter' && e.key !== ' ') || e.repeat) return;
           e.preventDefault();
           clearNudgeTimer();
+          // Keyboard nudge: mark it active (-1 = no pointer) so window blur / disabled state
+          // stop it like a pointer nudge, and keep the heartbeat so a long hold isn't cut off
+          // by the server's 3.5 s joystick watchdog.
+          nudgePointerIdRef.current = -1;
           nudgeStartAtRef.current = Date.now();
+          lastSendAtRef.current = Date.now();
           const rad = (angleDeg * Math.PI) / 180;
           const visualDist = Math.max(10, maxTravel * Math.min(0.65, fineSpeed + 0.2));
           setKnobOffset({
@@ -336,11 +341,18 @@ export function DwarfJoystickPad({
           setActiveNudgeAngle(angleDeg);
           setReadout(nextVec);
           void onStartStream(angleDeg, fineSpeed);
+          startHeartbeat();
         }}
         onKeyUp={(e) => {
           if (e.key !== 'Enter' && e.key !== ' ') return;
           e.preventDefault();
           stopNudgeFromButton();
+        }}
+        onBlur={() => {
+          // Focus left the arrow while a key was held (Tab, click elsewhere): stop moving.
+          if (nudgePointerIdRef.current === -1) {
+            stopNudgeFromButton();
+          }
         }}
         className={`${arrowBtnSize} border flex items-center justify-center touch-none select-none transition-colors cursor-pointer disabled:opacity-45 ${
           isPressed ? ui.buttonActive : ui.buttonIdle
