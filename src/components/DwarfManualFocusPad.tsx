@@ -177,14 +177,14 @@ export function DwarfManualFocusPad({
         </div>
       )}
 
-      {/* Discrete Micro & Fine Step Buttons (hardware-ACK verified per step) */}
-      <div className="grid grid-cols-4 gap-1">
+      {/* One row: discrete step buttons (hardware-ACK verified per step) + numeric target move */}
+      <div className="flex items-center gap-1">
         <button
           type="button"
           disabled={disabled || isPhysicallyMoving}
           onClick={() => void handleDiscreteStep('near', 5)}
           title="근거리(Near) 방향 -5 스텝 (매 스텝 기계 완료 확인 후 이동)"
-          className={`py-1 border font-mono text-[10px] font-semibold flex items-center justify-center gap-0.5 cursor-pointer disabled:opacity-45 ${ui.buttonIdle}`}
+          className={`flex-1 min-w-0 py-1 border font-mono text-[10px] font-semibold flex items-center justify-center gap-0.5 cursor-pointer disabled:opacity-45 ${ui.buttonIdle}`}
           style={{ borderRadius: '4px' }}
         >
           <span>-5</span>
@@ -194,7 +194,7 @@ export function DwarfManualFocusPad({
           disabled={disabled || isPhysicallyMoving}
           onClick={() => void handleDiscreteStep('near', 1)}
           title="근거리(Near) 방향 -1 정밀 스텝"
-          className={`py-1 border font-mono text-[10px] font-semibold flex items-center justify-center gap-0.5 cursor-pointer disabled:opacity-45 ${ui.buttonIdle}`}
+          className={`flex-1 min-w-0 py-1 border font-mono text-[10px] font-semibold flex items-center justify-center gap-0.5 cursor-pointer disabled:opacity-45 ${ui.buttonIdle}`}
           style={{ borderRadius: '4px' }}
         >
           <Minus className="w-2.5 h-2.5" />
@@ -205,7 +205,7 @@ export function DwarfManualFocusPad({
           disabled={disabled || isPhysicallyMoving}
           onClick={() => void handleDiscreteStep('far', 1)}
           title="원거리(Far) 방향 +1 정밀 스텝"
-          className={`py-1 border font-mono text-[10px] font-semibold flex items-center justify-center gap-0.5 cursor-pointer disabled:opacity-45 ${ui.buttonIdle}`}
+          className={`flex-1 min-w-0 py-1 border font-mono text-[10px] font-semibold flex items-center justify-center gap-0.5 cursor-pointer disabled:opacity-45 ${ui.buttonIdle}`}
           style={{ borderRadius: '4px' }}
         >
           <Plus className="w-2.5 h-2.5" />
@@ -216,17 +216,15 @@ export function DwarfManualFocusPad({
           disabled={disabled || isPhysicallyMoving}
           onClick={() => void handleDiscreteStep('far', 5)}
           title="원거리(Far) 방향 +5 스텝 (매 스텝 기계 완료 확인 후 이동)"
-          className={`py-1 border font-mono text-[10px] font-semibold flex items-center justify-center gap-0.5 cursor-pointer disabled:opacity-45 ${ui.buttonIdle}`}
+          className={`flex-1 min-w-0 py-1 border font-mono text-[10px] font-semibold flex items-center justify-center gap-0.5 cursor-pointer disabled:opacity-45 ${ui.buttonIdle}`}
           style={{ borderRadius: '4px' }}
         >
           <span>+5</span>
         </button>
-      </div>
 
       {/* Numeric Target Position Move Input */}
       {onMoveToFocusPosition && (
-        <div className="flex items-center gap-1">
-          <span className={`text-[9.5px] shrink-0 ${ui.textMuted}`}>목표:</span>
+        <>
           <input
             type="number"
             min={0}
@@ -241,9 +239,10 @@ export function DwarfManualFocusPad({
                 void handleMoveToTarget();
               }
             }}
-            placeholder="0~5000"
+            placeholder="목표"
+            title="목표 초점 위치 (0~5000)"
             aria-label="목표 초점 위치 숫자 입력"
-            className={`flex-1 min-w-0 px-2 py-1 border font-mono text-[10.5px] tabular-nums disabled:opacity-55 ${ui.input}`}
+            className={`w-14 shrink-0 px-1.5 py-1 border font-mono text-[10.5px] tabular-nums disabled:opacity-55 ${ui.input}`}
             style={{ borderRadius: '4px' }}
           />
           {focusMoving ? (
@@ -254,7 +253,8 @@ export function DwarfManualFocusPad({
                 setHoldingDir(null);
                 void onStopContinuousFocus();
               }}
-              className={`px-2 py-1 border text-[10px] font-semibold flex items-center gap-1 cursor-pointer whitespace-nowrap ${ui.buttonActive}`}
+              title="초점 이동 정지"
+              className={`shrink-0 px-2 py-1 border text-[10px] font-semibold flex items-center gap-1 cursor-pointer whitespace-nowrap ${ui.buttonActive}`}
               style={{ borderRadius: '4px' }}
             >
               <Square className="w-2.5 h-2.5" />
@@ -266,14 +266,15 @@ export function DwarfManualFocusPad({
               disabled={disabled || isPhysicallyMoving || !isTargetValid}
               onClick={() => void handleMoveToTarget()}
               title="입력한 초점 위치 숫자까지 자동으로 한 스텝씩 정확히 이동합니다"
-              className={`px-2 py-1 border text-[10px] font-semibold cursor-pointer disabled:opacity-45 whitespace-nowrap ${ui.buttonIdle}`}
+              className={`shrink-0 px-2 py-1 border text-[10px] font-semibold cursor-pointer disabled:opacity-45 whitespace-nowrap ${ui.buttonIdle}`}
               style={{ borderRadius: '4px' }}
             >
-              위치 이동
+              이동
             </button>
           )}
-        </div>
+        </>
       )}
+      </div>
 
       {/* Hardware-Paced Press-and-Hold Near / Far Controls */}
       <div className="grid grid-cols-2 gap-1.5">
