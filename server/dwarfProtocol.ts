@@ -486,7 +486,7 @@ export function translateDwarfError(code: number): string {
     case -14505:
       return '모터 목표 각도가 허용 범위를 벗어났습니다 (고도축은 0° 미만 불가) (-14505)';
     case -14511:
-      return '적도의(EQ) 모드에서는 회전축 리셋이 잠겨 있습니다 (-14511)';
+      return '모터 리셋 응답 시간 초과 (-14511) — EQ 모드에서 회전축 리셋을 거부할 때도 이 코드가 옵니다';
     case -14518:
     case -14519:
       return `모터 회전 한계 각도에 도달했습니다 (${code})`;

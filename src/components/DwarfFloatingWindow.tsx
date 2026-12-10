@@ -298,8 +298,10 @@ export function DwarfFloatingWindow({
   const rotationShortText =
     status.rotationDeg !== null
       ? `${status.rotationDeg.toFixed(0)}°`
-      : status.rotationLocked || status.rotationErrorCode === -14511
+      : status.rotationLocked
       ? '잠김'
+      : status.rotationErrorCode === -14511
+      ? '리셋실패'
       : status.rotationErrorCode === -14520
       ? '원점필요'
       : '—';
