@@ -231,7 +231,8 @@ export interface DwarfControlModalProps {
     channel: 'tele' | 'wide' | 'both',
     silent?: boolean,
     applyParams?: boolean,
-    restart?: boolean
+    restart?: boolean,
+    wake?: boolean
   ) => Promise<boolean>;
   onSaveLiveSnapshot?: (channel: 'tele' | 'wide') => Promise<boolean>;
   canPickNativeDirectory?: boolean;

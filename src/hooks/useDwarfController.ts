@@ -2090,14 +2090,15 @@ export function useDwarfController(
       channel: 'tele' | 'wide' | 'both' = 'tele',
       silent = false,
       applyParams = false,
-      restart = false
+      restart = false,
+      wake = true
     ): Promise<boolean> => {
       if (silent) {
         try {
           const resp = await fetch('/api/dwarf/stream/open', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ channel, applyParams, restart }),
+            body: JSON.stringify({ channel, applyParams, restart, wake }),
           });
           if (resp.ok) {
             const data = (await resp.json().catch(() => ({}))) as {

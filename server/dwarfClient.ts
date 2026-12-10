@@ -5592,16 +5592,14 @@ export class DwarfScopeManager extends EventEmitter {
           }
 
           if (this.isRtspPrimaryModel()) {
-            // 2. Wake Tele (11010) or Wide (11020) live pipeline on DWARF mini / DWARF 3
-            await this.callCommand(
-              MODULE_ID.ASTRO,
-              channel === 'wide' ? DWARF_CMD.ASTRO_WIDE_GO_LIVE : DWARF_CMD.ASTRO_GO_LIVE,
-              Buffer.alloc(0),
-              3000
-            ).catch(() => undefined);
-            await this.delay(100);
+            // No GO_LIVE here. Tele GO_LIVE (11010) and Wide GO_LIVE (11020) switch the scope's
+            // live pipeline, so waking one camera this way dropped the other camera's stream;
+            // the monitor's recovery then woke the other one, and the two kept flipping
+            // (endless tele <-> wide switching). They also interrupt a running capture.
+            // dwarfium's openDevicePreview() only sends enterCamera + preview quality and uses
+            // GO_LIVE solely for an explicit "return to live" when the camera is idle.
 
-            // 3. Activate V3 live preview stream (10050 Tele / 12036 Wide, level = 1)
+            // 2. Activate V3 live preview stream (10050 Tele / 12036 Wide, level = 1)
             await this.callCommand(
               channel === 'wide' ? MODULE_ID.CAMERA_WIDE : MODULE_ID.CAMERA_TELE,
               channel === 'wide'

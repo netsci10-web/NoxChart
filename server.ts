@@ -5409,7 +5409,9 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
     const now = Date.now();
     if (now - lastStreamAutoWakeAt[channel] < 8000) return;
     lastStreamAutoWakeAt[channel] = now;
-    await dwarfScopeManager.openCameraStream(channel, true, true).catch(() => undefined);
+    // Light wake only (enter camera + preview quality). Re-applying exposure/gain/filter here
+    // fired a burst of camera commands on every stream hiccup and slowed recovery.
+    await dwarfScopeManager.openCameraStream(channel, false, true).catch(() => undefined);
   };
 
   const captureSingleJpegFromStreamUrl = async (
@@ -5457,6 +5459,7 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
         channel?: unknown;
         applyParams?: unknown;
         restart?: unknown;
+        wake?: unknown;
       };
       const channel =
         body.channel === 'both' ? 'both' : body.channel === 'wide' ? 'wide' : 'tele';
@@ -5464,7 +5467,11 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
       if (isRestart) {
         abortDwarfStreamChannel(channel);
       }
-      await dwarfScopeManager.openCameraStream(channel, Boolean(body.applyParams), isRestart);
+      // wake:false = automatic recovery: only restart our FFmpeg reader for that channel and
+      // send nothing to the scope (commands to one camera can disturb the other's stream).
+      if (!(isRestart && body.wake === false)) {
+        await dwarfScopeManager.openCameraStream(channel, Boolean(body.applyParams), isRestart);
+      }
       res.json({ ok: true, channel, restarted: isRestart, status: dwarfScopeManager.getSnapshot() });
     } catch (err) {
       handleDwarfRouteError(res, err);

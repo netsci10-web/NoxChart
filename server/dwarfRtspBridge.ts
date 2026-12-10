@@ -456,7 +456,13 @@ export class DwarfRtspHub {
         this.scheduleIdleCheck(existing);
         return { worker: existing, initialFrame: existing.latestFrame };
       }
-      const next = await this.waitForNextFrame(existing, Math.min(firstFrameTimeoutMs, 6500));
+      // A worker that was already producing frames (10 fps) and has gone quiet for 3 s is
+      // stalled; give it 2.5 s more instead of 6.5 s before respawning, so a camera switch
+      // doesn't sit on a dead stream. A worker still starting up gets the full allowance.
+      const next = await this.waitForNextFrame(
+        existing,
+        Math.min(firstFrameTimeoutMs, existing.latestFrame ? 2500 : 6500)
+      );
       if (next && !existing.exited) {
         this.scheduleIdleCheck(existing);
         return { worker: existing, initialFrame: next };
