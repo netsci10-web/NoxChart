@@ -10478,6 +10478,7 @@ export default function App() {
               onSaveAlbumPhoto={dwarf.saveDwarfAlbumPhoto}
               onOpenCameraStream={dwarf.openCameraStream}
               onSaveLiveSnapshot={dwarf.saveLiveSnapshot}
+              onCenterByOffset={dwarf.centerByViewOffset}
               canPickNativeDirectory={dwarf.canPickNativeDirectory}
             />
             <DwarfFolderPickerModal

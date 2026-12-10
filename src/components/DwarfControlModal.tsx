@@ -234,6 +234,11 @@ export interface DwarfControlModalProps {
     restart?: boolean
   ) => Promise<boolean>;
   onSaveLiveSnapshot?: (channel: 'tele' | 'wide') => Promise<boolean>;
+  onCenterByOffset?: (
+    channel: 'wide' | 'tele',
+    normX: number,
+    normY: number
+  ) => Promise<boolean>;
   canPickNativeDirectory?: boolean;
 }
 
@@ -313,6 +318,7 @@ export function DwarfControlModal({
   onSaveAlbumPhoto,
   onOpenCameraStream,
   onSaveLiveSnapshot,
+  onCenterByOffset,
   canPickNativeDirectory = false,
 }: DwarfControlModalProps) {
   const ui = getUiTheme(theme);
@@ -2089,6 +2095,7 @@ export function DwarfControlModal({
                     busyAction={busyAction}
                     onOpenCameraStream={onOpenCameraStream}
                     onSaveLiveSnapshot={onSaveLiveSnapshot}
+                    onCenterByOffset={onCenterByOffset}
                   />
                 </div>
 

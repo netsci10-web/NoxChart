@@ -40,6 +40,8 @@ export interface DwarfModelProfile {
   wideAstro: boolean;
   fovWidthDeg: number;
   fovHeightDeg: number;
+  wideFovWidthDeg: number;
+  wideFovHeightDeg: number;
   exposures: Array<{ index: number; name: string; seconds: number }>;
   gains: Array<{ index: number; name: string; value: number }>;
   wideExposures: Array<{ index: number; name: string; seconds: number }>;
@@ -333,6 +335,8 @@ export const DWARF_MODELS: Record<DwarfModelKey, DwarfModelProfile> = {
     wideAstro: true,
     fovWidthDeg: 2.14,
     fovHeightDeg: 1.22,
+    wideFovWidthDeg: 44.8,
+    wideFovHeightDeg: 26.1,
     exposures: BASE_EXPOSURES_MINI,
     gains: GAINS_D3_MINI,
     wideExposures: WIDE_EXPOSURES_MINI,
@@ -357,6 +361,8 @@ export const DWARF_MODELS: Record<DwarfModelKey, DwarfModelProfile> = {
     wideAstro: true,
     fovWidthDeg: 2.93,
     fovHeightDeg: 1.65,
+    wideFovWidthDeg: 44.8,
+    wideFovHeightDeg: 26.1,
     exposures: BASE_EXPOSURES_D3,
     gains: GAINS_D3_MINI,
     wideExposures: WIDE_EXPOSURES_D3,
@@ -380,6 +386,8 @@ export const DWARF_MODELS: Record<DwarfModelKey, DwarfModelProfile> = {
     wideAstro: false,
     fovWidthDeg: 3.19,
     fovHeightDeg: 1.79,
+    wideFovWidthDeg: 48.0,
+    wideFovHeightDeg: 28.0,
     exposures: BASE_EXPOSURES_D2,
     gains: GAINS_D2,
     wideExposures: WIDE_EXPOSURES_D2,
