@@ -17,13 +17,16 @@ import {
   Layers,
   Loader2,
   Lock,
+  Orbit,
   Maximize2,
   Play,
   Power,
   RefreshCw,
   RotateCcw,
   Sliders,
+  Sparkles,
   Square,
+  Sun,
   Target,
   Telescope,
   Thermometer,
@@ -47,12 +50,12 @@ import { DwarfJoystickPad } from './DwarfJoystickPad';
 import { DwarfLiveMonitorView } from './DwarfLiveMonitorView';
 import { DwarfManualFocusPad } from './DwarfManualFocusPad';
 
-const FLOATING_MODES: Array<{ key: DwarfShootingModeKey; label: string }> = [
-  { key: 'general', label: '일반' },
-  { key: 'deep_sky', label: '딥스카이' },
-  { key: 'solar_system', label: '태양계' },
-  { key: 'milky_way', label: '은하수' },
-  { key: 'star_trails', label: '별궤적' },
+const FLOATING_MODES: Array<{ key: DwarfShootingModeKey; label: string; Icon: typeof Camera }> = [
+  { key: 'general', label: '일반', Icon: Camera },
+  { key: 'deep_sky', label: '딥스카이', Icon: Telescope },
+  { key: 'solar_system', label: '태양계', Icon: Sun },
+  { key: 'milky_way', label: '은하수', Icon: Sparkles },
+  { key: 'star_trails', label: '별궤적', Icon: Orbit },
 ];
 
 const FLOATING_GENERAL_SUBS: Array<{ key: DwarfGeneralSubMode; label: string }> = [
@@ -800,11 +803,13 @@ export function DwarfFloatingWindow({
                     aria-selected={active}
                     disabled={Boolean(busyAction)}
                     onClick={() => void dwarf.selectShootingMode(m.key)}
-                    className={`py-1 text-[9.5px] font-semibold cursor-pointer whitespace-nowrap disabled:opacity-50 ${
+                    title={m.label}
+                    aria-label={m.label}
+                    className={`py-1.5 flex items-center justify-center cursor-pointer disabled:opacity-50 ${
                       idx > 0 ? `border-l ${ui.border}` : ''
                     } ${active ? ui.buttonActive : ui.buttonIdle}`}
                   >
-                    {m.label}
+                    <m.Icon className="w-3.5 h-3.5" aria-hidden="true" />
                   </button>
                 );
               })}
