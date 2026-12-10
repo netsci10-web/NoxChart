@@ -17,13 +17,16 @@ import {
   Layers,
   Loader2,
   Lock,
+  Orbit,
   Maximize2,
   Play,
   Power,
   RefreshCw,
   RotateCcw,
   Sliders,
+  Sparkles,
   Square,
+  Sun,
   Target,
   Telescope,
   Thermometer,
@@ -47,12 +50,12 @@ import { DwarfJoystickPad } from './DwarfJoystickPad';
 import { DwarfLiveMonitorView } from './DwarfLiveMonitorView';
 import { DwarfManualFocusPad } from './DwarfManualFocusPad';
 
-const FLOATING_MODES: Array<{ key: DwarfShootingModeKey; label: string }> = [
-  { key: 'general', label: '일반' },
-  { key: 'deep_sky', label: '딥스카이' },
-  { key: 'solar_system', label: '태양계' },
-  { key: 'milky_way', label: '은하수' },
-  { key: 'star_trails', label: '별궤적' },
+const FLOATING_MODES: Array<{ key: DwarfShootingModeKey; label: string; Icon: typeof Camera }> = [
+  { key: 'general', label: '일반', Icon: Camera },
+  { key: 'deep_sky', label: '딥스카이', Icon: Telescope },
+  { key: 'solar_system', label: '태양계', Icon: Sun },
+  { key: 'milky_way', label: '은하수', Icon: Sparkles },
+  { key: 'star_trails', label: '별궤적', Icon: Orbit },
 ];
 
 const FLOATING_GENERAL_SUBS: Array<{ key: DwarfGeneralSubMode; label: string }> = [
@@ -611,22 +614,23 @@ export function DwarfFloatingWindow({
           </div>
 
           {/* Step 1-2-3 Setup & Focus Controls */}
-          <div className="grid grid-cols-2 gap-1.5">
+          <div className="grid grid-cols-4 gap-1">
             <button
               type="button"
               disabled={!isConnected || Boolean(busyAction)}
               onClick={() => void dwarf.prepare(observer.lat, observer.lon)}
-              className={`px-2 py-1.5 border text-[10.5px] font-semibold flex items-center justify-center gap-1 cursor-pointer disabled:opacity-45 whitespace-nowrap ${
+              title="1. 위치·천문 준비"
+              className={`px-1 py-1.5 border text-[10px] min-w-0 font-semibold flex items-center justify-center gap-1 cursor-pointer disabled:opacity-45 whitespace-nowrap ${
                 status.preparedAt ? ui.buttonActive : ui.buttonIdle
               }`}
               style={{ borderRadius: '4px' }}
             >
               {busyAction === 'prepare' ? (
-                <Loader2 className="w-3 h-3 animate-spin" />
+                <Loader2 className="w-3 h-3 shrink-0 animate-spin" />
               ) : (
-                <CheckCircle2 className="w-3 h-3" />
+                <CheckCircle2 className="w-3 h-3 shrink-0" />
               )}
-              <span>1. 위치·천문 준비</span>
+              <span className="truncate">1. 위치 준비</span>
             </button>
 
             {status.calibrationState === 1 || status.calibrationState === 4 ? (
@@ -634,51 +638,55 @@ export function DwarfFloatingWindow({
                 type="button"
                 disabled={!isConnected}
                 onClick={() => void dwarf.stopCalibration()}
-                className={`px-2 py-1.5 border text-[10.5px] font-semibold flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap ${ui.buttonActive}`}
+              title="별 정렬 중단"
+                className={`px-1 py-1.5 border text-[10px] min-w-0 font-semibold flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap ${ui.buttonActive}`}
                 style={{ borderRadius: '4px' }}
               >
-                <Square className="w-3 h-3" />
-                <span>정렬 중단</span>
+                <Square className="w-3 h-3 shrink-0" />
+                <span className="truncate">정렬 중단</span>
               </button>
             ) : (
               <button
                 type="button"
                 disabled={!isConnected || Boolean(busyAction)}
                 onClick={() => void dwarf.startCalibration()}
-                className={`px-2 py-1.5 border text-[10.5px] font-semibold flex items-center justify-center gap-1 cursor-pointer disabled:opacity-45 whitespace-nowrap ${ui.buttonIdle}`}
+              title="2. 별 정렬"
+                className={`px-1 py-1.5 border text-[10px] min-w-0 font-semibold flex items-center justify-center gap-1 cursor-pointer disabled:opacity-45 whitespace-nowrap ${ui.buttonIdle}`}
                 style={{ borderRadius: '4px' }}
               >
-                <RefreshCw className="w-3 h-3" />
-                <span>2. 별 정렬</span>
+                <RefreshCw className="w-3 h-3 shrink-0" />
+                <span className="truncate">2. 별 정렬</span>
               </button>
             )}
 
             <button
               type="button"
               disabled={!isConnected || Boolean(busyAction)}
+              title={status.autofocusState === 1 ? 'AF 중단' : '3. 정밀 AF'}
               onClick={() =>
                 status.autofocusState === 1
                   ? void dwarf.stopAutofocus()
                   : void dwarf.runAutofocus(false)
               }
-              className={`px-2 py-1.5 border text-[10.5px] font-semibold flex items-center justify-center gap-1 cursor-pointer disabled:opacity-45 whitespace-nowrap ${
+              className={`px-1 py-1.5 border text-[10px] min-w-0 font-semibold flex items-center justify-center gap-1 cursor-pointer disabled:opacity-45 whitespace-nowrap ${
                 status.autofocusState === 1 ? ui.buttonActive : ui.buttonIdle
               }`}
               style={{ borderRadius: '4px' }}
             >
-              <Focus className="w-3 h-3" />
-              <span>{status.autofocusState === 1 ? 'AF 중단' : '3. 정밀 AF'}</span>
+              <Focus className="w-3 h-3 shrink-0" />
+              <span className="truncate">{status.autofocusState === 1 ? 'AF 중단' : '3. 정밀 AF'}</span>
             </button>
 
             <button
               type="button"
               disabled={!isConnected || Boolean(busyAction)}
               onClick={() => void dwarf.runAutofocus(true)}
-              className={`px-2 py-1.5 border text-[10.5px] font-semibold flex items-center justify-center gap-1 cursor-pointer disabled:opacity-45 whitespace-nowrap ${ui.buttonIdle}`}
+              title="빠른 AF (무한대)"
+              className={`px-1 py-1.5 border text-[10px] min-w-0 font-semibold flex items-center justify-center gap-1 cursor-pointer disabled:opacity-45 whitespace-nowrap ${ui.buttonIdle}`}
               style={{ borderRadius: '4px' }}
             >
-              <Focus className="w-3 h-3" />
-              <span>빠른 AF (무한대)</span>
+              <Focus className="w-3 h-3 shrink-0" />
+              <span className="truncate">빠른 AF</span>
             </button>
           </div>
 
@@ -795,11 +803,13 @@ export function DwarfFloatingWindow({
                     aria-selected={active}
                     disabled={Boolean(busyAction)}
                     onClick={() => void dwarf.selectShootingMode(m.key)}
-                    className={`py-1 text-[9.5px] font-semibold cursor-pointer whitespace-nowrap disabled:opacity-50 ${
+                    title={m.label}
+                    aria-label={m.label}
+                    className={`py-1.5 flex items-center justify-center cursor-pointer disabled:opacity-50 ${
                       idx > 0 ? `border-l ${ui.border}` : ''
                     } ${active ? ui.buttonActive : ui.buttonIdle}`}
                   >
-                    {m.label}
+                    <m.Icon className="w-3.5 h-3.5" aria-hidden="true" />
                   </button>
                 );
               })}
