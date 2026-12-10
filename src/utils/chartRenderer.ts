@@ -8604,17 +8604,54 @@ export function drawDwarfChartOverlay(
       nVec[0] * pHat[1] - nVec[1] * pHat[0],
     ];
 
-    const halfW = Math.tan(((Math.max(0.2, overlay.fovWidthDeg) / 2) * DEG2RAD));
-    const halfH = Math.tan(((Math.max(0.2, overlay.fovHeightDeg) / 2) * DEG2RAD));
+    // DWARF mini optics: Tele 150 mm ≈ 2.1°×1.2°, Wide 6.7 mm ≈ 45°×26° (16:9 sensors).
+    // The camera shown as Main in the live monitor gets the solid frame + label; the other
+    // camera is drawn as a thin dashed outline so both fields are visible on the chart.
+    const mainIsWide = overlay.mainChannel === 'wide';
+    const teleW = Math.max(0.2, overlay.fovWidthDeg);
+    const teleH = Math.max(0.2, overlay.fovHeightDeg);
+    const wideW = Math.max(5, overlay.wideFovWidthDeg ?? 45);
+    const wideH = Math.max(3, overlay.wideFovHeightDeg ?? 26);
+    const mainFovW = mainIsWide ? wideW : teleW;
+    const mainFovH = mainIsWide ? wideH : teleH;
+    const halfW = Math.tan((mainFovW / 2) * DEG2RAD);
+    const halfH = Math.tan((mainFovH / 2) * DEG2RAD);
 
-    const projectCorner = (sx: number, sy: number) => {
+    const projectFramePoint = (sx: number, sy: number, hw: number, hh: number) => {
       const v: [number, number, number] = [
-        pHat[0] + sx * halfW * eVec[0] + sy * halfH * nVec[0],
-        pHat[1] + sx * halfW * eVec[1] + sy * halfH * nVec[1],
-        pHat[2] + sx * halfW * eVec[2] + sy * halfH * nVec[2],
+        pHat[0] + sx * hw * eVec[0] + sy * hh * nVec[0],
+        pHat[1] + sx * hw * eVec[1] + sy * hh * nVec[1],
+        pHat[2] + sx * hw * eVec[2] + sy * hh * nVec[2],
       ];
       const { raDeg, decDeg } = vecToRaDec(v);
       return projectStereographicRaw(raDeg, decDeg, proj, -0.25);
+    };
+    const projectCorner = (sx: number, sy: number) => projectFramePoint(sx, sy, halfW, halfH);
+
+    // Sensor edges are straight in the camera's tangent plane but curve on the
+    // stereographic chart. Four corners joined by straight lines were fine for the 2° tele
+    // frame but visibly wrong for the 45° wide frame, so sample along each edge.
+    const traceFramePath = (hw: number, hh: number): boolean => {
+      const fovDeg = 2 * Math.atan(Math.max(hw, hh)) * RAD2DEG;
+      const n = fovDeg < 5 ? 1 : Math.min(24, Math.ceil(fovDeg / 2.5));
+      const edge: Array<[number, number]> = [];
+      for (let i = 0; i < n; i++) edge.push([-1 + (2 * i) / n, 1]);
+      for (let i = 0; i < n; i++) edge.push([1, 1 - (2 * i) / n]);
+      for (let i = 0; i < n; i++) edge.push([1 - (2 * i) / n, -1]);
+      for (let i = 0; i < n; i++) edge.push([-1, -1 + (2 * i) / n]);
+      const pts = edge.map(([sx, sy]) => projectFramePoint(sx, sy, hw, hh));
+      if (pts.some((pt) => !pt)) return false;
+      const maxJump = Math.max(width, height) * 1.5;
+      ctx.beginPath();
+      ctx.moveTo(pts[0]!.x, pts[0]!.y);
+      for (let i = 1; i <= pts.length; i++) {
+        const a = pts[i - 1]!;
+        const b = pts[i % pts.length]!;
+        if (Math.hypot(b.x - a.x, b.y - a.y) > maxJump) return false;
+        ctx.lineTo(b.x, b.y);
+      }
+      ctx.closePath();
+      return true;
     };
 
     const cTL = projectCorner(-1, 1);
@@ -8622,19 +8659,44 @@ export function drawDwarfChartOverlay(
     const cBR = projectCorner(1, -1);
     const cBL = projectCorner(-1, -1);
 
+    // Secondary (non-Main) camera frame: thin dashed outline with a small tag.
+    {
+      const secW = mainIsWide ? teleW : wideW;
+      const secH = mainIsWide ? teleH : wideH;
+      const sHw = Math.tan((secW / 2) * DEG2RAD);
+      const sHh = Math.tan((secH / 2) * DEG2RAD);
+      const sTL = projectFramePoint(-1, 1, sHw, sHh);
+      const sBR = projectFramePoint(1, -1, sHw, sHh);
+      const sizePx = sTL && sBR ? Math.hypot(sBR.x - sTL.x, sBR.y - sTL.y) : 0;
+      if (sTL && sBR && sizePx >= 10 && sizePx < Math.hypot(width, height) * 6) {
+        ctx.save();
+        if (traceFramePath(sHw, sHh)) {
+          ctx.strokeStyle = frameColor;
+          ctx.globalAlpha = 0.55;
+          ctx.lineWidth = 1.1;
+          ctx.setLineDash([5, 4]);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          const secTag = `${mainIsWide ? '망원' : '광각'} ${secW.toFixed(secW < 10 ? 1 : 0)}°×${secH.toFixed(secH < 10 ? 1 : 0)}°`;
+          ctx.font = '600 9.5px "IBM Plex Mono", "Pretendard", sans-serif';
+          ctx.globalAlpha = 0.85;
+          ctx.fillStyle = frameColor;
+          ctx.textBaseline = 'bottom';
+          const tx = Math.max(4, Math.min(width - 90, sTL.x + 3));
+          const ty = Math.max(12, Math.min(height - 4, sTL.y - 2));
+          ctx.fillText(secTag, tx, ty);
+        }
+        ctx.restore();
+      }
+    }
+
     ctx.save();
     if (cTL && cTR && cBR && cBL) {
       const boxW = Math.hypot(cTR.x - cTL.x, cTR.y - cTL.y);
       const boxH = Math.hypot(cBL.x - cTL.x, cBL.y - cTL.y);
 
-      if (boxW >= 8 && boxH >= 6) {
+      if (boxW >= 8 && boxH >= 6 && traceFramePath(halfW, halfH)) {
         // Translucent sensor footprint fill
-        ctx.beginPath();
-        ctx.moveTo(cTL.x, cTL.y);
-        ctx.lineTo(cTR.x, cTR.y);
-        ctx.lineTo(cBR.x, cBR.y);
-        ctx.lineTo(cBL.x, cBL.y);
-        ctx.closePath();
         ctx.fillStyle = frameColor;
         ctx.globalAlpha = isActiveSlew ? 0.14 : 0.08;
         ctx.fill();
@@ -8684,9 +8746,9 @@ export function drawDwarfChartOverlay(
         ? overlay.activeTargetName
           ? `추적 중 · ${overlay.activeTargetName}`
           : '추적 중'
-        : `${overlay.fovWidthDeg.toFixed(2)}°×${overlay.fovHeightDeg.toFixed(2)}°`;
+        : `${mainFovW.toFixed(mainFovW < 10 ? 2 : 1)}°×${mainFovH.toFixed(mainFovH < 10 ? 2 : 1)}°`;
       const simTag = overlay.isSimulated ? '[SIM] ' : '';
-      const fullTag = `${simTag}${overlay.modelName} · ${stateSuffix}`;
+      const fullTag = `${simTag}${overlay.modelName} ${mainIsWide ? '광각' : '망원'} · ${stateSuffix}`;
 
       ctx.globalAlpha = 1;
       ctx.font = '600 10.5px "IBM Plex Mono", "Pretendard", sans-serif';

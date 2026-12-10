@@ -323,8 +323,13 @@ export interface DwarfChartOverlayState {
   connected: boolean;
   isSimulated?: boolean;
   modelName: string;
-  fovWidthDeg: number;
+  fovWidthDeg: number; // Tele sensor field (DWARF mini ≈ 2.1° × 1.2°)
   fovHeightDeg: number;
+  /** Wide sensor field (DWARF mini 6.7 mm ≈ 45° × 26°). */
+  wideFovWidthDeg?: number;
+  wideFovHeightDeg?: number;
+  /** Camera shown as Main in the live monitor; its frame is drawn prominently. */
+  mainChannel?: 'tele' | 'wide';
   pointingRaDeg: number;
   pointingDecDeg: number;
   gotoState: number;
