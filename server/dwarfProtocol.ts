@@ -25,6 +25,7 @@ export interface DwarfModelProfile {
   key: DwarfModelKey;
   name: string;
   deviceId: number;
+  clientId: string;
   libraryType: '5' | '3' | '2';
   header: {
     majorVersion: number;
@@ -82,9 +83,10 @@ export const DWARF_CMD = {
   CAMERA_TELE_SET_GAIN_MODE: 10011,
   CAMERA_TELE_SET_GAIN: 10013,
   CAMERA_TELE_SET_IRCUT: 10015,
-  CAMERA_TELE_START_TIMELAPSE: 10025,
-  CAMERA_TELE_STOP_TIMELAPSE: 10026,
+  CAMERA_TELE_START_TIMELAPSE: 10033,
+  CAMERA_TELE_STOP_TIMELAPSE: 10034,
   CAMERA_TELE_GET_ALL_PARAMS: 10035,
+  CAMERA_TELE_SET_PREVIEW_QUALITY: 10050,
   CAMERA_WIDE_OPEN_CAMERA: 12000,
   CAMERA_WIDE_CLOSE_CAMERA: 12001,
   CAMERA_WIDE_SET_EXP_MODE: 12002,
@@ -93,9 +95,11 @@ export const DWARF_CMD = {
   CAMERA_WIDE_PHOTOGRAPH: 12022,
   CAMERA_WIDE_BURST: 12023,
   CAMERA_WIDE_STOP_BURST: 12024,
-  CAMERA_WIDE_GET_ALL_PARAMS: 12026,
-  CAMERA_WIDE_START_TIMELAPSE: 12027,
-  CAMERA_WIDE_STOP_TIMELAPSE: 12028,
+  CAMERA_WIDE_START_TIMELAPSE: 12025,
+  CAMERA_WIDE_STOP_TIMELAPSE: 12026,
+  CAMERA_WIDE_START_RECORD: 12030,
+  CAMERA_WIDE_STOP_RECORD: 12031,
+  CAMERA_WIDE_SET_PREVIEW_QUALITY: 12036,
 
   ASTRO_START_CALIBRATION: 11000,
   ASTRO_STOP_CALIBRATION: 11001,
@@ -110,15 +114,22 @@ export const DWARF_CMD = {
   ASTRO_START_ONE_CLICK_GOTO_DSO: 11013,
   ASTRO_START_ONE_CLICK_GOTO_SOLAR_SYSTEM: 11014,
   ASTRO_STOP_ONE_CLICK_GOTO: 11015,
+  ASTRO_START_WIDE_CAPTURE_LIVE_STACKING: 11016,
+  ASTRO_STOP_WIDE_CAPTURE_LIVE_STACKING: 11017,
+  ASTRO_START_EQ_SOLVING: 11018,
+  ASTRO_STOP_EQ_SOLVING: 11019,
+  ASTRO_WIDE_GO_LIVE: 11020,
   ASTRO_START_CAPTURE_RAW_DARK_WITH_PARAM: 11021,
   ASTRO_STOP_CAPTURE_RAW_DARK_WITH_PARAM: 11022,
   ASTRO_GET_DARK_FRAME_LIST: 11023,
   ASTRO_START_CAPTURE_WIDE_RAW_DARK_WITH_PARAM: 11025,
   ASTRO_STOP_CAPTURE_WIDE_RAW_DARK_WITH_PARAM: 11026,
   ASTRO_GET_WIDE_DARK_FRAME_LIST: 11027,
+  ASTRO_CONTINUE_SHOOTING: 11050,
 
   SYSTEM_SET_TIME: 13000,
   SYSTEM_SET_TIME_ZONE: 13001,
+  SYSTEM_SET_MASTERLOCK: 13004,
   SYSTEM_SET_LOCATION: 13010,
 
   RGB_POWER_OPEN_RGB: 13500,
@@ -156,10 +167,15 @@ export const DWARF_CMD = {
   NOTIFY_STATE_ASTRO_TRACKING: 15212,
   NOTIFY_RGB_STATE: 15221,
   NOTIFY_POWER_IND_STATE: 15222,
+  NOTIFY_WS_HOST_SLAVE_MODE: 15223,
   NOTIFY_STATE_ASTRO_TRACKING_SPECIAL: 15228,
   NOTIFY_POWER_OFF: 15229,
   NOTIFY_STATE_ASTRO_ONE_CLICK_GOTO: 15233,
+  NOTIFY_STATE_WIDE_CAPTURE_RAW_LIVE_STACKING: 15236,
+  NOTIFY_PROGRESS_WIDE_CAPTURE_RAW_LIVE_STACKING: 15237,
+  NOTIFY_EQ_SOLVING_STATE: 15239,
   NOTIFY_TEMPERATURE: 15243,
+  NOTIFY_STATE_CAPTURE_WIDE_RAW_DARK: 15247,
   NOTIFY_CALIBRATION_RESULT: 15256,
   NOTIFY_FOCUS_POSITION: 15257,
   NOTIFY_BODY_STATUS: 15262,
@@ -185,9 +201,10 @@ export const PARAM_ID = {
   ASTRO_STACK_COUNT_TELE: 0x0202000000000010n,
   ASTRO_STACK_BINNING: 0x020100000000001en,
   ASTRO_STACK_FORMAT: 0x0202f0000000000fn,
-  ASTRO_EXPOSURE_WIDE: 0x0202000000000001n,
-  ASTRO_GAIN_WIDE: 0x0202000000000002n,
-  ASTRO_STACK_COUNT_WIDE: 0x0202000000000010n,
+  // Wide camera bitmask: mode=2(ASTRO), category=1(OPTICAL)/2(CAPTURE), cameraId=1(WIDE)
+  ASTRO_EXPOSURE_WIDE: 0x0201100000000001n,
+  ASTRO_GAIN_WIDE: 0x0201100000000002n,
+  ASTRO_STACK_COUNT_WIDE: 0x0202100000000010n,
 } as const;
 
 export const SOLAR_SYSTEM_TARGET: Record<string, number> = {
@@ -287,6 +304,7 @@ export const DWARF_MODELS: Record<DwarfModelKey, DwarfModelProfile> = {
     key: 'dwarfmini',
     name: 'DWARF mini',
     deviceId: 4,
+    clientId: '0000DAF4-0000-1000-8000-00805F9B34FB',
     libraryType: '5',
     header: { majorVersion: 1, minorVersion: 20, deviceId: 4 },
     filters: [
@@ -298,8 +316,8 @@ export const DWARF_MODELS: Record<DwarfModelKey, DwarfModelProfile> = {
     pitchClosed: null,
     rotationCenter: null,
     wideAstro: true,
-    fovWidthDeg: 2.15,
-    fovHeightDeg: 1.21,
+    fovWidthDeg: 2.14,
+    fovHeightDeg: 1.22,
     exposures: BASE_EXPOSURES_MINI,
     gains: GAINS_D3_MINI,
     wideExposures: WIDE_EXPOSURES_MINI,
@@ -309,8 +327,9 @@ export const DWARF_MODELS: Record<DwarfModelKey, DwarfModelProfile> = {
     key: 'dwarf3',
     name: 'DWARF 3',
     deviceId: 2,
+    clientId: '0000DAF3-0000-1000-8000-00805F9B34FB',
     libraryType: '3',
-    header: { majorVersion: 1, minorVersion: 7, deviceId: 2 },
+    header: { majorVersion: 1, minorVersion: 20, deviceId: 4 },
     filters: [
       { key: 'vis', label: 'VIS 필터', index: 0 },
       { key: 'astro', label: 'Astro 필터', index: 1 },
@@ -332,6 +351,7 @@ export const DWARF_MODELS: Record<DwarfModelKey, DwarfModelProfile> = {
     key: 'dwarf2',
     name: 'DWARF II',
     deviceId: 1,
+    clientId: '0000DAF2-0000-1000-8000-00805F9B34FB',
     libraryType: '2',
     header: { majorVersion: 1, minorVersion: 20, deviceId: 4 },
     filters: [
@@ -407,8 +427,12 @@ export function translateDwarfError(code: number): string {
       return '먼저 대상에 GoTo로 도입·추적한 뒤 촬영을 시작하세요 (-11513)';
     case -11515:
       return '캘리브레이션 중 별 인식이 연속 실패했습니다 (-11515)';
+    case -11516:
+      return 'EQ 극축 정렬 계산에 실패했습니다 — 맑은 하늘에서 다시 시도해 주세요 (-11516)';
     case -11526:
       return '과다 노출 경고가 감지되었습니다 (-11526)';
+    case -11527:
+      return '현재 구도·모드에서 노출 시간이 너무 깁니다 (-11527)';
     case -11528:
       return '적도의(EQ) 모드가 필요합니다 (-11528)';
     case -11529:
@@ -417,6 +441,9 @@ export function translateDwarfError(code: number): string {
       return '다크프레임 온도와 현재 센서 온도가 다릅니다 (-11530)';
     case -11531:
       return '태양 또는 달을 인식하지 못했습니다 (-11531)';
+    case -11532:
+    case -11533:
+      return `가이딩/추적 보정에 실패했습니다 (${code})`;
     case -14511:
       return '적도의(EQ) 모드에서는 회전축 리셋이 잠겨 있습니다 (-14511)';
     case -14518:
@@ -428,6 +455,8 @@ export function translateDwarfError(code: number): string {
       return '천문 자동 초점(Slow) 실패 — 구름이 있거나 별이 부족합니다 (-15100)';
     case -15101:
       return '빠른 자동 초점 실패 — 먼저 정밀(Slow) 자동 초점을 1회 실행해 주세요 (-15101)';
+    case -16600:
+      return '다른 전역 작업이 실행 중이어서 요청을 처리할 수 없습니다 (-16600)';
     case -16602:
       return '현재 상태에서는 촬영 모드 전환이 거절되었습니다 (-16602)';
     default:
@@ -629,7 +658,12 @@ export function encodeReqSetLocation(latitude: number, longitude: number, altitu
     fieldDouble(1, latitude, true),
     fieldDouble(2, longitude, true),
     fieldDouble(3, altitude, true),
+    fieldVarint(8, true, true),
   ]);
+}
+
+export function encodeReqSetMasterLock(lock: boolean): Buffer {
+  return fieldVarint(1, lock, true);
 }
 
 export function encodeReqSwitchShootingMode(mode: number): Buffer {
@@ -639,6 +673,11 @@ export function encodeReqSwitchShootingMode(mode: number): Buffer {
 export function encodeReqEnterCamera(encodeType = 1): Buffer {
   const clientParams = fieldVarint(1, encodeType, true);
   return fieldBytes(3, clientParams);
+}
+
+/** ReqSetPreviewQuality (10050 Tele / 12036 Wide): uint32 level = 1 (1 = standard live stream) */
+export function encodeReqSetPreviewQuality(level = 1): Buffer {
+  return fieldVarint(1, level, true);
 }
 
 /** ReqOpenCamera: field 1 = binning (bool), field 2 = rtsp_encode_type (0=H264, 1=MJPEG) */
@@ -651,6 +690,22 @@ export function encodeReqOpenCamera(binning = false, rtspEncodeType = 1): Buffer
 
 export function encodeReqSingleInt(value: number): Buffer {
   return fieldVarint(1, value, true);
+}
+
+/** ReqStartCalibration (3, 11000): double lon = 1; double lat = 2; */
+export function encodeReqStartCalibration(lon: number, lat: number): Buffer {
+  return Buffer.concat([
+    fieldDouble(1, lon, true),
+    fieldDouble(2, lat, true),
+  ]);
+}
+
+/** ReqStartEqSolving (3, 11018): double lon = 1; double lat = 2; */
+export function encodeReqStartEqSolving(lon: number, lat: number): Buffer {
+  return Buffer.concat([
+    fieldDouble(1, lon, true),
+    fieldDouble(2, lat, true),
+  ]);
 }
 
 export function encodeReqSwitchShootingTech(tech: number): Buffer {
@@ -696,6 +751,44 @@ export function encodeReqGotoSolarSystem(
   ]);
 }
 
+export function encodeReqOneClickGotoDso(
+  raHours: number,
+  decDeg: number,
+  targetName: string,
+  lon: number,
+  lat: number,
+  shootingMode = 2,
+  gotoOnly = false
+): Buffer {
+  return Buffer.concat([
+    fieldDouble(1, raHours, true),
+    fieldDouble(2, decDeg, true),
+    fieldString(3, targetName),
+    fieldDouble(4, lon, true),
+    fieldDouble(5, lat, true),
+    fieldVarint(6, shootingMode, true),
+    fieldVarint(7, gotoOnly, true),
+  ]);
+}
+
+export function encodeReqOneClickGotoSolarSystem(
+  index: number,
+  lon: number,
+  lat: number,
+  targetName: string,
+  shootingMode = 8,
+  forceStart = false
+): Buffer {
+  return Buffer.concat([
+    fieldVarint(1, index, true),
+    fieldDouble(2, lon, true),
+    fieldDouble(3, lat, true),
+    fieldString(4, targetName),
+    fieldVarint(5, shootingMode, true),
+    fieldVarint(6, forceStart, true),
+  ]);
+}
+
 export function encodeReqSetExposureOrGain(paramId: bigint, value: number, mode = 1): Buffer {
   return Buffer.concat([
     fieldVarint(1, paramId),
@@ -716,6 +809,10 @@ export function encodeReqCaptureRawLiveStacking(irIndex: number, forceStart = tr
     fieldVarint(1, irIndex, true),
     fieldVarint(2, forceStart, true),
   ]);
+}
+
+export function encodeReqCaptureWideRawLiveStacking(forceStart = true): Buffer {
+  return fieldVarint(1, forceStart, true);
 }
 
 export function encodeReqCaptureDarkFrameWithParam(

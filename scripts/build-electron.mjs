@@ -18,7 +18,7 @@ await build({
   format: 'esm',
   target: 'node20',
   sourcemap: false,
-  external: ['express', '@google/genai', 'vite', 'dotenv', 'ws'],
+  external: ['express', '@google/genai', 'vite', 'dotenv', 'ws', 'ffmpeg-static'],
   banner: {
     js: '// Bundled NoxChart embedded Express server for Electron desktop packaging\n',
   },

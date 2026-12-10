@@ -138,13 +138,25 @@ export interface DwarfTelemetrySnapshot {
   calibrationState: number;
   calibrationAzi: number | null;
   calibrationAlt: number | null;
+  eqSolvingState: number;
+  eqAziErrDeg: number | null;
+  eqAltErrDeg: number | null;
   autofocusState: number;
   gotoState: number;
+  oneClickGotoActive: boolean;
+  oneClickGotoPhase: string | null;
   trackingState: number;
   captureState: number;
+  activeCaptureChannel: 'tele' | 'wide' | null;
+  captureWarningCode: number | null;
+  captureWarningMessage: string | null;
   darkCaptureState: number;
   darkProgressPct: number | null;
   darkRemainingSec: number | null;
+  rgbLightOn: boolean | null;
+  powerIndOn: boolean | null;
+  hostLock: boolean | null;
+  hostSlaveMode: number | null;
 
   activeTargetName: string | null;
   stackedCount: number;
@@ -156,6 +168,8 @@ export interface DwarfTelemetrySnapshot {
     gain: number;
     filterKey: string;
     stackCount: number;
+    binning?: '1x1' | '2x2';
+    stackFormat?: 'fits' | 'tiff';
   } | null;
   lastWideCaptureParams: {
     exposureName: string;
@@ -189,6 +203,8 @@ export interface DwarfControllerPrefs {
   gain: number;
   filterKey: 'vis' | 'astro' | 'duo';
   stackCount: number;
+  binning: '1x1' | '2x2';
+  stackFormat: 'fits' | 'tiff';
   wideExposure: string;
   wideExpMode: DwarfExposureMode;
   wideGain: number;
@@ -213,6 +229,8 @@ const DEFAULT_PREFS: DwarfControllerPrefs = {
   gain: 120,
   filterKey: 'astro',
   stackCount: 100,
+  binning: '1x1',
+  stackFormat: 'fits',
   wideExposure: '1/30',
   wideExpMode: 'auto',
   wideGain: 120,
@@ -318,13 +336,25 @@ const INITIAL_STATUS: DwarfTelemetrySnapshot = {
   calibrationState: 0,
   calibrationAzi: null,
   calibrationAlt: null,
+  eqSolvingState: 0,
+  eqAziErrDeg: null,
+  eqAltErrDeg: null,
   autofocusState: 0,
   gotoState: 0,
+  oneClickGotoActive: false,
+  oneClickGotoPhase: null,
   trackingState: 0,
   captureState: 0,
+  activeCaptureChannel: null,
+  captureWarningCode: null,
+  captureWarningMessage: null,
   darkCaptureState: 0,
   darkProgressPct: null,
   darkRemainingSec: null,
+  rgbLightOn: null,
+  powerIndOn: null,
+  hostLock: null,
+  hostSlaveMode: null,
   activeTargetName: null,
   stackedCount: 0,
   currentFrameCount: 0,
@@ -407,6 +437,8 @@ function loadPrefs(): DwarfControllerPrefs {
         Number.isFinite(parsed.stackCount) && Number(parsed.stackCount) >= 1
           ? Math.min(999, Math.round(Number(parsed.stackCount)))
           : DEFAULT_PREFS.stackCount,
+      binning: parsed.binning === '2x2' ? '2x2' : '1x1',
+      stackFormat: parsed.stackFormat === 'tiff' ? 'tiff' : 'fits',
       wideExposure:
         typeof parsed.wideExposure === 'string' && parsed.wideExposure
           ? parsed.wideExposure
@@ -762,6 +794,8 @@ export function useDwarfController(
             gain: prefs.gain,
             filterKey: prefs.filterKey,
             stackCount: prefs.stackCount,
+            binning: prefs.binning,
+            stackFormat: prefs.stackFormat,
           },
           wideParams: {
             exposure: prefs.wideExposure,
@@ -818,6 +852,8 @@ export function useDwarfController(
       prefs.gain,
       prefs.filterKey,
       prefs.stackCount,
+      prefs.binning,
+      prefs.stackFormat,
       prefs.wideExposure,
       prefs.wideExpMode,
       prefs.wideGain,
@@ -853,6 +889,8 @@ export function useDwarfController(
             gain: prefs.gain,
             filterKey: prefs.filterKey,
             stackCount: prefs.stackCount,
+            binning: prefs.binning,
+            stackFormat: prefs.stackFormat,
           },
           wideParams: {
             exposure: prefs.wideExposure,
@@ -880,6 +918,8 @@ export function useDwarfController(
       prefs.gain,
       prefs.filterKey,
       prefs.stackCount,
+      prefs.binning,
+      prefs.stackFormat,
       prefs.wideExposure,
       prefs.wideExpMode,
       prefs.wideGain,
@@ -916,6 +956,8 @@ export function useDwarfController(
           gain: prefs.gain,
           filterKey: prefs.filterKey,
           stackCount: prefs.stackCount,
+          binning: prefs.binning,
+          stackFormat: prefs.stackFormat,
         },
         wideParams: {
           exposure: prefs.wideExposure,
@@ -943,6 +985,8 @@ export function useDwarfController(
     prefs.gain,
     prefs.filterKey,
     prefs.stackCount,
+    prefs.binning,
+    prefs.stackFormat,
     prefs.wideExposure,
     prefs.wideExpMode,
     prefs.wideGain,
@@ -1140,6 +1184,64 @@ export function useDwarfController(
     return Boolean(await callApi('gotoStop', '/api/dwarf/goto/stop', { method: 'POST' }));
   }, [callApi]);
 
+  const oneClickGotoTarget = useCallback(
+    async (payload: {
+      name: string;
+      raHours: number;
+      decDeg: number;
+      solarSystemId?: string;
+      lat?: number;
+      lon?: number;
+    }) => {
+      const ctx = connectContextRef.current;
+      const res = await callApi('oneClickGoto', '/api/dwarf/goto/one-click', {
+        method: 'POST',
+        body: JSON.stringify({
+          ...payload,
+          lat: payload.lat ?? ctx?.lat,
+          lon: payload.lon ?? ctx?.lon,
+        }),
+      });
+      if (res?.ok) {
+        setActionNotice({
+          type: 'ok',
+          text: `${payload.name} 원클릭 GoTo (별 정렬 + 도입)를 시작했습니다.`,
+        });
+      }
+      return Boolean(res?.ok);
+    },
+    [callApi]
+  );
+
+  const startEqSolving = useCallback(
+    async (lat?: number, lon?: number) => {
+      const ctx = connectContextRef.current;
+      const res = await callApi('eqStart', '/api/dwarf/eq/start', {
+        method: 'POST',
+        body: JSON.stringify({
+          lat: lat ?? ctx?.lat,
+          lon: lon ?? ctx?.lon,
+        }),
+      });
+      if (res?.ok) {
+        setActionNotice({
+          type: 'ok',
+          text: 'EQ 극축 정렬(Polar Alignment) 오차 측정을 시작했습니다.',
+        });
+      }
+      return Boolean(res?.ok);
+    },
+    [callApi]
+  );
+
+  const stopEqSolving = useCallback(async () => {
+    const res = await callApi('eqStop', '/api/dwarf/eq/stop', { method: 'POST' });
+    if (res?.ok) {
+      setActionNotice({ type: 'ok', text: 'EQ 극축 정렬 측정을 중단했습니다.' });
+    }
+    return Boolean(res?.ok);
+  }, [callApi]);
+
   const applyCaptureParams = useCallback(
     async (override?: {
       exposure?: string;
@@ -1147,12 +1249,16 @@ export function useDwarfController(
       gain?: number;
       filterKey?: string;
       stackCount?: number;
+      binning?: '1x1' | '2x2';
+      stackFormat?: 'fits' | 'tiff';
     }) => {
       const exposure = override?.exposure ?? prefs.exposure;
       const expMode = override?.expMode ?? prefs.teleExpMode;
       const gain = override?.gain ?? prefs.gain;
       const filterKey = override?.filterKey ?? prefs.filterKey;
       const stackCount = override?.stackCount ?? prefs.stackCount;
+      const binning = override?.binning ?? prefs.binning;
+      const stackFormat = override?.stackFormat ?? prefs.stackFormat;
       const res = await callApi('params', '/api/dwarf/capture/params', {
         method: 'POST',
         body: JSON.stringify({
@@ -1162,18 +1268,29 @@ export function useDwarfController(
           gain,
           filterKey,
           stackCount,
+          binning,
+          stackFormat,
         }),
       });
       if (res?.ok) {
         setTeleRefreshToken((t) => t + 1);
         setActionNotice({
           type: 'ok',
-          text: `망원(롱포커스) 파라미터 적용: ${expMode === 'auto' ? 'AE(자동)' : `${exposure}s`} · G${gain} · ${stackCount}장`,
+          text: `망원(롱포커스) 파라미터 적용: ${expMode === 'auto' ? 'AE(자동)' : `${exposure}s`} · G${gain} · ${stackCount}장 · ${binning} · ${stackFormat.toUpperCase()}`,
         });
       }
       return Boolean(res?.ok);
     },
-    [callApi, prefs.exposure, prefs.teleExpMode, prefs.filterKey, prefs.gain, prefs.stackCount]
+    [
+      callApi,
+      prefs.exposure,
+      prefs.teleExpMode,
+      prefs.filterKey,
+      prefs.gain,
+      prefs.stackCount,
+      prefs.binning,
+      prefs.stackFormat,
+    ]
   );
 
   const applyWideCaptureParams = useCallback(
@@ -1220,6 +1337,8 @@ export function useDwarfController(
           gain: prefs.gain,
           filterKey: prefs.filterKey,
           stackCount: prefs.stackCount,
+          binning: prefs.binning,
+          stackFormat: prefs.stackFormat,
         },
         wide: {
           exposure: prefs.wideExposure,
@@ -1245,6 +1364,8 @@ export function useDwarfController(
     prefs.gain,
     prefs.filterKey,
     prefs.stackCount,
+    prefs.binning,
+    prefs.stackFormat,
     prefs.wideExposure,
     prefs.wideExpMode,
     prefs.wideGain,
@@ -1287,6 +1408,8 @@ export function useDwarfController(
         gain: applied?.gain ?? prefs.gain,
         filterKey: applied?.filterKey ?? prefs.filterKey,
         stackCount: applied?.stackCount ?? prefs.stackCount,
+        binning: applied?.binning ?? prefs.binning,
+        stackFormat: applied?.stackFormat ?? prefs.stackFormat,
       });
     },
     [
@@ -1296,6 +1419,8 @@ export function useDwarfController(
       prefs.gain,
       prefs.filterKey,
       prefs.stackCount,
+      prefs.binning,
+      prefs.stackFormat,
       prefs.wideExposure,
       prefs.wideGain,
       prefs.wideStackCount,
@@ -1484,8 +1609,8 @@ export function useDwarfController(
           photo: `${chLabel} 사진 1매 촬영 완료`,
           burst_start: `${chLabel} 연사(Burst) 촬영을 시작했습니다.`,
           burst_stop: `${chLabel} 연사(Burst) 촬영을 중지했습니다.`,
-          record_start: '망원 1080p 동영상 녹화를 시작했습니다.',
-          record_stop: '망원 동영상 녹화를 중지하고 저장했습니다.',
+          record_start: `${chLabel} 1080p 동영상 녹화를 시작했습니다.`,
+          record_stop: `${chLabel} 동영상 녹화를 중지하고 저장했습니다.`,
           timelapse_start: `${chLabel} 타임랩스 촬영을 시작했습니다.`,
           timelapse_stop: `${chLabel} 타임랩스 촬영을 중지했습니다.`,
         };
@@ -1547,6 +1672,69 @@ export function useDwarfController(
     }
     return Boolean(res?.ok);
   }, [callApi]);
+
+  const continueCapture = useCallback(async () => {
+    const res = await callApi('captureContinue', '/api/dwarf/capture/continue', {
+      method: 'POST',
+    });
+    if (res?.ok) {
+      setActionNotice({ type: 'ok', text: '경고를 무시하고 라이브 스태킹 촬영을 계속 진행합니다.' });
+    }
+    return Boolean(res?.ok);
+  }, [callApi]);
+
+  const setRgbLight = useCallback(
+    async (on: boolean) => {
+      const res = await callApi('deviceRgb', '/api/dwarf/device/rgb', {
+        method: 'POST',
+        body: JSON.stringify({ on }),
+      });
+      if (res?.ok) {
+        setActionNotice({
+          type: 'ok',
+          text: on ? 'RGB 링 LED를 켰습니다.' : 'RGB 링 LED를 껐습니다.',
+        });
+      }
+      return Boolean(res?.ok);
+    },
+    [callApi]
+  );
+
+  const setPowerIndicator = useCallback(
+    async (on: boolean) => {
+      const res = await callApi('devicePowerInd', '/api/dwarf/device/power-ind', {
+        method: 'POST',
+        body: JSON.stringify({ on }),
+      });
+      if (res?.ok) {
+        setActionNotice({
+          type: 'ok',
+          text: on ? '본체 전원 표시 LED를 켰습니다.' : '본체 전원 표시 LED를 껐습니다.',
+        });
+      }
+      return Boolean(res?.ok);
+    },
+    [callApi]
+  );
+
+  const setMasterLock = useCallback(
+    async (lock: boolean) => {
+      const res = await callApi('deviceMasterLock', '/api/dwarf/device/master-lock', {
+        method: 'POST',
+        body: JSON.stringify({ lock }),
+      });
+      if (res?.ok) {
+        setActionNotice({
+          type: 'ok',
+          text: lock
+            ? '호스트 제어 잠금(Master Lock)을 설정했습니다.'
+            : '호스트 제어 잠금(Master Lock)을 해제했습니다.',
+        });
+      }
+      return Boolean(res?.ok);
+    },
+    [callApi]
+  );
 
   const listDarks = useCallback(
     async (wide = false) => {
@@ -1933,7 +2121,10 @@ export function useDwarfController(
     startManualFocus,
     stopManualFocus,
     gotoTarget,
+    oneClickGotoTarget,
     stopGoto,
+    startEqSolving,
+    stopEqSolving,
     applyCaptureParams,
     applyWideCaptureParams,
     applyBothCaptureParams,
@@ -1946,6 +2137,10 @@ export function useDwarfController(
     wideRefreshToken,
     startCapture,
     stopCapture,
+    continueCapture,
+    setRgbLight,
+    setPowerIndicator,
+    setMasterLock,
     listDarks,
     startDark,
     stopDark,

@@ -10398,7 +10398,10 @@ export default function App() {
               onStartManualFocus={dwarf.startManualFocus}
               onStopManualFocus={dwarf.stopManualFocus}
               onGotoTarget={dwarf.gotoTarget}
+              onOneClickGotoTarget={dwarf.oneClickGotoTarget}
               onStopGoto={dwarf.stopGoto}
+              onStartEqSolving={dwarf.startEqSolving}
+              onStopEqSolving={dwarf.stopEqSolving}
               onApplyCaptureParams={() => dwarf.applyCaptureParams()}
               onApplyWideCaptureParams={() => dwarf.applyWideCaptureParams()}
               onApplyBothCaptureParams={() => dwarf.applyBothCaptureParams()}
@@ -10411,6 +10414,10 @@ export default function App() {
               wideRefreshToken={dwarf.wideRefreshToken}
               onStartCapture={() => dwarf.startCapture()}
               onStopCapture={dwarf.stopCapture}
+              onContinueCapture={dwarf.continueCapture}
+              onSetRgbLight={dwarf.setRgbLight}
+              onSetPowerIndicator={dwarf.setPowerIndicator}
+              onSetMasterLock={dwarf.setMasterLock}
               onListDarks={dwarf.listDarks}
               onStartDark={dwarf.startDark}
               onStopDark={dwarf.stopDark}

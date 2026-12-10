@@ -20,6 +20,7 @@ import {
   encodeReqAstroAutoFocus,
   encodeReqCaptureDarkFrameWithParam,
   encodeReqCaptureRawLiveStacking,
+  encodeReqCaptureWideRawLiveStacking,
   encodeReqEnterCamera,
   encodeReqGotoDso,
   encodeReqGotoSolarSystem,
@@ -29,13 +30,19 @@ import {
   encodeReqMotorRunTo,
   encodeReqMotorServiceJoystick,
   encodeReqMotorStop,
+  encodeReqOneClickGotoDso,
+  encodeReqOneClickGotoSolarSystem,
   encodeReqOpenCamera,
   encodeReqSetExposureOrGain,
   encodeReqSetGeneralIntParam,
   encodeReqSetLocation,
+  encodeReqSetMasterLock,
+  encodeReqSetPreviewQuality,
   encodeReqSetTime,
   encodeReqSetTimezone,
   encodeReqSingleInt,
+  encodeReqStartCalibration,
+  encodeReqStartEqSolving,
   encodeReqSwitchShootingMode,
   encodeReqSwitchShootingTech,
   encodeWsPacket,
@@ -138,13 +145,26 @@ export interface DwarfTelemetrySnapshot {
   calibrationState: number; // 0 idle, 1 running, 2 stopping, 3 stopped, 4 plate solving
   calibrationAzi: number | null;
   calibrationAlt: number | null;
+  eqSolvingState: number; // 0 idle, 1 running, 2 stopping, 3 stopped
+  eqAziErrDeg: number | null;
+  eqAltErrDeg: number | null;
   autofocusState: number; // 0 idle, 1 running, 2 stopping, 3 stopped
   gotoState: number; // 0 idle, 1 running, 2 stopping, 3 stopped, 4 plate solving
+  oneClickGotoActive: boolean;
+  oneClickGotoPhase: string | null;
   trackingState: number; // 0 idle, 1 running, 2 stopping, 3 stopped
   captureState: number; // 0 idle, 1 running, 2 stopping, 3 stopped
+  activeCaptureChannel: 'tele' | 'wide' | null;
+  captureWarningCode: number | null;
+  captureWarningMessage: string | null;
   darkCaptureState: number;
   darkProgressPct: number | null;
   darkRemainingSec: number | null;
+
+  rgbLightOn: boolean | null;
+  powerIndOn: boolean | null;
+  hostLock: boolean | null;
+  hostSlaveMode: number | null;
 
   activeTargetName: string | null;
   stackedCount: number;
@@ -156,6 +176,8 @@ export interface DwarfTelemetrySnapshot {
     gain: number;
     filterKey: string;
     stackCount: number;
+    binning?: '1x1' | '2x2';
+    stackFormat?: 'fits' | 'tiff';
   } | null;
   lastWideCaptureParams: {
     exposureName: string;
@@ -247,6 +269,7 @@ interface PendingWaiter {
 const API_PORT = 8082;
 const WS_PORT = 9900;
 const STREAM_PORT = 8092;
+const STREAM_RTSP_PORT = 554;
 const CLOSE_DEVICE_OCCUPIED = 4409;
 const MAX_LOGS = 60;
 const DEG2RAD = Math.PI / 180;
@@ -368,6 +391,7 @@ export class DwarfScopeManager extends EventEmitter {
   private focusCancelToken = 0;
   private focusOpPromise: Promise<void> | null = null;
   private cameraOpenInFlight: Map<'tele' | 'wide', Promise<void>> = new Map();
+  private cameraOpenedAt: { tele: number; wide: number } = { tele: 0, wide: 0 };
   private lastConnectParams: {
     host: string;
     modelOverride?: DwarfModelKey;
@@ -382,6 +406,8 @@ export class DwarfScopeManager extends EventEmitter {
       gain?: number;
       filterKey?: string;
       stackCount?: number;
+      binning?: '1x1' | '2x2';
+      stackFormat?: 'fits' | 'tiff';
     };
     wideParams?: {
       exposure?: string;
@@ -396,6 +422,8 @@ export class DwarfScopeManager extends EventEmitter {
     gain?: number;
     filterKey?: string;
     stackCount?: number;
+    binning?: '1x1' | '2x2';
+    stackFormat?: 'fits' | 'tiff';
   } | null = null;
   private pendingInitWideParams: {
     exposure?: string;
@@ -414,7 +442,7 @@ export class DwarfScopeManager extends EventEmitter {
   private realMotorPollCounter = 0;
   private observerLat = 37.5665;
   private observerLon = 126.978;
-  private clientId = crypto.randomUUID();
+  private clientId: string = DWARF_MODELS.dwarfmini.clientId;
   private model: DwarfModelProfile = DWARF_MODELS.dwarfmini;
   private waiters: Set<PendingWaiter> = new Set();
   private logSeq = 1;
@@ -476,13 +504,25 @@ export class DwarfScopeManager extends EventEmitter {
       calibrationState: 0,
       calibrationAzi: null,
       calibrationAlt: null,
+      eqSolvingState: 0,
+      eqAziErrDeg: null,
+      eqAltErrDeg: null,
       autofocusState: 0,
       gotoState: 0,
+      oneClickGotoActive: false,
+      oneClickGotoPhase: null,
       trackingState: 0,
       captureState: 0,
+      activeCaptureChannel: null,
+      captureWarningCode: null,
+      captureWarningMessage: null,
       darkCaptureState: 0,
       darkProgressPct: null,
       darkRemainingSec: null,
+      rgbLightOn: null,
+      powerIndOn: null,
+      hostLock: null,
+      hostSlaveMode: null,
       activeTargetName: null,
       stackedCount: 0,
       currentFrameCount: 0,
@@ -529,6 +569,29 @@ export class DwarfScopeManager extends EventEmitter {
     if (num > 500_000) return Math.round(num / 1024); // KB -> MB
     if (/gb/i.test(keyHint) && num <= 2048) return Math.round(num * 1024);
     return Math.round(num);
+  }
+
+  /**
+   * DWARF firmware StorageInfo (15203 & 16405) reports available_size / total_size in GB
+   * (e.g. 54 / 64 on DWARF mini 64GB eMMC), whereas some builds report MB.
+   * When total <= 2048, values are unambiguously in GB and converted to canonical MB.
+   */
+  private normalizeFirmwareStoragePairMb(
+    availRaw: number,
+    totalRaw: number
+  ): { availMb: number; totalMb: number } | null {
+    if (!Number.isFinite(totalRaw) || totalRaw <= 0) return null;
+    const availSafe = Number.isFinite(availRaw) && availRaw >= 0 ? availRaw : 0;
+    if (totalRaw <= 2048) {
+      return {
+        availMb: Math.round(availSafe * 1024),
+        totalMb: Math.round(totalRaw * 1024),
+      };
+    }
+    return {
+      availMb: Math.round(availSafe),
+      totalMb: Math.round(totalRaw),
+    };
   }
 
   private applyStorageFromInfoObject(info: Record<string, unknown> | null): boolean {
@@ -713,12 +776,16 @@ export class DwarfScopeManager extends EventEmitter {
     gain?: number;
     filterKey?: string;
     stackCount?: number;
+    binning?: '1x1' | '2x2';
+    stackFormat?: 'fits' | 'tiff';
   } | null): {
     exposure: string;
     expMode: DwarfExposureMode;
     gain: number;
     filterKey: string;
     stackCount: number;
+    binning: '1x1' | '2x2';
+    stackFormat: 'fits' | 'tiff';
   } {
     const reqExp = override?.exposure ? String(override.exposure).trim() : '';
     const expOpt =
@@ -741,12 +808,16 @@ export class DwarfScopeManager extends EventEmitter {
         ? Math.trunc(override.stackCount)
         : 100;
     const stackCount = Math.max(1, Math.min(999, rawCount));
+    const binning: '1x1' | '2x2' = override?.binning === '2x2' ? '2x2' : '1x1';
+    const stackFormat: 'fits' | 'tiff' = override?.stackFormat === 'tiff' ? 'tiff' : 'fits';
     return {
       exposure: expOpt.name,
       expMode,
       gain: gainOpt.value,
       filterKey: filterOpt.key,
       stackCount,
+      binning,
+      stackFormat,
     };
   }
 
@@ -802,6 +873,8 @@ export class DwarfScopeManager extends EventEmitter {
         gain?: number;
         filterKey?: string;
         stackCount?: number;
+        binning?: '1x1' | '2x2';
+        stackFormat?: 'fits' | 'tiff';
       };
       wideParams?: {
         exposure?: string;
@@ -883,12 +956,18 @@ export class DwarfScopeManager extends EventEmitter {
         pointingRaHours: Number(initEq.raHours.toFixed(5)),
         pointingDecDeg: Number(initEq.decDeg.toFixed(4)),
         pointingSource: 'sim',
+        rgbLightOn: true,
+        powerIndOn: true,
+        hostLock: true,
+        hostSlaveMode: 0,
         lastCaptureParams: {
           exposureName: initTele.exposure,
           expMode: initTele.expMode,
           gain: initTele.gain,
           filterKey: initTele.filterKey,
           stackCount: initTele.stackCount,
+          binning: initTele.binning,
+          stackFormat: initTele.stackFormat,
         },
         lastWideCaptureParams: {
           exposureName: initWide.exposure,
@@ -949,6 +1028,7 @@ export class DwarfScopeManager extends EventEmitter {
     } else {
       this.model = DWARF_MODELS.dwarfmini;
     }
+    this.clientId = this.model.clientId || crypto.randomUUID();
 
     this.state.deviceName =
       typeof info?.deviceName === 'string' && info.deviceName ? info.deviceName : this.model.name;
@@ -1196,8 +1276,9 @@ export class DwarfScopeManager extends EventEmitter {
     this.clearSimTimers();
     this.simMode = false;
     this.cameraOpenInFlight.clear();
+    this.cameraOpenedAt = { tele: 0, wide: 0 };
 
-    // Immediately abort all live MJPEG / snapshot HTTP proxy connections to :8092
+    // Immediately abort all live RTSP / MJPEG / snapshot proxy connections
     this.emit('abortStreams');
 
     if (this.pingTimer) {
@@ -1274,11 +1355,23 @@ export class DwarfScopeManager extends EventEmitter {
     this.state.isSimulated = false;
     this.state.lastError = null;
     this.state.calibrationState = 0;
+    this.state.eqSolvingState = 0;
+    this.state.eqAziErrDeg = null;
+    this.state.eqAltErrDeg = null;
     this.state.autofocusState = 0;
     this.state.gotoState = 0;
+    this.state.oneClickGotoActive = false;
+    this.state.oneClickGotoPhase = null;
     this.state.trackingState = 0;
     this.state.captureState = 0;
+    this.state.activeCaptureChannel = null;
+    this.state.captureWarningCode = null;
+    this.state.captureWarningMessage = null;
     this.state.darkCaptureState = 0;
+    this.state.rgbLightOn = null;
+    this.state.powerIndOn = null;
+    this.state.hostLock = null;
+    this.state.hostSlaveMode = null;
     this.state.focusMoving = false;
     this.state.motorBusy = false;
     this.state.pointingRaHours = null;
@@ -1318,6 +1411,8 @@ export class DwarfScopeManager extends EventEmitter {
       gain?: number;
       filterKey?: string;
       stackCount?: number;
+      binning?: '1x1' | '2x2';
+      stackFormat?: 'fits' | 'tiff';
     };
     wideParams?: {
       exposure?: string;
@@ -1511,23 +1606,18 @@ export class DwarfScopeManager extends EventEmitter {
     }
     await this.delay(140);
 
-    // Ensure device enters Astro/Live MJPEG pipeline immediately on connect so streams produce frames
-    await this.callCommand(
-      MODULE_ID.ASTRO,
-      DWARF_CMD.ASTRO_GO_LIVE,
-      Buffer.alloc(0),
-      4500
-    ).catch(() => undefined);
-    await this.delay(140);
+    // Follow official DWARF 3 / DWARF mini preview activation order (verified against stevejcl/dwarfium):
+    // 1. enterCamera (14, 16404, encodeType = 1)
+    // 2. goLiveTele (3, 11010) + goLiveWide (3, 11020)
+    // 3. telePreviewQuality (1, 10050, level = 1) + widePreviewQuality (2, 12036, level = 1)
     await this.callCommand(
       MODULE_ID.DEVICE_CONFIG,
       DWARF_CMD.DEVICE_CONFIG_SWITCH_SHOOTING_MODE,
       encodeReqSwitchShootingMode(2),
       4500
     ).catch(() => undefined);
-    await this.delay(160);
+    await this.delay(140);
 
-    // Open both Tele and Wide cameras with MJPEG encoding (encodeType = 1)
     await this.openCameraStream('both', false).catch(() => undefined);
     await this.delay(160);
 
@@ -1671,13 +1761,30 @@ export class DwarfScopeManager extends EventEmitter {
         break;
       }
       case DWARF_CMD.NOTIFY_SDCARD_INFO: {
-        const avail = map.has(1) ? toInt(map.get(1), 0) : 0;
-        const total = map.has(2) ? toInt(map.get(2), 0) : 0;
-        if (total > 0) {
-          this.state.sdAvailableMb = avail;
-          this.state.sdTotalMb = total;
-          this.state.storageSource = 'sdcard';
+        const avail = map.has(1) ? toNumber(map.get(1), 0) : 0;
+        const total = map.has(2) ? toNumber(map.get(2), 0) : 0;
+        const normalized = this.normalizeFirmwareStoragePairMb(avail, total);
+        if (normalized) {
+          this.state.sdAvailableMb = normalized.availMb;
+          this.state.sdTotalMb = normalized.totalMb;
+          this.state.storageSource = this.model.key === 'dwarfmini' ? 'emmc' : 'sdcard';
         }
+        this.emitStatus();
+        break;
+      }
+      case DWARF_CMD.NOTIFY_RGB_STATE: {
+        if (map.has(1)) this.state.rgbLightOn = toInt(map.get(1), 0) !== 0;
+        this.emitStatus();
+        break;
+      }
+      case DWARF_CMD.NOTIFY_POWER_IND_STATE: {
+        if (map.has(1)) this.state.powerIndOn = toInt(map.get(1), 0) !== 0;
+        this.emitStatus();
+        break;
+      }
+      case DWARF_CMD.NOTIFY_WS_HOST_SLAVE_MODE: {
+        if (map.has(1)) this.state.hostSlaveMode = toInt(map.get(1), 0);
+        if (map.has(2)) this.state.hostLock = toInt(map.get(2), 0) !== 0;
         this.emitStatus();
         break;
       }
@@ -1786,21 +1893,106 @@ export class DwarfScopeManager extends EventEmitter {
         }
         break;
       }
-      case DWARF_CMD.NOTIFY_STATE_CAPTURE_RAW_LIVE_STACKING: {
+      case DWARF_CMD.NOTIFY_STATE_ASTRO_ONE_CLICK_GOTO: {
         const st = toInt(map.get(1), 0);
-        const prev = this.state.captureState;
-        this.state.captureState = st;
+        const name = toStr(map.get(2));
+        if (name) this.state.activeTargetName = name;
+        const phaseLabels: Record<number, string> = {
+          0: '대기',
+          1: '초기화',
+          2: '별 정렬(캘리브레이션)',
+          3: 'GoTo 이동 중',
+          4: '플레이트 솔빙 보정 중',
+          5: '도입 완료 · 추적 중',
+        };
+        if (st >= 1 && st <= 4) {
+          this.state.oneClickGotoActive = true;
+          this.state.oneClickGotoPhase = phaseLabels[st] ?? `진행 중 (${st})`;
+          this.state.gotoState = st === 4 ? 4 : 1;
+        } else {
+          this.state.oneClickGotoActive = false;
+          this.state.oneClickGotoPhase = st === 5 ? phaseLabels[5] : null;
+          if (st === 5) {
+            this.stopGotoTimers();
+            this.state.gotoState = 0;
+            this.state.trackingState = 1;
+            if (this.state.gotoTargetRaHours !== null && this.state.gotoTargetDecDeg !== null) {
+              this.state.pointingRaHours = this.state.gotoTargetRaHours;
+              this.state.pointingDecDeg = this.state.gotoTargetDecDeg;
+              this.state.pointingSource = 'goto';
+              this.state.gotoProgress = 1;
+            }
+          } else {
+            this.state.gotoState = 0;
+          }
+        }
+        this.emitStatus();
+        break;
+      }
+      case DWARF_CMD.NOTIFY_EQ_SOLVING_STATE: {
+        const st = toInt(map.get(1), 0);
+        const prev = this.state.eqSolvingState;
+        this.state.eqSolvingState = st;
         if (st !== prev) {
           this.pushLog(
-            st === 1 ? 'ok' : 'info',
-            st === 1 ? '라이브 스태킹 촬영 시작됨' : '라이브 스태킹 촬영 종료됨'
+            'info',
+            st === 1
+              ? 'EQ 극축 정렬(별 인식) 계산 진행 중...'
+              : st === 0 || st === 3
+              ? 'EQ 극축 정렬 상태 대기'
+              : `EQ 극축 정렬 상태(${st})`
           );
         } else {
           this.emitStatus();
         }
         break;
       }
-      case DWARF_CMD.NOTIFY_PROGRESS_CAPTURE_RAW_LIVE_STACKING: {
+      case DWARF_CMD.ASTRO_START_EQ_SOLVING: {
+        // ResStartEqSolving: double azi_err = 1; double alt_err = 2; int32 code = 3;
+        const code = toInt(map.get(3), 0);
+        if (code === 0 && (map.has(1) || map.has(2))) {
+          const aziErr = toNumber(map.get(1), 0);
+          const altErr = toNumber(map.get(2), 0);
+          this.state.eqAziErrDeg = Number(aziErr.toFixed(2));
+          this.state.eqAltErrDeg = Number(altErr.toFixed(2));
+          this.state.eqSolvingState = 0;
+          this.pushLog(
+            'ok',
+            `EQ 극축 정렬 측정 완료 — 방위 오차 ${aziErr >= 0 ? '+' : ''}${aziErr.toFixed(2)}° · 고도 오차 ${altErr >= 0 ? '+' : ''}${altErr.toFixed(2)}°`
+          );
+        } else if (code !== 0) {
+          this.state.eqSolvingState = 0;
+          this.pushLog('error', `EQ 극축 정렬 실패: ${translateDwarfError(code)}`);
+        }
+        break;
+      }
+      case DWARF_CMD.NOTIFY_STATE_CAPTURE_RAW_LIVE_STACKING:
+      case DWARF_CMD.NOTIFY_STATE_WIDE_CAPTURE_RAW_LIVE_STACKING: {
+        const st = toInt(map.get(1), 0);
+        const isWideNotif = pkt.cmd === DWARF_CMD.NOTIFY_STATE_WIDE_CAPTURE_RAW_LIVE_STACKING;
+        const prev = this.state.captureState;
+        this.state.captureState = st;
+        if (st === 1) {
+          this.state.activeCaptureChannel = isWideNotif ? 'wide' : 'tele';
+          this.state.captureWarningCode = null;
+          this.state.captureWarningMessage = null;
+        } else if (st === 0 || st === 3) {
+          this.state.activeCaptureChannel = null;
+        }
+        if (st !== prev) {
+          this.pushLog(
+            st === 1 ? 'ok' : 'info',
+            st === 1
+              ? `${isWideNotif ? '광각 ' : ''}라이브 스태킹 촬영 시작됨`
+              : `${isWideNotif ? '광각 ' : ''}라이브 스태킹 촬영 종료됨`
+          );
+        } else {
+          this.emitStatus();
+        }
+        break;
+      }
+      case DWARF_CMD.NOTIFY_PROGRESS_CAPTURE_RAW_LIVE_STACKING:
+      case DWARF_CMD.NOTIFY_PROGRESS_WIDE_CAPTURE_RAW_LIVE_STACKING: {
         this.state.totalFrameCount = toInt(map.get(1), this.state.totalFrameCount);
         this.state.currentFrameCount = toInt(map.get(3), this.state.currentFrameCount);
         this.state.stackedCount = toInt(map.get(4), this.state.stackedCount);
@@ -1809,7 +2001,8 @@ export class DwarfScopeManager extends EventEmitter {
         this.emitStatus();
         break;
       }
-      case DWARF_CMD.NOTIFY_STATE_CAPTURE_RAW_DARK: {
+      case DWARF_CMD.NOTIFY_STATE_CAPTURE_RAW_DARK:
+      case DWARF_CMD.NOTIFY_STATE_CAPTURE_WIDE_RAW_DARK: {
         this.state.darkCaptureState = toInt(map.get(1), 0);
         if (this.state.darkCaptureState === 0) {
           this.state.darkProgressPct = null;
@@ -1923,19 +2116,85 @@ export class DwarfScopeManager extends EventEmitter {
       }
       case DWARF_CMD.DEVICE_CONFIG_GET_STATE_INFO: {
         if (map.has(1)) this.state.shootingMode = toInt(map.get(1), 0);
+        // Field 2: TeleCameraStateInfo (h_fov=3, v_fov=4, cmos_temperature=7)
+        const teleBuf = toBuf(map.get(2));
+        if (teleBuf) {
+          try {
+            const teleMap = fieldMap(decodeWireFields(teleBuf));
+            const hFov = teleMap.has(3) ? toNumber(teleMap.get(3), 0) : 0;
+            const vFov = teleMap.has(4) ? toNumber(teleMap.get(4), 0) : 0;
+            if (hFov > 0.2 && hFov < 20) this.state.fovWidthDeg = Number(hFov.toFixed(2));
+            if (vFov > 0.2 && vFov < 20) this.state.fovHeightDeg = Number(vFov.toFixed(2));
+            const cmosBuf = toBuf(teleMap.get(7));
+            if (cmosBuf) {
+              const cMap = fieldMap(decodeWireFields(cmosBuf));
+              if (cMap.has(1)) this.state.cmosTempTeleC = toInt(cMap.get(1), 0);
+            }
+          } catch {
+            // ignore nested parse error
+          }
+        }
+        // Field 3: WideCameraStateInfo (cmos_temperature=7)
+        const wideBuf = toBuf(map.get(3));
+        if (wideBuf) {
+          try {
+            const wideMap = fieldMap(decodeWireFields(wideBuf));
+            const cmosBuf = toBuf(wideMap.get(7));
+            if (cmosBuf) {
+              const cMap = fieldMap(decodeWireFields(cmosBuf));
+              if (cMap.has(1)) this.state.cmosTempWideC = toInt(cMap.get(1), 0);
+            }
+          } catch {
+            // ignore nested parse error
+          }
+        }
+        // Field 4: FocusMotorStateInfo (focus_position=2 -> pos=1)
+        const focusBuf = toBuf(map.get(4));
+        if (focusBuf) {
+          try {
+            const fMap = fieldMap(decodeWireFields(focusBuf));
+            const posBuf = toBuf(fMap.get(2));
+            if (posBuf) {
+              const pMap = fieldMap(decodeWireFields(posBuf));
+              if (pMap.has(1)) {
+                const pos = toNumber(pMap.get(1), -1);
+                if (pos >= 0 && pos <= 5000) this.state.focusPosition = Math.round(pos);
+              }
+            }
+          } catch {
+            // ignore nested parse error
+          }
+        }
+        // Field 6: DeviceStateInfo
         const devBuf = toBuf(map.get(6));
         if (devBuf) {
           try {
             const devMap = fieldMap(decodeWireFields(devBuf));
+            const rgbBuf = toBuf(devMap.get(1));
+            if (rgbBuf) {
+              const rMap = fieldMap(decodeWireFields(rgbBuf));
+              if (rMap.has(1)) this.state.rgbLightOn = toInt(rMap.get(1), 0) !== 0;
+            }
+            const pindBuf = toBuf(devMap.get(2));
+            if (pindBuf) {
+              const pMap = fieldMap(decodeWireFields(pindBuf));
+              if (pMap.has(1)) this.state.powerIndOn = toInt(pMap.get(1), 0) !== 0;
+            }
+            const chgBuf = toBuf(devMap.get(3));
+            if (chgBuf) {
+              const chgMap = fieldMap(decodeWireFields(chgBuf));
+              if (chgMap.has(1)) this.state.chargingState = toInt(chgMap.get(1), 0);
+            }
             const storageBuf = toBuf(devMap.get(4));
             if (storageBuf) {
               const sMap = fieldMap(decodeWireFields(storageBuf));
-              const avail = toInt(sMap.get(1), 0);
-              const total = toInt(sMap.get(2), 0);
-              if (total > 0) {
-                this.state.sdAvailableMb = avail;
-                this.state.sdTotalMb = total;
-                this.state.storageSource = 'sdcard';
+              const avail = toNumber(sMap.get(1), 0);
+              const total = toNumber(sMap.get(2), 0);
+              const normalized = this.normalizeFirmwareStoragePairMb(avail, total);
+              if (normalized) {
+                this.state.sdAvailableMb = normalized.availMb;
+                this.state.sdTotalMb = normalized.totalMb;
+                this.state.storageSource = this.model.key === 'dwarfmini' ? 'emmc' : 'sdcard';
               }
             }
             const tempBuf = toBuf(devMap.get(7));
@@ -1953,6 +2212,21 @@ export class DwarfScopeManager extends EventEmitter {
             if (batBuf) {
               const batMap = fieldMap(decodeWireFields(batBuf));
               if (batMap.has(1)) this.state.batteryPct = toInt(batMap.get(1), 0);
+            }
+          } catch {
+            // ignore nested parse error
+          }
+        }
+        // Field 8: ConnectionStateInfo (host_slave_mode=1 -> mode=1, lock=2)
+        const connBuf = toBuf(map.get(8));
+        if (connBuf) {
+          try {
+            const cMap = fieldMap(decodeWireFields(connBuf));
+            const hsBuf = toBuf(cMap.get(1));
+            if (hsBuf) {
+              const hsMap = fieldMap(decodeWireFields(hsBuf));
+              if (hsMap.has(1)) this.state.hostSlaveMode = toInt(hsMap.get(1), 0);
+              if (hsMap.has(2)) this.state.hostLock = toInt(hsMap.get(2), 0) !== 0;
             }
           } catch {
             // ignore nested parse error
@@ -2033,7 +2307,7 @@ export class DwarfScopeManager extends EventEmitter {
     const rEnter = await this.callCommand(
       MODULE_ID.DEVICE_CONFIG,
       DWARF_CMD.DEVICE_CONFIG_ENTER_CAMERA,
-      encodeReqEnterCamera(1)
+      encodeReqEnterCamera(this.getCameraEncodeType())
     );
     this.assertReplyOk('망원 카메라 진입', rEnter, 1, [-16602]);
     await this.delay(220);
@@ -2073,7 +2347,11 @@ export class DwarfScopeManager extends EventEmitter {
       return this.getSnapshot();
     }
 
-    this.sendRaw(MODULE_ID.ASTRO, DWARF_CMD.ASTRO_START_CALIBRATION, Buffer.alloc(0));
+    this.sendRaw(
+      MODULE_ID.ASTRO,
+      DWARF_CMD.ASTRO_START_CALIBRATION,
+      encodeReqStartCalibration(this.observerLon, this.observerLat)
+    );
 
     // Watch briefly (2s) for an immediate synchronous refusal code
     try {
@@ -2105,6 +2383,111 @@ export class DwarfScopeManager extends EventEmitter {
     }
     this.state.calibrationState = 0;
     this.pushLog('info', '캘리브레이션 중단 요청');
+    return this.getSnapshot();
+  }
+
+  public async startEqSolving(lat?: number, lon?: number): Promise<DwarfTelemetrySnapshot> {
+    this.ensureConnected();
+    if (typeof lat === 'number' && Number.isFinite(lat)) {
+      this.observerLat = Math.max(-90, Math.min(90, lat));
+    }
+    if (typeof lon === 'number' && Number.isFinite(lon)) {
+      this.observerLon = Math.max(-180, Math.min(180, lon));
+    }
+    this.state.eqSolvingState = 1;
+    this.pushLog(
+      'info',
+      `EQ 극축 정렬(Polar Alignment) 측정 시작 (${this.observerLat.toFixed(2)}°, ${this.observerLon.toFixed(2)}°)`
+    );
+
+    if (this.simMode) {
+      this.scheduleSimTimer(() => {
+        if (this.state.eqSolvingState !== 1) return;
+        // Simulated small polar alignment error so user can inspect directional adjustment guides
+        const prevAzi = this.state.eqAziErrDeg;
+        const prevAlt = this.state.eqAltErrDeg;
+        const nextAzi = prevAzi !== null ? Number((prevAzi * 0.35).toFixed(2)) : 1.45;
+        const nextAlt = prevAlt !== null ? Number((prevAlt * 0.35).toFixed(2)) : -0.82;
+        this.state.eqAziErrDeg = nextAzi;
+        this.state.eqAltErrDeg = nextAlt;
+        this.state.eqSolvingState = 0;
+        this.pushLog(
+          'ok',
+          `[시뮬레이션] EQ 극축 오차 계산 완료 — 방위 ${nextAzi >= 0 ? '+' : ''}${nextAzi}°, 고도 ${nextAlt >= 0 ? '+' : ''}${nextAlt}°`
+        );
+      }, 2200);
+      return this.getSnapshot();
+    }
+
+    this.sendRaw(
+      MODULE_ID.ASTRO,
+      DWARF_CMD.ASTRO_START_EQ_SOLVING,
+      encodeReqStartEqSolving(this.observerLon, this.observerLat)
+    );
+
+    try {
+      const pkt = await this.waitForPacket(DWARF_CMD.ASTRO_START_EQ_SOLVING, 2500);
+      const map = fieldMap(decodeWireFields(pkt.data));
+      const code = toInt(map.get(3), 0);
+      if (code !== 0) {
+        this.state.eqSolvingState = 0;
+        const msg = `EQ 극축 정렬 실패: ${translateDwarfError(code)}`;
+        this.pushLog('error', msg);
+        throw new DwarfCommandError(msg, code, 502);
+      }
+    } catch (err) {
+      if (!(err instanceof DwarfCommandError && err.statusCode === 504)) throw err;
+    }
+    return this.getSnapshot();
+  }
+
+  public async stopEqSolving(): Promise<DwarfTelemetrySnapshot> {
+    this.ensureConnected();
+    if (!this.simMode) {
+      this.sendRaw(MODULE_ID.ASTRO, DWARF_CMD.ASTRO_STOP_EQ_SOLVING, Buffer.alloc(0));
+    }
+    this.state.eqSolvingState = 0;
+    this.pushLog('info', 'EQ 극축 정렬 중단 요청');
+    return this.getSnapshot();
+  }
+
+  public async setRgbLight(on: boolean): Promise<DwarfTelemetrySnapshot> {
+    this.ensureConnected();
+    if (!this.simMode) {
+      const cmd = on ? DWARF_CMD.RGB_POWER_OPEN_RGB : DWARF_CMD.RGB_POWER_CLOSE_RGB;
+      const res = await this.callCommand(MODULE_ID.RGB_POWER, cmd, Buffer.alloc(0), 4000);
+      this.assertReplyOk('RGB 링 LED 제어', res);
+    }
+    this.state.rgbLightOn = on;
+    this.pushLog('ok', `본체 RGB 링 LED ${on ? '켜짐' : '꺼짐 (야간 관측 모드)'}`);
+    return this.getSnapshot();
+  }
+
+  public async setPowerIndicator(on: boolean): Promise<DwarfTelemetrySnapshot> {
+    this.ensureConnected();
+    if (!this.simMode) {
+      const cmd = on ? DWARF_CMD.RGB_POWER_POWERIND_ON : DWARF_CMD.RGB_POWER_POWERIND_OFF;
+      const res = await this.callCommand(MODULE_ID.RGB_POWER, cmd, Buffer.alloc(0), 4000);
+      this.assertReplyOk('전원 표시 LED 제어', res);
+    }
+    this.state.powerIndOn = on;
+    this.pushLog('ok', `전원 표시 LED ${on ? '켜짐' : '꺼짐'}`);
+    return this.getSnapshot();
+  }
+
+  public async setMasterLock(lock: boolean): Promise<DwarfTelemetrySnapshot> {
+    this.ensureConnected();
+    if (!this.simMode) {
+      const res = await this.callCommand(
+        MODULE_ID.SYSTEM,
+        DWARF_CMD.SYSTEM_SET_MASTERLOCK,
+        encodeReqSetMasterLock(lock),
+        4000
+      );
+      this.assertReplyOk('호스트 제어권 잠금(Master Lock)', res);
+    }
+    this.state.hostLock = lock;
+    this.pushLog('ok', `호스트 제어권 잠금(Master Lock) ${lock ? '활성화' : '해제'}`);
     return this.getSnapshot();
   }
 
@@ -2566,13 +2949,140 @@ export class DwarfScopeManager extends EventEmitter {
     return this.getSnapshot();
   }
 
+  public async oneClickGotoTarget(params: {
+    name: string;
+    raHours: number;
+    decDeg: number;
+    solarSystemId?: string;
+    lat?: number;
+    lon?: number;
+    gotoOnly?: boolean;
+  }): Promise<DwarfTelemetrySnapshot> {
+    this.ensureConnected();
+    const cleanName = String(params.name || 'Target').trim().slice(0, 80) || 'Target';
+    const { raHours, decDeg } = params;
+
+    if (typeof params.lat === 'number' && Number.isFinite(params.lat)) {
+      this.observerLat = Math.max(-90, Math.min(90, params.lat));
+    }
+    if (typeof params.lon === 'number' && Number.isFinite(params.lon)) {
+      this.observerLon = Math.max(-180, Math.min(180, params.lon));
+    }
+
+    if (!params.solarSystemId) {
+      if (!Number.isFinite(raHours) || raHours < 0 || raHours >= 24.0001) {
+        throw new DwarfValidationError('적경(RA)은 0~24시간 범위여야 합니다.');
+      }
+      if (!Number.isFinite(decDeg) || decDeg < -90 || decDeg > 90) {
+        throw new DwarfValidationError('적위(Dec)는 -90° ~ +90° 범위여야 합니다.');
+      }
+    }
+
+    if (this.simMode) {
+      this.state.oneClickGotoActive = true;
+      this.state.oneClickGotoPhase = '원클릭 정렬·도입 중';
+      const snap = await this.gotoTarget(params);
+      this.scheduleSimTimer(() => {
+        this.state.oneClickGotoActive = false;
+        this.state.oneClickGotoPhase = null;
+        this.emitStatus();
+      }, 3100);
+      return snap;
+    }
+
+    const validTargetRa = Number.isFinite(raHours)
+      ? ((raHours % 24) + 24) % 24
+      : this.state.pointingRaHours ?? 0;
+    const validTargetDec = Number.isFinite(decDeg)
+      ? Math.max(-89.9, Math.min(89.9, decDeg))
+      : this.state.pointingDecDeg ?? 0;
+
+    this.stopGotoTimers();
+    this.syncPointingFromMotorOrFallback();
+    this.state.gotoStartRaHours = this.state.pointingRaHours ?? validTargetRa;
+    this.state.gotoStartDecDeg = this.state.pointingDecDeg ?? validTargetDec;
+    this.state.gotoTargetRaHours = validTargetRa;
+    this.state.gotoTargetDecDeg = validTargetDec;
+    this.state.gotoProgress = 0;
+    this.state.activeTargetName = cleanName;
+    this.state.oneClickGotoActive = true;
+    this.state.oneClickGotoPhase = '원클릭 정렬·도입 시작';
+    this.state.gotoState = 1;
+    this.state.trackingState = 0;
+
+    const solarIndex = params.solarSystemId ? SOLAR_SYSTEM_TARGET[params.solarSystemId] : undefined;
+    if (solarIndex !== undefined) {
+      this.pushLog('info', `원클릭 태양계 GoTo 전송: ${cleanName}`);
+      this.sendRaw(
+        MODULE_ID.ASTRO,
+        DWARF_CMD.ASTRO_START_ONE_CLICK_GOTO_SOLAR_SYSTEM,
+        encodeReqOneClickGotoSolarSystem(solarIndex, this.observerLon, this.observerLat, cleanName, 8, false)
+      );
+      try {
+        const pkt = await this.waitForPacket(DWARF_CMD.ASTRO_START_ONE_CLICK_GOTO_SOLAR_SYSTEM, 2500);
+        const map = fieldMap(decodeWireFields(pkt.data));
+        const code = toInt(map.get(1), 0);
+        if (code !== 0) {
+          this.state.oneClickGotoActive = false;
+          this.state.oneClickGotoPhase = null;
+          this.state.gotoState = 0;
+          const msg = `원클릭 태양계 GoTo 실패: ${translateDwarfError(code)}`;
+          this.pushLog('error', msg);
+          throw new DwarfCommandError(msg, code, 502);
+        }
+      } catch (err) {
+        if (!(err instanceof DwarfCommandError && err.statusCode === 504)) throw err;
+      }
+      return this.getSnapshot();
+    }
+
+    this.pushLog(
+      'info',
+      `원클릭 GoTo 시작 (자동 정렬+도입): ${cleanName} (RA ${raHours.toFixed(4)}h, Dec ${decDeg >= 0 ? '+' : ''}${decDeg.toFixed(3)}°)`
+    );
+    this.sendRaw(
+      MODULE_ID.ASTRO,
+      DWARF_CMD.ASTRO_START_ONE_CLICK_GOTO_DSO,
+      encodeReqOneClickGotoDso(
+        raHours,
+        decDeg,
+        cleanName,
+        this.observerLon,
+        this.observerLat,
+        2,
+        Boolean(params.gotoOnly)
+      )
+    );
+    try {
+      const pkt = await this.waitForPacket(DWARF_CMD.ASTRO_START_ONE_CLICK_GOTO_DSO, 2500);
+      const map = fieldMap(decodeWireFields(pkt.data));
+      const code = toInt(map.get(1), 0);
+      if (code !== 0) {
+        this.state.oneClickGotoActive = false;
+        this.state.oneClickGotoPhase = null;
+        this.state.gotoState = 0;
+        const msg = `원클릭 GoTo 거절: ${translateDwarfError(code)}`;
+        this.pushLog('error', msg);
+        throw new DwarfCommandError(msg, code, 502);
+      }
+    } catch (err) {
+      if (!(err instanceof DwarfCommandError && err.statusCode === 504)) throw err;
+    }
+    return this.getSnapshot();
+  }
+
   public async stopGoto(): Promise<DwarfTelemetrySnapshot> {
     this.ensureConnected();
     this.stopGotoTimers();
     if (!this.simMode) {
+      if (this.state.oneClickGotoActive) {
+        this.sendRaw(MODULE_ID.ASTRO, DWARF_CMD.ASTRO_STOP_ONE_CLICK_GOTO, Buffer.alloc(0));
+      }
       this.sendRaw(MODULE_ID.ASTRO, DWARF_CMD.ASTRO_STOP_GOTO, Buffer.alloc(0));
     }
     this.state.gotoState = 0;
+    this.state.oneClickGotoActive = false;
+    this.state.oneClickGotoPhase = null;
     this.state.gotoProgress = null;
     this.pushLog('info', 'GoTo 정지 요청 전송');
     return this.getSnapshot();
@@ -2585,6 +3095,8 @@ export class DwarfScopeManager extends EventEmitter {
       gain: number;
       filterKey: string;
       stackCount?: number;
+      binning?: '1x1' | '2x2';
+      stackFormat?: 'fits' | 'tiff';
     },
     silent = false
   ): Promise<DwarfTelemetrySnapshot> {
@@ -2621,20 +3133,25 @@ export class DwarfScopeManager extends EventEmitter {
     const firmwareExpMode = expMode === 'auto' ? 0 : 1;
 
     if (!this.simMode) {
-      // Ensure Tele camera & MJPEG pipeline are awake before applying Tele parameters
-      await this.callCommand(
-        MODULE_ID.DEVICE_CONFIG,
-        DWARF_CMD.DEVICE_CONFIG_ENTER_CAMERA,
-        encodeReqEnterCamera(1),
-        3000
-      ).catch(() => undefined);
-      await this.callCommand(
-        MODULE_ID.CAMERA_TELE,
-        DWARF_CMD.CAMERA_TELE_OPEN_CAMERA,
-        encodeReqOpenCamera(false, 1),
-        3000
-      ).catch(() => undefined);
-      await this.delay(140);
+      // Only send ENTER_CAMERA / OPEN_CAMERA if Tele has not been opened yet in this session;
+      // repeatedly re-opening on every parameter tweak resets the hardware RTSP/MJPEG encoder.
+      if (this.cameraOpenedAt.tele === 0) {
+        const encType = this.getCameraEncodeType();
+        await this.callCommand(
+          MODULE_ID.DEVICE_CONFIG,
+          DWARF_CMD.DEVICE_CONFIG_ENTER_CAMERA,
+          encodeReqEnterCamera(encType),
+          3000
+        ).catch(() => undefined);
+        await this.callCommand(
+          MODULE_ID.CAMERA_TELE,
+          DWARF_CMD.CAMERA_TELE_OPEN_CAMERA,
+          encodeReqOpenCamera(false, encType),
+          3000
+        ).catch(() => undefined);
+        this.cameraOpenedAt.tele = Date.now();
+        await this.delay(140);
+      }
 
       let v3Applied = false;
       try {
@@ -2675,6 +3192,30 @@ export class DwarfScopeManager extends EventEmitter {
           );
           this.assertReplyOk('망원 목표 매수 설정', rCount);
           await this.delay(120);
+        }
+        if (params.binning !== undefined) {
+          await this.callCommand(
+            MODULE_ID.CAMERA_PARAMS,
+            DWARF_CMD.PARAM_SET_GENERAL_INT_PARAM,
+            encodeReqSetGeneralIntParam(
+              PARAM_ID.ASTRO_STACK_BINNING,
+              params.binning === '2x2' ? 1 : 0
+            ),
+            4000
+          ).catch(() => undefined);
+          await this.delay(100);
+        }
+        if (params.stackFormat !== undefined) {
+          await this.callCommand(
+            MODULE_ID.CAMERA_PARAMS,
+            DWARF_CMD.PARAM_SET_GENERAL_INT_PARAM,
+            encodeReqSetGeneralIntParam(
+              PARAM_ID.ASTRO_STACK_FORMAT,
+              params.stackFormat === 'tiff' ? 1 : 0
+            ),
+            4000
+          ).catch(() => undefined);
+          await this.delay(100);
         }
         v3Applied = true;
       } catch (err) {
@@ -2730,18 +3271,24 @@ export class DwarfScopeManager extends EventEmitter {
       }
     }
 
+    const nextBinning: '1x1' | '2x2' =
+      params.binning ?? this.state.lastCaptureParams?.binning ?? '1x1';
+    const nextFormat: 'fits' | 'tiff' =
+      params.stackFormat ?? this.state.lastCaptureParams?.stackFormat ?? 'fits';
     this.state.lastCaptureParams = {
       exposureName: expOption.name,
       expMode,
       gain: gainOption.value,
       filterKey: filterOption.key,
       stackCount,
+      binning: nextBinning,
+      stackFormat: nextFormat,
     };
     this.state.totalFrameCount = stackCount;
     if (!silent) {
       this.pushLog(
         'ok',
-        `망원 파라미터 적용: ${expMode === 'auto' ? 'AE(자동)' : `${expOption.name}s`} · 게인 ${gainOption.value} · ${filterOption.label} · ${stackCount}장`
+        `망원 파라미터 적용: ${expMode === 'auto' ? 'AE(자동)' : `${expOption.name}s`} · 게인 ${gainOption.value} · ${filterOption.label} · ${stackCount}장 · ${nextBinning} ${nextFormat.toUpperCase()}`
       );
     } else {
       this.emitStatus();
@@ -2787,21 +3334,25 @@ export class DwarfScopeManager extends EventEmitter {
     const firmwareExpMode = expMode === 'auto' ? 0 : 1;
 
     if (!this.simMode) {
-      // 1. Ensure MJPEG pipeline & Wide camera sensor are open
-      await this.callCommand(
-        MODULE_ID.DEVICE_CONFIG,
-        DWARF_CMD.DEVICE_CONFIG_ENTER_CAMERA,
-        encodeReqEnterCamera(1),
-        3000
-      ).catch(() => undefined);
-      await this.delay(120);
-      await this.callCommand(
-        MODULE_ID.CAMERA_WIDE,
-        DWARF_CMD.CAMERA_WIDE_OPEN_CAMERA,
-        Buffer.alloc(0),
-        3500
-      ).catch(() => undefined);
-      await this.delay(180);
+      // 1. Only open Wide camera if not yet opened in this session so parameter changes don't reset the stream
+      if (this.cameraOpenedAt.wide === 0) {
+        const encType = this.getCameraEncodeType();
+        await this.callCommand(
+          MODULE_ID.DEVICE_CONFIG,
+          DWARF_CMD.DEVICE_CONFIG_ENTER_CAMERA,
+          encodeReqEnterCamera(encType),
+          3000
+        ).catch(() => undefined);
+        await this.delay(120);
+        await this.callCommand(
+          MODULE_ID.CAMERA_WIDE,
+          DWARF_CMD.CAMERA_WIDE_OPEN_CAMERA,
+          this.isRtspPrimaryModel() ? encodeReqOpenCamera(false, encType) : Buffer.alloc(0),
+          3500
+        ).catch(() => undefined);
+        this.cameraOpenedAt.wide = Date.now();
+        await this.delay(180);
+      }
 
       // 2. Apply native CAMERA_WIDE (module 2) AE/Manual mode + exposure index + gain index
       await this.callCommand(
@@ -2884,6 +3435,8 @@ export class DwarfScopeManager extends EventEmitter {
       gain: number;
       filterKey: string;
       stackCount?: number;
+      binning?: '1x1' | '2x2';
+      stackFormat?: 'fits' | 'tiff';
     };
     wide?: {
       exposure: string;
@@ -2903,6 +3456,8 @@ export class DwarfScopeManager extends EventEmitter {
                 gain: this.state.lastCaptureParams.gain,
                 filterKey: this.state.lastCaptureParams.filterKey,
                 stackCount: this.state.lastCaptureParams.stackCount,
+                binning: this.state.lastCaptureParams.binning,
+                stackFormat: this.state.lastCaptureParams.stackFormat,
               }
             : null
         );
@@ -3008,7 +3563,7 @@ export class DwarfScopeManager extends EventEmitter {
       await this.callCommand(
         MODULE_ID.DEVICE_CONFIG,
         DWARF_CMD.DEVICE_CONFIG_ENTER_CAMERA,
-        encodeReqEnterCamera(1),
+        encodeReqEnterCamera(this.getCameraEncodeType()),
         4000
       ).catch(() => undefined);
       await this.delay(140);
@@ -3068,12 +3623,22 @@ export class DwarfScopeManager extends EventEmitter {
           cmd = isWide ? DWARF_CMD.CAMERA_WIDE_STOP_BURST : DWARF_CMD.CAMERA_TELE_STOP_BURST;
           break;
         case 'record_start':
-          moduleId = MODULE_ID.CAMERA_TELE;
-          cmd = DWARF_CMD.CAMERA_TELE_START_RECORD;
+          if (isWide && this.isRtspPrimaryModel()) {
+            moduleId = MODULE_ID.CAMERA_WIDE;
+            cmd = DWARF_CMD.CAMERA_WIDE_START_RECORD;
+          } else {
+            moduleId = MODULE_ID.CAMERA_TELE;
+            cmd = DWARF_CMD.CAMERA_TELE_START_RECORD;
+          }
           break;
         case 'record_stop':
-          moduleId = MODULE_ID.CAMERA_TELE;
-          cmd = DWARF_CMD.CAMERA_TELE_STOP_RECORD;
+          if (isWide && this.isRtspPrimaryModel()) {
+            moduleId = MODULE_ID.CAMERA_WIDE;
+            cmd = DWARF_CMD.CAMERA_WIDE_STOP_RECORD;
+          } else {
+            moduleId = MODULE_ID.CAMERA_TELE;
+            cmd = DWARF_CMD.CAMERA_TELE_STOP_RECORD;
+          }
           break;
         case 'timelapse_start':
           cmd = isWide ? DWARF_CMD.CAMERA_WIDE_START_TIMELAPSE : DWARF_CMD.CAMERA_TELE_START_TIMELAPSE;
@@ -3101,14 +3666,19 @@ export class DwarfScopeManager extends EventEmitter {
         this.state.isRecording = true;
         this.pushLog(
           'ok',
-          isWide
-            ? '망원(1080p) 동영상 녹화를 시작했습니다. (DWARF 동영상 녹화는 망원 렌즈 전용)'
+          isWide && this.isRtspPrimaryModel()
+            ? '광각 1080p 동영상 녹화를 시작했습니다.'
             : '망원 1080p 동영상 녹화를 시작했습니다.'
         );
         break;
       case 'record_stop':
         this.state.isRecording = false;
-        this.pushLog('info', '망원 동영상 녹화를 종료했습니다.');
+        this.pushLog(
+          'info',
+          isWide && this.isRtspPrimaryModel()
+            ? '광각 동영상 녹화를 종료했습니다.'
+            : '망원 동영상 녹화를 종료했습니다.'
+        );
         break;
       case 'timelapse_start':
         this.state.isTimelapsing = true;
@@ -3181,26 +3751,69 @@ export class DwarfScopeManager extends EventEmitter {
       return this.getSnapshot();
     }
 
-    this.sendRaw(
-      MODULE_ID.ASTRO,
-      DWARF_CMD.ASTRO_START_CAPTURE_RAW_LIVE_STACKING,
-      encodeReqCaptureRawLiveStacking(filterOption.index, true)
-    );
+    this.state.captureWarningCode = null;
+    this.state.captureWarningMessage = null;
+    this.state.activeCaptureChannel = isWideAstroMode && this.model.wideAstro ? 'wide' : 'tele';
 
+    const startCmd =
+      isWideAstroMode && this.model.wideAstro
+        ? DWARF_CMD.ASTRO_START_WIDE_CAPTURE_LIVE_STACKING
+        : DWARF_CMD.ASTRO_START_CAPTURE_RAW_LIVE_STACKING;
+    const startPayload =
+      isWideAstroMode && this.model.wideAstro
+        ? encodeReqCaptureWideRawLiveStacking(true)
+        : encodeReqCaptureRawLiveStacking(filterOption.index, true);
+
+    this.sendRaw(MODULE_ID.ASTRO, startCmd, startPayload);
+
+    const RECOVERABLE_WARNING_CODES = new Set([-11503, -11530, -11526]);
     try {
-      const pkt = await this.waitForPacket(DWARF_CMD.ASTRO_START_CAPTURE_RAW_LIVE_STACKING, 2500);
+      const pkt = await this.waitForPacket(startCmd, 2500);
       const map = fieldMap(decodeWireFields(pkt.data));
       const code = toInt(map.get(1), 0);
       if (code !== 0) {
         this.state.captureState = 0;
-        const msg = `촬영 시작 거절: ${translateDwarfError(code)}`;
-        this.pushLog('error', msg);
-        throw new DwarfCommandError(msg, code, 502);
+        const msg = translateDwarfError(code);
+        if (RECOVERABLE_WARNING_CODES.has(code)) {
+          this.state.captureWarningCode = code;
+          this.state.captureWarningMessage = `${msg} — '경고 무시하고 계속 촬영'을 눌러 진행할 수 있습니다.`;
+          this.pushLog('warn', `촬영 경고: ${this.state.captureWarningMessage}`);
+          return this.getSnapshot();
+        }
+        this.state.activeCaptureChannel = null;
+        const fullMsg = `촬영 시작 거절: ${msg}`;
+        this.pushLog('error', fullMsg);
+        throw new DwarfCommandError(fullMsg, code, 502);
       }
     } catch (err) {
       if (!(err instanceof DwarfCommandError && err.statusCode === 504)) throw err;
     }
 
+    return this.getSnapshot();
+  }
+
+  public async continueCapture(): Promise<DwarfTelemetrySnapshot> {
+    this.ensureConnected();
+    this.state.captureWarningCode = null;
+    this.state.captureWarningMessage = null;
+    this.state.captureState = 1;
+    if (!this.simMode) {
+      this.sendRaw(MODULE_ID.ASTRO, DWARF_CMD.ASTRO_CONTINUE_SHOOTING, Buffer.alloc(0));
+      try {
+        const pkt = await this.waitForPacket(DWARF_CMD.ASTRO_CONTINUE_SHOOTING, 2500);
+        const map = fieldMap(decodeWireFields(pkt.data));
+        const code = toInt(map.get(1), 0);
+        if (code !== 0) {
+          this.state.captureState = 0;
+          const msg = `계속 촬영 요청 거절: ${translateDwarfError(code)}`;
+          this.pushLog('error', msg);
+          throw new DwarfCommandError(msg, code, 502);
+        }
+      } catch (err) {
+        if (!(err instanceof DwarfCommandError && err.statusCode === 504)) throw err;
+      }
+    }
+    this.pushLog('ok', '경고를 무시하고 라이브 스태킹 촬영을 계속 진행합니다 (11050).');
     return this.getSnapshot();
   }
 
@@ -3210,15 +3823,24 @@ export class DwarfScopeManager extends EventEmitter {
       clearInterval(this.simCaptureTimer);
       this.simCaptureTimer = null;
     }
+    const stopWide =
+      this.state.activeCaptureChannel === 'wide' ||
+      (this.model.wideAstro &&
+        (this.state.activeMode === 'milky_way' || this.state.activeMode === 'star_trails'));
     if (!this.simMode) {
       this.sendRaw(
         MODULE_ID.ASTRO,
-        DWARF_CMD.ASTRO_STOP_CAPTURE_RAW_LIVE_STACKING,
+        stopWide
+          ? DWARF_CMD.ASTRO_STOP_WIDE_CAPTURE_LIVE_STACKING
+          : DWARF_CMD.ASTRO_STOP_CAPTURE_RAW_LIVE_STACKING,
         Buffer.alloc(0)
       );
     }
     this.state.captureState = 0;
-    this.pushLog('info', '라이브 스태킹 촬영 중지 요청 전송');
+    this.state.activeCaptureChannel = null;
+    this.state.captureWarningCode = null;
+    this.state.captureWarningMessage = null;
+    this.pushLog('info', `${stopWide ? '광각 ' : ''}라이브 스태킹 촬영 중지 요청 전송`);
     return this.getSnapshot();
   }
 
@@ -3924,16 +4546,41 @@ export class DwarfScopeManager extends EventEmitter {
     return [];
   }
 
+  public isRtspPrimaryModel(): boolean {
+    return this.model.key === 'dwarfmini' || this.model.key === 'dwarf3';
+  }
+
+  /**
+   * Verified against stevejcl/dwarfium (previewSession.ts & task_center.proto):
+   * ReqEnterCamera { ClientParams client_param = 3 { int32 encode_type = 1 } } expects encode_type = 1
+   * on DWARF mini / DWARF 3 as well as DWARF II.
+   */
+  public getCameraEncodeType(): 0 | 1 {
+    return 1;
+  }
+
+  public shouldPreferRtsp(channel: 'tele' | 'wide'): boolean {
+    if (!this.isRtspPrimaryModel()) return false;
+    // During active Astro Live Stacking on the corresponding lens, DWARF 3 / DWARF mini outputs
+    // the live-stacked preview over HTTP :8092.
+    if (this.state.captureState === 1) {
+      if (channel === 'tele' && this.state.activeCaptureChannel !== 'wide') return false;
+      if (channel === 'wide' && this.state.activeCaptureChannel === 'wide') return false;
+    }
+    return true;
+  }
+
   public async openCameraStream(
     channel: 'tele' | 'wide' | 'both',
-    applySavedParams = false
+    applySavedParams = false,
+    forceReopen = false
   ): Promise<void> {
     this.ensureConnected();
     if (this.simMode) return;
     if (channel === 'both') {
-      await this.openCameraStream('tele', applySavedParams);
+      await this.openCameraStream('tele', applySavedParams, forceReopen);
       await this.delay(180);
-      await this.openCameraStream('wide', applySavedParams);
+      await this.openCameraStream('wide', applySavedParams, forceReopen);
       return;
     }
     const existing = this.cameraOpenInFlight.get(channel);
@@ -3941,26 +4588,64 @@ export class DwarfScopeManager extends EventEmitter {
       await existing;
       return;
     }
+    const recentlyOpened =
+      !forceReopen &&
+      this.cameraOpenedAt[channel] > 0 &&
+      Date.now() - this.cameraOpenedAt[channel] < 5000;
+    if (recentlyOpened && !applySavedParams) {
+      return;
+    }
     const task = (async () => {
       try {
-        // encodeType MUST always be 1 (MJPEG/JPEG) for :8092 HTTP streams (both Tele & Wide).
-        // Passing 0 switches the stream pipeline to H.264/RTSP and disables :8092 MJPEG!
-        await this.callCommand(
-          MODULE_ID.DEVICE_CONFIG,
-          DWARF_CMD.DEVICE_CONFIG_ENTER_CAMERA,
-          encodeReqEnterCamera(1),
-          3500
-        ).catch(() => undefined);
-        await this.delay(160);
-        const openModule = channel === 'wide' ? MODULE_ID.CAMERA_WIDE : MODULE_ID.CAMERA_TELE;
-        const openCmd =
-          channel === 'wide'
-            ? DWARF_CMD.CAMERA_WIDE_OPEN_CAMERA
-            : DWARF_CMD.CAMERA_TELE_OPEN_CAMERA;
-        const openPayload =
-          channel === 'wide' ? Buffer.alloc(0) : encodeReqOpenCamera(false, 1);
-        await this.callCommand(openModule, openCmd, openPayload, 3500).catch(() => undefined);
-        await this.delay(220);
+        const encType = this.getCameraEncodeType();
+        if (forceReopen || !recentlyOpened) {
+          // 1. Enter camera task session (encodeType = 1)
+          await this.callCommand(
+            MODULE_ID.DEVICE_CONFIG,
+            DWARF_CMD.DEVICE_CONFIG_ENTER_CAMERA,
+            encodeReqEnterCamera(encType),
+            3500
+          ).catch(() => undefined);
+          await this.delay(120);
+
+          if (this.isRtspPrimaryModel()) {
+            // 2. Wake Tele (11010) or Wide (11020) live pipeline on DWARF mini / DWARF 3
+            await this.callCommand(
+              MODULE_ID.ASTRO,
+              channel === 'wide' ? DWARF_CMD.ASTRO_WIDE_GO_LIVE : DWARF_CMD.ASTRO_GO_LIVE,
+              Buffer.alloc(0),
+              3500
+            ).catch(() => undefined);
+            await this.delay(120);
+
+            // 3. Activate V3 live preview stream (10050 Tele / 12036 Wide, level = 1)
+            await this.callCommand(
+              channel === 'wide' ? MODULE_ID.CAMERA_WIDE : MODULE_ID.CAMERA_TELE,
+              channel === 'wide'
+                ? DWARF_CMD.CAMERA_WIDE_SET_PREVIEW_QUALITY
+                : DWARF_CMD.CAMERA_TELE_SET_PREVIEW_QUALITY,
+              encodeReqSetPreviewQuality(1),
+              3500
+            ).catch(() => undefined);
+            await this.delay(140);
+          }
+
+          // 4. Legacy / fallback openCamera command (required for DWARF II, harmless fallback on V3)
+          const openModule = channel === 'wide' ? MODULE_ID.CAMERA_WIDE : MODULE_ID.CAMERA_TELE;
+          const openCmd =
+            channel === 'wide'
+              ? DWARF_CMD.CAMERA_WIDE_OPEN_CAMERA
+              : DWARF_CMD.CAMERA_TELE_OPEN_CAMERA;
+          const openPayload =
+            channel === 'wide'
+              ? this.isRtspPrimaryModel()
+                ? encodeReqOpenCamera(false, encType)
+                : Buffer.alloc(0)
+              : encodeReqOpenCamera(false, encType);
+          await this.callCommand(openModule, openCmd, openPayload, 3500).catch(() => undefined);
+          this.cameraOpenedAt[channel] = Date.now();
+          await this.delay(220);
+        }
 
         if (applySavedParams) {
           if (channel === 'tele') {
@@ -3972,6 +4657,8 @@ export class DwarfScopeManager extends EventEmitter {
                     gain: this.state.lastCaptureParams.gain,
                     filterKey: this.state.lastCaptureParams.filterKey,
                     stackCount: this.state.lastCaptureParams.stackCount,
+                    binning: this.state.lastCaptureParams.binning,
+                    stackFormat: this.state.lastCaptureParams.stackFormat,
                   }
                 : this.pendingInitTeleParams
             );
@@ -3990,8 +4677,8 @@ export class DwarfScopeManager extends EventEmitter {
             await this.setWideCaptureParams(wideCfg, true).catch(() => undefined);
           }
         }
-        // Allow hardware MJPEG encoder on :8092 to spin up cleanly before client connects
-        await this.delay(320);
+        // Allow hardware RTSP/MJPEG encoder to spin up cleanly before client connects
+        await this.delay(280);
       } catch {
         // Non-fatal: stream endpoint may already be open on device
       } finally {
@@ -4002,15 +4689,36 @@ export class DwarfScopeManager extends EventEmitter {
     await task;
   }
 
-  public getStreamCandidateUrls(channel: 'tele' | 'wide'): string[] {
+  public getRtspCandidateUrls(channel: 'tele' | 'wide'): string[] {
     this.ensureConnected();
     if (this.simMode || !this.state.host) return [];
     const host = this.state.host;
     if (channel === 'wide') {
       return [
-        `http://${host}:${STREAM_PORT}/secondstream`,
-        `http://${host}:${STREAM_PORT}/thirdstream`,
+        `rtsp://${host}:${STREAM_RTSP_PORT}/ch1/stream0`,
+        `rtsp://${host}:${STREAM_RTSP_PORT}/ch1/stream1`,
       ];
+    }
+    return [
+      `rtsp://${host}:${STREAM_RTSP_PORT}/ch0/stream0`,
+      `rtsp://${host}:${STREAM_RTSP_PORT}/ch0/stream1`,
+    ];
+  }
+
+  public getStreamCandidateUrls(channel: 'tele' | 'wide'): string[] {
+    this.ensureConnected();
+    if (this.simMode || !this.state.host) return [];
+    const host = this.state.host;
+    if (channel === 'wide') {
+      return this.isRtspPrimaryModel()
+        ? [
+            `http://${host}:${STREAM_PORT}/thirdstream`,
+            `http://${host}:${STREAM_PORT}/secondstream`,
+          ]
+        : [
+            `http://${host}:${STREAM_PORT}/secondstream`,
+            `http://${host}:${STREAM_PORT}/thirdstream`,
+          ];
     }
     return [`http://${host}:${STREAM_PORT}/mainstream`];
   }

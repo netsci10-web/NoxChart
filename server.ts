@@ -11,6 +11,7 @@ import {
   dwarfScopeManager,
 } from './server/dwarfClient.js';
 import type { DwarfModelKey } from './server/dwarfProtocol.js';
+import { dwarfRtspHub, probeTcpPort } from './server/dwarfRtspBridge.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -4267,6 +4268,18 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
             typeof obj.stackCount === 'number' && Number.isFinite(obj.stackCount)
               ? obj.stackCount
               : undefined,
+          binning:
+            obj.binning === '2x2'
+              ? ('2x2' as const)
+              : obj.binning === '1x1'
+              ? ('1x1' as const)
+              : undefined,
+          stackFormat:
+            obj.stackFormat === 'tiff'
+              ? ('tiff' as const)
+              : obj.stackFormat === 'fits'
+              ? ('fits' as const)
+              : undefined,
         };
       };
       const parseWideParams = (raw: unknown) => {
@@ -4355,6 +4368,18 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
           stackCount:
             typeof obj.stackCount === 'number' && Number.isFinite(obj.stackCount)
               ? obj.stackCount
+              : undefined,
+          binning:
+            obj.binning === '2x2'
+              ? ('2x2' as const)
+              : obj.binning === '1x1'
+              ? ('1x1' as const)
+              : undefined,
+          stackFormat:
+            obj.stackFormat === 'tiff'
+              ? ('tiff' as const)
+              : obj.stackFormat === 'fits'
+              ? ('fits' as const)
               : undefined,
         };
       };
@@ -4457,6 +4482,58 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
     }
   });
 
+  app.post('/api/dwarf/eq/start', dwarfJson, async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as { lat?: unknown; lon?: unknown };
+      const status = await dwarfScopeManager.startEqSolving(
+        body.lat !== undefined ? Number(body.lat) : undefined,
+        body.lon !== undefined ? Number(body.lon) : undefined
+      );
+      res.json({ ok: true, status });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+
+  app.post('/api/dwarf/eq/stop', async (_req, res) => {
+    try {
+      const status = await dwarfScopeManager.stopEqSolving();
+      res.json({ ok: true, status });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+
+  app.post('/api/dwarf/device/rgb', dwarfJson, async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as { on?: unknown };
+      const status = await dwarfScopeManager.setRgbLight(Boolean(body.on));
+      res.json({ ok: true, status });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+
+  app.post('/api/dwarf/device/power-ind', dwarfJson, async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as { on?: unknown };
+      const status = await dwarfScopeManager.setPowerIndicator(Boolean(body.on));
+      res.json({ ok: true, status });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+
+  app.post('/api/dwarf/device/master-lock', dwarfJson, async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as { lock?: unknown };
+      const status = await dwarfScopeManager.setMasterLock(Boolean(body.lock));
+      res.json({ ok: true, status });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+
   app.post('/api/dwarf/autofocus', dwarfJson, async (req, res) => {
     try {
       const body = (req.body ?? {}) as { fast?: unknown };
@@ -4541,6 +4618,32 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
     }
   });
 
+  app.post('/api/dwarf/goto/one-click', dwarfJson, async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as {
+        name?: unknown;
+        raHours?: unknown;
+        decDeg?: unknown;
+        solarSystemId?: unknown;
+        lat?: unknown;
+        lon?: unknown;
+        gotoOnly?: unknown;
+      };
+      const status = await dwarfScopeManager.oneClickGotoTarget({
+        name: typeof body.name === 'string' ? body.name : 'Target',
+        raHours: Number(body.raHours),
+        decDeg: Number(body.decDeg),
+        solarSystemId: typeof body.solarSystemId === 'string' ? body.solarSystemId : undefined,
+        lat: body.lat !== undefined ? Number(body.lat) : undefined,
+        lon: body.lon !== undefined ? Number(body.lon) : undefined,
+        gotoOnly: Boolean(body.gotoOnly),
+      });
+      res.json({ ok: true, status });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+
   app.post('/api/dwarf/goto/stop', async (_req, res) => {
     try {
       const status = await dwarfScopeManager.stopGoto();
@@ -4559,12 +4662,16 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
         gain?: unknown;
         filterKey?: unknown;
         stackCount?: unknown;
+        binning?: unknown;
+        stackFormat?: unknown;
         tele?: {
           exposure?: unknown;
           expMode?: unknown;
           gain?: unknown;
           filterKey?: unknown;
           stackCount?: unknown;
+          binning?: unknown;
+          stackFormat?: unknown;
         };
         wide?: {
           exposure?: unknown;
@@ -4582,6 +4689,14 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
       const parseExpMode = (raw: unknown): 'auto' | 'manual' | undefined => {
         if (raw === undefined || raw === null || raw === '') return undefined;
         if (raw === 'auto' || raw === 'manual') return raw;
+        return undefined;
+      };
+      const parseBinning = (raw: unknown): '1x1' | '2x2' | undefined => {
+        if (raw === '1x1' || raw === '2x2') return raw;
+        return undefined;
+      };
+      const parseStackFormat = (raw: unknown): 'fits' | 'tiff' | undefined => {
+        if (raw === 'fits' || raw === 'tiff') return raw;
         return undefined;
       };
 
@@ -4606,6 +4721,8 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
                 filterKey: String(body.tele.filterKey ?? '').trim(),
                 stackCount:
                   body.tele.stackCount !== undefined ? Number(body.tele.stackCount) : undefined,
+                binning: parseBinning(body.tele.binning),
+                stackFormat: parseStackFormat(body.tele.stackFormat),
               }
             : undefined;
         const wide =
@@ -4629,6 +4746,8 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
         gain: Number(body.gain),
         filterKey: String(body.filterKey ?? '').trim(),
         stackCount: body.stackCount !== undefined ? Number(body.stackCount) : undefined,
+        binning: parseBinning(body.binning),
+        stackFormat: parseStackFormat(body.stackFormat),
       });
       res.json({ ok: true, status });
     } catch (err) {
@@ -4724,6 +4843,15 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
       const status = await dwarfScopeManager.startCapture(
         typeof body.filterKey === 'string' ? body.filterKey : undefined
       );
+      res.json({ ok: true, status });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+
+  app.post('/api/dwarf/capture/continue', async (_req, res) => {
+    try {
+      const status = await dwarfScopeManager.continueCapture();
       res.json({ ok: true, status });
     } catch (err) {
       handleDwarfRouteError(res, err);
@@ -5217,7 +5345,9 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
   });
 
   const activeDwarfStreamControllers = new Map<AbortController, 'tele' | 'wide'>();
+  const lastStreamAutoWakeAt: { tele: number; wide: number } = { tele: 0, wide: 0 };
   const abortDwarfStreamChannel = (channel: 'tele' | 'wide' | 'both') => {
+    dwarfRtspHub.stopChannel(channel);
     for (const [ctrl, ctrlChannel] of [...activeDwarfStreamControllers.entries()]) {
       if (channel === 'both' || ctrlChannel === channel) {
         try {
@@ -5232,6 +5362,13 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
   dwarfScopeManager.on('abortStreams', () => {
     abortDwarfStreamChannel('both');
   });
+
+  const maybeAutoWakeCamera = async (channel: 'tele' | 'wide'): Promise<void> => {
+    const now = Date.now();
+    if (now - lastStreamAutoWakeAt[channel] < 8000) return;
+    lastStreamAutoWakeAt[channel] = now;
+    await dwarfScopeManager.openCameraStream(channel, true, true).catch(() => undefined);
+  };
 
   const captureSingleJpegFromStreamUrl = async (
     streamUrl: string,
@@ -5285,8 +5422,70 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
       if (isRestart) {
         abortDwarfStreamChannel(channel);
       }
-      await dwarfScopeManager.openCameraStream(channel, Boolean(body.applyParams));
+      await dwarfScopeManager.openCameraStream(channel, Boolean(body.applyParams), isRestart);
       res.json({ ok: true, channel, restarted: isRestart, status: dwarfScopeManager.getSnapshot() });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+
+  app.get('/api/dwarf/stream/diag', async (_req, res) => {
+    try {
+      const snap = dwarfScopeManager.getSnapshot();
+      const ffmpegAvailable = dwarfRtspHub.isFfmpegAvailable();
+      if (snap.connectionState !== 'connected' || snap.isSimulated || !snap.host) {
+        res.json({
+          ok: true,
+          connected: snap.connectionState === 'connected',
+          simulated: snap.isSimulated,
+          host: snap.host,
+          modelKey: snap.modelKey,
+          ffmpegAvailable,
+          port554Open: false,
+          port8092Open: false,
+          teleDiag: dwarfRtspHub.getChannelDiag('tele'),
+          wideDiag: dwarfRtspHub.getChannelDiag('wide'),
+          reason: null,
+        });
+        return;
+      }
+
+      const [port554Open, port8092Open] = await Promise.all([
+        probeTcpPort(snap.host, 554, 1500),
+        probeTcpPort(snap.host, 8092, 1500),
+      ]);
+      const preferRtspTele = dwarfScopeManager.shouldPreferRtsp('tele');
+      const preferRtspWide = dwarfScopeManager.shouldPreferRtsp('wide');
+      const teleDiag = dwarfRtspHub.getChannelDiag('tele');
+      const wideDiag = dwarfRtspHub.getChannelDiag('wide');
+
+      let reason: string | null = null;
+      if (port554Open && !ffmpegAvailable && !port8092Open) {
+        reason = 'DWARF RTSP(:554) 포트는 열려 있으나 서버에 FFmpeg가 없어 영상을 디코딩할 수 없습니다.';
+      } else if (!port554Open && !port8092Open) {
+        reason =
+          '카메라 스트림 포트(:554 / :8092)가 응답하지 않습니다. DWARFLAB 앱에서 [LIVE]를 띄웠거나 아래 "스트림 재시작"을 눌러 카메라를 깨워주세요.';
+      } else if (port554Open && !teleDiag.hasFrame && !wideDiag.hasFrame && !port8092Open) {
+        reason =
+          'RTSP(:554) 포트는 열렸으나 영상 프레임이 수신되지 않았습니다. 카메라가 절전 상태일 수 있으니 "스트림 재시작"을 눌러주세요.';
+      }
+
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        ok: true,
+        connected: true,
+        simulated: false,
+        host: snap.host,
+        modelKey: snap.modelKey,
+        preferRtspTele,
+        preferRtspWide,
+        ffmpegAvailable,
+        port554Open,
+        port8092Open,
+        teleDiag,
+        wideDiag,
+        reason,
+      });
     } catch (err) {
       handleDwarfRouteError(res, err);
     }
@@ -5313,7 +5512,15 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
       return;
     }
 
-    const candidates = dwarfScopeManager.getStreamCandidateUrls(channel);
+    const host = snap.host;
+    if (!host) {
+      res.status(409).json({ error: '연결된 DWARF 호스트 주소가 없습니다.' });
+      return;
+    }
+
+    const httpCandidates = dwarfScopeManager.getStreamCandidateUrls(channel);
+    const rtspCandidates = dwarfScopeManager.getRtspCandidateUrls(channel);
+    const preferRtsp = dwarfScopeManager.shouldPreferRtsp(channel);
     const dynamicTimeoutMs = dwarfScopeManager.getStreamTimeoutMs(channel);
     const requestController = new AbortController();
     activeDwarfStreamControllers.set(requestController, channel);
@@ -5322,15 +5529,20 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
     };
     req.on('close', onReqClose);
 
-    // Use an isolated per-attempt AbortController with exposure-aware timeout so long-exposure
-    // frames never time out prematurely and candidate #1 failure never cancels candidate #2.
-    const tryOpen = async (): Promise<{ resp: Response; controller: AbortController } | null> => {
-      for (const url of candidates) {
+    const tryOpenHttp = async (): Promise<{ resp: Response; controller: AbortController } | null> => {
+      if (requestController.signal.aborted || httpCandidates.length === 0) return null;
+      const port8092Open = await probeTcpPort(host, 8092, 1300);
+      if (!port8092Open || requestController.signal.aborted) return null;
+
+      for (const url of httpCandidates) {
         if (requestController.signal.aborted) return null;
         const attemptController = new AbortController();
         const abortAttempt = () => attemptController.abort();
         requestController.signal.addEventListener('abort', abortAttempt, { once: true });
-        const connectTimer = setTimeout(() => attemptController.abort(), Math.min(12000, dynamicTimeoutMs));
+        const connectTimer = setTimeout(
+          () => attemptController.abort(),
+          Math.min(10000, dynamicTimeoutMs)
+        );
         try {
           const r = await fetch(url, { signal: attemptController.signal });
           clearTimeout(connectTimer);
@@ -5347,31 +5559,77 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
       return null;
     };
 
-    try {
-      let opened = await tryOpen();
-      if (!opened && !requestController.signal.aborted) {
-        // Re-open camera AND re-apply its configured exposure/gain so the sensor wakes up immediately
-        await dwarfScopeManager.openCameraStream(channel, true).catch(() => undefined);
-        if (!requestController.signal.aborted) {
-          opened = await tryOpen();
+    const serveRtspStream = async (): Promise<boolean> => {
+      if (requestController.signal.aborted || rtspCandidates.length === 0) return false;
+      if (!dwarfRtspHub.isFfmpegAvailable()) return false;
+      const port554Open = await probeTcpPort(host, 554, 1500);
+      if (!port554Open || requestController.signal.aborted) return false;
+
+      const boundary = 'dwarf_rtsp_frame';
+      let headersWritten = false;
+      let writeBusy = false;
+
+      const sendFrame = (jpeg: Buffer) => {
+        if (requestController.signal.aborted || res.writableEnded) return;
+        if (!headersWritten) {
+          headersWritten = true;
+          res.setHeader('Content-Type', `multipart/x-mixed-replace; boundary=${boundary}`);
+          res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+          res.setHeader('X-Accel-Buffering', 'no');
+          res.setHeader('X-Dwarf-Stream-Transport', 'rtsp-554');
+          res.setHeader('Connection', 'close');
         }
-      }
-      if (!opened || !opened.resp.body) {
-        if (!res.headersSent) {
-          res.status(502).json({
-            error: 'DWARF 카메라 스트림(:8092)에 연결할 수 없습니다. 망원경 촬영 준비 또는 파라미터 적용 상태를 확인해 주세요.',
+        if (writeBusy) return; // Drop frame cleanly if browser socket is backpressured
+        const header = Buffer.from(
+          `--${boundary}\r\nContent-Type: image/jpeg\r\nContent-Length: ${jpeg.length}\r\n\r\n`
+        );
+        const tail = Buffer.from('\r\n');
+        const ok = res.write(Buffer.concat([header, jpeg, tail]));
+        if (!ok) {
+          writeBusy = true;
+          res.once('drain', () => {
+            writeBusy = false;
           });
         }
-        return;
-      }
+      };
 
-      const upstreamBody = opened.resp.body;
+      const sub = await dwarfRtspHub.subscribe(
+        host,
+        channel,
+        rtspCandidates,
+        sendFrame,
+        Math.min(12000, Math.max(7000, dynamicTimeoutMs)),
+        requestController.signal
+      );
+      if (!sub) return false;
+
+      await new Promise<void>((resolve) => {
+        if (requestController.signal.aborted || res.writableEnded) {
+          resolve();
+          return;
+        }
+        const finish = () => resolve();
+        requestController.signal.addEventListener('abort', finish, { once: true });
+        res.once('close', finish);
+        res.once('error', finish);
+      });
+      sub.unsubscribe();
+      if (!res.writableEnded) res.end();
+      return true;
+    };
+
+    const serveHttpStream = async (opened: {
+      resp: Response;
+      controller: AbortController;
+    }): Promise<void> => {
+      const upstreamBody = opened.resp.body!;
       const { resp: upstream, controller: streamController } = opened;
       const contentType =
         upstream.headers.get('content-type') || 'multipart/x-mixed-replace; boundary=frame';
       res.setHeader('Content-Type', contentType);
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
       res.setHeader('X-Accel-Buffering', 'no');
+      res.setHeader('X-Dwarf-Stream-Transport', 'http-8092');
       res.setHeader('Connection', 'close');
 
       const reader = upstreamBody.getReader();
@@ -5384,7 +5642,11 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
         }, stallTimeoutMs);
       };
       try {
-        while (!requestController.signal.aborted && !streamController.signal.aborted && !res.writableEnded) {
+        while (
+          !requestController.signal.aborted &&
+          !streamController.signal.aborted &&
+          !res.writableEnded
+        ) {
           armStallWatchdog();
           const { done, value } = await reader.read();
           if (stallTimer) {
@@ -5408,6 +5670,46 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
         }
         if (!res.writableEnded) res.end();
       }
+    };
+
+    const attemptBothProtocols = async (): Promise<boolean> => {
+      if (preferRtsp) {
+        if (await serveRtspStream()) return true;
+        const httpOpened = await tryOpenHttp();
+        if (httpOpened && httpOpened.resp.body) {
+          await serveHttpStream(httpOpened);
+          return true;
+        }
+        return false;
+      }
+      const httpOpened = await tryOpenHttp();
+      if (httpOpened && httpOpened.resp.body) {
+        await serveHttpStream(httpOpened);
+        return true;
+      }
+      return await serveRtspStream();
+    };
+
+    try {
+      const served = await attemptBothProtocols();
+      if (served || requestController.signal.aborted || res.headersSent) {
+        return;
+      }
+      await maybeAutoWakeCamera(channel);
+      if (!requestController.signal.aborted) {
+        const retried = await attemptBothProtocols();
+        if (retried || requestController.signal.aborted || res.headersSent) {
+          return;
+        }
+      }
+      if (!res.headersSent) {
+        const ffmpegMissing = preferRtsp && !dwarfRtspHub.isFfmpegAvailable();
+        res.status(502).json({
+          error: ffmpegMissing
+            ? 'DWARF RTSP(:554) 스트림 디코딩에 FFmpeg가 필요합니다.'
+            : 'DWARF 카메라 스트림(RTSP :554 / HTTP :8092)에 연결할 수 없습니다. "스트림 재시작"을 눌러 카메라를 깨워주세요.',
+        });
+      }
     } finally {
       req.off('close', onReqClose);
       requestController.abort();
@@ -5416,8 +5718,11 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
   });
 
   app.get('/api/dwarf/stream-snapshot/:channel', async (req, res) => {
+    const channel = req.params.channel === 'wide' ? 'wide' : 'tele';
+    const requestController = new AbortController();
+    const onReqClose = () => requestController.abort();
+    req.on('close', onReqClose);
     try {
-      const channel = req.params.channel === 'wide' ? 'wide' : 'tele';
       const snap = dwarfScopeManager.getSnapshot();
       if (snap.connectionState !== 'connected') {
         res.status(409).json({ error: '먼저 DWARF 망원경에 연결해 주세요.' });
@@ -5436,30 +5741,81 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
         res.send(png);
         return;
       }
-      const candidates = dwarfScopeManager.getStreamCandidateUrls(channel);
+
+      const host = snap.host;
+      if (!host) {
+        res.status(409).json({ error: '연결된 DWARF 호스트 주소가 없습니다.' });
+        return;
+      }
+
+      const httpCandidates = dwarfScopeManager.getStreamCandidateUrls(channel);
+      const rtspCandidates = dwarfScopeManager.getRtspCandidateUrls(channel);
+      const preferRtsp = dwarfScopeManager.shouldPreferRtsp(channel);
       const snapTimeoutMs = dwarfScopeManager.getStreamTimeoutMs(channel);
-      for (const url of candidates) {
-        const jpg = await captureSingleJpegFromStreamUrl(url, snapTimeoutMs, channel);
-        if (jpg) {
-          res.setHeader('Content-Type', 'image/jpeg');
-          res.setHeader('Cache-Control', 'no-store');
-          res.send(jpg);
-          return;
+
+      const tryHttpSnapshot = async (): Promise<Buffer | null> => {
+        if (requestController.signal.aborted || httpCandidates.length === 0) return null;
+        if (!(await probeTcpPort(host, 8092, 1200))) return null;
+        for (const url of httpCandidates) {
+          if (requestController.signal.aborted) return null;
+          const jpg = await captureSingleJpegFromStreamUrl(url, snapTimeoutMs, channel);
+          if (jpg) return jpg;
+        }
+        return null;
+      };
+
+      const tryRtspSnapshot = async (): Promise<Buffer | null> => {
+        if (requestController.signal.aborted || rtspCandidates.length === 0) return null;
+        if (!dwarfRtspHub.isFfmpegAvailable()) return null;
+        if (!(await probeTcpPort(host, 554, 1400))) return null;
+        const cap = await dwarfRtspHub.captureSnapshot(
+          host,
+          channel,
+          rtspCandidates,
+          Math.min(11000, Math.max(6500, snapTimeoutMs)),
+          requestController.signal
+        );
+        return cap?.jpeg ?? null;
+      };
+
+      const fetchOnce = async (): Promise<{ jpg: Buffer; transport: string } | null> => {
+        if (preferRtsp) {
+          const rtspJpg = await tryRtspSnapshot();
+          if (rtspJpg) return { jpg: rtspJpg, transport: 'rtsp-554' };
+          const httpJpg = await tryHttpSnapshot();
+          if (httpJpg) return { jpg: httpJpg, transport: 'http-8092' };
+          return null;
+        }
+        const httpJpg = await tryHttpSnapshot();
+        if (httpJpg) return { jpg: httpJpg, transport: 'http-8092' };
+        const rtspJpg = await tryRtspSnapshot();
+        if (rtspJpg) return { jpg: rtspJpg, transport: 'rtsp-554' };
+        return null;
+      };
+
+      let result = await fetchOnce();
+      if (!result && !requestController.signal.aborted) {
+        await maybeAutoWakeCamera(channel);
+        if (!requestController.signal.aborted) {
+          result = await fetchOnce();
         }
       }
-      await dwarfScopeManager.openCameraStream(channel, true).catch(() => undefined);
-      for (const url of candidates) {
-        const jpg = await captureSingleJpegFromStreamUrl(url, snapTimeoutMs, channel);
-        if (jpg) {
-          res.setHeader('Content-Type', 'image/jpeg');
-          res.setHeader('Cache-Control', 'no-store');
-          res.send(jpg);
-          return;
-        }
+
+      if (result) {
+        res.setHeader('Content-Type', 'image/jpeg');
+        res.setHeader('Cache-Control', 'no-store');
+        res.setHeader('X-Dwarf-Stream-Transport', result.transport);
+        res.send(result.jpg);
+        return;
       }
-      res.status(502).json({ error: '라이브 카메라 프레임을 가져오지 못했습니다.' });
+      if (!res.headersSent) {
+        res.status(502).json({ error: '라이브 카메라 프레임을 가져오지 못했습니다.' });
+      }
     } catch (err) {
       handleDwarfRouteError(res, err);
+    } finally {
+      req.off('close', onReqClose);
+      requestController.abort();
     }
   });
 

@@ -159,7 +159,9 @@ export function DwarfLiveMonitorView({
       : status.cmosTempTeleC ?? status.temperatureC;
   const storageGbText =
     status.sdAvailableMb !== null && status.sdAvailableMb > 0
-      ? `${Math.round(status.sdAvailableMb / 1024)}GB`
+      ? status.sdAvailableMb >= 1024
+        ? `${(status.sdAvailableMb / 1024).toFixed(1)}GB`
+        : `${Math.round(status.sdAvailableMb)}MB`
       : null;
 
   const [feedMode, setFeedMode] = useState<'stream' | 'poll'>('stream');
@@ -175,6 +177,7 @@ export function DwarfLiveMonitorView({
   const [pipUrl, setPipUrl] = useState<string | null>(null);
   const [pipReady, setPipReady] = useState(false);
   const [restartingChannel, setRestartingChannel] = useState<'tele' | 'wide' | null>(null);
+  const [streamDiagReason, setStreamDiagReason] = useState<string | null>(null);
 
   const consecutiveErrorsRef = useRef(0);
   const retryTimerRef = useRef<number | null>(null);
@@ -182,6 +185,25 @@ export function DwarfLiveMonitorView({
   const pipPollSeqRef = useRef(0);
   const mountedRef = useRef(true);
   const effectiveMainMode: 'stream' | 'poll' = status.isSimulated ? 'poll' : feedMode;
+  const isRtspModel = status.modelKey === 'dwarfmini' || status.modelKey === 'dwarf3';
+  const streamPortHint =
+    isRtspModel && !(mainChannel === 'tele' && status.captureState === 1)
+      ? 'RTSP :554 / :8092'
+      : ':8092';
+
+  const fetchStreamDiag = useCallback(async () => {
+    if (!isConnected || status.isSimulated) return;
+    try {
+      const resp = await fetch('/api/dwarf/stream/diag');
+      if (!resp.ok) return;
+      const data = (await resp.json().catch(() => ({}))) as { reason?: string | null };
+      if (mountedRef.current) {
+        setStreamDiagReason(typeof data.reason === 'string' && data.reason ? data.reason : null);
+      }
+    } catch {
+      // non-fatal diagnostic fetch
+    }
+  }, [isConnected, status.isSimulated]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -206,6 +228,7 @@ export function DwarfLiveMonitorView({
       setPipUrl(null);
       setPipReady(false);
       setRestartingChannel(null);
+      setStreamDiagReason(null);
       if (retryTimerRef.current !== null) {
         window.clearTimeout(retryTimerRef.current);
         retryTimerRef.current = null;
@@ -213,27 +236,15 @@ export function DwarfLiveMonitorView({
     }
   }, [isConnected]);
 
-  // On connect (real hardware), wake BOTH Tele & Wide cameras and apply saved parameters
+  // On connect (real hardware), server.ts / dwarfClient.ts already opens both cameras & applies initial params;
+  // avoid redundantly re-opening the encoder and immediately connect the live stream cleanly.
   useEffect(() => {
     if (!isConnected || status.isSimulated) return;
-    let cancelled = false;
     consecutiveErrorsRef.current = 0;
+    setStreamDiagReason(null);
     setMainReconnecting(true);
-
-    const wakeBoth = async () => {
-      if (onOpenCameraStream) {
-        await onOpenCameraStream('both', true, true).catch(() => false);
-      }
-      if (!cancelled && mountedRef.current) {
-        setStreamNonce((n) => n + 1);
-      }
-    };
-    void wakeBoth();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [isConnected, status.isSimulated, onOpenCameraStream]);
+    setStreamNonce((n) => n + 1);
+  }, [isConnected, status.isSimulated]);
 
   const prevTeleTokenRef = useRef<number>(teleRefreshToken ?? 0);
   const prevWideTokenRef = useRef<number>(wideRefreshToken ?? 0);
@@ -311,12 +322,13 @@ export function DwarfLiveMonitorView({
           img.onload = null;
           img.onerror = null;
           done();
-        }, 6500);
+        }, 15000);
 
         img.onload = () => {
           window.clearTimeout(guard);
           if (!cancelled && mountedRef.current) {
             pollFailures = 0;
+            setStreamDiagReason(null);
             setMainPollUrl(url);
             setMainReady(true);
             setMainReconnecting(false);
@@ -329,6 +341,9 @@ export function DwarfLiveMonitorView({
           if (!cancelled && mountedRef.current) {
             pollFailures += 1;
             setMainReconnecting(true);
+            if (pollFailures === 1 || pollFailures % 3 === 0) {
+              void fetchStreamDiag();
+            }
           }
           done();
         };
@@ -337,7 +352,7 @@ export function DwarfLiveMonitorView({
 
       if (cancelled || !mountedRef.current) return;
       if (pollFailures > 0 && pollFailures % 3 === 0 && !status.isSimulated && onOpenCameraStream) {
-        await onOpenCameraStream(mainChannel, true, true).catch(() => false);
+        await onOpenCameraStream(mainChannel, true, true, true).catch(() => false);
       }
       const nextDelay =
         pollFailures > 0
@@ -355,7 +370,7 @@ export function DwarfLiveMonitorView({
       cancelled = true;
       if (timerId !== null) window.clearTimeout(timerId);
     };
-  }, [isConnected, effectiveMainMode, mainChannel, status.isSimulated, onOpenCameraStream]);
+  }, [isConnected, effectiveMainMode, mainChannel, status.isSimulated, onOpenCameraStream, fetchStreamDiag]);
 
   // Continuous lightweight flicker-free polling for PIP secondary camera
   useEffect(() => {
@@ -381,7 +396,7 @@ export function DwarfLiveMonitorView({
           img.onload = null;
           img.onerror = null;
           done();
-        }, 6000);
+        }, 12000);
 
         img.onload = () => {
           window.clearTimeout(guard);
@@ -403,9 +418,8 @@ export function DwarfLiveMonitorView({
       });
 
       if (cancelled || !mountedRef.current) return;
-      if (pipFailures > 0 && pipFailures % 2 === 0 && !status.isSimulated && onOpenCameraStream) {
-        // Wake secondary camera (e.g. wide) & re-apply its saved params if its :8092 stream wasn't active yet
-        await onOpenCameraStream(pipChannel, true, true).catch(() => false);
+      if (pipFailures > 0 && pipFailures % 4 === 0 && !status.isSimulated && onOpenCameraStream) {
+        await onOpenCameraStream(pipChannel, true, true, true).catch(() => false);
       }
       const nextDelay =
         pipFailures > 0
@@ -451,11 +465,12 @@ export function DwarfLiveMonitorView({
     status.stackedCount,
   ]);
 
-  // Auto-reconnect MJPEG Main stream on drop, with automatic stable polling fallback
+  // Auto-reconnect MJPEG/RTSP Main stream on drop, with automatic stable polling fallback
   const handleMainStreamError = useCallback(() => {
     if (!isConnected || effectiveMainMode !== 'stream') return;
     consecutiveErrorsRef.current += 1;
     setMainReconnecting(true);
+    void fetchStreamDiag();
 
     if (retryTimerRef.current !== null) {
       window.clearTimeout(retryTimerRef.current);
@@ -472,13 +487,13 @@ export function DwarfLiveMonitorView({
       retryTimerRef.current = null;
       if (!mountedRef.current || !isConnected) return;
       if (onOpenCameraStream) {
-        await onOpenCameraStream(mainChannel, true, true).catch(() => false);
+        await onOpenCameraStream(mainChannel, true, true, true).catch(() => false);
       }
       if (mountedRef.current) {
         setStreamNonce((n) => n + 1);
       }
-    }, 1400);
-  }, [isConnected, effectiveMainMode, mainChannel, onOpenCameraStream]);
+    }, 1600);
+  }, [isConnected, effectiveMainMode, mainChannel, onOpenCameraStream, fetchStreamDiag]);
 
   const swapMainAndPip = useCallback(() => {
     const nextMain: 'tele' | 'wide' = mainChannel === 'tele' ? 'wide' : 'tele';
@@ -747,6 +762,7 @@ export function DwarfLiveMonitorView({
                   alt={`DWARF ${mainChannel === 'tele' ? '망원' : '광각'} 메인 모니터`}
                   onLoad={() => {
                     consecutiveErrorsRef.current = 0;
+                    setStreamDiagReason(null);
                     setMainReady(true);
                     setMainReconnecting(false);
                   }}
@@ -759,8 +775,17 @@ export function DwarfLiveMonitorView({
                 <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-black/70 px-3 text-center">
                   <Loader2 className="w-4 h-4 animate-spin text-sky-300" />
                   <span className={`${compact ? 'text-[10px]' : 'text-[11px]'} text-slate-200`}>
-                    {mainChannel === 'tele' ? '망원' : '광각'} 카메라 스트림(:8092) 연결 중...
+                    {mainChannel === 'tele' ? '망원' : '광각'} 카메라 스트림({streamPortHint}) 연결 중...
                   </span>
+                  {streamDiagReason && (
+                    <span
+                      className={`max-w-[90%] leading-snug ${
+                        compact ? 'text-[9px]' : 'text-[10px]'
+                      } text-amber-300/95`}
+                    >
+                      {streamDiagReason}
+                    </span>
+                  )}
                 </div>
               )}
 

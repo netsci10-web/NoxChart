@@ -21,7 +21,9 @@ import {
   Image as ImageIcon,
   Info,
   Layers,
+  Lightbulb,
   Loader2,
+  Lock,
   Moon,
   Orbit,
   Play,
@@ -34,11 +36,13 @@ import {
   Sun,
   Thermometer,
   Trash2,
+  Unlock,
   Usb,
   Video,
   Wifi,
   WifiOff,
   X,
+  Zap,
 } from 'lucide-react';
 import { ObserverConfig, SelectedItem, ThemeMode } from '../types/astronomy';
 import { equatorialToHorizontal, formatDec, formatRA, getLSTDeg } from '../utils/astronomy';
@@ -146,7 +150,17 @@ export interface DwarfControlModalProps {
     lat?: number;
     lon?: number;
   }) => Promise<boolean>;
+  onOneClickGotoTarget?: (payload: {
+    name: string;
+    raHours: number;
+    decDeg: number;
+    solarSystemId?: string;
+    lat?: number;
+    lon?: number;
+  }) => Promise<boolean>;
   onStopGoto: () => Promise<boolean>;
+  onStartEqSolving?: (lat?: number, lon?: number) => Promise<boolean>;
+  onStopEqSolving?: () => Promise<boolean>;
   onApplyCaptureParams: () => Promise<boolean>;
   onApplyWideCaptureParams?: () => Promise<boolean>;
   onApplyBothCaptureParams?: () => Promise<boolean>;
@@ -170,6 +184,10 @@ export interface DwarfControlModalProps {
   wideRefreshToken?: number;
   onStartCapture: () => Promise<boolean>;
   onStopCapture: () => Promise<boolean>;
+  onContinueCapture?: () => Promise<boolean>;
+  onSetRgbLight?: (on: boolean) => Promise<boolean>;
+  onSetPowerIndicator?: (on: boolean) => Promise<boolean>;
+  onSetMasterLock?: (lock: boolean) => Promise<boolean>;
   onListDarks: (wide?: boolean) => Promise<boolean>;
   onStartDark: (params: {
     exposure: string;
@@ -244,7 +262,10 @@ export function DwarfControlModal({
   onStartManualFocus,
   onStopManualFocus,
   onGotoTarget,
+  onOneClickGotoTarget,
   onStopGoto,
+  onStartEqSolving,
+  onStopEqSolving,
   onApplyCaptureParams,
   onApplyWideCaptureParams,
   onApplyBothCaptureParams,
@@ -257,6 +278,10 @@ export function DwarfControlModal({
   wideRefreshToken,
   onStartCapture,
   onStopCapture,
+  onContinueCapture,
+  onSetRgbLight,
+  onSetPowerIndicator,
+  onSetMasterLock,
   onListDarks,
   onStartDark,
   onStopDark,
@@ -483,7 +508,9 @@ export function DwarfControlModal({
         status.lastCaptureParams.expMode !== prefs.teleExpMode ||
         status.lastCaptureParams.gain !== prefs.gain ||
         status.lastCaptureParams.filterKey !== prefs.filterKey ||
-        status.lastCaptureParams.stackCount !== prefs.stackCount)
+        status.lastCaptureParams.stackCount !== prefs.stackCount ||
+        (status.lastCaptureParams.binning ?? '1x1') !== prefs.binning ||
+        (status.lastCaptureParams.stackFormat ?? 'fits') !== prefs.stackFormat)
   );
   const isWideParamDirty = Boolean(
     isConnected &&
@@ -836,6 +863,66 @@ export function DwarfControlModal({
                     취소
                   </button>
                 </div>
+              </div>
+            )}
+
+            {isConnected && (onSetRgbLight || onSetPowerIndicator || onSetMasterLock) && (
+              <div className={`pt-1.5 border-t flex flex-wrap items-center gap-1.5 text-[10px] ${ui.divider}`}>
+                <span className={`font-semibold mr-0.5 ${ui.textMuted}`}>본체 LED · 제어권:</span>
+                {onSetRgbLight && (
+                  <button
+                    type="button"
+                    disabled={Boolean(busyAction)}
+                    onClick={() => void onSetRgbLight(!(status.rgbLightOn ?? true))}
+                    title="DWARF 전면 RGB 링 LED 켜기/끄기 (암순응 보호)"
+                    className={`px-2 py-0.5 border font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-45 ${
+                      status.rgbLightOn ? ui.buttonActive : ui.buttonIdle
+                    }`}
+                    style={{ borderRadius: '4px' }}
+                  >
+                    <Lightbulb className="w-3 h-3" />
+                    <span>
+                      RGB 링 LED {status.rgbLightOn === null ? '' : status.rgbLightOn ? 'ON' : 'OFF'}
+                    </span>
+                  </button>
+                )}
+                {onSetPowerIndicator && (
+                  <button
+                    type="button"
+                    disabled={Boolean(busyAction)}
+                    onClick={() => void onSetPowerIndicator(!(status.powerIndOn ?? true))}
+                    title="본체 전원 표시 LED 켜기/끄기"
+                    className={`px-2 py-0.5 border font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-45 ${
+                      status.powerIndOn ? ui.buttonActive : ui.buttonIdle
+                    }`}
+                    style={{ borderRadius: '4px' }}
+                  >
+                    <Power className="w-3 h-3" />
+                    <span>
+                      전원 LED {status.powerIndOn === null ? '' : status.powerIndOn ? 'ON' : 'OFF'}
+                    </span>
+                  </button>
+                )}
+                {onSetMasterLock && (
+                  <button
+                    type="button"
+                    disabled={Boolean(busyAction)}
+                    onClick={() => void onSetMasterLock(!(status.hostLock ?? false))}
+                    title="다른 앱/클라이언트의 호스트 제어권 탈취를 방지하는 Master Lock 토글"
+                    className={`px-2 py-0.5 border font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-45 ${
+                      status.hostLock ? ui.buttonActive : ui.buttonIdle
+                    }`}
+                    style={{ borderRadius: '4px' }}
+                  >
+                    {status.hostLock ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
+                    <span>호스트 잠금 {status.hostLock ? 'ON' : 'OFF'}</span>
+                  </button>
+                )}
+                {status.hostSlaveMode !== null && (
+                  <span className={`ml-auto font-mono text-[9.5px] ${ui.textMuted}`}>
+                    세션: {status.hostSlaveMode === 0 ? 'Host (제어권 보유)' : 'Slave (관찰 모드)'}
+                  </span>
+                )}
               </div>
             )}
 
@@ -1270,7 +1357,11 @@ export function DwarfControlModal({
                     <Loader2 className={`w-3.5 h-3.5 animate-spin shrink-0 ${ui.accentText}`} />
                     <span className={`font-semibold ${ui.textPrimary}`}>
                       {status.activeTargetName || '대상'}{' '}
-                      {status.gotoState === 4 ? '플레이트 솔빙(정밀 보정) 중...' : 'GoTo 이동 중...'}
+                      {status.oneClickGotoActive && status.oneClickGotoPhase
+                        ? `원클릭 GoTo — ${status.oneClickGotoPhase}`
+                        : status.gotoState === 4
+                        ? '플레이트 솔빙(정밀 보정) 중...'
+                        : 'GoTo 이동 중...'}
                     </span>
                   </div>
                   <button
@@ -1314,7 +1405,7 @@ export function DwarfControlModal({
                         {formatDec(selectedSummary.decDeg)} ({selectedSummary.decDeg.toFixed(3)}°)
                       </div>
                     </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                       <button
                         type="button"
                         disabled={!isConnected || Boolean(busyAction)}
@@ -1334,6 +1425,28 @@ export function DwarfControlModal({
                         <Crosshair className="w-3.5 h-3.5" />
                         <span>이 천체로 GoTo</span>
                       </button>
+                      {onOneClickGotoTarget && (
+                        <button
+                          type="button"
+                          disabled={!isConnected || Boolean(busyAction)}
+                          onClick={() =>
+                            void onOneClickGotoTarget({
+                              name: selectedSummary.label,
+                              raHours: selectedSummary.raHours,
+                              decDeg: selectedSummary.decDeg,
+                              solarSystemId: selectedSummary.solarSystemId,
+                              lat: observer.lat,
+                              lon: observer.lon,
+                            })
+                          }
+                          title="미정렬 상태에서도 캘리브레이션과 GoTo를 한 번에 자동 수행합니다 (DWARF 원클릭 GoTo)"
+                          className={`px-2.5 py-1.5 border font-semibold flex items-center gap-1 cursor-pointer disabled:opacity-45 ${ui.buttonIdle}`}
+                          style={{ borderRadius: '4px' }}
+                        >
+                          <Zap className="w-3.5 h-3.5" />
+                          <span>원클릭 GoTo (정렬+도입)</span>
+                        </button>
+                      )}
                       {(status.gotoState === 1 || status.gotoState === 4) && (
                         <button
                           type="button"
@@ -1402,24 +1515,163 @@ export function DwarfControlModal({
                       style={{ borderRadius: '4px' }}
                     />
                   </div>
-                  <button
-                    type="button"
-                    disabled={!isConnected || Boolean(busyAction)}
-                    onClick={() =>
-                      void onGotoTarget({
-                        name: manualTargetName.trim() || 'Target',
-                        raHours: Number(manualRaHours),
-                        decDeg: Number(manualDecDeg),
-                      })
-                    }
-                    className={`px-3 py-1.5 border font-semibold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45 ${ui.buttonIdle}`}
-                    style={{ borderRadius: '4px' }}
-                  >
-                    <Crosshair className="w-3.5 h-3.5" />
-                    <span>좌표 GoTo</span>
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={!isConnected || Boolean(busyAction)}
+                      onClick={() =>
+                        void onGotoTarget({
+                          name: manualTargetName.trim() || 'Target',
+                          raHours: Number(manualRaHours),
+                          decDeg: Number(manualDecDeg),
+                        })
+                      }
+                      className={`flex-1 px-2.5 py-1.5 border font-semibold flex items-center justify-center gap-1 cursor-pointer disabled:opacity-45 ${ui.buttonIdle}`}
+                      style={{ borderRadius: '4px' }}
+                    >
+                      <Crosshair className="w-3.5 h-3.5" />
+                      <span>좌표 GoTo</span>
+                    </button>
+                    {onOneClickGotoTarget && (
+                      <button
+                        type="button"
+                        disabled={!isConnected || Boolean(busyAction)}
+                        onClick={() =>
+                          void onOneClickGotoTarget({
+                            name: manualTargetName.trim() || 'Target',
+                            raHours: Number(manualRaHours),
+                            decDeg: Number(manualDecDeg),
+                            lat: observer.lat,
+                            lon: observer.lon,
+                          })
+                        }
+                        title="캘리브레이션 + 좌표 GoTo 원클릭 실행"
+                        className={`px-2 py-1.5 border font-semibold flex items-center justify-center gap-1 cursor-pointer disabled:opacity-45 whitespace-nowrap ${ui.buttonIdle}`}
+                        style={{ borderRadius: '4px' }}
+                      >
+                        <Zap className="w-3.5 h-3.5" />
+                        <span>원클릭</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
+
+              {/* EQ Polar Alignment (Polar Alignment Solving) */}
+              {onStartEqSolving && (
+                <div
+                  className={`p-2.5 border space-y-2 ${ui.panelMuted} ${ui.border}`}
+                  style={{ borderRadius: '6px' }}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className={`text-[10.5px] font-semibold flex items-center gap-1.5 ${ui.textSecondary}`}>
+                        <Compass className="w-3.5 h-3.5" />
+                        <span>EQ 극축 정렬 (Polar Alignment Solving)</span>
+                      </div>
+                      <p className={`text-[10px] mt-0.5 ${ui.textMuted}`}>
+                        적도의 웨지 장착 후 별 인식으로 방위각(Azimuth)·고도각(Altitude) 오차를 측정합니다.
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {status.eqSolvingState === 1 || status.eqSolvingState === 4 ? (
+                        <button
+                          type="button"
+                          disabled={!isConnected}
+                          onClick={() => onStopEqSolving && void onStopEqSolving()}
+                          className={`px-2.5 py-1.5 border text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer ${ui.buttonActive}`}
+                          style={{ borderRadius: '4px' }}
+                        >
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          <span>극축 측정 중단</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={!isConnected || Boolean(busyAction)}
+                          onClick={() => void onStartEqSolving(observer.lat, observer.lon)}
+                          className={`px-2.5 py-1.5 border text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-45 ${ui.buttonIdle}`}
+                          style={{ borderRadius: '4px' }}
+                        >
+                          <Compass className="w-3.5 h-3.5" />
+                          <span>극축 오차 측정 시작</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {(status.eqAziErrDeg !== null || status.eqAltErrDeg !== null) && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {[
+                        {
+                          label: '방위각 오차 (Azimuth)',
+                          err: status.eqAziErrDeg,
+                          posDir: '시계 방향 회전',
+                          negDir: '반시계 방향 회전',
+                        },
+                        {
+                          label: '고도각 오차 (Altitude)',
+                          err: status.eqAltErrDeg,
+                          posDir: '웨지 위로 올림',
+                          negDir: '웨지 아래로 내림',
+                        },
+                      ].map((axis) => {
+                        const absErr = axis.err !== null ? Math.abs(axis.err) : null;
+                        const qualityLabel =
+                          absErr === null
+                            ? '—'
+                            : absErr <= 0.1
+                            ? '우수 (≤0.1°)'
+                            : absErr <= 0.5
+                            ? '미세 조정'
+                            : '조정 필요';
+                        const qualityClass =
+                          absErr === null
+                            ? ui.textMuted
+                            : absErr <= 0.1
+                            ? theme === 'white'
+                              ? 'text-emerald-700'
+                              : 'text-emerald-400'
+                            : absErr <= 0.5
+                            ? theme === 'white'
+                              ? 'text-amber-700'
+                              : 'text-amber-300'
+                            : theme === 'white'
+                            ? 'text-rose-700'
+                            : 'text-rose-300';
+                        const dirHint =
+                          axis.err === null
+                            ? '측정 대기'
+                            : Math.abs(axis.err) <= 0.05
+                            ? '정렬 완료'
+                            : axis.err > 0
+                            ? axis.posDir
+                            : axis.negDir;
+                        return (
+                          <div
+                            key={axis.label}
+                            className={`px-2.5 py-2 border flex items-center justify-between gap-2 ${ui.panel} ${ui.border}`}
+                            style={{ borderRadius: '4px' }}
+                          >
+                            <div>
+                              <div className={`text-[9.5px] ${ui.textMuted}`}>{axis.label}</div>
+                              <div className={`font-mono text-[13px] font-bold tabular-nums ${ui.textPrimary}`}>
+                                {absErr !== null ? `${absErr.toFixed(2)}°` : '—'}
+                              </div>
+                            </div>
+                            <div className="text-right">
+                              <div className={`text-[10px] font-semibold ${qualityClass}`}>
+                                {qualityLabel}
+                              </div>
+                              <div className={`text-[10px] ${ui.textSecondary}`}>{dirHint}</div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
 
@@ -1985,6 +2237,52 @@ export function DwarfControlModal({
                         style={{ borderRadius: '4px' }}
                       />
                     </div>
+
+                    <div className="col-span-2 sm:col-span-2">
+                      <label className={`block text-[9.5px] mb-1 ${ui.textMuted}`}>
+                        천문 비닝 (Binning)
+                      </label>
+                      <div className="grid grid-cols-2 gap-1">
+                        {(['1x1', '2x2'] as const).map((bin) => (
+                          <button
+                            key={bin}
+                            type="button"
+                            onClick={() =>
+                              onChangePrefs((prev) => ({ ...prev, binning: bin }))
+                            }
+                            className={`px-2 py-1 border font-mono text-[10.5px] font-semibold cursor-pointer ${
+                              prefs.binning === bin ? ui.buttonActive : ui.buttonIdle
+                            }`}
+                            style={{ borderRadius: '4px' }}
+                          >
+                            {bin === '1x1' ? '1×1 (고해상도)' : '2×2 (고감도)'}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="col-span-2 sm:col-span-2">
+                      <label className={`block text-[9.5px] mb-1 ${ui.textMuted}`}>
+                        스태킹 저장 포맷
+                      </label>
+                      <div className="grid grid-cols-2 gap-1">
+                        {(['fits', 'tiff'] as const).map((fmt) => (
+                          <button
+                            key={fmt}
+                            type="button"
+                            onClick={() =>
+                              onChangePrefs((prev) => ({ ...prev, stackFormat: fmt }))
+                            }
+                            className={`px-2 py-1 border font-mono text-[10.5px] font-semibold uppercase cursor-pointer ${
+                              prefs.stackFormat === fmt ? ui.buttonActive : ui.buttonIdle
+                            }`}
+                            style={{ borderRadius: '4px' }}
+                          >
+                            {fmt}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
                   </div>
                 ) : (
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
@@ -2261,6 +2559,38 @@ export function DwarfControlModal({
                     </span>
                   )}
                 </div>
+
+                {status.captureWarningMessage && onContinueCapture && (
+                  <div
+                    className={`px-2.5 py-2 border flex flex-wrap items-center justify-between gap-2 text-[10.5px] ${
+                      theme === 'white'
+                        ? 'border-amber-400 bg-amber-50 text-amber-950'
+                        : 'border-amber-500/60 bg-amber-950/35 text-amber-200'
+                    }`}
+                    style={{ borderRadius: '4px' }}
+                  >
+                    <span className="flex items-center gap-1.5 min-w-0">
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        {status.captureWarningMessage}
+                        {status.captureWarningCode ? ` (${status.captureWarningCode})` : ''}
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      disabled={!isConnected || Boolean(busyAction)}
+                      onClick={() => void onContinueCapture()}
+                      className={`px-2.5 py-1 border text-[10.5px] font-semibold cursor-pointer disabled:opacity-45 whitespace-nowrap ${
+                        theme === 'white'
+                          ? 'border-amber-600 bg-amber-600 text-white'
+                          : 'border-amber-400 bg-amber-500/25 text-amber-100'
+                      }`}
+                      style={{ borderRadius: '4px' }}
+                    >
+                      경고 무시하고 계속 촬영
+                    </button>
+                  </div>
+                )}
               </div>
 
               {/* Photo Save Location & Telescope Album */}
