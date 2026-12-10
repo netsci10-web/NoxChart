@@ -1897,8 +1897,13 @@ export default function App() {
       connected: true,
       isSimulated: s.isSimulated,
       modelName: s.modelName || 'DWARF',
-      fovWidthDeg: s.fovWidthDeg ?? 2.15,
-      fovHeightDeg: s.fovHeightDeg ?? 1.21,
+      // DWARF mini optics: Tele 150 mm ≈ 2.1° × 1.2°, Wide 6.7 mm ≈ 45° × 26° (16:9).
+      // The scope's own 16405 report (h_fov/v_fov) overrides these when available.
+      fovWidthDeg: s.fovWidthDeg ?? 2.1,
+      fovHeightDeg: s.fovHeightDeg ?? 1.2,
+      wideFovWidthDeg: s.wideFovWidthDeg ?? 45,
+      wideFovHeightDeg: s.wideFovHeightDeg ?? 26,
+      mainChannel: dwarf.prefs.activeCameraChannel === 'wide' ? 'wide' : 'tele',
       pointingRaDeg: ((s.pointingRaHours * 15) % 360 + 360) % 360,
       pointingDecDeg: s.pointingDecDeg,
       gotoState: s.gotoState,
@@ -1913,7 +1918,58 @@ export default function App() {
       gotoTargetDecDeg: s.gotoTargetDecDeg,
       gotoProgress: s.gotoProgress,
     };
-  }, [dwarf.status]);
+  }, [dwarf.status, dwarf.prefs.activeCameraChannel]);
+
+  // When the wide camera becomes Main in the live monitor, show the chart at a wide-camera
+  // scale (whole 45° × 26° frame visible, centred on the scope); switching back to the tele
+  // camera restores the field size the chart had before.
+  const prevDwarfMainChannelRef = useRef<'tele' | 'wide'>(
+    dwarf.prefs.activeCameraChannel === 'wide' ? 'wide' : 'tele'
+  );
+  const fszBeforeWideMainRef = useRef<number | null>(null);
+  useEffect(() => {
+    const next: 'tele' | 'wide' = dwarf.prefs.activeCameraChannel === 'wide' ? 'wide' : 'tele';
+    const prev = prevDwarfMainChannelRef.current;
+    prevDwarfMainChannelRef.current = next;
+    if (next === prev || dwarf.status.connectionState !== 'connected') return;
+    const s = dwarf.status;
+    const hasPointing = s.pointingRaHours !== null && s.pointingDecDeg !== null;
+    if (next === 'wide') {
+      const wideW = s.wideFovWidthDeg ?? 45;
+      const wideH = s.wideFovHeightDeg ?? 26;
+      const targetFsz = Math.min(120, Math.max(60, Math.hypot(wideW, wideH) * 1.35));
+      setView((v) => {
+        if (fszBeforeWideMainRef.current === null) fszBeforeWideMainRef.current = v.fsz;
+        return {
+          ...v,
+          fsz: v.fsz < targetFsz ? targetFsz : v.fsz,
+          ...(hasPointing
+            ? {
+                ra: ((s.pointingRaHours! % 24) + 24) % 24,
+                dec: Math.max(-89.999, Math.min(89.999, s.pointingDecDeg!)),
+              }
+            : {}),
+        };
+      });
+    } else {
+      const restoreFsz = fszBeforeWideMainRef.current;
+      fszBeforeWideMainRef.current = null;
+      if (restoreFsz !== null) {
+        setView((v) => ({
+          ...v,
+          fsz: restoreFsz,
+          ...(hasPointing
+            ? {
+                ra: ((s.pointingRaHours! % 24) + 24) % 24,
+                dec: Math.max(-89.999, Math.min(89.999, s.pointingDecDeg!)),
+              }
+            : {}),
+        }));
+      }
+    }
+    // Only react to Main-camera changes; status is read at that moment.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dwarf.prefs.activeCameraChannel]);
 
   const handleOpenDwarfModal = useCallback(() => {
     setDwarfModalOpen(true);
