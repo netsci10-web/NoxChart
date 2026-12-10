@@ -104,6 +104,8 @@ export interface DwarfTelemetrySnapshot {
   wideAstro: boolean;
   fovWidthDeg: number;
   fovHeightDeg: number;
+  wideFovWidthDeg: number;
+  wideFovHeightDeg: number;
 
   batteryPct: number | null;
   chargingState: number | null;
@@ -529,6 +531,8 @@ export class DwarfScopeManager extends EventEmitter {
       wideAstro: def.wideAstro,
       fovWidthDeg: def.fovWidthDeg,
       fovHeightDeg: def.fovHeightDeg,
+      wideFovWidthDeg: def.wideFovWidthDeg,
+      wideFovHeightDeg: def.wideFovHeightDeg,
       batteryPct: null,
       chargingState: null,
       temperatureC: null,
@@ -1051,6 +1055,8 @@ export class DwarfScopeManager extends EventEmitter {
         wideAstro: this.model.wideAstro,
         fovWidthDeg: this.model.fovWidthDeg,
         fovHeightDeg: this.model.fovHeightDeg,
+        wideFovWidthDeg: this.model.wideFovWidthDeg,
+        wideFovHeightDeg: this.model.wideFovHeightDeg,
         batteryPct: 88,
         chargingState: 0,
         temperatureC: 24,
@@ -1164,6 +1170,8 @@ export class DwarfScopeManager extends EventEmitter {
     this.state.wideAstro = this.model.wideAstro;
     this.state.fovWidthDeg = this.model.fovWidthDeg;
     this.state.fovHeightDeg = this.model.fovHeightDeg;
+    this.state.wideFovWidthDeg = this.model.wideFovWidthDeg;
+    this.state.wideFovHeightDeg = this.model.wideFovHeightDeg;
     if (
       typeof options?.fallbackRaHours === 'number' &&
       Number.isFinite(options.fallbackRaHours) &&
@@ -2693,11 +2701,15 @@ export class DwarfScopeManager extends EventEmitter {
             // ignore nested parse error
           }
         }
-        // Field 3: WideCameraStateInfo (cmos_temperature=7)
+        // Field 3: WideCameraStateInfo (h_fov=3, v_fov=4, cmos_temperature=7)
         const wideBuf = toBuf(map.get(3));
         if (wideBuf) {
           try {
             const wideMap = fieldMap(decodeWireFields(wideBuf));
+            const hFov = wideMap.has(3) ? toNumber(wideMap.get(3), 0) : 0;
+            const vFov = wideMap.has(4) ? toNumber(wideMap.get(4), 0) : 0;
+            if (hFov > 10 && hFov < 120) this.state.wideFovWidthDeg = Number(hFov.toFixed(2));
+            if (vFov > 5 && vFov < 90) this.state.wideFovHeightDeg = Number(vFov.toFixed(2));
             const cmosBuf = toBuf(wideMap.get(7));
             if (cmosBuf) {
               const cMap = fieldMap(decodeWireFields(cmosBuf));
@@ -5126,12 +5138,106 @@ export class DwarfScopeManager extends EventEmitter {
     const curPitch = this.state.pitchDeg ?? 45;
     if (!this.state.rotationLocked) {
       const nextRot = ((curRot + vx * speedDegPerSec * dtSec) % 360 + 360) % 360;
-      this.state.rotationDeg = Number(nextRot.toFixed(1));
+      this.state.rotationDeg = Number(nextRot.toFixed(2));
     }
     const nextPitch = Math.max(0, Math.min(180, curPitch + vy * speedDegPerSec * dtSec));
-    this.state.pitchDeg = Number(nextPitch.toFixed(1));
+    this.state.pitchDeg = Number(nextPitch.toFixed(2));
     this.syncPointingFromMotorOrFallback('sim');
     this.emitStatus();
+  }
+
+  public async centerByViewOffset(params: {
+    channel: 'wide' | 'tele';
+    normX: number;
+    normY: number;
+  }): Promise<DwarfTelemetrySnapshot> {
+    this.ensureConnected();
+    const { channel, normX, normY } = params;
+    if (!Number.isFinite(normX) || !Number.isFinite(normY) || Math.abs(normX) > 0.55 || Math.abs(normY) > 0.55) {
+      throw new DwarfValidationError('화면 중심 이동 좌표가 유효 범위를 벗어났습니다.');
+    }
+
+    const fovW =
+      channel === 'wide'
+        ? this.state.wideFovWidthDeg || this.model.wideFovWidthDeg
+        : this.state.fovWidthDeg || this.model.fovWidthDeg;
+    const fovH =
+      channel === 'wide'
+        ? this.state.wideFovHeightDeg || this.model.wideFovHeightDeg
+        : this.state.fovHeightDeg || this.model.fovHeightDeg;
+
+    const clampedX = Math.max(-0.5, Math.min(0.5, normX));
+    const clampedY = Math.max(-0.5, Math.min(0.5, normY));
+    const dxDeg = clampedX * fovW;
+    const dyDeg = -clampedY * fovH;
+    const angDistDeg = Math.hypot(dxDeg, dyDeg);
+    if (angDistDeg < 0.08) {
+      return this.getSnapshot();
+    }
+
+    this.stopGotoTimers();
+    this.releaseGotoPointing();
+    this.activeJoystickVector = null;
+    this.stopJoystickTimer();
+
+    const curAltDeg =
+      this.state.pitchDeg !== null
+        ? pitchToAltitudeDeg(this.state.pitchDeg)
+        : this.virtualPointingAltDeg ?? 35;
+    const cosAlt = Math.max(0.3, Math.cos((Math.max(0, Math.min(80, curAltDeg)) * Math.PI) / 180));
+    const deltaAzDeg = dxDeg / cosAlt;
+
+    if (this.simMode) {
+      this.state.motorBusy = true;
+      this.emitStatus();
+      try {
+        await this.delay(180);
+        if (!this.state.rotationLocked) {
+          this.state.rotationDeg = Number(wrapDeg360((this.state.rotationDeg ?? 180) + deltaAzDeg).toFixed(2));
+        }
+        const nextPitch = Math.max(0, Math.min(180, (this.state.pitchDeg ?? 45) + dyDeg));
+        this.state.pitchDeg = Number(nextPitch.toFixed(2));
+        this.syncPointingFromMotorOrFallback('sim');
+        this.pushLog(
+          'ok',
+          `[시뮬레이션] ${channel === 'wide' ? '광각' : '망원'} 더블클릭 위치 중심으로 이동 (${dxDeg >= 0 ? '+' : ''}${dxDeg.toFixed(1)}°, ${dyDeg >= 0 ? '+' : ''}${dyDeg.toFixed(1)}°)`
+        );
+        return this.getSnapshot();
+      } finally {
+        this.state.motorBusy = false;
+        this.emitStatus();
+      }
+    }
+
+    const angleDeg = ((Math.atan2(dyDeg, dxDeg) * 180) / Math.PI + 360) % 360;
+    let length = 0.2;
+    let degPerSec = 4.0;
+    if (angDistDeg >= 4.0) {
+      length = 0.75;
+      degPerSec = 15.0;
+    } else if (angDistDeg >= 1.0) {
+      length = 0.45;
+      degPerSec = 9.0;
+    }
+    const durationMs = Math.max(110, Math.min(3500, Math.round((angDistDeg / degPerSec) * 1000)));
+    this.pushLog(
+      'info',
+      `${channel === 'wide' ? '광각' : '망원'} 선택 지점 중심 이동 (${dxDeg >= 0 ? '+' : ''}${dxDeg.toFixed(1)}°, ${dyDeg >= 0 ? '+' : ''}${dyDeg.toFixed(1)}° · ${(durationMs / 1000).toFixed(2)}s)`
+    );
+
+    const snap = await this.motorJoystick(angleDeg, length, durationMs);
+    if (this.state.isSynced && this.state.rotationDeg === null && this.virtualPointingAzDeg !== null) {
+      if (!this.state.rotationLocked) {
+        this.virtualPointingAzDeg = wrapDeg360(this.virtualPointingAzDeg + deltaAzDeg);
+      }
+      if (this.state.pitchDeg === null && this.virtualPointingAltDeg !== null) {
+        this.virtualPointingAltDeg = Math.max(-5, Math.min(89.5, this.virtualPointingAltDeg + dyDeg));
+      }
+      this.syncPointingFromMotorOrFallback('sync');
+      this.emitStatus();
+      return this.getSnapshot();
+    }
+    return snap;
   }
 
   public async startJoystickStream(
@@ -5159,7 +5265,7 @@ export class DwarfScopeManager extends EventEmitter {
 
     const wasAlreadyStreaming = Boolean(this.joystickStreamTimer && this.activeJoystickVector);
     const normalizedAngle = ((angleDeg % 360) + 360) % 360;
-    const clampedLength = Math.max(0.05, Math.min(1, length));
+    const clampedLength = Math.max(0.01, Math.min(1, length));
     this.activeJoystickVector = {
       angleDeg: normalizedAngle,
       length: clampedLength,
@@ -5297,7 +5403,7 @@ export class DwarfScopeManager extends EventEmitter {
     if (!Number.isFinite(length) || length <= 0 || length > 1) {
       throw new DwarfValidationError('조이스틱 강도는 0 초과 ~ 1.0 이하 범위여야 합니다.');
     }
-    const clampedMs = Math.max(100, Math.min(3000, Math.trunc(durationMs)));
+    const clampedMs = Math.max(100, Math.min(3500, Math.trunc(durationMs)));
     this.releaseGotoPointing();
     this.stopJoystickTimer();
     this.state.motorBusy = true;

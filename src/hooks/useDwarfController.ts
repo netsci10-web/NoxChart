@@ -91,6 +91,8 @@ export interface DwarfTelemetrySnapshot {
   modelName: string | null;
   fovWidthDeg: number | null;
   fovHeightDeg: number | null;
+  wideFovWidthDeg?: number | null;
+  wideFovHeightDeg?: number | null;
   filters: DwarfFilterOption[];
   exposures: Array<{ index: number; name: string; seconds: number }>;
   gains: Array<{ index: number; name: string; value: number }>;
@@ -295,6 +297,8 @@ const INITIAL_STATUS: DwarfTelemetrySnapshot = {
   modelName: null,
   fovWidthDeg: null,
   fovHeightDeg: null,
+  wideFovWidthDeg: null,
+  wideFovHeightDeg: null,
   filters: [
     { key: 'astro', label: 'Astro 필터 (IR-Pass)', index: 1 },
     { key: 'duo', label: 'Duo-Band (듀오밴드)', index: 2 },
@@ -1938,6 +1942,27 @@ export function useDwarfController(
     await flushJoystickQueue();
   }, [flushJoystickQueue]);
 
+  const centerByViewOffset = useCallback(
+    async (
+      channel: 'wide' | 'tele',
+      normX: number,
+      normY: number
+    ): Promise<boolean> => {
+      const res = await callApi('centerOffset', '/api/dwarf/motor/center-offset', {
+        method: 'POST',
+        body: JSON.stringify({ channel, normX, normY }),
+      });
+      if (res?.ok) {
+        setActionNotice({
+          type: 'ok',
+          text: `${channel === 'wide' ? '광각' : '망원'} 화면에서 선택한 지점을 중심으로 이동했습니다.`,
+        });
+      }
+      return Boolean(res?.ok);
+    },
+    [callApi]
+  );
+
   const updatePhotoSaveDir = useCallback(
     async (nextDir: string, resetDefault = false): Promise<boolean> => {
       setBusyAction('photoDir');
@@ -2247,6 +2272,7 @@ export function useDwarfController(
     motorAction,
     startJoystick,
     stopJoystick,
+    centerByViewOffset,
     saveHost,
     selectSavedHost,
     removeSavedHost,

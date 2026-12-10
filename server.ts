@@ -5048,6 +5048,25 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
     }
   });
 
+  app.post('/api/dwarf/motor/center-offset', dwarfJson, async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as {
+        channel?: unknown;
+        normX?: unknown;
+        normY?: unknown;
+      };
+      const channel = body.channel === 'tele' ? 'tele' : 'wide';
+      const status = await dwarfScopeManager.centerByViewOffset({
+        channel,
+        normX: Number(body.normX),
+        normY: Number(body.normY),
+      });
+      res.json({ ok: true, status });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+
   // DWARF Photo Save Location & Photo Download APIs
   const getConfiguredPhotoSaveDir = (): string => {
     const saved = readJsonDiskFile<{ photoSaveDir?: unknown }>(DWARF_SETTINGS_DISK_PATH);
