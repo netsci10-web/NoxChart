@@ -154,6 +154,7 @@ import {
   parseUrlState,
   RAD2DEG,
   syncUrlState,
+  setApparentEpochMs,
 } from './utils/astronomy';
 import {
   BuiltInAsterismPreset,
@@ -236,6 +237,7 @@ import {
   getSolarSystemDailyTrail,
   resolveCenterTargetBody,
   resolveSelectedCenterCoords,
+  setSolarSystemObserver,
 } from './utils/solarSystem';
 import {
   applyUiThemePresetToDom,
@@ -1016,6 +1018,11 @@ export default function App() {
     }
   }, [optics.showEyepiece, optics.showSensorBox, optics.showFinderInset]);
   const [observer, setObserver] = useState<ObserverConfig>(initialObserver);
+  // Keep the astronomy modules' observing context in step with the observer *before* any child
+  // renders this frame: the precession epoch for J2000 <-> Alt/Az and the site used for the
+  // Moon's topocentric parallax. Both setters are idempotent and cheap.
+  setApparentEpochMs(observer.timestampMs);
+  setSolarSystemObserver(observer.lat, observer.lon);
   const [hips, setHips] = useState<HipsSettings>(() => initialLayerBundle.hips);
   const [tempHiddenLayers, setTempHiddenLayers] = useState<{
     constellations: boolean;

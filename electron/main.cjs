@@ -257,14 +257,27 @@ if (!gotSingleInstanceLock) {
     }
   });
 
-  app.on('before-quit', () => {
-    if (serverHandle?.server) {
-      try {
-        serverHandle.server.close();
-      } catch {
-        // Ignore shutdown errors
-      }
-      serverHandle = null;
-    }
+  let shutdownDone = false;
+  app.on('before-quit', (event) => {
+    if (shutdownDone || !serverHandle) return;
+    // Give the server a moment to stop FFmpeg RTSP workers and close the DWARF socket;
+    // otherwise orphaned ffmpeg.exe processes keep streaming from the scope after exit.
+    event.preventDefault();
+    const handle = serverHandle;
+    serverHandle = null;
+    const finish = () => {
+      shutdownDone = true;
+      app.quit();
+    };
+    const timer = setTimeout(finish, 3000);
+    Promise.resolve()
+      .then(() =>
+        typeof handle.shutdown === 'function' ? handle.shutdown() : handle.server && handle.server.close()
+      )
+      .catch(() => undefined)
+      .finally(() => {
+        clearTimeout(timer);
+        finish();
+      });
   });
 }

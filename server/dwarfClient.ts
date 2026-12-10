@@ -4490,12 +4490,20 @@ export class DwarfScopeManager extends EventEmitter {
         await this.delay(140);
       }
 
-      await this.callCommand(
+      // A refusal (e.g. -16602 while a capture/recording runs) used to be swallowed and the
+      // app showed the new mode while the scope stayed in the old one. Timeouts stay tolerated.
+      const modeReply = await this.callCommand(
         MODULE_ID.DEVICE_CONFIG,
         DWARF_CMD.DEVICE_CONFIG_SWITCH_SHOOTING_MODE,
         encodeReqSwitchShootingMode(firmwareMode),
         5000
-      ).catch(() => undefined);
+      ).catch((err) => {
+        if (err instanceof DwarfCommandError && err.statusCode === 504) return null;
+        throw err;
+      });
+      if (modeReply) {
+        this.assertReplyOk('촬영 모드 전환', modeReply);
+      }
       await this.delay(180);
 
       await this.callCommand(
@@ -4506,12 +4514,18 @@ export class DwarfScopeManager extends EventEmitter {
       ).catch(() => undefined);
       await this.delay(140);
 
-      await this.callCommand(
+      const techReply = await this.callCommand(
         MODULE_ID.DEVICE_CONFIG,
         DWARF_CMD.DEVICE_CONFIG_SWITCH_SHOOTING_TECH,
         encodeReqSwitchShootingTech(firmwareTech),
         4000
-      ).catch(() => undefined);
+      ).catch((err) => {
+        if (err instanceof DwarfCommandError && err.statusCode === 504) return null;
+        throw err;
+      });
+      if (techReply) {
+        this.assertReplyOk('촬영 기법 전환', techReply);
+      }
       await this.delay(140);
     }
 
@@ -4585,7 +4599,18 @@ export class DwarfScopeManager extends EventEmitter {
           cmd = isWide ? DWARF_CMD.CAMERA_WIDE_STOP_TIMELAPSE : DWARF_CMD.CAMERA_TELE_STOP_TIMELAPSE;
           break;
       }
-      await this.callCommand(moduleId, cmd, Buffer.alloc(0), 5000).catch(() => undefined);
+      // Check the reply instead of always logging success: a refused photo/record/burst
+      // (busy, storage full, wrong mode) used to show "시작했습니다" and flip the UI state.
+      let reply: Map<number, Buffer | number | bigint> | null = null;
+      try {
+        reply = await this.callCommand(moduleId, cmd, Buffer.alloc(0), 5000);
+      } catch (err) {
+        if (!(err instanceof DwarfCommandError && err.statusCode === 504)) throw err;
+        this.pushLog('warn', `${lensLabel} 촬영 명령(${cmd}) 응답이 없습니다 — 망원경 화면에서 실제 동작을 확인해 주세요.`);
+      }
+      if (reply) {
+        this.assertReplyOk(`${lensLabel} 촬영 명령`, reply);
+      }
     }
 
     switch (params.action) {
@@ -5833,13 +5858,18 @@ export class DwarfScopeManager extends EventEmitter {
     if (!host || parsed.hostname !== host || (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')) {
       throw new DwarfValidationError('연결된 DWARF 망원경 주소의 파일만 다운로드할 수 있습니다.');
     }
+    // The timeout also covers reading the body: a stacked FITS/TIFF from the album can be
+    // tens of MB over the scope's Wi-Fi, which a flat 15 s limit aborted half-way.
+    // Allow 20 s to get a response, then 180 s for the transfer.
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 15000);
+    let timer = setTimeout(() => controller.abort(), 20000);
     try {
       const resp = await fetch(parsed.toString(), { signal: controller.signal });
       if (!resp.ok) {
         throw new DwarfCommandError(`망원경 사진 다운로드 실패 (${resp.status})`, undefined, 502);
       }
+      clearTimeout(timer);
+      timer = setTimeout(() => controller.abort(), 180000);
       const arr = await resp.arrayBuffer();
       const contentType = resp.headers.get('content-type') || 'image/jpeg';
       return { buffer: Buffer.from(arr), contentType };

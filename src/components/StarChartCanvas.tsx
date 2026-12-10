@@ -1719,14 +1719,26 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
       const canvas = canvasRef.current;
       if (!canvas) return;
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      canvas.width = Math.floor(size.width * dpr);
-      canvas.height = Math.floor(size.height * dpr);
+      // Assigning canvas.width/height — even the same value — clears the bitmap immediately,
+      // while the redraw only happens on the next animation frame. Doing it on every pan/zoom
+      // effect run let the browser paint a blank chart in between (flicker). Resize only.
+      const nextW = Math.floor(size.width * dpr);
+      const nextH = Math.floor(size.height * dpr);
+      if (canvas.width !== nextW) canvas.width = nextW;
+      if (canvas.height !== nextH) canvas.height = nextH;
 
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
 
       let rafId = 0;
       rafId = requestAnimationFrame(() => {
+        // Start every frame from a clean context (the width/height reset used to do this
+        // implicitly): drops any save()/clip/alpha/shadow state a previous frame left behind.
+        // Done inside the frame callback, so no blank frame is ever painted.
+        const resettable = ctx as CanvasRenderingContext2D & { reset?: () => void };
+        if (typeof resettable.reset === 'function') {
+          resettable.reset();
+        }
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         const result: RenderResult = renderStarChart(
           ctx,

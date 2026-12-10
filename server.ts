@@ -5991,10 +5991,26 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
         });
         ext = '.png';
       } else {
-        const candidates = dwarfScopeManager.getStreamCandidateUrls(channel);
-        for (const url of candidates) {
-          buf = await captureSingleJpegFromStreamUrl(url);
-          if (buf) break;
+        // DWARF mini / DWARF 3 stream over RTSP :554 (decoded by FFmpeg); the HTTP :8092 MJPEG
+        // endpoint is often closed on them, so trying only :8092 made "화면 저장" always fail.
+        // Use the same transport order as the live monitor and reuse the running RTSP worker.
+        const tryRtsp = async (): Promise<Buffer | null> => {
+          const rtspCandidates = dwarfScopeManager.getRtspCandidateUrls(channel);
+          if (!snap.host || rtspCandidates.length === 0 || !dwarfRtspHub.isFfmpegAvailable()) return null;
+          const cap = await dwarfRtspHub.captureSnapshot(snap.host, channel, rtspCandidates, 9000);
+          return cap?.jpeg ?? null;
+        };
+        const tryHttp = async (): Promise<Buffer | null> => {
+          for (const url of dwarfScopeManager.getStreamCandidateUrls(channel)) {
+            const jpg = await captureSingleJpegFromStreamUrl(url);
+            if (jpg) return jpg;
+          }
+          return null;
+        };
+        if (dwarfScopeManager.shouldPreferRtsp(channel)) {
+          buf = (await tryRtsp()) ?? (await tryHttp());
+        } else {
+          buf = (await tryHttp()) ?? (await tryRtsp());
         }
       }
       if (!buf || buf.length < 32) {
@@ -6094,7 +6110,43 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
     port: boundPort,
     host: effectiveHost,
     downloadsDir: DOWNLOADS_ROOT_DIR,
+    /** Stop FFmpeg RTSP decoders and release the DWARF control socket, then close HTTP. */
+    shutdown: async (): Promise<void> => {
+      stopBackgroundDwarfWork();
+      await Promise.race([
+        dwarfScopeManager.disconnect(false, true).catch(() => undefined),
+        new Promise((resolve) => setTimeout(resolve, 1500)),
+      ]);
+      // SSE (/api/dwarf/events) and MJPEG streams never end on their own; drop them so
+      // close() can finish.
+      const closing = new Promise<void>((resolve) => server.close(() => resolve()));
+      (server as http.Server & { closeAllConnections?: () => void }).closeAllConnections?.();
+      await closing;
+    },
   };
+}
+
+/**
+ * FFmpeg workers are child processes. On Windows they are NOT killed when the parent exits,
+ * so after NoxChart closed they kept decoding the scope's RTSP streams (holding its RTSP
+ * sessions and Wi-Fi bandwidth) until the scope was rebooted.
+ */
+function stopBackgroundDwarfWork(): void {
+  try {
+    dwarfRtspHub.stopChannel('both');
+  } catch {
+    // ignore
+  }
+}
+
+process.on('exit', stopBackgroundDwarfWork);
+if (process.env.NOXCHART_EMBEDDED !== '1') {
+  for (const sig of ['SIGINT', 'SIGTERM'] as const) {
+    process.once(sig, () => {
+      stopBackgroundDwarfWork();
+      process.exit(0);
+    });
+  }
 }
 
 process.on('unhandledRejection', (reason) => {

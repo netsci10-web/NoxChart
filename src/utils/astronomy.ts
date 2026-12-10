@@ -14,6 +14,93 @@ import { clampBortleClass, computeBortleMagPenalty, getBortleInfo } from './bort
 export const DEG2RAD = Math.PI / 180;
 export const RAD2DEG = 180 / Math.PI;
 
+// ============================================================================
+// Precession (IAU 1976, Lieske) — J2000.0 mean equator/equinox <-> mean of date
+// ============================================================================
+// All catalog coordinates in the app (stars, DSOs, constellation lines, J2000 orbital
+// elements) are J2000. Local sidereal time and the horizon are tied to the equinox of
+// date, so converting J2000 RA/Dec straight to Alt/Az ignores ~50"/yr of precession
+// (≈0.37° in 2026). equatorialToHorizontal / horizontalToEquatorial now precess
+// internally so callers keep passing / receiving J2000 coordinates.
+
+export type Mat3 = [number, number, number, number, number, number, number, number, number];
+
+/** Rotation matrix P with v_date = P · v_J2000 for the given Julian Date (TT≈UT). */
+export function precessionMatrixJ2000ToDate(jd: number): Mat3 {
+  const T = (jd - 2451545.0) / 36525;
+  const as = DEG2RAD / 3600;
+  const zeta = (2306.2181 * T + 0.30188 * T * T + 0.017998 * T * T * T) * as;
+  const z = (2306.2181 * T + 1.09468 * T * T + 0.018203 * T * T * T) * as;
+  const theta = (2004.3109 * T - 0.42665 * T * T - 0.041833 * T * T * T) * as;
+  const cZ = Math.cos(zeta);
+  const sZ = Math.sin(zeta);
+  const cz = Math.cos(z);
+  const sz = Math.sin(z);
+  const cT = Math.cos(theta);
+  const sT = Math.sin(theta);
+  return [
+    cZ * cz * cT - sZ * sz,
+    -sZ * cz * cT - cZ * sz,
+    -cz * sT,
+    cZ * sz * cT + sZ * cz,
+    -sZ * sz * cT + cZ * cz,
+    -sz * sT,
+    cZ * sT,
+    -sZ * sT,
+    cT,
+  ];
+}
+
+function applyMat3(m: Mat3, x: number, y: number, z: number, transpose = false): [number, number, number] {
+  if (transpose) {
+    return [
+      m[0] * x + m[3] * y + m[6] * z,
+      m[1] * x + m[4] * y + m[7] * z,
+      m[2] * x + m[5] * y + m[8] * z,
+    ];
+  }
+  return [
+    m[0] * x + m[1] * y + m[2] * z,
+    m[3] * x + m[4] * y + m[5] * z,
+    m[6] * x + m[7] * y + m[8] * z,
+  ];
+}
+
+function rotateRaDec(raDeg: number, decDeg: number, m: Mat3, transpose: boolean): { raDeg: number; decDeg: number } {
+  const a = raDeg * DEG2RAD;
+  const d = decDeg * DEG2RAD;
+  const cd = Math.cos(d);
+  const [x, y, z] = applyMat3(m, cd * Math.cos(a), cd * Math.sin(a), Math.sin(d), transpose);
+  return {
+    raDeg: ((Math.atan2(y, x) * RAD2DEG) % 360 + 360) % 360,
+    decDeg: Math.asin(Math.max(-1, Math.min(1, z))) * RAD2DEG,
+  };
+}
+
+/** J2000 RA/Dec -> mean equator/equinox of `jd`. */
+export function precessJ2000ToDate(raDeg: number, decDeg: number, jd: number) {
+  return rotateRaDec(raDeg, decDeg, precessionMatrixJ2000ToDate(jd), false);
+}
+
+/** Mean equator/equinox of `jd` -> J2000 RA/Dec. */
+export function precessDateToJ2000(raDeg: number, decDeg: number, jd: number) {
+  return rotateRaDec(raDeg, decDeg, precessionMatrixJ2000ToDate(jd), true);
+}
+
+// Epoch used by the Alt/Az conversions (they only receive LST, not a date). Precession
+// moves ~0.14"/day, so following the observer clock to within a day is exact enough.
+let apparentEpochJd = Date.now() / 86400000 + 2440587.5;
+let apparentPrecession: Mat3 = precessionMatrixJ2000ToDate(apparentEpochJd);
+
+/** Set the observation epoch used by equatorialToHorizontal / horizontalToEquatorial. */
+export function setApparentEpochMs(timestampMs: number): void {
+  if (!Number.isFinite(timestampMs)) return;
+  const jd = timestampMs / 86400000 + 2440587.5;
+  if (Math.abs(jd - apparentEpochJd) < 1) return;
+  apparentEpochJd = jd;
+  apparentPrecession = precessionMatrixJ2000ToDate(jd);
+}
+
 export interface ProjectionParams {
   ra0Deg: number;
   dec0Deg: number;
@@ -552,11 +639,11 @@ export function positionAngleDeg(
  */
 export function formatRA(raDeg: number): string {
   const norm = ((raDeg % 360) + 360) % 360;
-  const totalHours = norm / 15;
-  const h = Math.floor(totalHours);
-  const mFloat = (totalHours - h) * 60;
-  const m = Math.floor(mFloat);
-  const s = (mFloat - m) * 60;
+  // Round to 0.1 s first so 59.96 s carries into the minute (was printed as "60.0s").
+  const tenthsTotal = Math.round((norm / 15) * 36000) % (24 * 36000);
+  const h = Math.floor(tenthsTotal / 36000);
+  const m = Math.floor((tenthsTotal % 36000) / 600);
+  const s = (tenthsTotal % 600) / 10;
   return `${String(h).padStart(2, '0')}h ${String(m).padStart(2, '0')}m ${s.toFixed(1).padStart(4, '0')}s`;
 }
 
@@ -565,14 +652,13 @@ export function formatRA(raDeg: number): string {
  */
 export function formatDec(decDeg: number): string {
   const sign = decDeg < 0 ? '-' : '+';
-  const abs = Math.abs(decDeg);
-  const d = Math.floor(abs);
-  const mFloat = (abs - d) * 60;
-  const m = Math.floor(mFloat);
-  const s = Math.round((mFloat - m) * 60);
-  const finalM = s === 60 ? m + 1 : m;
-  const finalS = s === 60 ? 0 : s;
-  return `${sign}${String(d).padStart(2, '0')}° ${String(finalM).padStart(2, '0')}' ${String(finalS).padStart(2, '0')}"`;
+  // Round to whole arcseconds first so 59.6" carries into minutes AND degrees
+  // (previously 59'60" became 60'00" instead of the next degree).
+  const totalArcsec = Math.round(Math.abs(decDeg) * 3600);
+  const d = Math.floor(totalArcsec / 3600);
+  const m = Math.floor((totalArcsec % 3600) / 60);
+  const s = totalArcsec % 60;
+  return `${sign}${String(d).padStart(2, '0')}° ${String(m).padStart(2, '0')}' ${String(s).padStart(2, '0')}"`;
 }
 
 /**
@@ -596,25 +682,51 @@ export function getLSTDeg(timestampMs: number, lonDeg: number): number {
  * Equatorial (RA, Dec) -> Horizontal (Altitude, Azimuth) in degrees.
  * Azimuth: 0° = North, 90° = East, 180° = South, 270° = West.
  */
+const trigCache = { lstDeg: NaN, cosLst: 1, sinLst: 0, latDeg: NaN, cosLat: 1, sinLat: 0 };
+
 export function equatorialToHorizontal(
   raDeg: number,
   decDeg: number,
   lstDeg: number,
   latDeg: number
 ): { altDeg: number; azDeg: number } {
-  const haRad = (lstDeg - raDeg) * DEG2RAD;
-  const decRad = decDeg * DEG2RAD;
-  const latRad = latDeg * DEG2RAD;
+  // Input is J2000; precess to the equinox of date (the frame LST refers to) in vector form.
+  const a = raDeg * DEG2RAD;
+  const d = decDeg * DEG2RAD;
+  const cosD = Math.cos(d);
+  const ex = cosD * Math.cos(a);
+  const ey = cosD * Math.sin(a);
+  const ez = Math.sin(d);
+  // Inlined P·e (hot path: no array allocation per star)
+  const m = apparentPrecession;
+  const vx = m[0] * ex + m[1] * ey + m[2] * ez;
+  const vy = m[3] * ex + m[4] * ey + m[5] * ez;
+  const vz = m[6] * ex + m[7] * ey + m[8] * ez;
+  // LST and latitude are identical for every object drawn in a frame: reuse their sin/cos.
+  if (lstDeg !== trigCache.lstDeg) {
+    trigCache.lstDeg = lstDeg;
+    trigCache.cosLst = Math.cos(lstDeg * DEG2RAD);
+    trigCache.sinLst = Math.sin(lstDeg * DEG2RAD);
+  }
+  if (latDeg !== trigCache.latDeg) {
+    trigCache.latDeg = latDeg;
+    trigCache.cosLat = Math.cos(latDeg * DEG2RAD);
+    trigCache.sinLat = Math.sin(latDeg * DEG2RAD);
+  }
+  const cosLst = trigCache.cosLst;
+  const sinLst = trigCache.sinLst;
+  const cosLat = trigCache.cosLat;
+  const sinLat = trigCache.sinLat;
+  // cosδ·cosH and cosδ·sinH with H = LST − α (of date)
+  const cosDcosH = cosLst * vx + sinLst * vy;
+  const cosDsinH = sinLst * vx - cosLst * vy;
+  const sinDec = Math.max(-1, Math.min(1, vz));
 
-  const sinAlt =
-    Math.sin(decRad) * Math.sin(latRad) +
-    Math.cos(decRad) * Math.cos(latRad) * Math.cos(haRad);
+  const sinAlt = sinDec * sinLat + cosLat * cosDcosH;
   const altRad = Math.asin(Math.max(-1, Math.min(1, sinAlt)));
 
-  const y = -Math.sin(haRad) * Math.cos(decRad);
-  const x =
-    Math.sin(decRad) * Math.cos(latRad) -
-    Math.cos(decRad) * Math.sin(latRad) * Math.cos(haRad);
+  const y = -cosDsinH;
+  const x = sinDec * cosLat - sinLat * cosDcosH;
   const azDeg = ((Math.atan2(y, x) * RAD2DEG) + 360) % 360;
 
   return {
@@ -647,10 +759,8 @@ export function horizontalToEquatorial(
     Math.cos(altRad) * Math.sin(latRad) * Math.cos(azRad);
   const haDeg = Math.atan2(y, x) * RAD2DEG;
 
-  return {
-    raDeg: (((lstDeg - haDeg) % 360) + 360) % 360,
-    decDeg: decRad * RAD2DEG,
-  };
+  // Result is of date; return J2000 like every other coordinate in the app.
+  return rotateRaDec((((lstDeg - haDeg) % 360) + 360) % 360, decRad * RAD2DEG, apparentPrecession, true);
 }
 
 /**
@@ -752,10 +862,13 @@ export function getSunEquatorialDeg(timestampMs: number): { raDeg: number; decDe
   const xe = Math.cos(lon);
   const ye = Math.sin(lon) * Math.cos(ecl);
   const ze = Math.sin(lon) * Math.sin(ecl);
-  return {
-    raDeg: (((Math.atan2(ye, xe) * RAD2DEG) % 360) + 360) % 360,
-    decDeg: Math.atan2(ze, Math.hypot(xe, ye)) * RAD2DEG,
-  };
+  // These elements give the equinox of date; return J2000 like the rest of the app
+  // (equatorialToHorizontal precesses back to date).
+  return precessDateToJ2000(
+    (((Math.atan2(ye, xe) * RAD2DEG) % 360) + 360) % 360,
+    Math.atan2(ze, Math.hypot(xe, ye)) * RAD2DEG,
+    jd
+  );
 }
 
 function classifySolarPhase(sunAltDeg: number): SkyLightPhase {

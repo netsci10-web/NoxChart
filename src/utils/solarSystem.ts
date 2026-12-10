@@ -1,5 +1,5 @@
 import { LayerSettings, SelectedItem, SolarSystemBody, SolarSystemGroup } from '../types/astronomy';
-import { DEG2RAD, RAD2DEG } from './astronomy';
+import { DEG2RAD, RAD2DEG, getLSTDeg, precessDateToJ2000 } from './astronomy';
 import {
   deleteUnifiedSubfolderFile,
   readUnifiedSubfolderJson,
@@ -1878,6 +1878,47 @@ const PLANETARY_MOONS: PlanetaryMoonDef[] = [
   },
 ];
 
+// Mean obliquity of the ecliptic at J2000.0 (IAU 1976).
+const ECL_J2000_DEG = 23.4392911;
+
+/**
+ * Observer used for the Moon's topocentric parallax (up to ~1°). Set by the app whenever the
+ * observing site changes; null = geocentric positions.
+ */
+let solarObserver: { latDeg: number; lonDeg: number } | null = null;
+
+export function setSolarSystemObserver(latDeg: number, lonDeg: number): void {
+  if (!Number.isFinite(latDeg) || !Number.isFinite(lonDeg)) return;
+  if (solarObserver && solarObserver.latDeg === latDeg && solarObserver.lonDeg === lonDeg) return;
+  solarObserver = { latDeg, lonDeg };
+}
+
+/**
+ * Geocentric -> topocentric equatorial coordinates (Meeus ch. 40), equinox of date.
+ * `lstDeg` is the local sidereal time, `distEarthRadii` the geocentric distance.
+ */
+function applyTopocentricParallax(
+  raDeg: number,
+  decDeg: number,
+  distEarthRadii: number,
+  lstDeg: number,
+  latDeg: number
+): { ra: number; dec: number } {
+  const sinPi = 1 / Math.max(1.5, distEarthRadii);
+  // Geocentric latitude and distance from Earth's centre (WGS-84 flattening).
+  const phi = latDeg * DEG2RAD;
+  const u = Math.atan(0.99664719 * Math.tan(phi));
+  const rhoSinPhi = 0.99664719 * Math.sin(u);
+  const rhoCosPhi = Math.cos(u);
+  const ra = raDeg * DEG2RAD;
+  const dec = decDeg * DEG2RAD;
+  const H = lstDeg * DEG2RAD - ra;
+  const denom = Math.cos(dec) - rhoCosPhi * sinPi * Math.cos(H);
+  const dRa = Math.atan2(-rhoCosPhi * sinPi * Math.sin(H), denom);
+  const decTopo = Math.atan2((Math.sin(dec) - rhoSinPhi * sinPi) * Math.cos(dRa), denom);
+  return { ra: norm360((ra + dRa) * RAD2DEG), dec: decTopo * RAD2DEG };
+}
+
 function eclipticToEquatorial(
   lonDeg: number,
   latDeg: number,
@@ -1905,12 +1946,51 @@ function eclipticToEquatorial(
  * Compute real-time geocentric apparent positions (RA, Dec, visual mag, distance, phase)
  * for Sun, Moon, 7 major planets, 5 dwarf planets, 7 major asteroids, and 7 major planetary moons.
  */
+// The chart renderer, footer, sidebars and inspectors all ask for the same instant several
+// times per frame (5+ calls); with a synced MPC comet list each call walks ~1000 orbits.
+// Memoise the last result; it is invalidated by time, observer or element-set changes.
+let bodiesCache: {
+  timestampMs: number;
+  observer: { latDeg: number; lonDeg: number } | null;
+  minor: unknown;
+  comets: unknown;
+  bodies: SolarSystemBody[];
+} | null = null;
+
 export function getSolarSystemBodies(timestampMs: number): SolarSystemBody[] {
+  const c = bodiesCache;
+  if (
+    c &&
+    c.timestampMs === timestampMs &&
+    c.observer === solarObserver &&
+    c.minor === effectiveMinorBodyElements &&
+    c.comets === effectiveCometElements
+  ) {
+    return c.bodies.slice();
+  }
+  const bodies = computeSolarSystemBodies(timestampMs);
+  bodiesCache = {
+    timestampMs,
+    observer: solarObserver,
+    minor: effectiveMinorBodyElements,
+    comets: effectiveCometElements,
+    bodies,
+  };
+  return bodies.slice();
+}
+
+function computeSolarSystemBodies(timestampMs: number): SolarSystemBody[] {
   // Days since 2000 Jan 0.0 UT (JD 2451543.5)
   const jd = timestampMs / 86400000 + 2440587.5;
   const d = jd - 2451543.5;
   const dJ2000 = jd - J2000_JD;
-  const ecl = 23.4393 - 3.563e-7 * d; // Obliquity of the ecliptic
+  const ecl = 23.4393 - 3.563e-7 * d; // Obliquity of the ecliptic (of date)
+  // Schlyter's Sun/Moon/planet elements give positions for the ecliptic & equinox OF DATE,
+  // while the star catalog, DSOs and the JPL/MPC asteroid & comet elements are J2000.
+  // Mixing them put every planet ~0.37° (2026) off against the stars and added the of-date
+  // Sun vector to J2000 asteroid/comet vectors. Everything below is returned in J2000.
+  const Tcy = dJ2000 / 36525;
+  const precLonDeg = (5029.0966 * Tcy + 1.11113 * Tcy * Tcy) / 3600; // general precession in longitude
 
   // 1. Sun
   const wSun = norm360(282.9404 + 4.70935e-5 * d);
@@ -1923,9 +2003,11 @@ export function getSolarSystemBodies(timestampMs: number): SolarSystemBody[] {
   const rSun = Math.hypot(xvSun, yvSun);
   const lonSun = norm360(vSun + wSun);
 
-  const xs = rSun * Math.cos(lonSun * DEG2RAD);
-  const ys = rSun * Math.sin(lonSun * DEG2RAD);
-  const sunEq = eclipticToEquatorial(lonSun, 0, ecl);
+  // Geocentric Sun in the J2000 ecliptic frame (used for all heliocentric -> geocentric sums)
+  const lonSunJ2000 = norm360(lonSun - precLonDeg);
+  const xs = rSun * Math.cos(lonSunJ2000 * DEG2RAD);
+  const ys = rSun * Math.sin(lonSunJ2000 * DEG2RAD);
+  const sunEq = eclipticToEquatorial(lonSunJ2000, 0, ECL_J2000_DEG);
 
   const bodies: SolarSystemBody[] = [
     {
@@ -1996,7 +2078,19 @@ export function getSolarSystemBodies(timestampMs: number): SolarSystemBody[] {
     0.046 * Math.sin((MM + Fm - 2 * Dm) * DEG2RAD) +
     0.033 * Math.sin((Fm + 2 * Dm) * DEG2RAD);
 
-  const moonEq = eclipticToEquatorial(lonM, latM, ecl);
+  // Of-date geocentric -> topocentric (observer parallax, up to ~1°) -> J2000
+  let moonEqDate = eclipticToEquatorial(lonM, latM, ecl);
+  if (solarObserver) {
+    moonEqDate = applyTopocentricParallax(
+      moonEqDate.ra,
+      moonEqDate.dec,
+      rM,
+      getLSTDeg(timestampMs, solarObserver.lonDeg),
+      solarObserver.latDeg
+    );
+  }
+  const moonJ2000 = precessDateToJ2000(moonEqDate.ra, moonEqDate.dec, jd);
+  const moonEq = { ra: moonJ2000.raDeg, dec: moonJ2000.decDeg };
   const moonElong =
     Math.acos(
       Math.max(-1, Math.min(1, Math.cos((lonM - lonSun) * DEG2RAD) * Math.cos(latM * DEG2RAD)))
@@ -2082,6 +2176,12 @@ export function getSolarSystemBodies(timestampMs: number): SolarSystemBody[] {
         0.035 * Math.sin((Ms - 3 * Mu + 33) * DEG2RAD);
     }
 
+    // Schlyter planet elements (no epochJd) are of date -> J2000 ecliptic. JPL/MPC minor-body
+    // elements (epochJd set) are already referred to the J2000 ecliptic.
+    if (!el.epochJd) {
+      lonHelio = norm360(lonHelio - precLonDeg);
+    }
+
     const xhCorr = r * Math.cos(latHelio * DEG2RAD) * Math.cos(lonHelio * DEG2RAD);
     const yhCorr = r * Math.cos(latHelio * DEG2RAD) * Math.sin(lonHelio * DEG2RAD);
     const zhCorr = r * Math.sin(latHelio * DEG2RAD);
@@ -2094,7 +2194,7 @@ export function getSolarSystemBodies(timestampMs: number): SolarSystemBody[] {
     const distAu = Math.hypot(xg, yg, zg);
     const lonGeo = norm360(Math.atan2(yg, xg) * RAD2DEG);
     const latGeo = Math.atan2(zg, Math.hypot(xg, yg)) * RAD2DEG;
-    const eq = eclipticToEquatorial(lonGeo, latGeo, ecl);
+    const eq = eclipticToEquatorial(lonGeo, latGeo, ECL_J2000_DEG);
 
     // Phase angle & visual magnitude
     const cosFv = Math.max(-1, Math.min(1, (r * r + distAu * distAu - rSun * rSun) / (2 * r * distAu)));
@@ -2234,7 +2334,7 @@ export function getSolarSystemBodies(timestampMs: number): SolarSystemBody[] {
       comet,
       jd,
       { xs, ys, zs: 0, rSun },
-      ecl
+      ECL_J2000_DEG
     );
     if (!vec) continue;
 
