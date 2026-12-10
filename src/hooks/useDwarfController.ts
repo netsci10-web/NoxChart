@@ -525,6 +525,7 @@ export function useDwarfController(
   const [wideRefreshToken, setWideRefreshToken] = useState<number>(0);
   const streamRefreshToken = teleRefreshToken + wideRefreshToken;
   const eventSourceRef = useRef<EventSource | null>(null);
+  const busyCountRef = useRef(0);
   const joystickInFlightRef = useRef<boolean>(false);
   const joystickNextCmdRef = useRef<
     { type: 'start'; angleDeg: number; length: number } | { type: 'stop' } | null
@@ -679,12 +680,18 @@ export function useDwarfController(
       url: string,
       options?: RequestInit
     ): Promise<T | null> => {
+      busyCountRef.current += 1;
       setBusyAction(actionName);
       setActionNotice(null);
+      // Upper bound so a hung request can never leave every control disabled (busyAction).
+      // The slowest server call is a full motor reset (2 × 90 s).
+      const controller = new AbortController();
+      const timeoutId = window.setTimeout(() => controller.abort(), 200000);
       try {
         const resp = await fetch(url, {
           headers: { 'Content-Type': 'application/json' },
           ...options,
+          signal: options?.signal ?? controller.signal,
         });
         const data = (await resp.json().catch(() => ({}))) as T;
         if (data.status) {
@@ -699,11 +706,19 @@ export function useDwarfController(
       } catch {
         setActionNotice({
           type: 'error',
-          text: 'NoxChart 로컬 제어 서버와 통신할 수 없습니다.',
+          text: controller.signal.aborted
+            ? '망원경 제어 요청 응답 시간이 초과되었습니다.'
+            : 'NoxChart 로컬 제어 서버와 통신할 수 없습니다.',
         });
         return null;
       } finally {
-        setBusyAction(null);
+        window.clearTimeout(timeoutId);
+        busyCountRef.current = Math.max(0, busyCountRef.current - 1);
+        // With overlapping actions, the first one to finish used to clear busyAction while
+        // the other was still running. Only clear once nothing is in flight.
+        if (busyCountRef.current === 0) {
+          setBusyAction(null);
+        }
       }
     },
     []
