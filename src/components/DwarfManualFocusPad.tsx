@@ -14,6 +14,7 @@ export interface DwarfManualFocusPadProps {
   onStepFocus: (direction: 'near' | 'far', steps?: number) => Promise<boolean | void>;
   onStartContinuousFocus: (direction: 'near' | 'far', speed?: number) => Promise<void>;
   onStopContinuousFocus: () => Promise<void>;
+  onMoveToFocusPosition?: (targetPosition: number) => Promise<boolean | void>;
   onRunAutofocus?: (fast: boolean) => Promise<boolean>;
   onStopAutofocus?: () => Promise<boolean>;
 }
@@ -29,6 +30,7 @@ export function DwarfManualFocusPad({
   onStepFocus,
   onStartContinuousFocus,
   onStopContinuousFocus,
+  onMoveToFocusPosition,
   onRunAutofocus,
   onStopAutofocus,
 }: DwarfManualFocusPadProps) {
@@ -37,7 +39,16 @@ export function DwarfManualFocusPad({
   const [holdSpeed, setHoldSpeed] = useState<1 | 2 | 3>(1);
   const [holdingDir, setHoldingDir] = useState<'near' | 'far' | null>(null);
   const [steppingBusy, setSteppingBusy] = useState(false);
+  const [targetPosInput, setTargetPosInput] = useState('');
+  const hasSeededInputRef = useRef(false);
   const activeHoldRef = useRef<'near' | 'far' | null>(null);
+
+  useEffect(() => {
+    if (focusPosition !== null && !hasSeededInputRef.current) {
+      hasSeededInputRef.current = true;
+      setTargetPosInput(String(focusPosition));
+    }
+  }, [focusPosition]);
 
   const releaseHold = () => {
     if (!activeHoldRef.current) return;
@@ -65,7 +76,7 @@ export function DwarfManualFocusPad({
   }, [onStopContinuousFocus]);
 
   const handleDiscreteStep = async (dir: 'near' | 'far', steps: number) => {
-    if (disabled || steppingBusy || holdingDir) return;
+    if (disabled || steppingBusy || holdingDir || focusMoving) return;
     setSteppingBusy(true);
     try {
       await onStepFocus(dir, steps);
@@ -74,11 +85,20 @@ export function DwarfManualFocusPad({
     }
   };
 
+  const handleMoveToTarget = async () => {
+    if (!onMoveToFocusPosition || disabled || steppingBusy || holdingDir || focusMoving) return;
+    const parsed = Number(targetPosInput.trim());
+    if (!Number.isFinite(parsed)) return;
+    const clamped = Math.max(0, Math.min(5000, Math.round(parsed)));
+    setTargetPosInput(String(clamped));
+    await onMoveToFocusPosition(clamped);
+  };
+
   const handleHoldDown = (
     dir: 'near' | 'far',
     e: React.PointerEvent<HTMLButtonElement>
   ) => {
-    if (disabled || steppingBusy) return;
+    if (disabled || steppingBusy || focusMoving) return;
     e.preventDefault();
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
@@ -102,8 +122,15 @@ export function DwarfManualFocusPad({
   };
 
   const isPhysicallyMoving = focusMoving || steppingBusy || holdingDir !== null;
+  const maxBarScale = focusPosition !== null && focusPosition > 1000 ? 5000 : 1000;
   const focusPct =
-    focusPosition !== null ? Math.max(0, Math.min(100, (focusPosition / 1000) * 100)) : null;
+    focusPosition !== null
+      ? Math.max(0, Math.min(100, (focusPosition / maxBarScale) * 100))
+      : null;
+  const parsedTarget =
+    targetPosInput.trim() === '' ? NaN : Number(targetPosInput.trim());
+  const isTargetValid =
+    Number.isFinite(parsedTarget) && parsedTarget >= 0 && parsedTarget <= 5000;
 
   return (
     <div className={compact ? 'space-y-1.5' : 'space-y-2'}>
@@ -133,7 +160,7 @@ export function DwarfManualFocusPad({
         <div
           className={`w-full h-1.5 overflow-hidden border ${ui.border} bg-black/30`}
           style={{ borderRadius: '2px' }}
-          title={`현재 초점 스텝 위치: ${focusPosition} / 1000`}
+          title={`현재 초점 스텝 위치: ${focusPosition} / ${maxBarScale}`}
         >
           <div
             className="h-full transition-all duration-150"
@@ -154,7 +181,7 @@ export function DwarfManualFocusPad({
       <div className="grid grid-cols-4 gap-1">
         <button
           type="button"
-          disabled={disabled || steppingBusy || holdingDir !== null}
+          disabled={disabled || isPhysicallyMoving}
           onClick={() => void handleDiscreteStep('near', 5)}
           title="근거리(Near) 방향 -5 스텝 (매 스텝 기계 완료 확인 후 이동)"
           className={`py-1 border font-mono text-[10px] font-semibold flex items-center justify-center gap-0.5 cursor-pointer disabled:opacity-45 ${ui.buttonIdle}`}
@@ -164,7 +191,7 @@ export function DwarfManualFocusPad({
         </button>
         <button
           type="button"
-          disabled={disabled || steppingBusy || holdingDir !== null}
+          disabled={disabled || isPhysicallyMoving}
           onClick={() => void handleDiscreteStep('near', 1)}
           title="근거리(Near) 방향 -1 정밀 스텝"
           className={`py-1 border font-mono text-[10px] font-semibold flex items-center justify-center gap-0.5 cursor-pointer disabled:opacity-45 ${ui.buttonIdle}`}
@@ -175,7 +202,7 @@ export function DwarfManualFocusPad({
         </button>
         <button
           type="button"
-          disabled={disabled || steppingBusy || holdingDir !== null}
+          disabled={disabled || isPhysicallyMoving}
           onClick={() => void handleDiscreteStep('far', 1)}
           title="원거리(Far) 방향 +1 정밀 스텝"
           className={`py-1 border font-mono text-[10px] font-semibold flex items-center justify-center gap-0.5 cursor-pointer disabled:opacity-45 ${ui.buttonIdle}`}
@@ -186,7 +213,7 @@ export function DwarfManualFocusPad({
         </button>
         <button
           type="button"
-          disabled={disabled || steppingBusy || holdingDir !== null}
+          disabled={disabled || isPhysicallyMoving}
           onClick={() => void handleDiscreteStep('far', 5)}
           title="원거리(Far) 방향 +5 스텝 (매 스텝 기계 완료 확인 후 이동)"
           className={`py-1 border font-mono text-[10px] font-semibold flex items-center justify-center gap-0.5 cursor-pointer disabled:opacity-45 ${ui.buttonIdle}`}
@@ -196,11 +223,63 @@ export function DwarfManualFocusPad({
         </button>
       </div>
 
+      {/* Numeric Target Position Move Input */}
+      {onMoveToFocusPosition && (
+        <div className="flex items-center gap-1">
+          <span className={`text-[9.5px] shrink-0 ${ui.textMuted}`}>목표:</span>
+          <input
+            type="number"
+            min={0}
+            max={5000}
+            step={1}
+            disabled={disabled || isPhysicallyMoving}
+            value={targetPosInput}
+            onChange={(e) => setTargetPosInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                void handleMoveToTarget();
+              }
+            }}
+            placeholder="0~5000"
+            aria-label="목표 초점 위치 숫자 입력"
+            className={`flex-1 min-w-0 px-2 py-1 border font-mono text-[10.5px] tabular-nums disabled:opacity-55 ${ui.input}`}
+            style={{ borderRadius: '4px' }}
+          />
+          {focusMoving ? (
+            <button
+              type="button"
+              onClick={() => {
+                activeHoldRef.current = null;
+                setHoldingDir(null);
+                void onStopContinuousFocus();
+              }}
+              className={`px-2 py-1 border text-[10px] font-semibold flex items-center gap-1 cursor-pointer whitespace-nowrap ${ui.buttonActive}`}
+              style={{ borderRadius: '4px' }}
+            >
+              <Square className="w-2.5 h-2.5" />
+              <span>정지</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={disabled || isPhysicallyMoving || !isTargetValid}
+              onClick={() => void handleMoveToTarget()}
+              title="입력한 초점 위치 숫자까지 자동으로 한 스텝씩 정확히 이동합니다"
+              className={`px-2 py-1 border text-[10px] font-semibold cursor-pointer disabled:opacity-45 whitespace-nowrap ${ui.buttonIdle}`}
+              style={{ borderRadius: '4px' }}
+            >
+              위치 이동
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Hardware-Paced Press-and-Hold Near / Far Controls */}
       <div className="grid grid-cols-2 gap-1.5">
         <button
           type="button"
-          disabled={disabled || steppingBusy}
+          disabled={disabled || steppingBusy || focusMoving}
           onPointerDown={(e) => handleHoldDown('near', e)}
           onPointerUp={handleHoldUp}
           onPointerCancel={handleHoldUp}
@@ -216,7 +295,7 @@ export function DwarfManualFocusPad({
         </button>
         <button
           type="button"
-          disabled={disabled || steppingBusy}
+          disabled={disabled || steppingBusy || focusMoving}
           onPointerDown={(e) => handleHoldDown('far', e)}
           onPointerUp={handleHoldUp}
           onPointerCancel={handleHoldUp}

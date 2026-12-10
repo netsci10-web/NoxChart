@@ -34,6 +34,7 @@ import {
   Sparkles,
   Square,
   Sun,
+  Target,
   Thermometer,
   Trash2,
   Unlock,
@@ -142,6 +143,14 @@ export interface DwarfControlModalProps {
   onManualFocusStep?: (direction: 'near' | 'far', steps?: number) => Promise<boolean>;
   onStartManualFocus?: (direction: 'near' | 'far', speed?: number) => Promise<void>;
   onStopManualFocus?: () => Promise<void>;
+  onMoveFocusToPosition?: (targetPosition: number) => Promise<boolean>;
+  onSyncToTarget?: (payload: {
+    name: string;
+    raHours: number;
+    decDeg: number;
+    lat?: number;
+    lon?: number;
+  }) => Promise<boolean>;
   onGotoTarget: (payload: {
     name: string;
     raHours: number;
@@ -261,6 +270,8 @@ export function DwarfControlModal({
   onManualFocusStep,
   onStartManualFocus,
   onStopManualFocus,
+  onMoveFocusToPosition,
+  onSyncToTarget,
   onGotoTarget,
   onOneClickGotoTarget,
   onStopGoto,
@@ -1377,6 +1388,24 @@ export function DwarfControlModal({
                 </div>
               )}
 
+              {/* Sky Alignment Sync Status Banner */}
+              {status.isSynced && (
+                <div
+                  className={`px-2.5 py-2 border flex flex-wrap items-center justify-between gap-2 ${ui.panelMuted} ${ui.border}`}
+                  style={{ borderRadius: '6px' }}
+                >
+                  <div className="flex items-center gap-2 text-[11px]">
+                    <Target className={`w-3.5 h-3.5 shrink-0 ${ui.accentText}`} />
+                    <span className={`font-semibold ${ui.textPrimary}`}>
+                      성도 기준 정렬 동기화됨: {status.syncedTargetName || '사용자 지정 좌표'}
+                    </span>
+                  </div>
+                  <span className={`text-[10px] ${ui.textMuted}`}>
+                    별 정렬 미실행 상태에서도 동기화된 성도 좌표 기준으로 모터 GoTo가 동작합니다.
+                  </span>
+                </div>
+              )}
+
               {/* Active Chart Selection Card */}
               <div
                 className={`p-2.5 border space-y-2 ${ui.panelMuted} ${ui.border}`}
@@ -1406,6 +1435,29 @@ export function DwarfControlModal({
                       </div>
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                      {onSyncToTarget && (
+                        <button
+                          type="button"
+                          disabled={!isConnected || Boolean(busyAction)}
+                          onClick={() =>
+                            void onSyncToTarget({
+                              name: selectedSummary.label,
+                              raHours: selectedSummary.raHours,
+                              decDeg: selectedSummary.decDeg,
+                              lat: observer.lat,
+                              lon: observer.lon,
+                            })
+                          }
+                          title="현재 망원경이 이 천체를 바라보고 있는 것으로 간주하여 성도와 정렬 동기화합니다."
+                          className={`px-2.5 py-1.5 border font-semibold flex items-center gap-1 cursor-pointer disabled:opacity-45 ${
+                            status.isSynced ? ui.buttonActive : ui.buttonIdle
+                          }`}
+                          style={{ borderRadius: '4px' }}
+                        >
+                          <Target className="w-3.5 h-3.5" />
+                          <span>현재 시야로 정렬(Sync)</span>
+                        </button>
+                      )}
                       <button
                         type="button"
                         disabled={!isConnected || Boolean(busyAction)}
@@ -1461,7 +1513,7 @@ export function DwarfControlModal({
                   </div>
                 ) : (
                   <div className={`text-[11px] ${ui.textMuted}`}>
-                    성도에서 별, 은하, 성운, 행성, 달 등을 클릭하면 여기에서 곧바로 GoTo 할 수 있습니다.
+                    성도에서 별, 은하, 성운, 행성, 달 등을 클릭하면 여기에서 곧바로 정렬 동기화(Sync) 또는 GoTo 할 수 있습니다.
                   </div>
                 )}
               </div>
@@ -1516,6 +1568,27 @@ export function DwarfControlModal({
                     />
                   </div>
                   <div className="flex items-center gap-1.5">
+                    {onSyncToTarget && (
+                      <button
+                        type="button"
+                        disabled={!isConnected || Boolean(busyAction)}
+                        onClick={() =>
+                          void onSyncToTarget({
+                            name: manualTargetName.trim() || 'Target',
+                            raHours: Number(manualRaHours),
+                            decDeg: Number(manualDecDeg),
+                            lat: observer.lat,
+                            lon: observer.lon,
+                          })
+                        }
+                        title="입력한 적경/적위 좌표를 현재 망원경 시야로 정렬 동기화합니다."
+                        className={`px-2 py-1.5 border font-semibold flex items-center justify-center gap-1 cursor-pointer disabled:opacity-45 whitespace-nowrap ${ui.buttonIdle}`}
+                        style={{ borderRadius: '4px' }}
+                      >
+                        <Target className="w-3.5 h-3.5" />
+                        <span>Sync</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       disabled={!isConnected || Boolean(busyAction)}
@@ -2043,6 +2116,7 @@ export function DwarfControlModal({
                       onStopContinuousFocus={
                         onStopManualFocus ?? (async () => undefined)
                       }
+                      onMoveToFocusPosition={onMoveFocusToPosition}
                       onRunAutofocus={onRunAutofocus}
                       onStopAutofocus={onStopAutofocus}
                     />

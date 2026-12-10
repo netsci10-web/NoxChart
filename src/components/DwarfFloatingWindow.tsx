@@ -24,6 +24,7 @@ import {
   RotateCcw,
   Sliders,
   Square,
+  Target,
   Telescope,
   Thermometer,
   Trash2,
@@ -681,18 +682,30 @@ export function DwarfFloatingWindow({
             </button>
           </div>
 
-          {/* Selected Target GoTo */}
+          {/* Selected Target GoTo & Sky Sync */}
           <div className={`p-2 border space-y-1.5 ${ui.panelMuted} ${ui.border}`} style={{ borderRadius: '5px' }}>
             <div className="flex items-center justify-between gap-2">
               <span className={`text-[10px] font-semibold ${ui.textSecondary}`}>
-                선택 천체 GoTo
+                선택 천체 GoTo · 성도 정렬
               </span>
-              {selectedSummary && (
+              {selectedSummary ? (
                 <span className={`text-[9.5px] font-mono tabular-nums ${ui.textMuted}`}>
                   고도 {selectedSummary.altDeg.toFixed(0)}° · 방위 {selectedSummary.azDeg.toFixed(0)}°
                 </span>
-              )}
+              ) : status.isSynced ? (
+                <span className={`text-[9.5px] font-semibold ${ui.accentText}`}>
+                  정렬됨: {status.syncedTargetName || '사용자 좌표'}
+                </span>
+              ) : null}
             </div>
+            {status.isSynced && selectedSummary && (
+              <div className={`text-[9.5px] flex items-center gap-1 ${ui.accentText}`}>
+                <Target className="w-2.5 h-2.5 shrink-0" />
+                <span className="truncate">
+                  현재 성도 정렬 기준: {status.syncedTargetName || '사용자 지정 좌표'}
+                </span>
+              </div>
+            )}
             {selectedSummary ? (
               <div className="flex items-center justify-between gap-2">
                 <div className="min-w-0">
@@ -704,6 +717,27 @@ export function DwarfFloatingWindow({
                   </div>
                 </div>
                 <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    disabled={!isConnected || Boolean(busyAction)}
+                    title="현재 망원경이 이 천체를 바라보고 있다고 간주하여 성도와 정렬 동기화합니다."
+                    onClick={() =>
+                      void dwarf.syncToTarget({
+                        name: selectedSummary.label,
+                        raHours: selectedSummary.raHours,
+                        decDeg: selectedSummary.decDeg,
+                        lat: observer.lat,
+                        lon: observer.lon,
+                      })
+                    }
+                    className={`px-2 py-1 border text-[10.5px] font-semibold flex items-center gap-1 cursor-pointer disabled:opacity-45 whitespace-nowrap ${
+                      status.isSynced ? ui.buttonActive : ui.buttonIdle
+                    }`}
+                    style={{ borderRadius: '4px' }}
+                  >
+                    <Target className="w-3 h-3" />
+                    <span>정렬(Sync)</span>
+                  </button>
                   <button
                     type="button"
                     disabled={!isConnected || Boolean(busyAction)}
@@ -737,7 +771,7 @@ export function DwarfFloatingWindow({
               </div>
             ) : (
               <div className={`text-[10px] ${ui.textMuted}`}>
-                성도에서 천체를 클릭하거나 우클릭 메뉴로 바로 GoTo 하세요.
+                성도에서 천체를 클릭하거나 우클릭 메뉴로 바로 정렬(Sync) 또는 GoTo 하세요.
               </div>
             )}
           </div>
@@ -1107,6 +1141,7 @@ export function DwarfFloatingWindow({
                 onStepFocus={dwarf.manualFocusStep}
                 onStartContinuousFocus={dwarf.startManualFocus}
                 onStopContinuousFocus={dwarf.stopManualFocus}
+                onMoveToFocusPosition={dwarf.moveFocusToPosition}
                 onRunAutofocus={dwarf.runAutofocus}
                 onStopAutofocus={dwarf.stopAutofocus}
               />

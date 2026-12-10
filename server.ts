@@ -4592,6 +4592,48 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
     }
   });
 
+  app.post('/api/dwarf/focus/move-to', dwarfJson, async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as { targetPosition?: unknown };
+      const status = await dwarfScopeManager.moveFocusToPosition(Number(body.targetPosition));
+      res.json({ ok: true, status });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+
+  app.post('/api/dwarf/sync', dwarfJson, async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as {
+        name?: unknown;
+        raHours?: unknown;
+        decDeg?: unknown;
+        lat?: unknown;
+        lon?: unknown;
+      };
+      const status = await dwarfScopeManager.syncToCoordinates({
+        name: typeof body.name === 'string' ? body.name : '정렬 기준점',
+        raHours: Number(body.raHours),
+        decDeg: Number(body.decDeg),
+        lat: body.lat !== undefined ? Number(body.lat) : undefined,
+        lon: body.lon !== undefined ? Number(body.lon) : undefined,
+      });
+      res.json({ ok: true, status });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+
+  app.post('/api/dwarf/handover', async (_req, res) => {
+    try {
+      abortDwarfStreamChannel('both');
+      const status = await dwarfScopeManager.handoverSession();
+      res.json({ ok: true, status });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+
   app.post('/api/dwarf/goto', dwarfJson, async (req, res) => {
     try {
       const body = (req.body ?? {}) as {

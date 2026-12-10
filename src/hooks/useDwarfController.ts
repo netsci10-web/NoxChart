@@ -128,7 +128,12 @@ export interface DwarfTelemetrySnapshot {
 
   pointingRaHours: number | null;
   pointingDecDeg: number | null;
-  pointingSource: 'goto' | 'motor' | 'fallback' | null;
+  pointingSource: 'sim' | 'goto' | 'motor' | 'sync' | 'fallback' | 'unknown' | null;
+  isSynced: boolean;
+  syncedTargetName: string | null;
+  syncedRaHours: number | null;
+  syncedDecDeg: number | null;
+  syncedAt: number | null;
   gotoStartRaHours: number | null;
   gotoStartDecDeg: number | null;
   gotoTargetRaHours: number | null;
@@ -328,6 +333,11 @@ const INITIAL_STATUS: DwarfTelemetrySnapshot = {
   pointingRaHours: null,
   pointingDecDeg: null,
   pointingSource: null,
+  isSynced: false,
+  syncedTargetName: null,
+  syncedRaHours: null,
+  syncedDecDeg: null,
+  syncedAt: null,
   gotoStartRaHours: null,
   gotoStartDecDeg: null,
   gotoTargetRaHours: null,
@@ -1154,6 +1164,75 @@ export function useDwarfController(
     focusNextCmdRef.current = { type: 'stop' };
     await flushFocusQueue();
   }, [flushFocusQueue]);
+
+  const moveFocusToPosition = useCallback(
+    async (targetPosition: number): Promise<boolean> => {
+      const res = await callApi('focusMoveTo', '/api/dwarf/focus/move-to', {
+        method: 'POST',
+        body: JSON.stringify({ targetPosition }),
+      });
+      if (res?.ok) {
+        setActionNotice({
+          type: 'ok',
+          text: `수동 초점을 목표 위치(${Math.round(targetPosition)})로 이동합니다.`,
+        });
+      }
+      return Boolean(res?.ok);
+    },
+    [callApi]
+  );
+
+  const syncToTarget = useCallback(
+    async (payload: {
+      name: string;
+      raHours: number;
+      decDeg: number;
+      lat?: number;
+      lon?: number;
+    }): Promise<boolean> => {
+      const ctx = connectContextRef.current;
+      const res = await callApi('sync', '/api/dwarf/sync', {
+        method: 'POST',
+        body: JSON.stringify({
+          ...payload,
+          lat: payload.lat ?? ctx?.lat,
+          lon: payload.lon ?? ctx?.lon,
+        }),
+      });
+      if (res?.ok) {
+        setActionNotice({
+          type: 'ok',
+          text: `${payload.name} 위치를 현재 망원경 지향점으로 정렬 동기화했습니다.`,
+        });
+      }
+      return Boolean(res?.ok);
+    },
+    [callApi]
+  );
+
+  const handoverConsole = useCallback(async (_target: 'modal' | 'floating'): Promise<void> => {
+    focusNextCmdRef.current = null;
+    joystickNextCmdRef.current = null;
+    try {
+      const resp = await fetch('/api/dwarf/handover', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+      });
+      if (resp.ok) {
+        const data = (await resp.json().catch(() => ({}))) as {
+          status?: DwarfTelemetrySnapshot;
+        };
+        if (data.status) setStatus(data.status);
+      }
+    } catch {
+      // ignore transient handover transport errors
+    } finally {
+      window.setTimeout(() => {
+        setTeleRefreshToken((n) => n + 1);
+        setWideRefreshToken((n) => n + 1);
+      }, 120);
+    }
+  }, []);
 
   const gotoTarget = useCallback(
     async (payload: {
@@ -2120,6 +2199,9 @@ export function useDwarfController(
     manualFocusStep,
     startManualFocus,
     stopManualFocus,
+    moveFocusToPosition,
+    syncToTarget,
+    handoverConsole,
     gotoTarget,
     oneClickGotoTarget,
     stopGoto,

@@ -205,6 +205,8 @@ interface StarChartCanvasProps {
   dwarfConnected?: boolean;
   dwarfCalibrating?: boolean;
   dwarfScopeLocked?: boolean;
+  dwarfSynced?: boolean;
+  dwarfSyncedTargetName?: string | null;
   dwarfOverlay?: DwarfChartOverlayState | null;
   onOpenDwarfControl?: () => void;
   onDwarfStartCalibration?: () => void;
@@ -212,6 +214,12 @@ interface StarChartCanvasProps {
   onToggleDwarfScopeLock?: () => void;
   onDwarfDisconnect?: () => void;
   onDwarfGotoPoint?: (payload: {
+    name: string;
+    raHours: number;
+    decDeg: number;
+    target?: SelectedItem | null;
+  }) => void;
+  onDwarfSyncPoint?: (payload: {
     name: string;
     raHours: number;
     decDeg: number;
@@ -582,6 +590,8 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
       dwarfConnected = false,
       dwarfCalibrating = false,
       dwarfScopeLocked = false,
+      dwarfSynced = false,
+      dwarfSyncedTargetName = null,
       dwarfOverlay = null,
       onOpenDwarfControl,
       onDwarfStartCalibration,
@@ -589,6 +599,7 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
       onToggleDwarfScopeLock,
       onDwarfDisconnect,
       onDwarfGotoPoint,
+      onDwarfSyncPoint,
       asterismMode,
       asterismStore,
       asterismTool,
@@ -3543,7 +3554,7 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
                       ((onDwarfStartCalibration || onDwarfStopCalibration) ||
                         onToggleDwarfScopeLock ||
                         onDwarfDisconnect ||
-                        (onDwarfGotoPoint &&
+                        ((onDwarfGotoPoint || onDwarfSyncPoint) &&
                           (target ||
                             (contextMenu.raDeg !== undefined &&
                               contextMenu.decDeg !== undefined)))) && (
@@ -3613,6 +3624,59 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
                                   {target
                                     ? `DWARF GoTo (${targetTitle})`
                                     : 'DWARF GoTo (클릭 위치)'}
+                                </span>
+                              </button>
+                            )}
+                          {onDwarfSyncPoint &&
+                            (target ||
+                              (contextMenu.raDeg !== undefined &&
+                                contextMenu.decDeg !== undefined)) && (
+                              <button
+                                type="button"
+                                role="menuitem"
+                                title={
+                                  dwarfSynced && dwarfSyncedTargetName
+                                    ? `현재 망원경이 이 지점을 향하고 있는 것으로 성도와 정렬 동기화합니다. (현재 기준: ${dwarfSyncedTargetName})`
+                                    : '현재 망원경이 이 지점을 향하고 있는 것으로 성도와 정렬 동기화합니다.'
+                                }
+                                onClick={() => {
+                                  const obsMs = observer.timestampMs;
+                                  if (target) {
+                                    const coords = resolveSelectedCenterCoords(target, obsMs);
+                                    const raHours = ((coords.ra / 15) % 24 + 24) % 24;
+                                    onDwarfSyncPoint({
+                                      name: targetTitle || '선택 천체',
+                                      raHours,
+                                      decDeg: coords.dec,
+                                      target,
+                                    });
+                                  } else if (
+                                    contextMenu.raDeg !== undefined &&
+                                    contextMenu.decDeg !== undefined
+                                  ) {
+                                    const raHours = ((contextMenu.raDeg / 15) % 24 + 24) % 24;
+                                    onDwarfSyncPoint({
+                                      name: `${formatRA(contextMenu.raDeg)} · ${formatDec(
+                                        contextMenu.decDeg
+                                      )}`,
+                                      raHours,
+                                      decDeg: contextMenu.decDeg,
+                                      target: null,
+                                    });
+                                  }
+                                  setContextMenu(null);
+                                }}
+                                className={`w-full px-2 ${rowPad} flex items-center gap-1.5 text-left text-[11px] font-medium rounded-sm transition-colors cursor-pointer ${
+                                  dwarfSynced
+                                    ? 'text-[var(--ui-accent-text)] bg-[var(--ui-bg-hover)]'
+                                    : 'text-[var(--ui-text-primary)] hover:bg-[var(--ui-bg-hover)] hover:text-[var(--ui-accent-text)]'
+                                }`}
+                              >
+                                <Target className="w-3 h-3 shrink-0 opacity-85" />
+                                <span className="truncate max-w-[165px]">
+                                  {target
+                                    ? `정렬 동기화 Sync (${targetTitle})`
+                                    : '정렬 동기화 Sync (클릭 위치)'}
                                 </span>
                               </button>
                             )}

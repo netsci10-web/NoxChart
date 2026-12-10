@@ -1908,13 +1908,27 @@ export default function App() {
     };
   }, [dwarf.status]);
 
+  const handleOpenDwarfModal = useCallback(() => {
+    setDwarfModalOpen(true);
+    if (dwarf.status.connectionState === 'connected') {
+      void dwarf.handoverConsole('modal');
+    }
+  }, [dwarf.status.connectionState, dwarf.handoverConsole]);
+
+  const handleCloseDwarfModal = useCallback(() => {
+    setDwarfModalOpen(false);
+    if (dwarf.status.connectionState === 'connected' && dwarfHudOpen) {
+      void dwarf.handoverConsole('floating');
+    }
+  }, [dwarf.status.connectionState, dwarfHudOpen, dwarf.handoverConsole]);
+
   const handleOpenDwarfControl = useCallback(() => {
     if (dwarf.status.connectionState === 'connected') {
       setDwarfHudOpen(true);
     } else {
-      setDwarfModalOpen(true);
+      handleOpenDwarfModal();
     }
-  }, [dwarf.status.connectionState]);
+  }, [dwarf.status.connectionState, handleOpenDwarfModal]);
 
   const handleDwarfGotoPoint = useCallback(
     (payload: {
@@ -1949,6 +1963,27 @@ export default function App() {
       });
     },
     [dwarf, observer.lat, observer.lon]
+  );
+
+  const handleDwarfSyncPoint = useCallback(
+    (payload: {
+      name: string;
+      raHours: number;
+      decDeg: number;
+      target?: SelectedItem | null;
+    }) => {
+      if (!dwarfModalOpen) {
+        setDwarfHudOpen(true);
+      }
+      void dwarf.syncToTarget({
+        name: payload.name,
+        raHours: payload.raHours,
+        decDeg: payload.decDeg,
+        lat: observer.lat,
+        lon: observer.lon,
+      });
+    },
+    [dwarf, dwarfModalOpen, observer.lat, observer.lon]
   );
 
   const handleSendSelectedToDwarf = useCallback(
@@ -9558,7 +9593,7 @@ export default function App() {
               if (dwarf.status.connectionState === 'connected') {
                 setDwarfHudOpen((o) => !o);
               } else {
-                setDwarfModalOpen(true);
+                handleOpenDwarfModal();
               }
             }}
             title={
@@ -10107,6 +10142,8 @@ export default function App() {
                 dwarf.status.calibrationState === 1 || dwarf.status.calibrationState === 4
               }
               dwarfScopeLocked={dwarfScopeLocked}
+              dwarfSynced={dwarf.status.isSynced}
+              dwarfSyncedTargetName={dwarf.status.syncedTargetName}
               onOpenDwarfControl={handleOpenDwarfControl}
               onDwarfStartCalibration={() => {
                 setDwarfHudOpen(true);
@@ -10121,6 +10158,7 @@ export default function App() {
                 void dwarf.disconnect();
               }}
               onDwarfGotoPoint={handleDwarfGotoPoint}
+              onDwarfSyncPoint={handleDwarfSyncPoint}
               asterismMode={asterismMode}
               asterismStore={tourAwareAsterismStore}
               asterismTool={asterismTool}
@@ -10355,13 +10393,13 @@ export default function App() {
                 }}
                 dwarfConnected={dwarf.status.connectionState === 'connected'}
                 onSendToDwarf={handleSendSelectedToDwarf}
-                onOpenDwarfModal={() => setDwarfModalOpen(true)}
+                onOpenDwarfModal={handleOpenDwarfModal}
               />
             )}
             <DwarfFloatingWindow
-              open={dwarfHudOpen}
+              open={dwarfHudOpen && !dwarfModalOpen}
               onClose={() => setDwarfHudOpen(false)}
-              onOpenFullModal={() => setDwarfModalOpen(true)}
+              onOpenFullModal={handleOpenDwarfModal}
               theme={theme}
               observer={observer}
               selected={selected}
@@ -10373,7 +10411,7 @@ export default function App() {
             />
             <DwarfControlModal
               open={dwarfModalOpen}
-              onClose={() => setDwarfModalOpen(false)}
+              onClose={handleCloseDwarfModal}
               theme={theme}
               observer={observer}
               selected={selected}
@@ -10397,6 +10435,8 @@ export default function App() {
               onManualFocusStep={dwarf.manualFocusStep}
               onStartManualFocus={dwarf.startManualFocus}
               onStopManualFocus={dwarf.stopManualFocus}
+              onMoveFocusToPosition={dwarf.moveFocusToPosition}
+              onSyncToTarget={dwarf.syncToTarget}
               onGotoTarget={dwarf.gotoTarget}
               onOneClickGotoTarget={dwarf.oneClickGotoTarget}
               onStopGoto={dwarf.stopGoto}
@@ -10627,7 +10667,7 @@ export default function App() {
             dwarf={dwarf}
             dwarfHudOpen={dwarfHudOpen}
             onToggleDwarfHud={() => setDwarfHudOpen((o) => !o)}
-            onOpenDwarfModal={() => setDwarfModalOpen(true)}
+            onOpenDwarfModal={handleOpenDwarfModal}
           />
         </div>
 
