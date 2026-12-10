@@ -767,9 +767,16 @@ export function encodeReqManualContinuFocus(direction: 0 | 1): Buffer {
   return fieldVarint(1, direction, true);
 }
 
-export function encodeReqGotoDso(raHours: number, decDeg: number, targetName: string, gotoOnly = false): Buffer {
+/**
+ * ReqGotoDSO (3, 11002). Field 1 `ra` units differ from the one-click GoTo:
+ * V3 firmware (DWARF mini / DWARF 3) expects RA in DEGREES here (dwarfAlp APK analysis,
+ * slew-tested on DWARF 3; confirmed on a DWARF mini — sending hours sent the scope
+ * elsewhere), while ReqOneClickGotoDSO (11013) takes RA in HOURS. Callers pass the value
+ * already in the unit the target model expects.
+ */
+export function encodeReqGotoDso(raValue: number, decDeg: number, targetName: string, gotoOnly = false): Buffer {
   return Buffer.concat([
-    fieldDouble(1, raHours, true),
+    fieldDouble(1, raValue, true),
     fieldDouble(2, decDeg, true),
     fieldString(3, targetName),
     fieldVarint(4, gotoOnly, true),
