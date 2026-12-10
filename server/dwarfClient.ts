@@ -3638,10 +3638,14 @@ export class DwarfScopeManager extends EventEmitter {
       'info',
       `GoTo 시작: ${cleanName} (RA ${raHours.toFixed(4)}h, Dec ${decDeg >= 0 ? '+' : ''}${decDeg.toFixed(3)}°)`
     );
+    // 11002 takes RA in degrees on V3 firmware (DWARF mini / DWARF 3); sending hours made the
+    // scope slew to a completely different place (e.g. M42 5.59h was read as 5.59°).
+    // The one-click GoTo (11013) keeps RA in hours. DWARF II (V2-era) is left in hours.
+    const raField = this.isRtspPrimaryModel() ? validTargetRa * 15 : validTargetRa;
     this.sendRaw(
       MODULE_ID.ASTRO,
       DWARF_CMD.ASTRO_START_GOTO_DSO,
-      encodeReqGotoDso(raHours, decDeg, cleanName, Boolean(params.gotoOnly))
+      encodeReqGotoDso(raField, decDeg, cleanName, Boolean(params.gotoOnly))
     );
 
     try {
