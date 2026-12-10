@@ -9,6 +9,7 @@ import {
   Loader2,
   PictureInPicture2,
   RefreshCw,
+  RotateCcw,
   Sun,
   Thermometer,
 } from 'lucide-react';
@@ -74,7 +75,8 @@ export interface DwarfLiveMonitorViewProps {
   onOpenCameraStream?: (
     channel: 'tele' | 'wide' | 'both',
     silent?: boolean,
-    applyParams?: boolean
+    applyParams?: boolean,
+    restart?: boolean
   ) => Promise<boolean>;
   onSaveLiveSnapshot?: (channel: 'tele' | 'wide') => Promise<boolean>;
 }
@@ -172,6 +174,7 @@ export function DwarfLiveMonitorView({
   // without overloading DWARF mini's :8092 MJPEG server.
   const [pipUrl, setPipUrl] = useState<string | null>(null);
   const [pipReady, setPipReady] = useState(false);
+  const [restartingChannel, setRestartingChannel] = useState<'tele' | 'wide' | null>(null);
 
   const consecutiveErrorsRef = useRef(0);
   const retryTimerRef = useRef<number | null>(null);
@@ -202,6 +205,7 @@ export function DwarfLiveMonitorView({
       setMainFrameCount(0);
       setPipUrl(null);
       setPipReady(false);
+      setRestartingChannel(null);
       if (retryTimerRef.current !== null) {
         window.clearTimeout(retryTimerRef.current);
         retryTimerRef.current = null;
@@ -534,7 +538,7 @@ export function DwarfLiveMonitorView({
     }
     const run = async () => {
       if (onOpenCameraStream && !status.isSimulated) {
-        await onOpenCameraStream('both', true, true).catch(() => false);
+        await onOpenCameraStream('both', true, true, true).catch(() => false);
       }
       if (!mountedRef.current) return;
       if (effectiveMainMode === 'stream') {
@@ -550,6 +554,61 @@ export function DwarfLiveMonitorView({
     };
     void run();
   };
+
+  const handleRestartChannelStream = useCallback(
+    async (targetChannel: 'tele' | 'wide') => {
+      if (!isConnected || restartingChannel) return;
+      setRestartingChannel(targetChannel);
+      consecutiveErrorsRef.current = 0;
+      setAutoFallbackNotice(false);
+      if (retryTimerRef.current !== null) {
+        window.clearTimeout(retryTimerRef.current);
+        retryTimerRef.current = null;
+      }
+      const isTargetMain = mainChannel === targetChannel;
+      if (isTargetMain) {
+        if (!status.isSimulated) {
+          setFeedMode('stream');
+        }
+        setMainReady(false);
+        setMainReconnecting(true);
+      }
+      if (showPip && pipChannel === targetChannel) {
+        setPipReady(false);
+      }
+      try {
+        if (onOpenCameraStream && !status.isSimulated) {
+          await onOpenCameraStream(targetChannel, false, true, true).catch(() => false);
+        }
+        if (!mountedRef.current) return;
+        if (isTargetMain) {
+          if (status.isSimulated) {
+            const seq = ++mainPollSeqRef.current;
+            setMainPollUrl(`/api/dwarf/stream-snapshot/${targetChannel}?t=${Date.now()}_${seq}`);
+          } else {
+            setStreamNonce((n) => n + 1);
+          }
+        }
+        if (showPip && pipChannel === targetChannel) {
+          const pSeq = ++pipPollSeqRef.current;
+          setPipUrl(`/api/dwarf/stream-snapshot/${targetChannel}?t=${Date.now()}_${pSeq}`);
+        }
+      } finally {
+        if (mountedRef.current) {
+          setRestartingChannel(null);
+        }
+      }
+    },
+    [
+      isConnected,
+      restartingChannel,
+      mainChannel,
+      pipChannel,
+      showPip,
+      status.isSimulated,
+      onOpenCameraStream,
+    ]
+  );
 
   const activeMainSrc =
     effectiveMainMode === 'poll'
@@ -917,6 +976,76 @@ export function DwarfLiveMonitorView({
               </>
             )}
           </div>
+        </div>
+
+        {/* Dedicated Manual Video Stream Restart Controls (Telephoto & Wide channels) */}
+        <div
+          aria-label="카메라 비디오 스트림 수동 재시작"
+          className={`px-2 py-1.5 border-t grid grid-cols-2 gap-1.5 ${ui.border} ${ui.panel}`}
+        >
+          {(
+            [
+              {
+                channel: 'tele' as const,
+                compactLabel: '망원 스트림 재시작',
+                fullLabel: '망원(Tele) 스트림 재시작',
+                busyLabel: '망원 재시작 중...',
+                tooltip:
+                  '망원(Telephoto) 카메라 비디오 스트림 수동 재시작 (화면 멈춤·검은 화면 복구)',
+                ariaLabel: '망원 비디오 스트림 재시작 (Restart Telephoto Video Stream)',
+                isRestarting:
+                  restartingChannel === 'tele' || busyAction === 'restartStreamTele',
+              },
+              {
+                channel: 'wide' as const,
+                compactLabel: '광각 스트림 재시작',
+                fullLabel: '광각(Wide) 스트림 재시작',
+                busyLabel: '광각 재시작 중...',
+                tooltip:
+                  '광각(Wide-angle) 카메라 비디오 스트림 수동 재시작 (화면 멈춤·검은 화면 복구)',
+                ariaLabel: '광각 비디오 스트림 재시작 (Restart Wide Video Stream)',
+                isRestarting:
+                  restartingChannel === 'wide' || busyAction === 'restartStreamWide',
+              },
+            ] as const
+          ).map((item) => {
+            const isMain = mainChannel === item.channel;
+            const disabled =
+              !isConnected ||
+              Boolean(restartingChannel) ||
+              busyAction === 'restartStreamTele' ||
+              busyAction === 'restartStreamWide';
+            return (
+              <button
+                key={item.channel}
+                type="button"
+                disabled={disabled}
+                onClick={() => void handleRestartChannelStream(item.channel)}
+                title={item.tooltip}
+                aria-label={item.ariaLabel}
+                className={`px-2 py-1 border font-semibold flex items-center justify-center gap-1 cursor-pointer disabled:opacity-45 whitespace-nowrap transition-colors ${
+                  compact ? 'text-[9.5px]' : 'text-[10px]'
+                } ${item.isRestarting ? ui.buttonActive : ui.buttonIdle}`}
+                style={{ borderRadius: '4px' }}
+              >
+                <RotateCcw
+                  className={`${compact ? 'w-2.5 h-2.5' : 'w-3 h-3'} shrink-0 ${
+                    item.isRestarting ? 'animate-spin' : ''
+                  }`}
+                />
+                <span className="truncate">
+                  {item.isRestarting
+                    ? item.busyLabel
+                    : compact
+                    ? item.compactLabel
+                    : item.fullLabel}
+                </span>
+                {isConnected && isMain && !item.isRestarting && (
+                  <span className="font-mono text-[8.5px] opacity-65 shrink-0">MAIN</span>
+                )}
+              </button>
+            );
+          })}
         </div>
       </div>
     </div>

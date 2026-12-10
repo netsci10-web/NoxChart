@@ -4769,6 +4769,16 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
     }
   });
 
+  app.post('/api/dwarf/dark/stop', dwarfJson, async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as { wide?: unknown };
+      const status = await dwarfScopeManager.stopDarkCapture(Boolean(body.wide));
+      res.json({ ok: true, status });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+
   app.post('/api/dwarf/motor/position', async (_req, res) => {
     try {
       const positions = await dwarfScopeManager.queryMotorPositions(true);
@@ -5206,21 +5216,30 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
     }
   });
 
-  const activeDwarfStreamControllers = new Set<AbortController>();
-  dwarfScopeManager.on('abortStreams', () => {
-    for (const ctrl of [...activeDwarfStreamControllers]) {
-      try {
-        ctrl.abort();
-      } catch {
-        // ignore
+  const activeDwarfStreamControllers = new Map<AbortController, 'tele' | 'wide'>();
+  const abortDwarfStreamChannel = (channel: 'tele' | 'wide' | 'both') => {
+    for (const [ctrl, ctrlChannel] of [...activeDwarfStreamControllers.entries()]) {
+      if (channel === 'both' || ctrlChannel === channel) {
+        try {
+          ctrl.abort();
+        } catch {
+          // ignore
+        }
+        activeDwarfStreamControllers.delete(ctrl);
       }
     }
-    activeDwarfStreamControllers.clear();
+  };
+  dwarfScopeManager.on('abortStreams', () => {
+    abortDwarfStreamChannel('both');
   });
 
-  const captureSingleJpegFromStreamUrl = async (streamUrl: string, timeoutMs = 4500): Promise<Buffer | null> => {
+  const captureSingleJpegFromStreamUrl = async (
+    streamUrl: string,
+    timeoutMs = 4500,
+    channel: 'tele' | 'wide' = 'tele'
+  ): Promise<Buffer | null> => {
     const controller = new AbortController();
-    activeDwarfStreamControllers.add(controller);
+    activeDwarfStreamControllers.set(controller, channel);
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
       const resp = await fetch(streamUrl, { signal: controller.signal });
@@ -5255,11 +5274,19 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
 
   app.post('/api/dwarf/stream/open', dwarfJson, async (req, res) => {
     try {
-      const body = (req.body ?? {}) as { channel?: unknown; applyParams?: unknown };
+      const body = (req.body ?? {}) as {
+        channel?: unknown;
+        applyParams?: unknown;
+        restart?: unknown;
+      };
       const channel =
         body.channel === 'both' ? 'both' : body.channel === 'wide' ? 'wide' : 'tele';
+      const isRestart = Boolean(body.restart);
+      if (isRestart) {
+        abortDwarfStreamChannel(channel);
+      }
       await dwarfScopeManager.openCameraStream(channel, Boolean(body.applyParams));
-      res.json({ ok: true, channel, status: dwarfScopeManager.getSnapshot() });
+      res.json({ ok: true, channel, restarted: isRestart, status: dwarfScopeManager.getSnapshot() });
     } catch (err) {
       handleDwarfRouteError(res, err);
     }
@@ -5289,7 +5316,7 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
     const candidates = dwarfScopeManager.getStreamCandidateUrls(channel);
     const dynamicTimeoutMs = dwarfScopeManager.getStreamTimeoutMs(channel);
     const requestController = new AbortController();
-    activeDwarfStreamControllers.add(requestController);
+    activeDwarfStreamControllers.set(requestController, channel);
     const onReqClose = () => {
       requestController.abort();
     };
@@ -5412,7 +5439,7 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
       const candidates = dwarfScopeManager.getStreamCandidateUrls(channel);
       const snapTimeoutMs = dwarfScopeManager.getStreamTimeoutMs(channel);
       for (const url of candidates) {
-        const jpg = await captureSingleJpegFromStreamUrl(url, snapTimeoutMs);
+        const jpg = await captureSingleJpegFromStreamUrl(url, snapTimeoutMs, channel);
         if (jpg) {
           res.setHeader('Content-Type', 'image/jpeg');
           res.setHeader('Cache-Control', 'no-store');
@@ -5422,7 +5449,7 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
       }
       await dwarfScopeManager.openCameraStream(channel, true).catch(() => undefined);
       for (const url of candidates) {
-        const jpg = await captureSingleJpegFromStreamUrl(url, snapTimeoutMs);
+        const jpg = await captureSingleJpegFromStreamUrl(url, snapTimeoutMs, channel);
         if (jpg) {
           res.setHeader('Content-Type', 'image/jpeg');
           res.setHeader('Cache-Control', 'no-store');

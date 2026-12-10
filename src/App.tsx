@@ -10413,6 +10413,7 @@ export default function App() {
               onStopCapture={dwarf.stopCapture}
               onListDarks={dwarf.listDarks}
               onStartDark={dwarf.startDark}
+              onStopDark={dwarf.stopDark}
               onMotorAction={dwarf.motorAction}
               onStartJoystick={dwarf.startJoystick}
               onStopJoystick={dwarf.stopJoystick}

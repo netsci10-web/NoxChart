@@ -615,8 +615,8 @@ export function decodeWsPacket(buf: Buffer): DecodedWsPacket {
 
 export function encodeReqSetTime(timestampSec: number, timezoneOffsetHours: number): Buffer {
   return Buffer.concat([
-    fieldVarint(1, Math.trunc(timestampSec)),
-    fieldDouble(2, timezoneOffsetHours),
+    fieldVarint(1, Math.trunc(timestampSec), true),
+    fieldDouble(2, timezoneOffsetHours, true),
   ]);
 }
 
@@ -626,14 +626,14 @@ export function encodeReqSetTimezone(timezone: string): Buffer {
 
 export function encodeReqSetLocation(latitude: number, longitude: number, altitude = 0): Buffer {
   return Buffer.concat([
-    fieldDouble(1, latitude),
-    fieldDouble(2, longitude),
-    fieldDouble(3, altitude),
+    fieldDouble(1, latitude, true),
+    fieldDouble(2, longitude, true),
+    fieldDouble(3, altitude, true),
   ]);
 }
 
 export function encodeReqSwitchShootingMode(mode: number): Buffer {
-  return fieldVarint(1, mode);
+  return fieldVarint(1, mode, true);
 }
 
 export function encodeReqEnterCamera(encodeType = 1): Buffer {
@@ -654,11 +654,11 @@ export function encodeReqSingleInt(value: number): Buffer {
 }
 
 export function encodeReqSwitchShootingTech(tech: number): Buffer {
-  return fieldVarint(1, tech);
+  return fieldVarint(1, tech, true);
 }
 
 export function encodeReqAstroAutoFocus(mode: 0 | 1): Buffer {
-  return fieldVarint(1, mode);
+  return fieldVarint(1, mode, true);
 }
 
 /** direction: 0 = far (+), 1 = near (-) */
@@ -673,10 +673,10 @@ export function encodeReqManualContinuFocus(direction: 0 | 1): Buffer {
 
 export function encodeReqGotoDso(raHours: number, decDeg: number, targetName: string, gotoOnly = false): Buffer {
   return Buffer.concat([
-    fieldDouble(1, raHours),
-    fieldDouble(2, decDeg),
+    fieldDouble(1, raHours, true),
+    fieldDouble(2, decDeg, true),
     fieldString(3, targetName),
-    fieldVarint(4, gotoOnly),
+    fieldVarint(4, gotoOnly, true),
   ]);
 }
 
@@ -688,33 +688,33 @@ export function encodeReqGotoSolarSystem(
   forceStart = false
 ): Buffer {
   return Buffer.concat([
-    fieldVarint(1, index),
-    fieldDouble(2, lon),
-    fieldDouble(3, lat),
+    fieldVarint(1, index, true),
+    fieldDouble(2, lon, true),
+    fieldDouble(3, lat, true),
     fieldString(4, targetName),
-    fieldVarint(5, forceStart),
+    fieldVarint(5, forceStart, true),
   ]);
 }
 
 export function encodeReqSetExposureOrGain(paramId: bigint, value: number, mode = 1): Buffer {
   return Buffer.concat([
     fieldVarint(1, paramId),
-    fieldVarint(2, mode),
-    fieldVarint(3, value),
+    fieldVarint(2, mode, true),
+    fieldVarint(3, value, true),
   ]);
 }
 
 export function encodeReqSetGeneralIntParam(paramId: bigint, value: number): Buffer {
   return Buffer.concat([
     fieldVarint(1, paramId),
-    fieldVarint(2, value),
+    fieldVarint(2, value, true),
   ]);
 }
 
 export function encodeReqCaptureRawLiveStacking(irIndex: number, forceStart = true): Buffer {
   return Buffer.concat([
-    fieldVarint(1, irIndex),
-    fieldVarint(2, forceStart),
+    fieldVarint(1, irIndex, true),
+    fieldVarint(2, forceStart, true),
   ]);
 }
 
@@ -725,10 +725,10 @@ export function encodeReqCaptureDarkFrameWithParam(
   capSize: number
 ): Buffer {
   return Buffer.concat([
-    fieldVarint(1, expIndex),
-    fieldVarint(2, gainIndex),
-    fieldVarint(3, binIndex),
-    fieldVarint(4, capSize),
+    fieldVarint(1, expIndex, true),
+    fieldVarint(2, gainIndex, true),
+    fieldVarint(3, binIndex, true),
+    fieldVarint(4, capSize, true),
   ]);
 }
 
@@ -739,7 +739,7 @@ export function encodeReqMotorGetPosition(motorId: 1 | 2): Buffer {
 export function encodeReqMotorReset(motorId: 1 | 2, direction = false): Buffer {
   return Buffer.concat([
     fieldVarint(1, motorId),
-    fieldVarint(2, direction),
+    fieldVarint(2, direction, true),
   ]);
 }
 
@@ -752,10 +752,10 @@ export function encodeReqMotorRunTo(
 ): Buffer {
   return Buffer.concat([
     fieldVarint(1, motorId),
-    fieldDouble(2, endPosition),
-    fieldDouble(3, speed),
-    fieldVarint(4, speedRamping),
-    fieldVarint(5, resolutionLevel),
+    fieldDouble(2, endPosition, true),
+    fieldDouble(3, speed, true),
+    fieldVarint(4, speedRamping, true),
+    fieldVarint(5, resolutionLevel, true),
   ]);
 }
 
@@ -765,7 +765,7 @@ export function encodeReqMotorStop(motorId: 1 | 2): Buffer {
 
 export function encodeReqMotorServiceJoystick(angleDeg: number, length: number): Buffer {
   return Buffer.concat([
-    fieldDouble(1, angleDeg),
-    fieldDouble(2, length),
+    fieldDouble(1, angleDeg, true),
+    fieldDouble(2, length, true),
   ]);
 }

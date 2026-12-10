@@ -43,7 +43,7 @@ import {
 import { ObserverConfig, SelectedItem, ThemeMode } from '../types/astronomy';
 import { equatorialToHorizontal, formatDec, formatRA, getLSTDeg } from '../utils/astronomy';
 import { formatObjectDisplayName } from '../utils/catalogNames';
-import { resolveSelectedCenterCoords } from '../utils/solarSystem';
+import { getSolarSystemBodies, resolveSelectedCenterCoords } from '../utils/solarSystem';
 import { getUiTheme } from '../utils/themeClasses';
 import type {
   DwarfAlbumItem,
@@ -177,6 +177,7 @@ export interface DwarfControlModalProps {
     frames: number;
     wide?: boolean;
   }) => Promise<boolean>;
+  onStopDark?: (wide?: boolean) => Promise<boolean>;
   onMotorAction: (
     endpoint: 'position' | 'reset' | 'zenith' | 'close' | 'stop' | 'move' | 'joystick',
     body?: Record<string, unknown>
@@ -202,7 +203,8 @@ export interface DwarfControlModalProps {
   onOpenCameraStream?: (
     channel: 'tele' | 'wide' | 'both',
     silent?: boolean,
-    applyParams?: boolean
+    applyParams?: boolean,
+    restart?: boolean
   ) => Promise<boolean>;
   onSaveLiveSnapshot?: (channel: 'tele' | 'wide') => Promise<boolean>;
   canPickNativeDirectory?: boolean;
@@ -257,6 +259,7 @@ export function DwarfControlModal({
   onStopCapture,
   onListDarks,
   onStartDark,
+  onStopDark,
   onMotorAction,
   onStartJoystick,
   onStopJoystick,
@@ -400,6 +403,34 @@ export function DwarfControlModal({
     }
   }, [status.exposures, prefs.exposure, onChangePrefs]);
 
+  // Keep dark frame exposure & gain aligned when toggling Wide vs Tele or when model capabilities load
+  useEffect(() => {
+    const validExps = darkWide
+      ? status.wideExposures && status.wideExposures.length > 0
+        ? status.wideExposures
+        : status.exposures.filter((e) => e.seconds <= 30)
+      : status.exposures.filter((e) => e.seconds >= 0.5 || e.name === '1/30');
+    if (validExps.length > 0 && !validExps.some((e) => e.name === darkExposure)) {
+      const preferred =
+        validExps.find((e) => e.name === '15')?.name ??
+        validExps.find((e) => e.name === '10')?.name ??
+        validExps[validExps.length - 1].name;
+      setDarkExposure(preferred);
+    }
+
+    const validGains = darkWide
+      ? status.wideGains && status.wideGains.length > 0
+        ? status.wideGains
+        : status.gains
+      : status.gains;
+    if (validGains.length > 0 && !validGains.some((g) => g.value === darkGain)) {
+      const nearest = validGains.reduce((best, cur) =>
+        Math.abs(cur.value - darkGain) < Math.abs(best.value - darkGain) ? cur : best
+      );
+      setDarkGain(nearest.value);
+    }
+  }, [darkWide, darkExposure, darkGain, status.exposures, status.wideExposures, status.gains, status.wideGains]);
+
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
@@ -471,6 +502,16 @@ export function DwarfControlModal({
     } else {
       onChangePrefs((prev) => ({ ...prev, activeCameraChannel: next }));
     }
+  };
+
+  const resolveSolarTargetCoords = (targetId: string): { raHours: number; decDeg: number } => {
+    const obsTimeMs = observer.useLiveTime ? Date.now() : observer.timestampMs;
+    const body = getSolarSystemBodies(obsTimeMs).find((b) => b.id === targetId);
+    if (!body) return { raHours: 0, decDeg: 0 };
+    return {
+      raHours: ((body.ra / 15) % 24 + 24) % 24,
+      decDeg: body.dec,
+    };
   };
 
   return (
@@ -902,10 +943,10 @@ export function DwarfControlModal({
                   <div className="space-y-1.5">
                     <div className={`font-semibold flex items-center gap-1.5 ${ui.textPrimary}`}>
                       <Video className="w-3.5 h-3.5 shrink-0" />
-                      <span>1. 실시간 라이브 뷰 스트리밍 주소 (RTSP, 기본 포트 554)</span>
+                      <span>1. 실시간 라이브 영상 스트리밍 주소 (RTSP, 기본 포트 554 · DWARF 3 동일)</span>
                     </div>
                     <p className={`text-[10px] ${ui.textMuted}`}>
-                      별도의 포트 번호를 입력하지 않으면 RTSP 표준 포트인 554번으로 자동 연결됩니다.
+                      PC나 외부 플레이어(VLC, OBS 등)에서 수신할 때 사용하며 DWARF 3와 동일한 스트리밍 구조를 사용합니다. 별도의 포트 번호를 입력하지 않으면 RTSP 표준 포트인 554번으로 자동 연결됩니다.
                     </p>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                       {[
@@ -973,7 +1014,7 @@ export function DwarfControlModal({
                     </p>
                     <ul className={`text-[10px] space-y-0.5 list-disc pl-4 ${ui.textMuted}`}>
                       <li>
-                        <strong className={ui.textSecondary}>앱 실행 필수:</strong> 외부 플레이어(VLC 등)에서 RTSP 주소를 열기 전에,
+                        <strong className={ui.textSecondary}>앱 실행 필수:</strong> 외부 플레이어(VLC, OBS 등)에서 RTSP 주소를 열기 전에,
                         먼저 스마트폰 DWARFLAB 앱에서 기기를 연결하고 <strong className={ui.textSecondary}>[LIVE]</strong> 버튼을 눌러
                         카메라 화면을 띄워둔 상태여야 스트림이 활성화됩니다.
                       </li>
@@ -1126,7 +1167,7 @@ export function DwarfControlModal({
 
             <button
               type="button"
-              disabled={!isConnected || Boolean(busyAction)}
+              disabled={!isConnected || (status.autofocusState !== 1 && Boolean(busyAction))}
               onClick={() =>
                 status.autofocusState === 1 ? void onStopAutofocus() : void onRunAutofocus(false)
               }
@@ -1141,7 +1182,7 @@ export function DwarfControlModal({
 
             <button
               type="button"
-              disabled={!isConnected || Boolean(busyAction)}
+              disabled={!isConnected || Boolean(busyAction) || status.autofocusState === 1}
               onClick={() => void onRunAutofocus(true)}
               className={`px-2 py-2 border text-[11px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45 ${ui.buttonIdle}`}
               style={{ borderRadius: '5px' }}
@@ -1219,6 +1260,32 @@ export function DwarfControlModal({
           {/* Tab 1: GoTo */}
           {activeTab === 'goto' && (
             <div className="space-y-3">
+              {/* Active GoTo Banner — always shown while slewing/solving even if no chart target is selected */}
+              {(status.gotoState === 1 || status.gotoState === 4) && (
+                <div
+                  className={`px-2.5 py-2 border flex flex-wrap items-center justify-between gap-2 ${ui.panelMuted} ${ui.border}`}
+                  style={{ borderRadius: '6px' }}
+                >
+                  <div className="flex items-center gap-2 text-[11px]">
+                    <Loader2 className={`w-3.5 h-3.5 animate-spin shrink-0 ${ui.accentText}`} />
+                    <span className={`font-semibold ${ui.textPrimary}`}>
+                      {status.activeTargetName || '대상'}{' '}
+                      {status.gotoState === 4 ? '플레이트 솔빙(정밀 보정) 중...' : 'GoTo 이동 중...'}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={!isConnected}
+                    onClick={() => void onStopGoto()}
+                    className={`px-2.5 py-1 border text-[11px] font-semibold flex items-center gap-1 cursor-pointer disabled:opacity-45 ${ui.buttonActive}`}
+                    style={{ borderRadius: '4px' }}
+                  >
+                    <Square className="w-3 h-3" />
+                    <span>GoTo 중단</span>
+                  </button>
+                </div>
+              )}
+
               {/* Active Chart Selection Card */}
               <div
                 className={`p-2.5 border space-y-2 ${ui.panelMuted} ${ui.border}`}
@@ -1499,10 +1566,11 @@ export function DwarfControlModal({
                               return;
                             }
                             setConfirmSunGoto(false);
+                            const coords = resolveSolarTargetCoords(target.id);
                             void onGotoTarget({
                               name: target.label,
-                              raHours: 0,
-                              decDeg: 0,
+                              raHours: coords.raHours,
+                              decDeg: coords.decDeg,
                               solarSystemId: target.id,
                               lat: observer.lat,
                               lon: observer.lon,
@@ -1544,10 +1612,11 @@ export function DwarfControlModal({
                             type="button"
                             onClick={() => {
                               setConfirmSunGoto(false);
+                              const coords = resolveSolarTargetCoords('Sun');
                               void onGotoTarget({
                                 name: '태양',
-                                raHours: 0,
-                                decDeg: 0,
+                                raHours: coords.raHours,
+                                decDeg: coords.decDeg,
                                 solarSystemId: 'Sun',
                                 lat: observer.lat,
                                 lon: observer.lon,
@@ -2535,9 +2604,9 @@ export function DwarfControlModal({
                       className={`w-full px-2 py-1 border font-mono text-[11px] ${ui.input}`}
                       style={{ borderRadius: '4px' }}
                     >
-                      {[30, 40, 50, 60, 80, 100, 120, 150].map((g) => (
-                        <option key={g} value={g}>
-                          {g}
+                      {(darkWide ? wideGains : teleGains).map((g) => (
+                        <option key={g.index} value={g.value}>
+                          {g.value}
                         </option>
                       ))}
                     </select>
@@ -2547,32 +2616,60 @@ export function DwarfControlModal({
                     <input
                       type="number"
                       min={1}
-                      max={30}
+                      max={50}
                       value={darkFrames}
                       onChange={(e) =>
-                        setDarkFrames(Math.max(1, Math.min(30, Number(e.target.value) || 5)))
+                        setDarkFrames(Math.max(1, Math.min(50, Number(e.target.value) || 5)))
                       }
                       className={`w-full px-2 py-1 border font-mono text-[11px] ${ui.input}`}
                       style={{ borderRadius: '4px' }}
                     />
                   </div>
-                  <button
-                    type="button"
-                    disabled={!isConnected || Boolean(busyAction)}
-                    onClick={() =>
-                      void onStartDark({
-                        exposure: darkExposure,
-                        gain: darkGain,
-                        frames: darkFrames,
-                        wide: darkWide,
-                      })
-                    }
-                    className={`px-2 py-1 border font-semibold cursor-pointer disabled:opacity-45 ${ui.buttonIdle}`}
-                    style={{ borderRadius: '4px' }}
-                  >
-                    다크 촬영
-                  </button>
+                  {status.darkCaptureState === 1 && onStopDark ? (
+                    <button
+                      type="button"
+                      disabled={!isConnected}
+                      onClick={() => void onStopDark(darkWide)}
+                      className={`px-2 py-1 border font-semibold flex items-center justify-center gap-1 cursor-pointer disabled:opacity-45 ${ui.buttonActive}`}
+                      style={{ borderRadius: '4px' }}
+                    >
+                      <Square className="w-3 h-3" />
+                      <span>다크 중단</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={!isConnected || Boolean(busyAction) || status.darkCaptureState === 1}
+                      onClick={() =>
+                        void onStartDark({
+                          exposure: darkExposure,
+                          gain: darkGain,
+                          frames: darkFrames,
+                          wide: darkWide,
+                        })
+                      }
+                      className={`px-2 py-1 border font-semibold cursor-pointer disabled:opacity-45 ${ui.buttonIdle}`}
+                      style={{ borderRadius: '4px' }}
+                    >
+                      다크 촬영
+                    </button>
+                  )}
                 </div>
+
+                {status.darkCaptureState === 1 && (
+                  <div className={`flex items-center justify-between gap-2 text-[10.5px] font-mono tabular-nums pt-0.5 ${ui.accentText}`}>
+                    <span className="flex items-center gap-1.5">
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                      <span>
+                        다크프레임 촬영 중
+                        {status.darkProgressPct !== null ? ` · ${status.darkProgressPct}%` : '...'}
+                      </span>
+                    </span>
+                    {status.darkRemainingSec !== null && (
+                      <span className={ui.textMuted}>남은 시간 약 {status.darkRemainingSec}초</span>
+                    )}
+                  </div>
+                )}
 
                 {(darkWide ? status.darkFramesWide : status.darkFramesTele).length > 0 && (
                   <div className="max-h-[90px] overflow-y-auto astro-scroll text-[10px] font-mono tabular-nums space-y-0.5 pt-1">

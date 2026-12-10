@@ -359,6 +359,9 @@ export class DwarfScopeManager extends EventEmitter {
   private pingTimer: NodeJS.Timeout | null = null;
   private joystickTimer: NodeJS.Timeout | null = null;
   private joystickStreamTimer: NodeJS.Timeout | null = null;
+  private joystickPositionQueryTimer: NodeJS.Timeout | null = null;
+  private joystickGen = 0;
+  private lastJoystickErrLogAt = 0;
   private activeJoystickVector: { angleDeg: number; length: number; updatedAt: number } | null = null;
   private focusStreamWatchdog: NodeJS.Timeout | null = null;
   private activeFocusDirection: 'near' | 'far' | null = null;
@@ -722,7 +725,7 @@ export class DwarfScopeManager extends EventEmitter {
       this.model.exposures.find((e) => e.name === reqExp) ??
       this.model.exposures.find((e) => e.name === '1') ??
       this.model.exposures[0];
-    const expMode: DwarfExposureMode = override?.expMode === 'auto' ? 'auto' : 'manual';
+    const expMode: DwarfExposureMode = override?.expMode === 'manual' ? 'manual' : 'auto';
     const reqGain = typeof override?.gain === 'number' && Number.isFinite(override.gain) ? override.gain : 80;
     const gainOpt =
       this.model.gains.find((g) => g.value === reqGain) ??
@@ -764,7 +767,7 @@ export class DwarfScopeManager extends EventEmitter {
       this.model.wideExposures.find((e) => e.name === '1/30') ??
       this.model.wideExposures.find((e) => e.name === '1') ??
       this.model.wideExposures[0];
-    const expMode: DwarfExposureMode = override?.expMode === 'auto' ? 'auto' : 'manual';
+    const expMode: DwarfExposureMode = override?.expMode === 'manual' ? 'manual' : 'auto';
     const reqGain = typeof override?.gain === 'number' && Number.isFinite(override.gain) ? override.gain : 120;
     const gainOpt =
       this.model.wideGains.find((g) => g.value === reqGain) ??
@@ -908,7 +911,7 @@ export class DwarfScopeManager extends EventEmitter {
       }, 4000);
       this.pushLog(
         'ok',
-        `${this.model.name} 시뮬레이션 연결 완료 — 망원(${initTele.exposure}s G${initTele.gain}) · 광각(${initWide.exposure}s G${initWide.gain}) 자동 적용`
+        `${this.model.name} 시뮬레이션 연결 완료 — 망원(${initTele.expMode === 'auto' ? 'AE' : `${initTele.exposure}s`} G${initTele.gain}) · 광각(${initWide.expMode === 'auto' ? 'AE' : `${initWide.exposure}s`} G${initWide.gain}) 자동 적용`
       );
       return this.getSnapshot();
     }
@@ -1311,12 +1314,14 @@ export class DwarfScopeManager extends EventEmitter {
     fallbackDecDeg?: number;
     teleParams?: {
       exposure?: string;
+      expMode?: DwarfExposureMode;
       gain?: number;
       filterKey?: string;
       stackCount?: number;
     };
     wideParams?: {
       exposure?: string;
+      expMode?: DwarfExposureMode;
       gain?: number;
       stackCount?: number;
     };
@@ -1892,6 +1897,18 @@ export class DwarfScopeManager extends EventEmitter {
         this.emitStatus();
         break;
       }
+      case DWARF_CMD.STEP_MOTOR_SERVICE_JOYSTICK: {
+        // Firmware reply carries error code in field 1 (or field 2 on some motor replies)
+        const code = map.has(1) ? toInt(map.get(1), 0) : map.has(2) ? toInt(map.get(2), 0) : 0;
+        if (code !== 0) {
+          const now = Date.now();
+          if (now - this.lastJoystickErrLogAt >= 2000) {
+            this.lastJoystickErrLogAt = now;
+            this.pushLog('warn', `아날로그 조이스틱 응답: ${translateDwarfError(code)}`);
+          }
+        }
+        break;
+      }
       case DWARF_CMD.STEP_MOTOR_GET_POSITION: {
         const id = toInt(map.get(1), 0);
         const code = toInt(map.get(2), 0);
@@ -2069,8 +2086,8 @@ export class DwarfScopeManager extends EventEmitter {
         this.pushLog('error', msg);
         throw new DwarfCommandError(msg, code, 502);
       }
-      this.state.calibrationState = 0;
-      this.pushLog('ok', '캘리브레이션 완료');
+      // code === 0 is the firmware ACK that calibration started; completion arrives via NOTIFY_CALIBRATION_RESULT / NOTIFY_STATE_ASTRO_CALIBRATION
+      this.pushLog('info', '캘리브레이션 명령 승인됨 (진행 중...)');
     } catch (err) {
       if (err instanceof DwarfCommandError && err.statusCode === 504) {
         // Running asynchronously; status notifications will update calibrationState
@@ -2117,13 +2134,14 @@ export class DwarfScopeManager extends EventEmitter {
       const pkt = await this.waitForPacket(DWARF_CMD.FOCUS_START_ASTRO_AUTO_FOCUS, 2500);
       const map = fieldMap(decodeWireFields(pkt.data));
       const code = toInt(map.get(1), 0);
-      this.state.autofocusState = 0;
       if (code !== 0) {
+        this.state.autofocusState = 0;
         const msg = `자동 초점 실패: ${translateDwarfError(code)}`;
         this.pushLog('error', msg);
         throw new DwarfCommandError(msg, code, 502);
       }
-      this.pushLog('ok', '자동 초점 완료');
+      // code === 0 acknowledges the AF sweep started; completion arrives via NOTIFY_ASTRO_AUTO_FOCUS_STATE
+      this.pushLog('info', '자동 초점 명령 승인됨 (초점 스캔 중...)');
     } catch (err) {
       if (err instanceof DwarfCommandError && err.statusCode === 504) {
         // Still sweeping asynchronously; notifications will report completion
@@ -2571,7 +2589,7 @@ export class DwarfScopeManager extends EventEmitter {
     silent = false
   ): Promise<DwarfTelemetrySnapshot> {
     this.ensureConnected();
-    const expMode: DwarfExposureMode = params.expMode === 'auto' ? 'auto' : 'manual';
+    const expMode: DwarfExposureMode = params.expMode === 'manual' ? 'manual' : 'auto';
     const expOption = this.model.exposures.find((e) => e.name === String(params.exposure).trim());
     if (!expOption) {
       throw new DwarfValidationError(
@@ -2665,15 +2683,18 @@ export class DwarfScopeManager extends EventEmitter {
         }
       }
 
-      // Legacy DWARF II / native Tele camera module fallback (or General Mode AE)
+      // Always synchronize native Tele camera AE/Manual exposure mode so DWARF mini live view
+      // immediately reflects Auto (AE = 0) vs Manual (1) regardless of current shooting mode.
+      await this.callCommand(
+        MODULE_ID.CAMERA_TELE,
+        DWARF_CMD.CAMERA_TELE_SET_EXP_MODE,
+        encodeReqSingleInt(firmwareExpMode),
+        3500
+      ).catch(() => undefined);
+      await this.delay(100);
+
+      // Legacy DWARF II / native Tele camera module fallback (or General Mode explicit params)
       if (!v3Applied || this.state.activeMode === 'general') {
-        await this.callCommand(
-          MODULE_ID.CAMERA_TELE,
-          DWARF_CMD.CAMERA_TELE_SET_EXP_MODE,
-          encodeReqSingleInt(firmwareExpMode),
-          3500
-        ).catch(() => undefined);
-        await this.delay(100);
         if (expMode === 'manual') {
           await this.callCommand(
             MODULE_ID.CAMERA_TELE,
@@ -2686,17 +2707,19 @@ export class DwarfScopeManager extends EventEmitter {
         await this.callCommand(
           MODULE_ID.CAMERA_TELE,
           DWARF_CMD.CAMERA_TELE_SET_GAIN_MODE,
-          encodeReqSingleInt(1),
+          encodeReqSingleInt(expMode === 'auto' ? 0 : 1),
           3500
         ).catch(() => undefined);
         await this.delay(100);
-        await this.callCommand(
-          MODULE_ID.CAMERA_TELE,
-          DWARF_CMD.CAMERA_TELE_SET_GAIN,
-          encodeReqSingleInt(gainOption.index),
-          3500
-        ).catch(() => undefined);
-        await this.delay(100);
+        if (expMode === 'manual') {
+          await this.callCommand(
+            MODULE_ID.CAMERA_TELE,
+            DWARF_CMD.CAMERA_TELE_SET_GAIN,
+            encodeReqSingleInt(gainOption.index),
+            3500
+          ).catch(() => undefined);
+          await this.delay(100);
+        }
         await this.callCommand(
           MODULE_ID.CAMERA_TELE,
           DWARF_CMD.CAMERA_TELE_SET_IRCUT,
@@ -2736,7 +2759,7 @@ export class DwarfScopeManager extends EventEmitter {
     silent = false
   ): Promise<DwarfTelemetrySnapshot> {
     this.ensureConnected();
-    const expMode: DwarfExposureMode = params.expMode === 'auto' ? 'auto' : 'manual';
+    const expMode: DwarfExposureMode = params.expMode === 'manual' ? 'manual' : 'auto';
     const expOption = this.model.wideExposures.find(
       (e) => e.name === String(params.exposure).trim()
     );
@@ -3076,11 +3099,16 @@ export class DwarfScopeManager extends EventEmitter {
         break;
       case 'record_start':
         this.state.isRecording = true;
-        this.pushLog('ok', `${lensLabel} 1080p 동영상 녹화를 시작했습니다.`);
+        this.pushLog(
+          'ok',
+          isWide
+            ? '망원(1080p) 동영상 녹화를 시작했습니다. (DWARF 동영상 녹화는 망원 렌즈 전용)'
+            : '망원 1080p 동영상 녹화를 시작했습니다.'
+        );
         break;
       case 'record_stop':
         this.state.isRecording = false;
-        this.pushLog('info', `${lensLabel} 동영상 녹화를 종료했습니다.`);
+        this.pushLog('info', '망원 동영상 녹화를 종료했습니다.');
         break;
       case 'timelapse_start':
         this.state.isTimelapsing = true;
@@ -3109,9 +3137,20 @@ export class DwarfScopeManager extends EventEmitter {
     this.state.captureState = 1;
     this.state.stackedCount = 0;
     this.state.currentFrameCount = 0;
-    const goal = this.state.lastCaptureParams?.stackCount ?? (this.state.totalFrameCount || 100);
+    const isWideAstroMode =
+      this.state.activeMode === 'milky_way' || this.state.activeMode === 'star_trails';
+    const goal =
+      (isWideAstroMode
+        ? this.state.lastWideCaptureParams?.stackCount
+        : this.state.lastCaptureParams?.stackCount) ??
+      (this.state.totalFrameCount || 100);
     this.state.totalFrameCount = goal;
-    this.pushLog('info', `라이브 스태킹 촬영 시작 요청 (${filterOption.label})`);
+    this.pushLog(
+      'info',
+      isWideAstroMode
+        ? `광각 라이브 스태킹 촬영 시작 요청 (목표 ${goal}장)`
+        : `라이브 스태킹 촬영 시작 요청 (${filterOption.label} · 목표 ${goal}장)`
+    );
 
     if (this.simMode) {
       if (this.simCaptureTimer) clearInterval(this.simCaptureTimer);
@@ -3222,13 +3261,20 @@ export class DwarfScopeManager extends EventEmitter {
     wide?: boolean;
   }): Promise<DwarfTelemetrySnapshot> {
     this.ensureConnected();
-    const expOption = this.model.exposures.find((e) => e.name === String(params.exposure).trim());
+    const isWide = Boolean(params.wide);
+    const expList = isWide ? this.model.wideExposures : this.model.exposures;
+    const gainList = isWide ? this.model.wideGains : this.model.gains;
+    const expOption = expList.find((e) => e.name === String(params.exposure).trim());
     if (!expOption) {
-      throw new DwarfValidationError(`지원하지 않는 다크프레임 노출(${params.exposure})입니다.`);
+      throw new DwarfValidationError(
+        `${this.model.name} ${isWide ? '광각' : '망원'}에서 지원하지 않는 다크프레임 노출(${params.exposure})입니다.`
+      );
     }
-    const gainOption = this.model.gains.find((g) => g.value === Number(params.gain));
+    const gainOption = gainList.find((g) => g.value === Number(params.gain));
     if (!gainOption) {
-      throw new DwarfValidationError(`지원하지 않는 다크프레임 게인(${params.gain})입니다.`);
+      throw new DwarfValidationError(
+        `${this.model.name} ${isWide ? '광각' : '망원'}에서 지원하지 않는 다크프레임 게인(${params.gain})입니다.`
+      );
     }
     const frames = Math.trunc(Number(params.frames));
     if (!Number.isInteger(frames) || frames < 1 || frames > 50) {
@@ -3237,16 +3283,17 @@ export class DwarfScopeManager extends EventEmitter {
 
     this.state.darkCaptureState = 1;
     this.state.darkProgressPct = 0;
+    this.state.darkRemainingSec = null;
 
     if (this.simMode) {
       this.pushLog(
         'info',
-        `[시뮬레이션] ${params.wide ? '광각' : '망원'} 다크프레임 촬영 시작 (${expOption.name}s · 게인 ${gainOption.value} · ${frames}장)`
+        `[시뮬레이션] ${isWide ? '광각' : '망원'} 다크프레임 촬영 시작 (${expOption.name}s · 게인 ${gainOption.value} · ${frames}장)`
       );
       if (this.simDarkTimer) clearInterval(this.simDarkTimer);
       let step = 0;
       this.simDarkTimer = setInterval(() => {
-        if (!this.simMode || this.state.connectionState !== 'connected') {
+        if (!this.simMode || this.state.connectionState !== 'connected' || this.state.darkCaptureState !== 1) {
           if (this.simDarkTimer) {
             clearInterval(this.simDarkTimer);
             this.simDarkTimer = null;
@@ -3268,9 +3315,9 @@ export class DwarfScopeManager extends EventEmitter {
             exp: expOption.name,
             gain: String(gainOption.value),
             bin: '1x1',
-            tempC: this.state.cmosTempTeleC ?? 24,
+            tempC: (isWide ? this.state.cmosTempWideC : this.state.cmosTempTeleC) ?? 24,
           };
-          if (params.wide) {
+          if (isWide) {
             this.state.darkFramesWide = [item, ...this.state.darkFramesWide];
           } else {
             this.state.darkFramesTele = [item, ...this.state.darkFramesTele];
@@ -3283,7 +3330,7 @@ export class DwarfScopeManager extends EventEmitter {
       return this.getSnapshot();
     }
 
-    const cmd = params.wide
+    const cmd = isWide
       ? DWARF_CMD.ASTRO_START_CAPTURE_WIDE_RAW_DARK_WITH_PARAM
       : DWARF_CMD.ASTRO_START_CAPTURE_RAW_DARK_WITH_PARAM;
     this.sendRaw(
@@ -3293,8 +3340,44 @@ export class DwarfScopeManager extends EventEmitter {
     );
     this.pushLog(
       'info',
-      `${params.wide ? '광각' : '망원'} 다크프레임 촬영 시작 (${expOption.name}s · 게인 ${gainOption.value} · ${frames}장)`
+      `${isWide ? '광각' : '망원'} 다크프레임 촬영 시작 (${expOption.name}s · 게인 ${gainOption.value} · ${frames}장)`
     );
+
+    try {
+      const pkt = await this.waitForPacket(cmd, 2000);
+      const map = fieldMap(decodeWireFields(pkt.data));
+      const code = toInt(map.get(1), 0);
+      if (code !== 0) {
+        this.state.darkCaptureState = 0;
+        this.state.darkProgressPct = null;
+        this.state.darkRemainingSec = null;
+        const msg = `다크프레임 촬영 거절: ${translateDwarfError(code)}`;
+        this.pushLog('error', msg);
+        throw new DwarfCommandError(msg, code, 502);
+      }
+    } catch (err) {
+      if (!(err instanceof DwarfCommandError && err.statusCode === 504)) throw err;
+    }
+
+    return this.getSnapshot();
+  }
+
+  public async stopDarkCapture(wide = false): Promise<DwarfTelemetrySnapshot> {
+    this.ensureConnected();
+    if (this.simDarkTimer) {
+      clearInterval(this.simDarkTimer);
+      this.simDarkTimer = null;
+    }
+    if (!this.simMode) {
+      const cmd = wide
+        ? DWARF_CMD.ASTRO_STOP_CAPTURE_WIDE_RAW_DARK_WITH_PARAM
+        : DWARF_CMD.ASTRO_STOP_CAPTURE_RAW_DARK_WITH_PARAM;
+      this.sendRaw(MODULE_ID.ASTRO, cmd, Buffer.alloc(0));
+    }
+    this.state.darkCaptureState = 0;
+    this.state.darkProgressPct = null;
+    this.state.darkRemainingSec = null;
+    this.pushLog('info', `${wide ? '광각' : '망원'} 다크프레임 촬영 중지 요청`);
     return this.getSnapshot();
   }
 
@@ -3459,89 +3542,127 @@ export class DwarfScopeManager extends EventEmitter {
     if (!Number.isFinite(length) || length <= 0 || length > 1) {
       throw new DwarfValidationError('조이스틱 강도는 0 초과 ~ 1.0 이하 범위여야 합니다.');
     }
-    this.stopJoystickTimer();
-    this.activeJoystickVector = { angleDeg, length, updatedAt: Date.now() };
+
+    // Cancel any pending post-stop position query or fixed-duration timer immediately
+    this.joystickGen += 1;
+    if (this.joystickPositionQueryTimer) {
+      clearTimeout(this.joystickPositionQueryTimer);
+      this.joystickPositionQueryTimer = null;
+    }
+    if (this.joystickTimer) {
+      clearInterval(this.joystickTimer);
+      this.joystickTimer = null;
+    }
+
+    const wasAlreadyStreaming = Boolean(this.joystickStreamTimer && this.activeJoystickVector);
+    const normalizedAngle = ((angleDeg % 360) + 360) % 360;
+    const clampedLength = Math.max(0.05, Math.min(1, length));
+    this.activeJoystickVector = {
+      angleDeg: normalizedAngle,
+      length: clampedLength,
+      updatedAt: Date.now(),
+    };
+
+    const wasBusy = this.state.motorBusy;
     this.state.motorBusy = true;
 
     if (this.simMode) {
-      this.applySimulatedJoystickStep(angleDeg, length, 0.12);
-      this.joystickStreamTimer = setInterval(() => {
-        const vec = this.activeJoystickVector;
-        if (!vec || !this.simMode || this.state.connectionState !== 'connected') {
-          this.stopJoystickStreamTimerOnly();
-          this.state.motorBusy = false;
-          this.emitStatus();
-          return;
-        }
-        if (Date.now() - vec.updatedAt > 3500) {
-          this.activeJoystickVector = null;
-          this.stopJoystickStreamTimerOnly();
-          this.state.motorBusy = false;
-          this.emitStatus();
-          return;
-        }
-        this.applySimulatedJoystickStep(vec.angleDeg, vec.length, 0.12);
-      }, 130);
+      this.applySimulatedJoystickStep(normalizedAngle, clampedLength, 0.12);
+      if (!wasAlreadyStreaming) {
+        this.joystickStreamTimer = setInterval(() => {
+          const vec = this.activeJoystickVector;
+          if (!vec || !this.simMode || this.state.connectionState !== 'connected') {
+            this.stopJoystickStreamTimerOnly();
+            this.state.motorBusy = false;
+            this.emitStatus();
+            return;
+          }
+          if (Date.now() - vec.updatedAt > 3500) {
+            this.activeJoystickVector = null;
+            this.stopJoystickStreamTimerOnly();
+            this.state.motorBusy = false;
+            this.emitStatus();
+            return;
+          }
+          this.applySimulatedJoystickStep(vec.angleDeg, vec.length, 0.12);
+        }, 130);
+      }
       return this.getSnapshot();
     }
 
     const sendCurrent = () => {
       const vec = this.activeJoystickVector;
-      if (!vec) return;
+      if (!vec || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
       const payload = encodeReqMotorServiceJoystick(vec.angleDeg, vec.length);
       this.sendRaw(MODULE_ID.MOTOR, DWARF_CMD.STEP_MOTOR_SERVICE_JOYSTICK, payload);
     };
     sendCurrent();
 
-    this.joystickStreamTimer = setInterval(() => {
-      const vec = this.activeJoystickVector;
-      if (!vec || !this.ws || this.ws.readyState !== WebSocket.OPEN) {
-        this.stopJoystickStreamTimerOnly();
-        this.state.motorBusy = false;
-        return;
-      }
-      if (Date.now() - vec.updatedAt > 3500) {
-        // Safety watchdog stop if client connection drops mid-drag
-        this.activeJoystickVector = null;
-        this.stopJoystickStreamTimerOnly();
-        this.state.motorBusy = false;
-        try {
-          this.sendRaw(MODULE_ID.MOTOR, DWARF_CMD.STEP_MOTOR_SERVICE_JOYSTICK_STOP, Buffer.alloc(0));
-        } catch {
-          // ignore
+    // Reuse existing interval when updating vector mid-drag so motor stream cadence stays smooth
+    if (!wasAlreadyStreaming) {
+      this.joystickStreamTimer = setInterval(() => {
+        const vec = this.activeJoystickVector;
+        if (!vec || !this.ws || this.ws.readyState !== WebSocket.OPEN) {
+          this.stopJoystickStreamTimerOnly();
+          this.state.motorBusy = false;
+          return;
         }
-        this.emitStatus();
-        return;
-      }
-      try {
-        sendCurrent();
-      } catch {
-        this.stopJoystickStreamTimerOnly();
-      }
-    }, 140);
+        if (Date.now() - vec.updatedAt > 3500) {
+          // Safety watchdog stop if client connection drops mid-drag
+          this.activeJoystickVector = null;
+          this.stopJoystickStreamTimerOnly();
+          this.state.motorBusy = false;
+          try {
+            this.sendRaw(MODULE_ID.MOTOR, DWARF_CMD.STEP_MOTOR_SERVICE_JOYSTICK_STOP, Buffer.alloc(0));
+          } catch {
+            // ignore
+          }
+          this.emitStatus();
+          return;
+        }
+        try {
+          sendCurrent();
+        } catch {
+          this.stopJoystickStreamTimerOnly();
+        }
+      }, 120);
+    }
 
-    this.emitStatus();
+    // Only broadcast SSE on idle->busy transition to avoid flooding React renders during drag
+    if (!wasBusy) {
+      this.emitStatus();
+    }
     return this.getSnapshot();
   }
 
   public async stopJoystickStream(): Promise<DwarfTelemetrySnapshot> {
     this.ensureConnected();
+    const stopGen = ++this.joystickGen;
     this.activeJoystickVector = null;
     this.stopJoystickStreamTimerOnly();
     if (!this.simMode) {
+      // Send STOP immediately without blocking the next drag on a 1.2s+ RPC timeout
       try {
-        await this.callCommand(
+        this.sendRaw(
           MODULE_ID.MOTOR,
           DWARF_CMD.STEP_MOTOR_SERVICE_JOYSTICK_STOP,
-          Buffer.alloc(0),
-          1200
+          Buffer.alloc(0)
         );
       } catch {
-        // Best-effort fallback if device already stopped
+        // ignore if socket closed
       }
-      // Allow gears to mechanically decelerate and settle before reading true resting angles
-      await this.delay(250);
-      await this.queryMotorPositions().catch(() => undefined);
+      // Query resting motor angles after mechanical settle ONLY if no new drag started since
+      this.joystickPositionQueryTimer = setTimeout(() => {
+        this.joystickPositionQueryTimer = null;
+        if (
+          this.joystickGen !== stopGen ||
+          this.activeJoystickVector !== null ||
+          this.state.connectionState !== 'connected'
+        ) {
+          return;
+        }
+        void this.queryMotorPositions().catch(() => undefined);
+      }, 320);
     }
     this.state.motorBusy = false;
     this.emitStatus();
@@ -3937,6 +4058,10 @@ export class DwarfScopeManager extends EventEmitter {
     if (this.joystickStreamTimer) {
       clearInterval(this.joystickStreamTimer);
       this.joystickStreamTimer = null;
+    }
+    if (this.joystickPositionQueryTimer) {
+      clearTimeout(this.joystickPositionQueryTimer);
+      this.joystickPositionQueryTimer = null;
     }
   }
 

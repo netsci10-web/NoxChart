@@ -199,6 +199,7 @@ export interface DwarfControllerPrefs {
   starTrailDurationMin: number;
   timelapseIntervalSec: number;
   timelapseCount: number;
+  expModeDefaultV2?: boolean;
   savedHosts: DwarfSavedHost[];
 }
 
@@ -208,12 +209,12 @@ const DEFAULT_PREFS: DwarfControllerPrefs = {
   host: '192.168.88.1',
   modelOverride: 'auto',
   exposure: '1',
-  teleExpMode: 'manual',
+  teleExpMode: 'auto',
   gain: 120,
   filterKey: 'astro',
   stackCount: 100,
   wideExposure: '1/30',
-  wideExpMode: 'manual',
+  wideExpMode: 'auto',
   wideGain: 120,
   wideStackCount: 10,
   activeCameraChannel: 'tele',
@@ -222,6 +223,7 @@ const DEFAULT_PREFS: DwarfControllerPrefs = {
   starTrailDurationMin: 120,
   timelapseIntervalSec: 5,
   timelapseCount: 100,
+  expModeDefaultV2: true,
   savedHosts: [],
 };
 
@@ -377,6 +379,7 @@ function loadPrefs(): DwarfControllerPrefs {
     const raw = window.localStorage.getItem(PREFS_KEY);
     if (!raw) return DEFAULT_PREFS;
     const parsed = JSON.parse(raw) as Partial<DwarfControllerPrefs>;
+    const migratedExpDefault = parsed.expModeDefaultV2 === true;
     return {
       host: typeof parsed.host === 'string' && parsed.host ? parsed.host : DEFAULT_PREFS.host,
       modelOverride:
@@ -390,7 +393,11 @@ function loadPrefs(): DwarfControllerPrefs {
         typeof parsed.exposure === 'string' && parsed.exposure
           ? parsed.exposure
           : DEFAULT_PREFS.exposure,
-      teleExpMode: parsed.teleExpMode === 'auto' ? 'auto' : 'manual',
+      teleExpMode: migratedExpDefault
+        ? parsed.teleExpMode === 'manual'
+          ? 'manual'
+          : 'auto'
+        : 'auto',
       gain: Number.isFinite(parsed.gain) ? Number(parsed.gain) : DEFAULT_PREFS.gain,
       filterKey:
         parsed.filterKey === 'vis' || parsed.filterKey === 'astro' || parsed.filterKey === 'duo'
@@ -404,7 +411,11 @@ function loadPrefs(): DwarfControllerPrefs {
         typeof parsed.wideExposure === 'string' && parsed.wideExposure
           ? parsed.wideExposure
           : DEFAULT_PREFS.wideExposure,
-      wideExpMode: parsed.wideExpMode === 'auto' ? 'auto' : 'manual',
+      wideExpMode: migratedExpDefault
+        ? parsed.wideExpMode === 'manual'
+          ? 'manual'
+          : 'auto'
+        : 'auto',
       wideGain: Number.isFinite(parsed.wideGain) ? Number(parsed.wideGain) : DEFAULT_PREFS.wideGain,
       wideStackCount:
         Number.isFinite(parsed.wideStackCount) && Number(parsed.wideStackCount) >= 1
@@ -438,6 +449,7 @@ function loadPrefs(): DwarfControllerPrefs {
         Number.isFinite(parsed.timelapseCount) && Number(parsed.timelapseCount) >= 1
           ? Math.min(999, Math.round(Number(parsed.timelapseCount)))
           : DEFAULT_PREFS.timelapseCount,
+      expModeDefaultV2: true,
       savedHosts: sanitizeSavedHosts(parsed.savedHosts),
     };
   } catch {
@@ -471,6 +483,14 @@ export function useDwarfController(
   const [wideRefreshToken, setWideRefreshToken] = useState<number>(0);
   const streamRefreshToken = teleRefreshToken + wideRefreshToken;
   const eventSourceRef = useRef<EventSource | null>(null);
+  const joystickInFlightRef = useRef<boolean>(false);
+  const joystickNextCmdRef = useRef<
+    { type: 'start'; angleDeg: number; length: number } | { type: 'stop' } | null
+  >(null);
+  const focusInFlightRef = useRef<boolean>(false);
+  const focusNextCmdRef = useRef<
+    { type: 'start'; direction: 'near' | 'far'; speed: number } | { type: 'stop' } | null
+  >(null);
   const connectContextRef = useRef<DwarfConnectContextCoords | undefined>(connectContext);
   connectContextRef.current = connectContext;
 
@@ -1034,36 +1054,62 @@ export function useDwarfController(
     }
   }, []);
 
-  const startManualFocus = useCallback(async (direction: 'near' | 'far', speed = 1) => {
+  const flushFocusQueue = useCallback(async () => {
+    if (focusInFlightRef.current) return;
+    focusInFlightRef.current = true;
     try {
-      const resp = await fetch('/api/dwarf/focus/start', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ direction, speed }),
-      });
-      if (resp.ok) {
-        const data = (await resp.json().catch(() => ({}))) as { status?: DwarfTelemetrySnapshot };
-        if (data.status) setStatus(data.status);
+      while (focusNextCmdRef.current) {
+        const cmd = focusNextCmdRef.current;
+        focusNextCmdRef.current = null;
+        try {
+          if (cmd.type === 'start') {
+            const resp = await fetch('/api/dwarf/focus/start', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ direction: cmd.direction, speed: cmd.speed }),
+            });
+            if (resp.ok) {
+              const data = (await resp.json().catch(() => ({}))) as {
+                status?: DwarfTelemetrySnapshot;
+              };
+              if (data.status) setStatus(data.status);
+            }
+          } else {
+            const resp = await fetch('/api/dwarf/focus/stop', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+            });
+            if (resp.ok) {
+              const data = (await resp.json().catch(() => ({}))) as {
+                status?: DwarfTelemetrySnapshot;
+              };
+              if (data.status) setStatus(data.status);
+            }
+          }
+        } catch {
+          // ignore transient focus transport errors; next queued command will proceed
+        }
       }
-    } catch {
-      // ignore stream transient error
+    } finally {
+      focusInFlightRef.current = false;
+      if (focusNextCmdRef.current) {
+        void flushFocusQueue();
+      }
     }
   }, []);
 
+  const startManualFocus = useCallback(
+    async (direction: 'near' | 'far', speed = 1) => {
+      focusNextCmdRef.current = { type: 'start', direction, speed };
+      await flushFocusQueue();
+    },
+    [flushFocusQueue]
+  );
+
   const stopManualFocus = useCallback(async () => {
-    try {
-      const resp = await fetch('/api/dwarf/focus/stop', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-      });
-      if (resp.ok) {
-        const data = (await resp.json().catch(() => ({}))) as { status?: DwarfTelemetrySnapshot };
-        if (data.status) setStatus(data.status);
-      }
-    } catch {
-      // ignore
-    }
-  }, []);
+    focusNextCmdRef.current = { type: 'stop' };
+    await flushFocusQueue();
+  }, [flushFocusQueue]);
 
   const gotoTarget = useCallback(
     async (payload: {
@@ -1307,9 +1353,7 @@ export function useDwarfController(
           nextWideExpMode = 'auto';
         }
       } else if (mode === 'deep_sky') {
-        if (enteringMode) {
-          nextTeleExpMode = 'manual';
-        }
+        // Keep current AE / Manual shutter preference so live view stays bright until user adjusts shutter
       } else if (mode === 'solar_system') {
         nextChannel = 'tele';
         if (enteringMode) {
@@ -1416,6 +1460,20 @@ export function useDwarfController(
       channelOverride?: 'tele' | 'wide'
     ): Promise<boolean> => {
       const channel = channelOverride ?? prefs.activeCameraChannel;
+      if (action === 'timelapse_start' && status.connectionState === 'connected') {
+        const intervalSec = Math.max(1, Math.min(300, Math.round(prefs.timelapseIntervalSec || 5)));
+        const count = Math.max(1, Math.min(999, Math.round(prefs.timelapseCount || 60)));
+        const modeRes = await callApi('mode', '/api/dwarf/mode', {
+          method: 'POST',
+          body: JSON.stringify({
+            mode: 'general',
+            generalSubMode: 'timelapse',
+            timelapseIntervalSec: intervalSec,
+            timelapseCount: count,
+          }),
+        });
+        if (!modeRes?.ok) return false;
+      }
       const res = await callApi(`shoot_${action}`, '/api/dwarf/shoot', {
         method: 'POST',
         body: JSON.stringify({ action, channel }),
@@ -1426,8 +1484,8 @@ export function useDwarfController(
           photo: `${chLabel} 사진 1매 촬영 완료`,
           burst_start: `${chLabel} 연사(Burst) 촬영을 시작했습니다.`,
           burst_stop: `${chLabel} 연사(Burst) 촬영을 중지했습니다.`,
-          record_start: `${chLabel} 1080p 동영상 녹화를 시작했습니다.`,
-          record_stop: `${chLabel} 동영상 녹화를 중지하고 저장했습니다.`,
+          record_start: '망원 1080p 동영상 녹화를 시작했습니다.',
+          record_stop: '망원 동영상 녹화를 중지하고 저장했습니다.',
           timelapse_start: `${chLabel} 타임랩스 촬영을 시작했습니다.`,
           timelapse_stop: `${chLabel} 타임랩스 촬영을 중지했습니다.`,
         };
@@ -1435,7 +1493,13 @@ export function useDwarfController(
       }
       return Boolean(res?.ok);
     },
-    [callApi, prefs.activeCameraChannel]
+    [
+      callApi,
+      prefs.activeCameraChannel,
+      prefs.timelapseIntervalSec,
+      prefs.timelapseCount,
+      status.connectionState,
+    ]
   );
 
   const switchCameraChannel = useCallback(
@@ -1509,6 +1573,20 @@ export function useDwarfController(
     [callApi]
   );
 
+  const stopDark = useCallback(
+    async (wide = false) => {
+      const res = await callApi('darkStop', '/api/dwarf/dark/stop', {
+        method: 'POST',
+        body: JSON.stringify({ wide }),
+      });
+      if (res?.ok) {
+        setActionNotice({ type: 'ok', text: '다크프레임 촬영 중지 명령을 전송했습니다.' });
+      }
+      return Boolean(res?.ok);
+    },
+    [callApi]
+  );
+
   const motorAction = useCallback(
     async (
       endpoint: 'position' | 'reset' | 'zenith' | 'close' | 'stop' | 'move' | 'joystick',
@@ -1524,36 +1602,56 @@ export function useDwarfController(
     [callApi]
   );
 
-  const startJoystick = useCallback(async (angleDeg: number, length: number) => {
+  const flushJoystickQueue = useCallback(async () => {
+    if (joystickInFlightRef.current) return;
+    joystickInFlightRef.current = true;
     try {
-      const resp = await fetch('/api/dwarf/motor/joystick/start', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ angleDeg, length }),
-      });
-      if (resp.ok) {
-        const data = (await resp.json().catch(() => ({}))) as { status?: DwarfTelemetrySnapshot };
-        if (data.status) setStatus(data.status);
+      while (joystickNextCmdRef.current) {
+        const cmd = joystickNextCmdRef.current;
+        joystickNextCmdRef.current = null;
+        try {
+          if (cmd.type === 'start') {
+            await fetch('/api/dwarf/motor/joystick/start', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ angleDeg: cmd.angleDeg, length: cmd.length }),
+            });
+          } else {
+            const resp = await fetch('/api/dwarf/motor/joystick/stop', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+            });
+            if (resp.ok) {
+              const data = (await resp.json().catch(() => ({}))) as {
+                status?: DwarfTelemetrySnapshot;
+              };
+              if (data.status) setStatus(data.status);
+            }
+          }
+        } catch {
+          // ignore transient network error and continue processing latest command
+        }
       }
-    } catch {
-      // ignore stream transient error
+    } finally {
+      joystickInFlightRef.current = false;
+      if (joystickNextCmdRef.current) {
+        void flushJoystickQueue();
+      }
     }
   }, []);
 
+  const startJoystick = useCallback(
+    async (angleDeg: number, length: number) => {
+      joystickNextCmdRef.current = { type: 'start', angleDeg, length };
+      await flushJoystickQueue();
+    },
+    [flushJoystickQueue]
+  );
+
   const stopJoystick = useCallback(async () => {
-    try {
-      const resp = await fetch('/api/dwarf/motor/joystick/stop', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-      });
-      if (resp.ok) {
-        const data = (await resp.json().catch(() => ({}))) as { status?: DwarfTelemetrySnapshot };
-        if (data.status) setStatus(data.status);
-      }
-    } catch {
-      // ignore
-    }
-  }, []);
+    joystickNextCmdRef.current = { type: 'stop' };
+    await flushJoystickQueue();
+  }, [flushJoystickQueue]);
 
   const updatePhotoSaveDir = useCallback(
     async (nextDir: string, resetDefault = false): Promise<boolean> => {
@@ -1721,14 +1819,15 @@ export function useDwarfController(
     async (
       channel: 'tele' | 'wide' | 'both' = 'tele',
       silent = false,
-      applyParams = false
+      applyParams = false,
+      restart = false
     ): Promise<boolean> => {
       if (silent) {
         try {
           const resp = await fetch('/api/dwarf/stream/open', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ channel, applyParams }),
+            body: JSON.stringify({ channel, applyParams, restart }),
           });
           if (resp.ok) {
             const data = (await resp.json().catch(() => ({}))) as {
@@ -1741,11 +1840,35 @@ export function useDwarfController(
           return false;
         }
       }
-      const res = await callApi('streamOpen', '/api/dwarf/stream/open', {
+      const actionKey =
+        restart && channel === 'tele'
+          ? 'restartStreamTele'
+          : restart && channel === 'wide'
+          ? 'restartStreamWide'
+          : 'streamOpen';
+      const res = await callApi(actionKey, '/api/dwarf/stream/open', {
         method: 'POST',
-        body: JSON.stringify({ channel, applyParams }),
+        body: JSON.stringify({ channel, applyParams, restart }),
       });
-      return Boolean(res?.ok);
+      if (!res?.ok) return false;
+      if (channel === 'tele' || channel === 'both') {
+        setTeleRefreshToken((n) => n + 1);
+      }
+      if (channel === 'wide' || channel === 'both') {
+        setWideRefreshToken((n) => n + 1);
+      }
+      if (restart) {
+        setActionNotice({
+          type: 'ok',
+          text:
+            channel === 'tele'
+              ? '망원(Telephoto) 비디오 스트림을 재시작했습니다.'
+              : channel === 'wide'
+              ? '광각(Wide-angle) 비디오 스트림을 재시작했습니다.'
+              : '망원·광각 비디오 스트림을 재시작했습니다.',
+        });
+      }
+      return true;
     },
     [callApi]
   );
@@ -1825,6 +1948,7 @@ export function useDwarfController(
     stopCapture,
     listDarks,
     startDark,
+    stopDark,
     motorAction,
     startJoystick,
     stopJoystick,

@@ -1611,193 +1611,195 @@ export function CelestialInfoWindow({
           )}
         </div>
 
-        {/* Action Row: 시야중심 | 목록추가(저장) | 공유 */}
-        <div className="grid grid-cols-3 gap-1">
-          <button
-            type="button"
-            onClick={onToggleCenterLock}
-            title={
-              centerLocked
-                ? '시야 중심 추적 중 (클릭 또는 하늘 배경 클릭 시 해제)'
-                : '시야 중심 고정 (시간 가속 시 자동 추적)'
-            }
-            className={`py-1 px-1.5 border text-[10.5px] tracking-[-0.05em] font-medium flex items-center justify-center gap-1 whitespace-nowrap shrink-0 cursor-pointer ${
-              centerLocked ? ui.buttonActive : ui.buttonIdle
-            }`}
-            style={{ borderRadius: '5px' }}
-          >
-            <Crosshair className="w-3 h-3 shrink-0" />
-            <span>시야 중심</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onToggleSessionItem(selected, effectiveDetailListId)}
-            title={
-              sessionEntry
-                ? `‘${
-                    effectiveDetailListId === '__tonight__'
-                      ? '오늘 밤 관측목록'
-                      : detailTargetList?.name ?? '관측 목록'
-                  }’에서 제거`
-                : `‘${
-                    effectiveDetailListId === '__tonight__'
-                      ? '오늘 밤 관측목록'
-                      : detailTargetList?.name ?? '관측 목록'
-                  }’에 추가`
-            }
-            className={`py-1 px-1.5 border text-[10.5px] tracking-[-0.05em] font-medium flex items-center justify-center gap-1 whitespace-nowrap shrink-0 cursor-pointer ${
-              sessionEntry ? ui.buttonActive : ui.buttonIdle
-            }`}
-            style={{ borderRadius: '5px' }}
-          >
-            {sessionEntry ? (
-              <>
-                <BookmarkCheck className="w-3 h-3 shrink-0" />
-                <span>저장됨</span>
-              </>
-            ) : (
-              <>
-                <BookmarkPlus className="w-3 h-3 shrink-0" />
-                <span>목록 추가</span>
-              </>
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={() => setShareOpen(true)}
-            title="천체 정보를 텍스트 카드 또는 PNG 이미지로 공유·저장"
-            aria-label="천체 정보 공유"
-            className={`py-1 px-1.5 border text-[10.5px] tracking-[-0.05em] font-medium flex items-center justify-center gap-1 whitespace-nowrap shrink-0 cursor-pointer ${
-              shareOpen ? ui.buttonActive : ui.buttonIdle
-            }`}
-            style={{ borderRadius: '5px' }}
-          >
-            <Share2 className="w-3 h-3 shrink-0" />
-            <span>공유</span>
-          </button>
-        </div>
-
-        {/* DWARF Smart Telescope GoTo / Console Action */}
-        {(onSendToDwarf || onOpenDwarfModal) && (
-          <div className="flex items-center gap-1">
-            {dwarfConnected && onSendToDwarf ? (
-              <>
-                <button
-                  type="button"
-                  onClick={() => onSendToDwarf(selected)}
-                  title="연결된 DWARF 망원경으로 현재 천체 GoTo 전송"
-                  className={`flex-1 py-1.5 px-2 border text-[10.5px] tracking-[-0.04em] font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer ${ui.buttonActive}`}
-                  style={{ borderRadius: '5px' }}
-                >
-                  <Telescope className="w-3.5 h-3.5 shrink-0" />
-                  <span>DWARF GoTo 전송</span>
-                </button>
-                {onOpenDwarfModal && (
-                  <button
-                    type="button"
-                    onClick={onOpenDwarfModal}
-                    title="DWARF 제어 콘솔 열기"
-                    className={`py-1.5 px-2 border text-[10.5px] tracking-[-0.04em] font-medium whitespace-nowrap shrink-0 cursor-pointer ${ui.buttonIdle}`}
-                    style={{ borderRadius: '5px' }}
-                  >
-                    콘솔
-                  </button>
-                )}
-              </>
-            ) : (
-              onOpenDwarfModal && (
-                <button
-                  type="button"
-                  onClick={onOpenDwarfModal}
-                  title="DWARF mini / DWARF 3 스마트 망원경 연결 및 제어"
-                  className={`w-full py-1 px-2 border text-[10.5px] tracking-[-0.04em] font-medium flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer ${ui.buttonIdle}`}
-                  style={{ borderRadius: '5px' }}
-                >
-                  <Telescope className="w-3.5 h-3.5 shrink-0" />
-                  <span>DWARF 망원경 제어 · GoTo</span>
-                </button>
-              )
-            )}
-          </div>
-        )}
-
-        {/* Target Observing List Category Selector (Tonight vs Managed Lists) */}
-        {observingLists.length > 0 && (
-          <div className="flex items-center gap-1.5">
-            <span
-              className={`text-[10px] tracking-[-0.05em] whitespace-nowrap shrink-0 ${ui.textMuted}`}
-            >
-              대상 목록
-            </span>
-            <select
-              value={effectiveDetailListId}
-              onChange={(e) => setDetailTargetListId(e.target.value)}
-              aria-label="대상을 담을 관측 목록 선택"
-              className={`flex-1 min-w-0 px-1.5 py-1 border text-[10px] truncate ${ui.input}`}
-              style={{ borderRadius: '4px' }}
-            >
-              <option value="__tonight__">
-                ★ 오늘 밤 관측목록 ({sessionPlan.length})
-                {sessionPlan.some((e) => e.id === selected.data.id) ? ' ✓' : ''}
-              </option>
-              {observingLists.map((list) => {
-                const hasItem = list.entries.some((e) => e.id === selected.data.id);
-                const isTonight = list.id === tonightListId;
-                return (
-                  <option key={list.id} value={list.id}>
-                    {isTonight ? '[오늘관측] ' : ''}
-                    {list.name} ({list.entries.length})
-                    {hasItem ? ' ✓' : ''}
-                  </option>
-                );
-              })}
-            </select>
-          </div>
-        )}
-
-        {/* Solar System 10-Day Forward Trajectory Button */}
-        {selected.kind === 'planet' && (() => {
-          const trailStartMs = solarTrails[selected.data.id];
+        {/* Action Icon Row: 시야중심 | 목록추가 | 망원경제어 | 궤적그리기 | 공유(맨 오른쪽) */}
+        {(() => {
+          const isPlanet = selected.kind === 'planet';
+          const trailStartMs = isPlanet ? solarTrails[selected.data.id] : undefined;
           const isTrailActive = trailStartMs !== undefined;
           const activeTrailCount = Object.keys(solarTrails).length;
-          const rangeText = (() => {
-            const baseMs = isTrailActive ? trailStartMs : Date.now();
-            const d0 = new Date(baseMs);
-            const d10 = new Date(baseMs + 10 * 86400000);
-            return `${d0.getMonth() + 1}/${d0.getDate()}~${d10.getMonth() + 1}/${d10.getDate()}`;
-          })();
+          const rangeText = isPlanet
+            ? (() => {
+                const baseMs = isTrailActive ? trailStartMs : Date.now();
+                const d0 = new Date(baseMs);
+                const d10 = new Date(baseMs + 10 * 86400000);
+                return `${d0.getMonth() + 1}/${d0.getDate()}~${d10.getMonth() + 1}/${d10.getDate()}`;
+              })()
+            : '';
+
           return (
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() => onToggleSolarTrail(selected.data.id)}
-                title={
-                  isTrailActive
-                    ? `오늘 기준 10일간 궤적(${rangeText}) 숨기기`
-                    : `오늘 날짜 기준으로 앞으로 10일간(${rangeText})의 궤적과 매일 날짜 라벨 표시`
-                }
-                className={`flex-1 py-1.5 px-2 border text-[10.5px] tracking-[-0.05em] font-medium flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors ${
-                  isTrailActive ? ui.buttonActive : ui.buttonIdle
-                }`}
-                style={{ borderRadius: '5px' }}
-              >
-                <Route className="w-3.5 h-3.5 shrink-0" />
-                <span>
-                  {isTrailActive ? `궤적 표시 중 (${rangeText})` : `궤적 그리기 (10일 · ${rangeText})`}
-                </span>
-              </button>
-              {activeTrailCount > 0 && (
+            <>
+              <div className="flex items-center gap-1" role="toolbar" aria-label="천체 빠른 동작">
+                {/* 1. 시야 중심 */}
                 <button
                   type="button"
-                  onClick={onClearSolarTrails}
-                  title="표시된 모든 궤적 지우기"
-                  className={`py-1.5 px-2 border text-[10px] tracking-[-0.05em] font-medium whitespace-nowrap shrink-0 transition-colors ${ui.buttonIdle}`}
+                  onClick={onToggleCenterLock}
+                  title={
+                    centerLocked
+                      ? '시야 중심 추적 중 (클릭 또는 하늘 배경 클릭 시 해제)'
+                      : '시야 중심 고정 (시간 가속 시 자동 추적)'
+                  }
+                  aria-label="시야 중심"
+                  aria-pressed={centerLocked}
+                  className={`flex-1 h-8 border flex items-center justify-center cursor-pointer transition-colors ${
+                    centerLocked ? ui.buttonActive : ui.buttonIdle
+                  }`}
                   style={{ borderRadius: '5px' }}
                 >
-                  지우기
+                  <Crosshair className="w-4 h-4 shrink-0" />
                 </button>
+
+                {/* 2. 목록 추가 / 저장됨 */}
+                <button
+                  type="button"
+                  onClick={() => onToggleSessionItem(selected, effectiveDetailListId)}
+                  title={
+                    sessionEntry
+                      ? `‘${
+                          effectiveDetailListId === '__tonight__'
+                            ? '오늘 밤 관측목록'
+                            : detailTargetList?.name ?? '관측 목록'
+                        }’에서 제거`
+                      : `‘${
+                          effectiveDetailListId === '__tonight__'
+                            ? '오늘 밤 관측목록'
+                            : detailTargetList?.name ?? '관측 목록'
+                        }’에 추가`
+                  }
+                  aria-label={sessionEntry ? '관측 목록에서 제거' : '관측 목록 추가'}
+                  aria-pressed={Boolean(sessionEntry)}
+                  className={`flex-1 h-8 border flex items-center justify-center cursor-pointer transition-colors ${
+                    sessionEntry ? ui.buttonActive : ui.buttonIdle
+                  }`}
+                  style={{ borderRadius: '5px' }}
+                >
+                  {sessionEntry ? (
+                    <BookmarkCheck className="w-4 h-4 shrink-0" />
+                  ) : (
+                    <BookmarkPlus className="w-4 h-4 shrink-0" />
+                  )}
+                </button>
+
+                {/* 3. DWARF 망원경 제어 / GoTo */}
+                {(onSendToDwarf || onOpenDwarfModal) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (dwarfConnected && onSendToDwarf) {
+                        onSendToDwarf(selected);
+                      } else if (onOpenDwarfModal) {
+                        onOpenDwarfModal();
+                      }
+                    }}
+                    title={
+                      dwarfConnected && onSendToDwarf
+                        ? '연결된 DWARF 망원경으로 현재 천체 GoTo 전송'
+                        : 'DWARF 망원경 제어 · GoTo'
+                    }
+                    aria-label={
+                      dwarfConnected && onSendToDwarf
+                        ? 'DWARF 망원경 GoTo 전송'
+                        : 'DWARF 망원경 제어'
+                    }
+                    className={`flex-1 h-8 border flex items-center justify-center cursor-pointer transition-colors ${
+                      dwarfConnected ? ui.buttonActive : ui.buttonIdle
+                    }`}
+                    style={{ borderRadius: '5px' }}
+                  >
+                    <Telescope className="w-4 h-4 shrink-0" />
+                  </button>
+                )}
+
+                {/* 4. 궤적 그리기 (태양계 천체) */}
+                {isPlanet && (
+                  <button
+                    type="button"
+                    onClick={() => onToggleSolarTrail(selected.data.id)}
+                    title={
+                      isTrailActive
+                        ? `궤적 표시 중 (10일 · ${rangeText}) — 클릭하여 숨기기`
+                        : `궤적 그리기 (10일 · ${rangeText})`
+                    }
+                    aria-label={isTrailActive ? '궤적 숨기기' : '궤적 그리기'}
+                    aria-pressed={isTrailActive}
+                    className={`flex-1 h-8 border flex items-center justify-center cursor-pointer transition-colors ${
+                      isTrailActive ? ui.buttonActive : ui.buttonIdle
+                    }`}
+                    style={{ borderRadius: '5px' }}
+                  >
+                    <Route className="w-4 h-4 shrink-0" />
+                  </button>
+                )}
+
+                {/* 5. 공유 (맨 오른쪽) */}
+                <button
+                  type="button"
+                  onClick={() => setShareOpen(true)}
+                  title="공유 — 천체 정보를 텍스트 카드 또는 PNG 이미지로 공유·저장"
+                  aria-label="천체 정보 공유"
+                  aria-pressed={shareOpen}
+                  className={`flex-1 h-8 border flex items-center justify-center cursor-pointer transition-colors ${
+                    shareOpen ? ui.buttonActive : ui.buttonIdle
+                  }`}
+                  style={{ borderRadius: '5px' }}
+                >
+                  <Share2 className="w-4 h-4 shrink-0" />
+                </button>
+              </div>
+
+              {/* Target Observing List Category Selector (Tonight vs Managed Lists) */}
+              {observingLists.length > 0 && (
+                <div className="flex items-center gap-1.5">
+                  <span
+                    className={`text-[10px] tracking-[-0.05em] whitespace-nowrap shrink-0 ${ui.textMuted}`}
+                  >
+                    대상 목록
+                  </span>
+                  <select
+                    value={effectiveDetailListId}
+                    onChange={(e) => setDetailTargetListId(e.target.value)}
+                    aria-label="대상을 담을 관측 목록 선택"
+                    className={`flex-1 min-w-0 px-1.5 py-1 border text-[10px] truncate ${ui.input}`}
+                    style={{ borderRadius: '4px' }}
+                  >
+                    <option value="__tonight__">
+                      ★ 오늘 밤 관측목록 ({sessionPlan.length})
+                      {sessionPlan.some((e) => e.id === selected.data.id) ? ' ✓' : ''}
+                    </option>
+                    {observingLists.map((list) => {
+                      const hasItem = list.entries.some((e) => e.id === selected.data.id);
+                      const isTonight = list.id === tonightListId;
+                      return (
+                        <option key={list.id} value={list.id}>
+                          {isTonight ? '[오늘관측] ' : ''}
+                          {list.name} ({list.entries.length})
+                          {hasItem ? ' ✓' : ''}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
               )}
-            </div>
+
+              {/* Active Solar Trail Indicator & Clear-All Strip (only shown when trails are active) */}
+              {isPlanet && activeTrailCount > 0 && (
+                <div className="flex items-center justify-between gap-1.5 text-[10px]">
+                  <span className={`truncate ${ui.textMuted}`}>
+                    {isTrailActive
+                      ? `궤적 표시 중 (10일 · ${rangeText})`
+                      : `표시 중인 행성 궤적 ${activeTrailCount}개`}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={onClearSolarTrails}
+                    title="표시된 모든 궤적 지우기"
+                    className={`px-2 py-0.5 border text-[10px] tracking-[-0.05em] font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors ${ui.buttonIdle}`}
+                    style={{ borderRadius: '4px' }}
+                  >
+                    궤적 지우기
+                  </button>
+                </div>
+              )}
+            </>
           );
         })()}
 

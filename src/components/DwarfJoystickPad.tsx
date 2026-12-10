@@ -59,10 +59,24 @@ export function DwarfJoystickPad({
   );
 
   useEffect(() => {
-    return () => {
-      stopHeartbeat();
+    const handleWindowBlur = () => {
+      if (activePointerIdRef.current !== null) {
+        releaseStick(true);
+      }
     };
-  }, [stopHeartbeat]);
+    window.addEventListener('blur', handleWindowBlur);
+    return () => {
+      window.removeEventListener('blur', handleWindowBlur);
+      if (activePointerIdRef.current !== null) {
+        activePointerIdRef.current = null;
+        stopHeartbeat();
+        lastVecRef.current = null;
+        void onStopStream();
+      } else {
+        stopHeartbeat();
+      }
+    };
+  }, [onStopStream, releaseStick, stopHeartbeat]);
 
   useEffect(() => {
     if (disabled && activePointerIdRef.current !== null) {
@@ -87,10 +101,14 @@ export function DwarfJoystickPad({
       setKnobOffset({ x: kx, y: ky });
 
       const norm = maxTravel > 0 ? Math.min(1, clampedDist / maxTravel) : 0;
-      if (norm < 0.08) {
+      const prev = lastVecRef.current;
+      // Deadzone hysteresis: enter active at 8% travel, return to stop below 5%
+      const deadzoneThreshold = prev ? 0.05 : 0.08;
+      if (norm < deadzoneThreshold) {
         setReadout(null);
-        if (lastVecRef.current) {
+        if (prev) {
           lastVecRef.current = null;
+          lastSendAtRef.current = Date.now();
           void onStopStream();
         }
         return;
@@ -103,13 +121,24 @@ export function DwarfJoystickPad({
       setReadout(nextVec);
 
       const now = Date.now();
-      const prev = lastVecRef.current;
+      const enteringActive = !prev;
+      const angleDiff = prev
+        ? Math.min(
+            Math.abs(prev.angleDeg - angleDeg),
+            360 - Math.abs(prev.angleDeg - angleDeg)
+          )
+        : 360;
       const changed =
-        !prev ||
-        Math.abs(prev.angleDeg - angleDeg) >= 4 ||
-        Math.abs(prev.length - effectiveLength) >= 0.05;
+        enteringActive ||
+        angleDiff >= 3 ||
+        Math.abs((prev?.length ?? 0) - effectiveLength) >= 0.04;
 
-      if (forceSend || (changed && now - lastSendAtRef.current >= 85) || now - lastSendAtRef.current >= 800) {
+      if (
+        forceSend ||
+        enteringActive ||
+        (changed && now - lastSendAtRef.current >= 75) ||
+        now - lastSendAtRef.current >= 600
+      ) {
         lastVecRef.current = nextVec;
         lastSendAtRef.current = now;
         void onStartStream(angleDeg, effectiveLength);
@@ -123,19 +152,24 @@ export function DwarfJoystickPad({
     heartbeatTimerRef.current = window.setInterval(() => {
       const vec = lastVecRef.current;
       if (!vec || activePointerIdRef.current === null) return;
-      if (Date.now() - lastSendAtRef.current >= 800) {
+      if (Date.now() - lastSendAtRef.current >= 600) {
         lastSendAtRef.current = Date.now();
         void onStartStream(vec.angleDeg, vec.length);
       }
-    }, 450);
+    }, 350);
   }, [onStartStream, stopHeartbeat]);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (disabled) return;
     e.preventDefault();
+    e.stopPropagation();
     activePointerIdRef.current = e.pointerId;
     setActive(true);
-    e.currentTarget.setPointerCapture(e.pointerId);
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Some touch/trackpad drivers reject synthetic pointer capture; keep drag active anyway
+    }
     computeAndSendVector(e.clientX, e.clientY, true);
     startHeartbeat();
   };
@@ -143,11 +177,13 @@ export function DwarfJoystickPad({
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (disabled || activePointerIdRef.current !== e.pointerId) return;
     e.preventDefault();
+    e.stopPropagation();
     computeAndSendVector(e.clientX, e.clientY, false);
   };
 
   const handlePointerEnd = (e: React.PointerEvent<HTMLDivElement>) => {
     if (activePointerIdRef.current !== e.pointerId) return;
+    e.stopPropagation();
     try {
       if (e.currentTarget.hasPointerCapture(e.pointerId)) {
         e.currentTarget.releasePointerCapture(e.pointerId);
