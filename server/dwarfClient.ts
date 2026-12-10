@@ -389,6 +389,32 @@ function pitchToAltitudeDeg(pitchDeg: number): number {
   return 45;
 }
 
+/** UTC offset (hours, DST-aware) of an IANA zone at `atMs`; falls back to the host zone. */
+function utcOffsetHoursForZone(timeZone: string, atMs: number): number {
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      hourCycle: 'h23',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    }).formatToParts(new Date(atMs));
+    const get = (type: string) => Number(parts.find((p) => p.type === type)?.value);
+    const asUtc = Date.UTC(get('year'), get('month') - 1, get('day'), get('hour'), get('minute'), get('second'));
+    const wholeSecondMs = Math.floor(atMs / 1000) * 1000;
+    const offsetHours = (asUtc - wholeSecondMs) / 3_600_000;
+    if (Number.isFinite(offsetHours) && Math.abs(offsetHours) <= 14) {
+      return Math.round(offsetHours * 4) / 4;
+    }
+  } catch {
+    // invalid zone name — fall through
+  }
+  return -new Date(atMs).getTimezoneOffset() / 60;
+}
+
 function wrapDeg360(deg: number): number {
   return ((deg % 360) + 360) % 360;
 }
@@ -465,6 +491,12 @@ export class DwarfScopeManager extends EventEmitter {
   private realGotoTimer: NodeJS.Timeout | null = null;
   private realGotoStartedAt = 0;
   private realMotorPollCounter = 0;
+  /** User's frame goal for the running live-stacking session (firmware resets its own count to 999). */
+  private captureGoal: number | null = null;
+  private captureAutoStopSent = false;
+  private captureRunningConfirmed = false;
+  /** In-flight motor position query, shared so overlapping polls don't cross-match replies. */
+  private motorPositionQuery: Promise<{ rotationDeg: number | null; pitchDeg: number | null }> | null = null;
   private syncedSlewToken = 0;
   private syncAzOffsetDeg = 0;
   private syncAltOffsetDeg = 0;
@@ -791,6 +823,19 @@ export class DwarfScopeManager extends EventEmitter {
     sourceHint?: 'sim' | 'goto' | 'motor' | 'sync' | 'fallback'
   ): void {
     if (this.state.gotoState === 1 || this.state.gotoState === 4) return;
+    // While the scope tracks a GoTo target, the target coordinates are the best pointing we
+    // have. Raw motor angles are not sky az/alt (e.g. DWARF 3 zenith is pitch ≈172.5°, and the
+    // mini's angles are unknown — dwarf-relay), so a motor poll used to yank the chart reticle
+    // away from the tracked target.
+    if (
+      this.state.trackingState === 1 &&
+      this.state.pointingSource === 'goto' &&
+      this.state.gotoTargetRaHours !== null &&
+      this.state.gotoTargetDecDeg !== null &&
+      sourceHint !== 'sim'
+    ) {
+      return;
+    }
     if (this.state.rotationDeg !== null && this.state.pitchDeg !== null) {
       const lst = getLstDeg(Date.now(), this.observerLon);
       const rawAlt = pitchToAltitudeDeg(this.state.pitchDeg);
@@ -1076,6 +1121,10 @@ export class DwarfScopeManager extends EventEmitter {
     };
     await this.disconnect(false, true);
     this.simMode = false;
+    this.captureGoal = null;
+    this.captureAutoStopSent = false;
+    this.captureRunningConfirmed = false;
+    this.motorPositionQuery = null;
     this.syncAzOffsetDeg = 0;
     this.syncAltOffsetDeg = 0;
     this.virtualPointingAzDeg = null;
@@ -1817,14 +1866,52 @@ export class DwarfScopeManager extends EventEmitter {
       };
     }
 
+    // GoTo progress polls this every ~600 ms with `void`, and each axis can take up to 3.5 s
+    // to answer. Overlapping calls used to resolve the rotation waiter with the pitch reply
+    // (both are cmd 14011), writing the pitch angle into rotationDeg. Share one in-flight
+    // query and match each reply by ResMotorPosition.id (field 1).
+    if (this.motorPositionQuery) {
+      if (manualTrigger) {
+        await this.motorPositionQuery.catch(() => undefined);
+      } else {
+        return this.motorPositionQuery;
+      }
+    }
+    const query = this.queryMotorPositionsOnce(manualTrigger);
+    this.motorPositionQuery = query;
+    try {
+      return await query;
+    } finally {
+      if (this.motorPositionQuery === query) this.motorPositionQuery = null;
+    }
+  }
+
+  private async callMotorPosition(motorId: 1 | 2): Promise<Map<number, Buffer | number | bigint>> {
+    const { fields } = await this.callAnyCommand(
+      MODULE_ID.MOTOR,
+      DWARF_CMD.STEP_MOTOR_GET_POSITION,
+      encodeReqMotorGetPosition(motorId),
+      [DWARF_CMD.STEP_MOTOR_GET_POSITION],
+      3500,
+      (pkt) => {
+        try {
+          const id = toInt(fieldMap(decodeWireFields(pkt.data)).get(1), 0);
+          // id is omitted on the wire when 0; accept an id-less error reply as ours.
+          return id === motorId || id === 0;
+        } catch {
+          return false;
+        }
+      }
+    );
+    return fields;
+  }
+
+  private async queryMotorPositionsOnce(
+    manualTrigger: boolean
+  ): Promise<{ rotationDeg: number | null; pitchDeg: number | null }> {
     const prevRotErr = this.state.rotationErrorCode;
     try {
-      const rot = await this.callCommand(
-        MODULE_ID.MOTOR,
-        DWARF_CMD.STEP_MOTOR_GET_POSITION,
-        encodeReqMotorGetPosition(1),
-        3500
-      );
+      const rot = await this.callMotorPosition(1);
       const rotCode = toInt(rot.get(2), 0);
       if (rotCode === 0 && rot.has(3)) {
         this.state.rotationDeg = toNumber(rot.get(3), 0);
@@ -1853,12 +1940,7 @@ export class DwarfScopeManager extends EventEmitter {
       // ignore timeout
     }
     try {
-      const pitch = await this.callCommand(
-        MODULE_ID.MOTOR,
-        DWARF_CMD.STEP_MOTOR_GET_POSITION,
-        encodeReqMotorGetPosition(2),
-        3500
-      );
+      const pitch = await this.callMotorPosition(2);
       const pitchCode = toInt(pitch.get(2), 0);
       if (pitchCode === 0 && pitch.has(3)) {
         this.state.pitchDeg = toNumber(pitch.get(3), 0);
@@ -1897,6 +1979,104 @@ export class DwarfScopeManager extends EventEmitter {
     }
   }
 
+  /** True while a start*() call is still waiting for this command's reply itself. */
+  private isAwaitingReply(cmd: number): boolean {
+    for (const waiter of this.waiters) {
+      if (waiter.cmds.includes(cmd)) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Long-running astro commands (calibration, AF, GoTo, one-click GoTo, capture start) reply
+   * when the job ENDS — dwarf-relay measured calibration failure (-11504) after ~80 s and
+   * AF replies only when the sweep finishes. The start*() methods only wait 2–2.5 s for an
+   * immediate refusal, so a late failure code used to be dropped silently and the UI stayed
+   * in a "running" state. Handle those late replies here.
+   */
+  private applyLateAstroReply(pkt: DecodedWsPacket, map: Map<number, Buffer | number | bigint>): void {
+    if (pkt.type === MESSAGE_TYPE.REQUEST || pkt.type === MESSAGE_TYPE.NOTIFICATION) return;
+    if (this.isAwaitingReply(pkt.cmd)) return;
+
+    switch (pkt.cmd) {
+      case DWARF_CMD.ASTRO_START_CALIBRATION: {
+        const code = toInt(map.get(1), 0);
+        if (code !== 0) {
+          this.state.calibrationState = 0;
+          this.pushLog('error', `캘리브레이션 실패: ${translateDwarfError(code)}`);
+        }
+        break;
+      }
+      case DWARF_CMD.FOCUS_START_ASTRO_AUTO_FOCUS: {
+        const code = toInt(map.get(1), 0);
+        this.state.autofocusState = 0;
+        if (code !== 0) {
+          this.pushLog('error', `자동 초점 실패: ${translateDwarfError(code)}`);
+        } else {
+          this.emitStatus();
+        }
+        break;
+      }
+      case DWARF_CMD.ASTRO_START_GOTO_DSO:
+      case DWARF_CMD.ASTRO_START_GOTO_SOLAR_SYSTEM: {
+        const code = toInt(map.get(1), 0);
+        if (code === 0) break;
+        // Keep the synced-motor fallback slew (started on these codes) running.
+        const syncedFallback =
+          this.state.isSynced &&
+          (code === -11511 || code === -11512 || code === -11500 || code === -11504 || code === -11505);
+        if (syncedFallback) break;
+        this.stopGotoTimers();
+        this.state.gotoState = 0;
+        this.state.gotoProgress = null;
+        this.syncPointingFromMotorOrFallback();
+        this.pushLog('error', `GoTo 실패: ${translateDwarfError(code)}`);
+        break;
+      }
+      case DWARF_CMD.ASTRO_START_ONE_CLICK_GOTO_DSO:
+      case DWARF_CMD.ASTRO_START_ONE_CLICK_GOTO_SOLAR_SYSTEM: {
+        // ResOneClickGoto / ResOneClickGotoSolarSystem: step = 1, code = 2, all_end = 3
+        const code = toInt(map.get(2), 0);
+        const allEnd = toInt(map.get(3), 0) !== 0;
+        if (code !== 0) {
+          this.stopGotoTimers();
+          this.state.oneClickGotoActive = false;
+          this.state.oneClickGotoPhase = null;
+          this.state.gotoState = 0;
+          this.state.gotoProgress = null;
+          this.syncPointingFromMotorOrFallback();
+          this.pushLog('error', `원클릭 GoTo 실패 (단계 ${toInt(map.get(1), 0)}): ${translateDwarfError(code)}`);
+        } else if (allEnd && this.state.oneClickGotoActive) {
+          this.state.oneClickGotoActive = false;
+          this.emitStatus();
+        }
+        break;
+      }
+      case DWARF_CMD.ASTRO_START_CAPTURE_RAW_LIVE_STACKING:
+      case DWARF_CMD.ASTRO_START_WIDE_CAPTURE_LIVE_STACKING: {
+        const code = toInt(map.get(1), 0);
+        if (code === 0) break;
+        if (code === -11503 || code === -11530 || code === -11526) {
+          this.state.captureState = 0;
+          this.state.captureWarningCode = code;
+          this.state.captureWarningMessage = `${translateDwarfError(code)} — '경고 무시하고 계속 촬영'을 눌러 진행할 수 있습니다.`;
+          this.pushLog('warn', `촬영 경고: ${this.state.captureWarningMessage}`);
+        } else if (code === -11513) {
+          // dwarf-relay: "With no goto, 11005 returned -11513, but the capture ran."
+          this.pushLog('warn', `촬영 시작 응답: ${translateDwarfError(code)} — 실제 촬영 상태는 망원경 알림으로 확인합니다.`);
+        } else {
+          this.state.captureState = 0;
+          this.state.activeCaptureChannel = null;
+          this.captureGoal = null;
+          this.pushLog('error', `촬영 실패: ${translateDwarfError(code)}`);
+        }
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
   private applyNotificationOrReply(pkt: DecodedWsPacket): void {
     let map: Map<number, Buffer | number | bigint>;
     try {
@@ -1904,6 +2084,8 @@ export class DwarfScopeManager extends EventEmitter {
     } catch {
       return;
     }
+
+    this.applyLateAstroReply(pkt, map);
 
     switch (pkt.cmd) {
       case DWARF_CMD.NOTIFY_ELE: {
@@ -1959,12 +2141,9 @@ export class DwarfScopeManager extends EventEmitter {
         this.emitStatus();
         break;
       }
-      case DWARF_CMD.NOTIFY_BODY_STATUS: {
-        const v = toInt(map.get(1), 0);
-        this.state.bodyMode = v === 1 ? 'eq' : v === 2 ? 'azi' : 'unknown';
-        this.emitStatus();
-        break;
-      }
+      // NOTE: 15262 was previously parsed as EQ/AZI body status, but it is a state-latch
+      // notification that reports 1 — which wrongly flipped the UI to "EQ". Body status is
+      // read only from 16405 DeviceStateInfo.body_status (field 6 → 8) below.
       case DWARF_CMD.NOTIFY_STATE_ASTRO_CALIBRATION: {
         const st = toInt(map.get(1), 0);
         const prev = this.state.calibrationState;
@@ -2005,17 +2184,26 @@ export class DwarfScopeManager extends EventEmitter {
           this.state.gotoProgress = 1;
         } else if (st === 0 || st === 3) {
           this.stopGotoTimers();
-          if (st === 0 && this.state.gotoTargetRaHours !== null && this.state.gotoTargetDecDeg !== null) {
+          // AstroState: 0 IDLE, 3 STOPPED. Neither proves the scope reached the target
+          // (dwarfium mountState.ts: "No ACK or idle event proves a solve"). Only treat it as
+          // arrival when the GoTo went through plate solving (4) first; otherwise drop the
+          // simulated 94% reticle and fall back to the motor-derived pointing.
+          const solved = st === 0 && prev === 4;
+          if (solved && this.state.gotoTargetRaHours !== null && this.state.gotoTargetDecDeg !== null) {
             this.state.pointingRaHours = this.state.gotoTargetRaHours;
             this.state.pointingDecDeg = this.state.gotoTargetDecDeg;
             this.state.pointingSource = 'goto';
             this.state.gotoProgress = 1;
+          } else if (prev === 1) {
+            this.state.gotoProgress = null;
+            this.syncPointingFromMotorOrFallback();
           }
         }
         if (st !== prev) {
           if (st === 1) this.pushLog('info', `${this.state.activeTargetName || '대상'} GoTo 이동 중...`);
           else if (st === 4) this.pushLog('info', 'GoTo 정밀 보정(플레이트 솔빙) 중...');
-          else if (st === 0 || st === 3) this.pushLog('info', 'GoTo 이동 종료');
+          else if (st === 3) this.pushLog('warn', 'GoTo 중단됨 (대상 도입이 확인되지 않았습니다)');
+          else if (st === 0) this.pushLog('info', 'GoTo 이동 종료');
         } else {
           this.emitStatus();
         }
@@ -2121,6 +2309,7 @@ export class DwarfScopeManager extends EventEmitter {
             const gotoSt = toInt(gotoMap.get(1), 0);
             const name = toStr(gotoMap.get(2));
             if (name) this.state.activeTargetName = name;
+            const prevGotoSt = this.state.gotoState;
             this.state.gotoState = gotoSt;
             if (gotoSt === 1 || gotoSt === 4) {
               this.state.oneClickGotoActive = true;
@@ -2129,7 +2318,13 @@ export class DwarfScopeManager extends EventEmitter {
             } else {
               this.state.oneClickGotoActive = false;
               this.state.oneClickGotoPhase = null;
-              if (gotoSt === 0 && this.state.gotoTargetRaHours !== null && this.state.gotoTargetDecDeg !== null) {
+              // IDLE only counts as arrival after a plate-solving (4) phase.
+              if (
+                gotoSt === 0 &&
+                prevGotoSt === 4 &&
+                this.state.gotoTargetRaHours !== null &&
+                this.state.gotoTargetDecDeg !== null
+              ) {
                 this.stopGotoTimers();
                 this.state.pointingRaHours = this.state.gotoTargetRaHours;
                 this.state.pointingDecDeg = this.state.gotoTargetDecDeg;
@@ -2199,7 +2394,8 @@ export class DwarfScopeManager extends EventEmitter {
             'ok',
             `EQ 극축 정렬 측정 완료 — 방위 오차 ${aziErr >= 0 ? '+' : ''}${aziErr.toFixed(2)}° · 고도 오차 ${altErr >= 0 ? '+' : ''}${altErr.toFixed(2)}°`
           );
-        } else if (code !== 0) {
+        } else if (code !== 0 && !this.isAwaitingReply(pkt.cmd)) {
+          // (When startEqSolving() is still waiting, it reports the error itself.)
           this.state.eqSolvingState = 0;
           this.pushLog('error', `EQ 극축 정렬 실패: ${translateDwarfError(code)}`);
         }
@@ -2212,11 +2408,20 @@ export class DwarfScopeManager extends EventEmitter {
         const prev = this.state.captureState;
         this.state.captureState = st;
         if (st === 1) {
+          this.captureRunningConfirmed = true;
           this.state.activeCaptureChannel = isWideNotif ? 'wide' : 'tele';
           this.state.captureWarningCode = null;
           this.state.captureWarningMessage = null;
         } else if (st === 0 || st === 3) {
           this.state.activeCaptureChannel = null;
+          // Only a running → idle/stopped transition ends the session goal; an idle echo
+          // that arrives right after the start request must not clear it.
+          // (startCapture() sets captureState = 1 locally, so use the notification-confirmed flag.)
+          if (this.captureRunningConfirmed) {
+            this.captureGoal = null;
+            this.captureAutoStopSent = false;
+            this.captureRunningConfirmed = false;
+          }
         }
         if (st !== prev) {
           this.pushLog(
@@ -2232,11 +2437,36 @@ export class DwarfScopeManager extends EventEmitter {
       }
       case DWARF_CMD.NOTIFY_PROGRESS_CAPTURE_RAW_LIVE_STACKING:
       case DWARF_CMD.NOTIFY_PROGRESS_WIDE_CAPTURE_RAW_LIVE_STACKING: {
-        this.state.totalFrameCount = toInt(map.get(1), this.state.totalFrameCount);
+        // ProgressCaptureRawLiveStacking: total_count=1, current_count=3, stacked_count=4, target_name=7
+        const fwTotal = toInt(map.get(1), this.state.totalFrameCount);
+        this.state.totalFrameCount = this.captureGoal ?? fwTotal;
         this.state.currentFrameCount = toInt(map.get(3), this.state.currentFrameCount);
         this.state.stackedCount = toInt(map.get(4), this.state.stackedCount);
         const tName = toStr(map.get(7));
         if (tName) this.state.activeTargetName = tName;
+        // The firmware resets the stack count to 999 at capture start (dwarf-relay protocol
+        // notes), so it may keep shooting past the user's goal. Stop it ourselves.
+        if (
+          this.captureGoal !== null &&
+          !this.captureAutoStopSent &&
+          this.state.currentFrameCount >= this.captureGoal
+        ) {
+          this.captureAutoStopSent = true;
+          const isWideProgress = pkt.cmd === DWARF_CMD.NOTIFY_PROGRESS_WIDE_CAPTURE_RAW_LIVE_STACKING;
+          try {
+            this.sendRaw(
+              MODULE_ID.ASTRO,
+              isWideProgress
+                ? DWARF_CMD.ASTRO_STOP_WIDE_CAPTURE_LIVE_STACKING
+                : DWARF_CMD.ASTRO_STOP_CAPTURE_RAW_LIVE_STACKING,
+              Buffer.alloc(0)
+            );
+            this.pushLog('ok', `목표 ${this.captureGoal}장 촬영 완료 — 라이브 스태킹 자동 정지 요청`);
+            break;
+          } catch {
+            // socket closed; state notifications / reconnect will resolve it
+          }
+        }
         this.emitStatus();
         break;
       }
@@ -2360,6 +2590,9 @@ export class DwarfScopeManager extends EventEmitter {
             };
             updated = true;
           }
+        } else if (paramId === PARAM_ID.ASTRO_STACK_COUNT_TELE && this.captureGoal !== null) {
+          // dwarf-relay: "Capture start resets stackCount to 999". Don't let that echo
+          // overwrite the user's frame goal while a capture is running.
         } else if (paramId === PARAM_ID.ASTRO_STACK_COUNT_TELE && val >= 1 && val <= 999) {
           this.state.totalFrameCount = val;
           if (this.state.lastCaptureParams) {
@@ -2397,6 +2630,8 @@ export class DwarfScopeManager extends EventEmitter {
             };
             updated = true;
           }
+        } else if (paramId === PARAM_ID.ASTRO_STACK_COUNT_WIDE && this.captureGoal !== null) {
+          // Same 999 reset echo on the wide channel — keep the user's goal.
         } else if (
           paramId === PARAM_ID.ASTRO_STACK_COUNT_WIDE &&
           this.state.lastWideCaptureParams &&
@@ -2578,7 +2813,10 @@ export class DwarfScopeManager extends EventEmitter {
     this.observerLat = lat;
     this.observerLon = lon;
     const tz = timezone?.trim() || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-    const utcOffsetHours = -new Date().getTimezoneOffset() / 60;
+    // ReqSetTime.timezone_offset must match the zone sent with 13001. Derive it from `tz`
+    // instead of the server's own clock zone (they differ when the browser's zone differs
+    // from the PC/Electron host running server.ts).
+    const utcOffsetHours = utcOffsetHoursForZone(tz, Date.now());
     const timestampSec = Math.floor(Date.now() / 1000);
 
     this.ensureConnected();
@@ -3028,6 +3266,7 @@ export class DwarfScopeManager extends EventEmitter {
     const maxIterations = Math.min(5200, initialDiff + 24);
     const op = (async () => {
       try {
+        let lastDir: 'near' | 'far' | null = null;
         for (let i = 0; i < maxIterations; i++) {
           if (token !== this.focusCancelToken || this.state.connectionState !== 'connected') {
             break;
@@ -3037,6 +3276,16 @@ export class DwarfScopeManager extends EventEmitter {
             break;
           }
           const stepDir: 'near' | 'far' = current < target ? 'far' : 'near';
+          if (lastDir !== null && stepDir !== lastDir) {
+            // One hardware step moved more than 1 unit and jumped past the target. Reversing
+            // would just bounce around it until maxIterations, so stop at the closest point.
+            this.pushLog(
+              'info',
+              `초점 목표(${target}) 근처에서 정지 — 현재 위치 ${current} (1스텝 이동량이 1보다 큼)`
+            );
+            break;
+          }
+          lastDir = stepDir;
           this.activeFocusDirection = stepDir;
           const moved = await this.executeVerifiedSingleFocusStep(stepDir, token);
           if (!moved) break;
@@ -3670,7 +3919,8 @@ export class DwarfScopeManager extends EventEmitter {
       try {
         const pkt = await this.waitForPacket(DWARF_CMD.ASTRO_START_ONE_CLICK_GOTO_SOLAR_SYSTEM, 2500);
         const map = fieldMap(decodeWireFields(pkt.data));
-        const code = toInt(map.get(1), 0);
+        // ResOneClickGotoSolarSystem: int32 step = 1; int32 code = 2; bool all_end = 3;
+        const code = toInt(map.get(2), 0);
         if (code !== 0) {
           this.state.oneClickGotoActive = false;
           this.state.oneClickGotoPhase = null;
@@ -3705,7 +3955,10 @@ export class DwarfScopeManager extends EventEmitter {
     try {
       const pkt = await this.waitForPacket(DWARF_CMD.ASTRO_START_ONE_CLICK_GOTO_DSO, 2500);
       const map = fieldMap(decodeWireFields(pkt.data));
-      const code = toInt(map.get(1), 0);
+      // ResOneClickGoto: int32 step = 1; int32 code = 2; bool all_end = 3;
+      // (field 1 is the workflow step, not an error code — reading it as one rejected
+      // every one-click GoTo that replied with a non-zero step.)
+      const code = toInt(map.get(2), 0);
       if (code !== 0) {
         this.state.oneClickGotoActive = false;
         this.state.oneClickGotoPhase = null;
@@ -4427,6 +4680,9 @@ export class DwarfScopeManager extends EventEmitter {
     this.state.captureWarningCode = null;
     this.state.captureWarningMessage = null;
     this.state.activeCaptureChannel = isWideAstroMode && this.model.wideAstro ? 'wide' : 'tele';
+    this.captureGoal = goal;
+    this.captureAutoStopSent = false;
+    this.captureRunningConfirmed = false;
 
     const startCmd =
       isWideAstroMode && this.model.wideAstro
@@ -4444,16 +4700,32 @@ export class DwarfScopeManager extends EventEmitter {
       const pkt = await this.waitForPacket(startCmd, 2500);
       const map = fieldMap(decodeWireFields(pkt.data));
       const code = toInt(map.get(1), 0);
+      if (code === -11513) {
+        // dwarf-relay protocol notes: "With no goto, 11005 returned -11513, but the capture
+        // ran. Read the state after any start reply." Don't report a failure (or forget the
+        // frame goal) while the scope may actually be shooting; the 15208/15236 state
+        // notification decides.
+        if (!this.captureRunningConfirmed) {
+          this.state.captureState = 0;
+        }
+        this.pushLog(
+          'warn',
+          `촬영 시작 응답: ${translateDwarfError(code)} — 망원경이 촬영을 시작하면 상태가 자동으로 갱신됩니다.`
+        );
+        return this.getSnapshot();
+      }
       if (code !== 0) {
         this.state.captureState = 0;
         const msg = translateDwarfError(code);
         if (RECOVERABLE_WARNING_CODES.has(code)) {
+          // Keep captureGoal: "continue shooting" (11050) resumes this same session.
           this.state.captureWarningCode = code;
           this.state.captureWarningMessage = `${msg} — '경고 무시하고 계속 촬영'을 눌러 진행할 수 있습니다.`;
           this.pushLog('warn', `촬영 경고: ${this.state.captureWarningMessage}`);
           return this.getSnapshot();
         }
         this.state.activeCaptureChannel = null;
+        this.captureGoal = null;
         const fullMsg = `촬영 시작 거절: ${msg}`;
         this.pushLog('error', fullMsg);
         throw new DwarfCommandError(fullMsg, code, 502);
@@ -4513,6 +4785,9 @@ export class DwarfScopeManager extends EventEmitter {
     this.state.activeCaptureChannel = null;
     this.state.captureWarningCode = null;
     this.state.captureWarningMessage = null;
+    this.captureGoal = null;
+    this.captureAutoStopSent = false;
+    this.captureRunningConfirmed = false;
     this.pushLog('info', `${stopWide ? '광각 ' : ''}라이브 스태킹 촬영 중지 요청 전송`);
     return this.getSnapshot();
   }
@@ -4727,11 +5002,19 @@ export class DwarfScopeManager extends EventEmitter {
     }
   }
 
+  /** A manual move means the scope no longer points at the GoTo target. */
+  private releaseGotoPointing(): void {
+    if (this.state.pointingSource === 'goto') {
+      this.state.pointingSource = 'motor';
+    }
+  }
+
   public async motorMoveTo(motorId: 1 | 2, positionDeg: number): Promise<DwarfTelemetrySnapshot> {
     this.ensureConnected();
     if (!Number.isFinite(positionDeg) || positionDeg < -360 || positionDeg > 360) {
       throw new DwarfValidationError('이동 목표 각도는 -360° ~ +360° 범위여야 합니다.');
     }
+    this.releaseGotoPointing();
     this.state.motorBusy = true;
     this.emitStatus();
     try {
@@ -4859,6 +5142,7 @@ export class DwarfScopeManager extends EventEmitter {
     };
 
     const wasBusy = this.state.motorBusy;
+    this.releaseGotoPointing();
     this.state.motorBusy = true;
 
     if (this.simMode) {
@@ -4989,6 +5273,7 @@ export class DwarfScopeManager extends EventEmitter {
       throw new DwarfValidationError('조이스틱 강도는 0 초과 ~ 1.0 이하 범위여야 합니다.');
     }
     const clampedMs = Math.max(100, Math.min(3000, Math.trunc(durationMs)));
+    this.releaseGotoPointing();
     this.stopJoystickTimer();
     this.state.motorBusy = true;
     this.emitStatus();

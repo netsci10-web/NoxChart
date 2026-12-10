@@ -82,10 +82,13 @@ export const DWARF_CMD = {
   CAMERA_TELE_SET_EXP: 10009,
   CAMERA_TELE_SET_GAIN_MODE: 10011,
   CAMERA_TELE_SET_GAIN: 10013,
-  CAMERA_TELE_SET_IRCUT: 10015,
+  // protocol.proto: 10015 is SET_BRIGHTNESS; IRCUT is 10031.
+  CAMERA_TELE_SET_IRCUT: 10031,
   CAMERA_TELE_START_TIMELAPSE: 10033,
   CAMERA_TELE_STOP_TIMELAPSE: 10034,
-  CAMERA_TELE_GET_ALL_PARAMS: 10035,
+  // protocol.proto: 10035 is SET_ALL_PARAMS; GET_ALL_PARAMS is 10036.
+  CAMERA_TELE_SET_ALL_PARAMS: 10035,
+  CAMERA_TELE_GET_ALL_PARAMS: 10036,
   CAMERA_TELE_SET_PREVIEW_QUALITY: 10050,
   CAMERA_WIDE_OPEN_CAMERA: 12000,
   CAMERA_WIDE_CLOSE_CAMERA: 12001,
@@ -178,7 +181,9 @@ export const DWARF_CMD = {
   NOTIFY_STATE_CAPTURE_WIDE_RAW_DARK: 15247,
   NOTIFY_CALIBRATION_RESULT: 15256,
   NOTIFY_FOCUS_POSITION: 15257,
-  NOTIFY_BODY_STATUS: 15262,
+  // 15262 is not a body-status notification (dwarfii_api maps it to a pcap-discovered
+  // "state latch" that reports 1). EQ/AZI body status only arrives inside 16405 DeviceStateInfo.
+  NOTIFY_STATE_LATCH: 15262,
   NOTIFY_GENERAL_INT_PARAM: 15264,
   NOTIFY_GENERAL_FLOAT_PARAM: 15265,
   NOTIFY_GENERAL_BOOL_PARAM: 15266,
@@ -302,6 +307,13 @@ const GAINS_D3_MINI: Array<{ index: number; name: string; value: number }> = [
   })),
 ];
 
+// DWARF mini wide camera: dwarfium (data_wide_utils.ts getWideGainsDwarfMini) only
+// offers gain indexes 12..30 = gain 40..100. Lower values (0/2/5/10/20/30) are below the
+// wide sensor's minimum (dwarf_python_api AllowedGainsWide also starts at 40).
+const WIDE_GAINS_MINI: Array<{ index: number; name: string; value: number }> = GAINS_D3_MINI.filter(
+  (g) => g.index >= 12 && g.index <= 30
+);
+
 export const DWARF_MODELS: Record<DwarfModelKey, DwarfModelProfile> = {
   dwarfmini: {
     key: 'dwarfmini',
@@ -324,7 +336,7 @@ export const DWARF_MODELS: Record<DwarfModelKey, DwarfModelProfile> = {
     exposures: BASE_EXPOSURES_MINI,
     gains: GAINS_D3_MINI,
     wideExposures: WIDE_EXPOSURES_MINI,
-    wideGains: GAINS_D3_MINI,
+    wideGains: WIDE_GAINS_MINI,
   },
   dwarf3: {
     key: 'dwarf3',
@@ -422,12 +434,28 @@ export function translateDwarfError(code: number): string {
       return '천문 캘리브레이션에 실패했습니다 (-11504)';
     case -11505:
       return 'GoTo 대상 도입에 실패했습니다 (-11505)';
+    case -11506:
+      return '다크프레임 촬영이 이미 진행 중입니다 (-11506)';
+    case -11507:
+      return '캘리브레이션이 이미 진행 중입니다 (-11507)';
+    case -11508:
+      return 'GoTo가 이미 진행 중입니다 (-11508)';
+    case -11509:
+      return '라이브 스태킹 촬영이 이미 진행 중입니다 (-11509)';
+    case -11510:
+      return '고도축(Pitch) 모터 리셋에 실패했습니다 (-11510)';
     case -11511:
       return '먼저 캘리브레이션(Calibration)을 완료해야 합니다 (-11511)';
     case -11512:
       return 'GoTo 준비(모터 위치 확인 및 플레이트 솔빙)에 실패했습니다 (-11512)';
     case -11513:
       return '먼저 대상에 GoTo로 도입·추적한 뒤 촬영을 시작하세요 (-11513)';
+    case -11514:
+      return '현재 촬영 파라미터가 적합하지 않습니다 — 노출·게인을 조정해 주세요 (-11514)';
+    case -11517:
+      return '하늘 감지(Sky detection)에 실패했습니다 (-11517)';
+    case -11518:
+      return '먼저 딥스카이(DSO) 대상으로 GoTo 해야 합니다 (-11518)';
     case -11515:
       return '캘리브레이션 중 별 인식이 연속 실패했습니다 (-11515)';
     case -11516:
@@ -447,6 +475,8 @@ export function translateDwarfError(code: number): string {
     case -11532:
     case -11533:
       return `가이딩/추적 보정에 실패했습니다 (${code})`;
+    case -14505:
+      return '모터 목표 각도가 허용 범위를 벗어났습니다 (고도축은 0° 미만 불가) (-14505)';
     case -14511:
       return '적도의(EQ) 모드에서는 회전축 리셋이 잠겨 있습니다 (-14511)';
     case -14518:
