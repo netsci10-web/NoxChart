@@ -1123,6 +1123,7 @@ export function DwarfFloatingWindow({
                 busyAction={busyAction}
                 onOpenCameraStream={dwarf.openCameraStream}
                 onSaveLiveSnapshot={dwarf.saveLiveSnapshot}
+                onCenterByOffset={dwarf.centerByViewOffset}
               />
             </div>
           )}

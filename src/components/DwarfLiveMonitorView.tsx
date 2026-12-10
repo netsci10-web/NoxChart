@@ -3,8 +3,10 @@ import {
   Aperture,
   ArrowLeftRight,
   Battery,
+  Crosshair,
   Download,
   Eye,
+  Frame,
   HardDrive,
   Loader2,
   PictureInPicture2,
@@ -118,6 +120,11 @@ export interface DwarfLiveMonitorViewProps {
     wake?: boolean
   ) => Promise<boolean>;
   onSaveLiveSnapshot?: (channel: 'tele' | 'wide') => Promise<boolean>;
+  onCenterByOffset?: (
+    channel: 'wide' | 'tele',
+    normX: number,
+    normY: number
+  ) => Promise<boolean> | void;
 }
 
 export function DwarfLiveMonitorView({
@@ -145,6 +152,7 @@ export function DwarfLiveMonitorView({
   busyAction = null,
   onOpenCameraStream,
   onSaveLiveSnapshot,
+  onCenterByOffset,
 }: DwarfLiveMonitorViewProps) {
   const ui = getUiTheme(theme);
   const isConnected = status.connectionState === 'connected';
@@ -154,7 +162,45 @@ export function DwarfLiveMonitorView({
   const mainChannel: 'tele' | 'wide' = controlledMainChannel ?? internalMainChannel;
   const pipChannel: 'tele' | 'wide' = mainChannel === 'tele' ? 'wide' : 'tele';
   const [showPip, setShowPip] = useState(true);
+  const [showCrosshair, setShowCrosshair] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('noxchart.dwarf.liveCrosshair') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [showFrameOverlay, setShowFrameOverlay] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('noxchart.dwarf.liveFrameBorder') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [clockText, setClockText] = useState<string>(() => formatClockHHMM(new Date()));
+
+  const toggleCrosshair = useCallback(() => {
+    setShowCrosshair((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('noxchart.dwarf.liveCrosshair', next ? '1' : '0');
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }, []);
+
+  const toggleFrameOverlay = useCallback(() => {
+    setShowFrameOverlay((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('noxchart.dwarf.liveFrameBorder', next ? '1' : '0');
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }, []);
 
   useEffect(() => {
     const tick = () => setClockText(formatClockHHMM(new Date()));
@@ -219,6 +265,13 @@ export function DwarfLiveMonitorView({
   const [pipReady, setPipReady] = useState(false);
   const [restartingChannel, setRestartingChannel] = useState<'tele' | 'wide' | null>(null);
   const [streamDiagReason, setStreamDiagReason] = useState<string | null>(null);
+  const [clickTargetMarker, setClickTargetMarker] = useState<{
+    xPct: number;
+    yPct: number;
+    id: number;
+  } | null>(null);
+  const viewportRef = useRef<HTMLDivElement | null>(null);
+  const clickMarkerTimerRef = useRef<number | null>(null);
 
   const consecutiveErrorsRef = useRef(0);
   const mainImgRef = useRef<HTMLImageElement | null>(null);
@@ -278,6 +331,10 @@ export function DwarfLiveMonitorView({
       if (retryTimerRef.current !== null) {
         window.clearTimeout(retryTimerRef.current);
         retryTimerRef.current = null;
+      }
+      if (clickMarkerTimerRef.current !== null) {
+        window.clearTimeout(clickMarkerTimerRef.current);
+        clickMarkerTimerRef.current = null;
       }
     };
   }, []);
@@ -713,6 +770,60 @@ export function DwarfLiveMonitorView({
       ? mainPollUrl
       : `/api/dwarf/stream/${mainChannel}?n=${streamNonce}`;
 
+  const canDoubleClickWideCenter = Boolean(
+    isConnected && mainChannel === 'wide' && onCenterByOffset
+  );
+
+  const handleViewportDoubleClick = useCallback(
+    (e: React.MouseEvent<HTMLDivElement>) => {
+      if (!canDoubleClickWideCenter || !onCenterByOffset) return;
+      if ((e.target as HTMLElement).closest('button')) return;
+      const box = viewportRef.current;
+      if (!box) return;
+      const boxRect = box.getBoundingClientRect();
+      if (boxRect.width <= 0 || boxRect.height <= 0) return;
+
+      const img = mainImgRef.current;
+      const targetRect = img ? img.getBoundingClientRect() : boxRect;
+      const natW = img && img.naturalWidth > 0 ? img.naturalWidth : targetRect.width;
+      const natH = img && img.naturalHeight > 0 ? img.naturalHeight : targetRect.height;
+      const rectAspect = targetRect.width / Math.max(1, targetRect.height);
+      const imgAspect = natW / Math.max(1, natH);
+      let renderW = targetRect.width;
+      let renderH = targetRect.height;
+      let offsetX = 0;
+      let offsetY = 0;
+      if (imgAspect > rectAspect) {
+        renderH = targetRect.width / imgAspect;
+        offsetY = (targetRect.height - renderH) / 2;
+      } else if (imgAspect < rectAspect) {
+        renderW = targetRect.height * imgAspect;
+        offsetX = (targetRect.width - renderW) / 2;
+      }
+
+      const relX = (e.clientX - targetRect.left - offsetX) / Math.max(1, renderW);
+      const relY = (e.clientY - targetRect.top - offsetY) / Math.max(1, renderH);
+      if (relX < 0 || relX > 1 || relY < 0 || relY > 1) return;
+
+      const normX = Math.max(-0.5, Math.min(0.5, relX - 0.5));
+      const normY = Math.max(-0.5, Math.min(0.5, relY - 0.5));
+      const xPct = Math.max(0, Math.min(100, ((e.clientX - boxRect.left) / boxRect.width) * 100));
+      const yPct = Math.max(0, Math.min(100, ((e.clientY - boxRect.top) / boxRect.height) * 100));
+
+      setClickTargetMarker({ xPct, yPct, id: Date.now() });
+      if (clickMarkerTimerRef.current !== null) {
+        window.clearTimeout(clickMarkerTimerRef.current);
+      }
+      clickMarkerTimerRef.current = window.setTimeout(() => {
+        clickMarkerTimerRef.current = null;
+        if (mountedRef.current) setClickTargetMarker(null);
+      }, 1400);
+
+      void onCenterByOffset('wide', normX, normY);
+    },
+    [canDoubleClickWideCenter, onCenterByOffset]
+  );
+
   return (
     <div className={compact ? 'space-y-1.5' : 'space-y-2'}>
       <div className="flex flex-wrap items-center justify-between gap-1.5">
@@ -752,6 +863,7 @@ export function DwarfLiveMonitorView({
           <button
             type="button"
             onClick={() => setShowPip((v) => !v)}
+            aria-pressed={showPip}
             title={showPip ? 'PIP 보조 화면 숨기기' : 'PIP 보조 화면 표시 (망원/광각 동시 보기)'}
             className={`px-1.5 py-0.5 border font-medium flex items-center gap-0.5 cursor-pointer ${
               compact ? 'text-[9px]' : 'text-[9.5px]'
@@ -760,6 +872,34 @@ export function DwarfLiveMonitorView({
           >
             <PictureInPicture2 className="w-2.5 h-2.5" />
             <span>PIP</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={toggleCrosshair}
+            aria-pressed={showCrosshair}
+            title={showCrosshair ? '라이브 뷰 십자선 숨기기' : '라이브 뷰 중앙 정렬 십자선 표시'}
+            className={`px-1.5 py-0.5 border font-medium flex items-center gap-0.5 cursor-pointer ${
+              compact ? 'text-[9px]' : 'text-[9.5px]'
+            } ${showCrosshair ? ui.buttonActive : ui.buttonIdle}`}
+            style={{ borderRadius: '3px' }}
+          >
+            <Crosshair className="w-2.5 h-2.5" />
+            <span>십자선</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={toggleFrameOverlay}
+            aria-pressed={showFrameOverlay}
+            title={showFrameOverlay ? '라이브 뷰 프레이밍 테두리 숨기기' : '라이브 뷰 프레이밍 테두리 표시'}
+            className={`px-1.5 py-0.5 border font-medium flex items-center gap-0.5 cursor-pointer ${
+              compact ? 'text-[9px]' : 'text-[9.5px]'
+            } ${showFrameOverlay ? ui.buttonActive : ui.buttonIdle}`}
+            style={{ borderRadius: '3px' }}
+          >
+            <Frame className="w-2.5 h-2.5" />
+            <span>테두리</span>
           </button>
 
           {!status.isSimulated && (
@@ -823,7 +963,18 @@ export function DwarfLiveMonitorView({
         className={`w-full border overflow-hidden ${ui.border}`}
         style={{ borderRadius: compact ? '4px' : '5px' }}
       >
-        <div className="relative w-full aspect-video bg-[#040711] overflow-hidden flex items-center justify-center">
+        <div
+          ref={viewportRef}
+          onDoubleClick={handleViewportDoubleClick}
+          title={
+            canDoubleClickWideCenter
+              ? '광각 화면의 원하는 지점을 더블클릭하면 망원경이 그 지점을 중심으로 이동합니다'
+              : undefined
+          }
+          className={`relative w-full aspect-video bg-[#040711] overflow-hidden flex items-center justify-center ${
+            canDoubleClickWideCenter ? 'cursor-crosshair' : ''
+          }`}
+        >
           {!isConnected ? (
             <span
               className={`px-3 text-center ${compact ? 'text-[10px]' : 'text-[11px]'} ${ui.textMuted}`}
@@ -898,7 +1049,7 @@ export function DwarfLiveMonitorView({
 
               {/* Top-left Main Camera Tag */}
               <div
-                className={`pointer-events-none absolute ${
+                className={`pointer-events-none absolute z-[2] ${
                   compact
                     ? 'top-1 left-1 px-1.5 text-[9px]'
                     : 'top-2 left-2 px-2 text-[10px] border border-white/15'
@@ -906,13 +1057,17 @@ export function DwarfLiveMonitorView({
                 style={{ borderRadius: '3px' }}
               >
                 {mainChannel === 'tele' ? 'TELE 망원' : 'WIDE 광각'}
-                {!compact && status.activeTargetName ? ` · ${status.activeTargetName}` : ''}
+                {!compact && mainChannel === 'wide' && canDoubleClickWideCenter
+                  ? ' · 더블클릭 중심이동'
+                  : !compact && status.activeTargetName
+                  ? ` · ${status.activeTargetName}`
+                  : ''}
               </div>
 
               {/* Top-right Focus Position HUD */}
               {status.focusPosition !== null && (
                 <div
-                  className={`pointer-events-none absolute ${
+                  className={`pointer-events-none absolute z-[2] ${
                     compact
                       ? 'top-1 right-1 px-1.5 text-[9.5px]'
                       : 'top-2 right-2 px-2 text-[10px] border border-white/15'
@@ -926,7 +1081,7 @@ export function DwarfLiveMonitorView({
 
               {/* Bottom-left Live Operation Readout */}
               <div
-                className={`pointer-events-none absolute ${
+                className={`pointer-events-none absolute z-[2] ${
                   compact
                     ? 'bottom-1 left-1 px-1.5 text-[9px]'
                     : 'bottom-2 left-2 px-2 text-[10px] border border-white/15'
@@ -965,7 +1120,7 @@ export function DwarfLiveMonitorView({
                   onClick={swapMainAndPip}
                   title={`클릭하여 ${pipChannel === 'wide' ? '광각' : '망원'} 화면을 메인으로 전환`}
                   aria-label={`PIP ${pipChannel === 'wide' ? '광각' : '망원'} 화면 — 클릭하여 메인과 전환`}
-                  className={`group absolute ${
+                  className={`group absolute z-[2] ${
                     compact
                       ? 'bottom-1.5 right-1.5 w-[34%] min-w-[88px] max-w-[116px]'
                       : 'bottom-2 right-2 w-[31%] min-w-[112px] max-w-[176px]'
@@ -1005,6 +1160,114 @@ export function DwarfLiveMonitorView({
                 </button>
               )}
             </>
+          )}
+
+          {/* Framing Border Overlay (테두리) */}
+          {showFrameOverlay && (
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 320 180"
+              preserveAspectRatio="none"
+              className="pointer-events-none absolute inset-0 w-full h-full z-[1]"
+            >
+              {/* Outer viewport border highlight */}
+              <rect
+                x={1.5}
+                y={1.5}
+                width={317}
+                height={177}
+                fill="none"
+                stroke={theme === 'red' ? '#f87171' : '#38bdf8'}
+                strokeOpacity={0.85}
+                strokeWidth={1.6}
+              />
+              {/* Inner composition safety frame */}
+              <rect
+                x={20}
+                y={12}
+                width={280}
+                height={156}
+                fill="none"
+                stroke={theme === 'red' ? '#fca5a5' : '#bae6fd'}
+                strokeOpacity={0.45}
+                strokeWidth={0.8}
+                strokeDasharray="4 4"
+              />
+              {/* Four crisp corner L-brackets */}
+              <path
+                d="M10 24 L10 8 L26 8 M294 8 L310 8 L310 24 M10 156 L10 172 L26 172 M294 172 L310 172 L310 156"
+                fill="none"
+                stroke={theme === 'red' ? '#f87171' : '#38bdf8'}
+                strokeOpacity={0.95}
+                strokeWidth={1.6}
+              />
+            </svg>
+          )}
+
+          {/* Center Alignment Crosshair Reticle Overlay (십자선) */}
+          {showCrosshair && (
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 320 180"
+              preserveAspectRatio="xMidYMid meet"
+              className="pointer-events-none absolute inset-0 w-full h-full z-[1]"
+            >
+              {/* Subtle dark contrast halo for bright Moon/Sun visibility */}
+              <g
+                fill="none"
+                stroke="rgba(0,0,0,0.65)"
+                strokeWidth={2}
+              >
+                <line x1={0} y1={90} x2={150} y2={90} />
+                <line x1={170} y1={90} x2={320} y2={90} />
+                <line x1={160} y1={0} x2={160} y2={80} />
+                <line x1={160} y1={100} x2={160} y2={180} />
+                <circle cx={160} cy={90} r={10} />
+              </g>
+              {/* Primary reticle lines & centering rings */}
+              <g
+                fill="none"
+                stroke={theme === 'red' ? '#f87171' : '#38bdf8'}
+                strokeOpacity={0.85}
+                strokeWidth={0.95}
+              >
+                <line x1={0} y1={90} x2={150} y2={90} />
+                <line x1={170} y1={90} x2={320} y2={90} />
+                <line x1={160} y1={0} x2={160} y2={80} />
+                <line x1={160} y1={100} x2={160} y2={180} />
+                {/* Fine tick marks along axes */}
+                <line x1={120} y1={87} x2={120} y2={93} strokeOpacity={0.65} />
+                <line x1={200} y1={87} x2={200} y2={93} strokeOpacity={0.65} />
+                <line x1={157} y1={50} x2={163} y2={50} strokeOpacity={0.65} />
+                <line x1={157} y1={130} x2={163} y2={130} strokeOpacity={0.65} />
+                <circle cx={160} cy={90} r={10} />
+                <circle cx={160} cy={90} r={28} strokeDasharray="3 3" strokeOpacity={0.55} />
+              </g>
+            </svg>
+          )}
+
+          {/* Double-click centering marker feedback */}
+          {clickTargetMarker && (
+            <div
+              key={clickTargetMarker.id}
+              aria-hidden="true"
+              className="pointer-events-none absolute z-[3] -translate-x-1/2 -translate-y-1/2"
+              style={{
+                left: `${clickTargetMarker.xPct}%`,
+                top: `${clickTargetMarker.yPct}%`,
+              }}
+            >
+              <div
+                className={`w-7 h-7 rounded-full border-2 animate-ping opacity-75 ${
+                  theme === 'red' ? 'border-red-400' : 'border-sky-400'
+                }`}
+              />
+              <div
+                className={`absolute inset-1.5 rounded-full border ${
+                  theme === 'red' ? 'border-red-300' : 'border-sky-300'
+                }`}
+              />
+            </div>
           )}
         </div>
 
