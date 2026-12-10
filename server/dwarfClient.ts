@@ -493,6 +493,8 @@ export class DwarfScopeManager extends EventEmitter {
   private realGotoTimer: NodeJS.Timeout | null = null;
   private realGotoStartedAt = 0;
   private realMotorPollCounter = 0;
+  /** Learned real/nominal joystick speed ratio per length tier (0.2 / 0.45 / 0.75). */
+  private joystickSpeedScale: [number, number, number] = [1, 1, 1];
   /** User's frame goal for the running live-stacking session (firmware resets its own count to 999). */
   private captureGoal: number | null = null;
   private captureAutoStopSent = false;
@@ -5212,20 +5214,48 @@ export class DwarfScopeManager extends EventEmitter {
     const angleDeg = ((Math.atan2(dyDeg, dxDeg) * 180) / Math.PI + 360) % 360;
     let length = 0.2;
     let degPerSec = 4.0;
+    let tier: 0 | 1 | 2 = 0;
     if (angDistDeg >= 4.0) {
       length = 0.75;
       degPerSec = 15.0;
+      tier = 2;
     } else if (angDistDeg >= 1.0) {
       length = 0.45;
       degPerSec = 9.0;
+      tier = 1;
     }
-    const durationMs = Math.max(110, Math.min(3500, Math.round((angDistDeg / degPerSec) * 1000)));
+    // The joystick moves at an unknown real speed (firmware ramping, model, length); the
+    // nominal °/s above are guesses. Scale them by what earlier moves actually achieved.
+    const effDegPerSec = degPerSec * this.joystickSpeedScale[tier];
+    const durationMs = Math.max(110, Math.min(3500, Math.round((angDistDeg / effDegPerSec) * 1000)));
     this.pushLog(
       'info',
       `${channel === 'wide' ? '광각' : '망원'} 선택 지점 중심 이동 (${dxDeg >= 0 ? '+' : ''}${dxDeg.toFixed(1)}°, ${dyDeg >= 0 ? '+' : ''}${dyDeg.toFixed(1)}° · ${(durationMs / 1000).toFixed(2)}s)`
     );
 
-    const snap = await this.motorJoystick(angleDeg, length, durationMs);
+    const pitchBefore = this.state.pitchErrorCode === null ? this.state.pitchDeg : null;
+    let snap = await this.motorJoystick(angleDeg, length, durationMs);
+
+    // Closed loop on the pitch axis: pitch motor degrees are sky degrees, so the measured
+    // pitch change tells how far the vertical part of the move really went. Learn the speed
+    // and, if the move fell clearly short, finish it with one corrective pulse.
+    const pitchAfter = this.state.pitchErrorCode === null ? this.state.pitchDeg : null;
+    if (pitchBefore !== null && pitchAfter !== null && Math.abs(dyDeg) >= 0.3 && Math.abs(dyDeg) >= Math.abs(dxDeg) * 0.5) {
+      const ratio = Math.abs(pitchAfter - pitchBefore) / Math.abs(dyDeg);
+      if (ratio > 0.2 && ratio < 3) {
+        const prevScale = this.joystickSpeedScale[tier];
+        this.joystickSpeedScale[tier] = Math.max(0.2, Math.min(4, prevScale * (0.5 + 0.5 * ratio)));
+        const remainingDeg = (1 - ratio) * angDistDeg;
+        if (ratio < 0.8 && remainingDeg >= 0.15) {
+          const corrMs = Math.max(
+            110,
+            Math.min(3500, Math.round((remainingDeg / (degPerSec * prevScale * ratio)) * 1000))
+          );
+          this.pushLog('info', `중심 이동 보정: 남은 ${remainingDeg.toFixed(2)}° 추가 이동 (${(corrMs / 1000).toFixed(2)}s)`);
+          snap = await this.motorJoystick(angleDeg, length, corrMs);
+        }
+      }
+    }
     if (this.state.isSynced && this.state.rotationDeg === null && this.virtualPointingAzDeg !== null) {
       if (!this.state.rotationLocked) {
         this.virtualPointingAzDeg = wrapDeg360(this.virtualPointingAzDeg + deltaAzDeg);
@@ -5723,16 +5753,14 @@ export class DwarfScopeManager extends EventEmitter {
           }
 
           if (this.isRtspPrimaryModel()) {
-            // 2. Wake Tele (11010) or Wide (11020) live pipeline on DWARF mini / DWARF 3
-            await this.callCommand(
-              MODULE_ID.ASTRO,
-              channel === 'wide' ? DWARF_CMD.ASTRO_WIDE_GO_LIVE : DWARF_CMD.ASTRO_GO_LIVE,
-              Buffer.alloc(0),
-              3000
-            ).catch(() => undefined);
-            await this.delay(100);
+            // No GO_LIVE here. Tele GO_LIVE (11010) and Wide GO_LIVE (11020) switch the scope's
+            // live pipeline, so waking one camera this way dropped the other camera's stream;
+            // the monitor's recovery then woke the other one, and the two kept flipping
+            // (endless tele <-> wide switching). They also interrupt a running capture.
+            // dwarfium's openDevicePreview() only sends enterCamera + preview quality and uses
+            // GO_LIVE solely for an explicit "return to live" when the camera is idle.
 
-            // 3. Activate V3 live preview stream (10050 Tele / 12036 Wide, level = 1)
+            // 2. Activate V3 live preview stream (10050 Tele / 12036 Wide, level = 1)
             await this.callCommand(
               channel === 'wide' ? MODULE_ID.CAMERA_WIDE : MODULE_ID.CAMERA_TELE,
               channel === 'wide'

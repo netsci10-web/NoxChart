@@ -63,6 +63,23 @@ function releaseImageRequest(img: HTMLImageElement): void {
   }
 }
 
+/** Grab the frame currently shown by an <img> (same-origin MJPEG/snapshot) as a data URL. */
+function captureImageFrame(img: HTMLImageElement | null): string | null {
+  if (!img || !img.complete || img.naturalWidth < 2 || img.naturalHeight < 2) return null;
+  try {
+    const scale = Math.min(1, 640 / img.naturalWidth);
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(2, Math.round(img.naturalWidth * scale));
+    canvas.height = Math.max(2, Math.round(img.naturalHeight * scale));
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL('image/jpeg', 0.8);
+  } catch {
+    return null;
+  }
+}
+
 /** Auto (non-manual) camera restarts per channel are limited to one per this window. */
 const AUTO_RESTART_COOLDOWN_MS = 15000;
 
@@ -99,7 +116,8 @@ export interface DwarfLiveMonitorViewProps {
     channel: 'tele' | 'wide' | 'both',
     silent?: boolean,
     applyParams?: boolean,
-    restart?: boolean
+    restart?: boolean,
+    wake?: boolean
   ) => Promise<boolean>;
   onSaveLiveSnapshot?: (channel: 'tele' | 'wide') => Promise<boolean>;
   onCenterByOffset?: (
@@ -232,6 +250,8 @@ export function DwarfLiveMonitorView({
       : null;
 
   const [feedMode, setFeedMode] = useState<'stream' | 'poll'>('stream');
+  // Last frame of the camera that is becoming Main, shown instantly while its stream connects.
+  const [swapPlaceholder, setSwapPlaceholder] = useState<string | null>(null);
   const [streamNonce, setStreamNonce] = useState(1);
   const [mainReady, setMainReady] = useState(false);
   const [mainReconnecting, setMainReconnecting] = useState(false);
@@ -291,7 +311,9 @@ export function DwarfLiveMonitorView({
       const now = Date.now();
       if (now - lastAutoRestartAtRef.current[targetChannel] < AUTO_RESTART_COOLDOWN_MS) return;
       lastAutoRestartAtRef.current[targetChannel] = now;
-      await onOpenCameraStream(targetChannel, true, false, true).catch(() => false);
+      // wake=false: restart only NoxChart's FFmpeg reader. Sending wake commands for one
+      // camera disturbed the other camera's stream and the two recoveries kept flipping.
+      await onOpenCameraStream(targetChannel, true, false, true, false).catch(() => false);
     },
     [onOpenCameraStream, status.isSimulated]
   );
@@ -321,6 +343,7 @@ export function DwarfLiveMonitorView({
   useEffect(() => {
     if (!isConnected) {
       consecutiveErrorsRef.current = 0;
+      setSwapPlaceholder(null);
       setMainReady(false);
       setMainReconnecting(false);
       setAutoFallbackNotice(false);
@@ -543,7 +566,7 @@ export function DwarfLiveMonitorView({
     // Slight stagger on mount so Main camera establishes first
     timerId = window.setTimeout(() => {
       void loadNextPipFrame();
-    }, 350);
+    }, 60);
 
     return () => {
       cancelled = true;
@@ -605,22 +628,31 @@ export function DwarfLiveMonitorView({
   const swapMainAndPip = useCallback(() => {
     const nextMain: 'tele' | 'wide' = mainChannel === 'tele' ? 'wide' : 'tele';
     consecutiveErrorsRef.current = 0;
+    // An automatic fall back to polling (after stream errors) shouldn't stick across swaps:
+    // try the faster continuous stream again for the new Main camera.
+    const nextMode: 'stream' | 'poll' =
+      autoFallbackNotice && !status.isSimulated ? 'stream' : effectiveMainMode;
+    if (nextMode !== effectiveMainMode) setFeedMode(nextMode);
     setAutoFallbackNotice(false);
-    // Keep existing PIP frame as instant placeholder while swapping so there is zero harsh flash
-    const prevMainPoll = mainPollUrl;
+    // Swap the last frames immediately so the switch is visible at once: the PIP frame becomes
+    // the Main placeholder and the current Main frame becomes the PIP image.
+    const prevMainFrame =
+      effectiveMainMode === 'poll' ? mainPollUrl : captureImageFrame(mainImgRef.current);
     const prevPip = pipUrl;
     if (controlledMainChannel === undefined) {
       setInternalMainChannel(nextMain);
     }
-    if (effectiveMainMode === 'poll') {
+    if (nextMode === 'poll') {
       setMainPollUrl(prevPip);
       setMainReady(Boolean(prevPip));
+      setSwapPlaceholder(null);
     } else {
+      setSwapPlaceholder(prevPip);
       setMainReady(false);
       setMainReconnecting(true);
     }
-    setPipUrl(prevMainPoll);
-    setPipReady(Boolean(prevMainPoll));
+    setPipUrl(prevMainFrame);
+    setPipReady(Boolean(prevMainFrame));
     if (retryTimerRef.current !== null) {
       window.clearTimeout(retryTimerRef.current);
       retryTimerRef.current = null;
@@ -644,6 +676,7 @@ export function DwarfLiveMonitorView({
     mainPollUrl,
     pipUrl,
     effectiveMainMode,
+    autoFallbackNotice,
     isConnected,
     status.isSimulated,
     onOpenCameraStream,
@@ -966,6 +999,7 @@ export function DwarfLiveMonitorView({
                     // A released stale element "loads" the blank placeholder — ignore it.
                     if (e.currentTarget !== mainImgRef.current) return;
                     consecutiveErrorsRef.current = 0;
+                    setSwapPlaceholder(null);
                     setStreamDiagReason(null);
                     setMainReady(true);
                     setMainReconnecting(false);
@@ -983,8 +1017,20 @@ export function DwarfLiveMonitorView({
                 />
               )}
 
+              {!mainReady && swapPlaceholder && (
+                <img
+                  src={swapPlaceholder}
+                  alt=""
+                  aria-hidden="true"
+                  className="absolute inset-0 w-full h-full object-contain"
+                />
+              )}
               {!mainReady && (
-                <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-black/70 px-3 text-center">
+                <div
+                  className={`absolute inset-0 flex flex-col items-center justify-center gap-1.5 px-3 text-center ${
+                    swapPlaceholder ? 'bg-black/25' : 'bg-black/70'
+                  }`}
+                >
                   <Loader2 className="w-4 h-4 animate-spin text-sky-300" />
                   <span className={`${compact ? 'text-[10px]' : 'text-[11px]'} text-slate-200`}>
                     {mainChannel === 'tele' ? '망원' : '광각'} 카메라 스트림({streamPortHint}) 연결 중...
