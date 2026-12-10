@@ -43,6 +43,27 @@ function formatFilterShortLabel(filterKey?: string): string {
   return '천체';
 }
 
+// 1×1 transparent GIF. Pointing an <img>/Image() at it aborts the browser's pending request.
+const BLANK_IMAGE_SRC =
+  'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+
+/**
+ * Stop an image's network request. Chromium (and Electron) keep a multipart MJPEG request
+ * open after the <img> is removed from the DOM, and Image() polls keep loading after we stop
+ * waiting for them. Those leftovers fill the browser's 6-connections-per-host limit, after
+ * which every other /api/dwarf/* control request just waits in the queue.
+ */
+function releaseImageRequest(img: HTMLImageElement): void {
+  img.onload = null;
+  img.onerror = null;
+  if (img.src && img.src !== BLANK_IMAGE_SRC) {
+    img.src = BLANK_IMAGE_SRC;
+  }
+}
+
+/** Auto (non-manual) camera restarts per channel are limited to one per this window. */
+const AUTO_RESTART_COOLDOWN_MS = 15000;
+
 function formatClockHHMM(date: Date): string {
   const hh = String(date.getHours()).padStart(2, '0');
   const mm = String(date.getMinutes()).padStart(2, '0');
@@ -180,6 +201,8 @@ export function DwarfLiveMonitorView({
   const [streamDiagReason, setStreamDiagReason] = useState<string | null>(null);
 
   const consecutiveErrorsRef = useRef(0);
+  const mainImgRef = useRef<HTMLImageElement | null>(null);
+  const lastAutoRestartAtRef = useRef<{ tele: number; wide: number }>({ tele: 0, wide: 0 });
   const retryTimerRef = useRef<number | null>(null);
   const mainPollSeqRef = useRef(0);
   const pipPollSeqRef = useRef(0);
@@ -204,6 +227,27 @@ export function DwarfLiveMonitorView({
       // non-fatal diagnostic fetch
     }
   }, [isConnected, status.isSimulated]);
+
+  // Automatic recovery restarts. Main poll, PIP poll and the MJPEG error handler each used to
+  // restart on their own counters; a restart drops the channel's RTSP worker that the other
+  // view is reading, which caused more failures and more restarts (a restart storm). One
+  // shared cooldown per channel, and no exposure/gain re-apply on an automatic restart.
+  const autoRestartChannel = useCallback(
+    async (targetChannel: 'tele' | 'wide'): Promise<void> => {
+      if (!onOpenCameraStream || status.isSimulated) return;
+      const now = Date.now();
+      if (now - lastAutoRestartAtRef.current[targetChannel] < AUTO_RESTART_COOLDOWN_MS) return;
+      lastAutoRestartAtRef.current[targetChannel] = now;
+      await onOpenCameraStream(targetChannel, true, false, true).catch(() => false);
+    },
+    [onOpenCameraStream, status.isSimulated]
+  );
+
+  const attachMainImg = useCallback((el: HTMLImageElement | null) => {
+    const prev = mainImgRef.current;
+    if (prev && prev !== el) releaseImageRequest(prev);
+    mainImgRef.current = el;
+  }, []);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -304,6 +348,7 @@ export function DwarfLiveMonitorView({
     let cancelled = false;
     let timerId: number | null = null;
     let pollFailures = 0;
+    let inflight: HTMLImageElement | null = null;
 
     const loadNextMainFrame = async () => {
       if (cancelled || !mountedRef.current) return;
@@ -312,15 +357,17 @@ export function DwarfLiveMonitorView({
 
       await new Promise<void>((resolve) => {
         const img = new Image();
+        inflight = img;
         let finished = false;
         const done = () => {
           if (finished) return;
           finished = true;
+          if (inflight === img) inflight = null;
           resolve();
         };
         const guard = window.setTimeout(() => {
-          img.onload = null;
-          img.onerror = null;
+          releaseImageRequest(img);
+          if (!cancelled && mountedRef.current) pollFailures += 1;
           done();
         }, 15000);
 
@@ -351,8 +398,8 @@ export function DwarfLiveMonitorView({
       });
 
       if (cancelled || !mountedRef.current) return;
-      if (pollFailures > 0 && pollFailures % 3 === 0 && !status.isSimulated && onOpenCameraStream) {
-        await onOpenCameraStream(mainChannel, true, true, true).catch(() => false);
+      if (pollFailures > 0 && pollFailures % 3 === 0) {
+        await autoRestartChannel(mainChannel);
       }
       const nextDelay =
         pollFailures > 0
@@ -369,8 +416,9 @@ export function DwarfLiveMonitorView({
     return () => {
       cancelled = true;
       if (timerId !== null) window.clearTimeout(timerId);
+      if (inflight) releaseImageRequest(inflight);
     };
-  }, [isConnected, effectiveMainMode, mainChannel, status.isSimulated, onOpenCameraStream, fetchStreamDiag]);
+  }, [isConnected, effectiveMainMode, mainChannel, status.isSimulated, autoRestartChannel, fetchStreamDiag]);
 
   // Continuous lightweight flicker-free polling for PIP secondary camera
   useEffect(() => {
@@ -378,6 +426,7 @@ export function DwarfLiveMonitorView({
     let cancelled = false;
     let timerId: number | null = null;
     let pipFailures = 0;
+    let inflight: HTMLImageElement | null = null;
 
     const loadNextPipFrame = async () => {
       if (cancelled || !mountedRef.current) return;
@@ -386,15 +435,17 @@ export function DwarfLiveMonitorView({
 
       await new Promise<void>((resolve) => {
         const img = new Image();
+        inflight = img;
         let finished = false;
         const done = () => {
           if (finished) return;
           finished = true;
+          if (inflight === img) inflight = null;
           resolve();
         };
         const guard = window.setTimeout(() => {
-          img.onload = null;
-          img.onerror = null;
+          releaseImageRequest(img);
+          if (!cancelled && mountedRef.current) pipFailures += 1;
           done();
         }, 12000);
 
@@ -418,8 +469,8 @@ export function DwarfLiveMonitorView({
       });
 
       if (cancelled || !mountedRef.current) return;
-      if (pipFailures > 0 && pipFailures % 4 === 0 && !status.isSimulated && onOpenCameraStream) {
-        await onOpenCameraStream(pipChannel, true, true, true).catch(() => false);
+      if (pipFailures > 0 && pipFailures % 4 === 0) {
+        await autoRestartChannel(pipChannel);
       }
       const nextDelay =
         pipFailures > 0
@@ -440,8 +491,9 @@ export function DwarfLiveMonitorView({
     return () => {
       cancelled = true;
       if (timerId !== null) window.clearTimeout(timerId);
+      if (inflight) releaseImageRequest(inflight);
     };
-  }, [isConnected, showPip, pipChannel, status.isSimulated, onOpenCameraStream]);
+  }, [isConnected, showPip, pipChannel, status.isSimulated, autoRestartChannel]);
 
   // Instant simulator redraw on focus or stacking change
   useEffect(() => {
@@ -486,14 +538,12 @@ export function DwarfLiveMonitorView({
     retryTimerRef.current = window.setTimeout(async () => {
       retryTimerRef.current = null;
       if (!mountedRef.current || !isConnected) return;
-      if (onOpenCameraStream) {
-        await onOpenCameraStream(mainChannel, true, true, true).catch(() => false);
-      }
+      await autoRestartChannel(mainChannel);
       if (mountedRef.current) {
         setStreamNonce((n) => n + 1);
       }
     }, 1600);
-  }, [isConnected, effectiveMainMode, mainChannel, onOpenCameraStream, fetchStreamDiag]);
+  }, [isConnected, effectiveMainMode, mainChannel, autoRestartChannel, fetchStreamDiag]);
 
   const swapMainAndPip = useCallback(() => {
     const nextMain: 'tele' | 'wide' = mainChannel === 'tele' ? 'wide' : 'tele';
@@ -519,17 +569,17 @@ export function DwarfLiveMonitorView({
       retryTimerRef.current = null;
     }
 
-    const applyAndReconnect = async () => {
+    // The channel change itself remounts the Main stream <img> (its key includes the channel),
+    // so no extra nonce bump here — that used to open a second MJPEG request for the same
+    // channel right after the first one.
+    const notifyChannelChange = async () => {
       if (onMainChannelChange) {
         await Promise.resolve(onMainChannelChange(nextMain)).catch(() => undefined);
       } else if (isConnected && !status.isSimulated && onOpenCameraStream) {
-        await onOpenCameraStream(nextMain, true, true).catch(() => false);
-      }
-      if (mountedRef.current) {
-        setStreamNonce((n) => n + 1);
+        await onOpenCameraStream(nextMain, true, false).catch(() => false);
       }
     };
-    void applyAndReconnect();
+    void notifyChannelChange();
   }, [
     mainChannel,
     controlledMainChannel,
@@ -758,15 +808,26 @@ export function DwarfLiveMonitorView({
                       ? `${mainChannel}-mjpeg-${streamNonce}`
                       : `${mainChannel}-poll`
                   }
+                  ref={attachMainImg}
                   src={activeMainSrc}
                   alt={`DWARF ${mainChannel === 'tele' ? '망원' : '광각'} 메인 모니터`}
-                  onLoad={() => {
+                  onLoad={(e) => {
+                    // A released stale element "loads" the blank placeholder — ignore it.
+                    if (e.currentTarget !== mainImgRef.current) return;
                     consecutiveErrorsRef.current = 0;
                     setStreamDiagReason(null);
                     setMainReady(true);
                     setMainReconnecting(false);
                   }}
-                  onError={effectiveMainMode === 'stream' ? handleMainStreamError : undefined}
+                  onError={
+                    effectiveMainMode === 'stream'
+                      ? (e) => {
+                          // Ignore errors from a replaced (stale) stream element.
+                          if (e.currentTarget !== mainImgRef.current) return;
+                          handleMainStreamError();
+                        }
+                      : undefined
+                  }
                   className="w-full h-full object-contain"
                 />
               )}

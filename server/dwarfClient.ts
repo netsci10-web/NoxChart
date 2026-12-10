@@ -5562,6 +5562,13 @@ export class DwarfScopeManager extends EventEmitter {
       !forceReopen &&
       this.cameraOpenedAt[channel] > 0 &&
       Date.now() - this.cameraOpenedAt[channel] < 5000;
+    // A plain open (no restart, no params) for a channel already opened in this session is a
+    // no-op. Re-sending ENTER_CAMERA / GO_LIVE / preview quality on every Main↔PIP swap made
+    // the scope restart its encoders, which dropped both RTSP streams and started a
+    // reconnect → restart → drop loop.
+    if (!forceReopen && !applySavedParams && this.cameraOpenedAt[channel] > 0) {
+      return;
+    }
     if (recentlyOpened && !applySavedParams) {
       return;
     }
