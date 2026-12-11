@@ -252,7 +252,7 @@ export function DwarfManualFocusPad({
         >
           0
         </span>
-        <div className="relative flex-1 min-w-0 pt-4">
+        <div className="relative flex-1 min-w-0 pt-5">
           {displayPct !== null && activeDisplayPos !== null && (
             <div
               className={`absolute top-0 pointer-events-none ${
