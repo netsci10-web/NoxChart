@@ -10517,6 +10517,7 @@ export default function App() {
               onStopManualFocus={dwarf.stopManualFocus}
               onMoveFocusToPosition={dwarf.moveFocusToPosition}
               onSyncToTarget={dwarf.syncToTarget}
+              onSyncToHorizontal={dwarf.syncToHorizontal}
               onGotoTarget={dwarf.gotoTarget}
               onOneClickGotoTarget={dwarf.oneClickGotoTarget}
               onStopGoto={dwarf.stopGoto}

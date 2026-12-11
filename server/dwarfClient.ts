@@ -3758,6 +3758,41 @@ export class DwarfScopeManager extends EventEmitter {
     return this.getSnapshot();
   }
 
+  /**
+   * Set where the scope points now in horizontal coordinates (e.g. after leveling it and
+   * pointing it north). Works even when the firmware cannot report the rotation angle
+   * (-14520 / -14511): NoxChart then keeps an estimated azimuth from here on.
+   */
+  public async syncToHorizontal(params: {
+    azDeg: number;
+    altDeg: number;
+    lat?: number;
+    lon?: number;
+  }): Promise<DwarfTelemetrySnapshot> {
+    this.ensureConnected();
+    if (!Number.isFinite(params.azDeg) || !Number.isFinite(params.altDeg)) {
+      throw new DwarfValidationError('방위와 고도를 숫자로 입력해 주세요.');
+    }
+    if (params.altDeg < -10 || params.altDeg > 90) {
+      throw new DwarfValidationError('고도는 -10° ~ 90° 범위여야 합니다.');
+    }
+    if (typeof params.lat === 'number' && Number.isFinite(params.lat)) {
+      this.observerLat = Math.max(-90, Math.min(90, params.lat));
+    }
+    if (typeof params.lon === 'number' && Number.isFinite(params.lon)) {
+      this.observerLon = Math.max(-180, Math.min(180, params.lon));
+    }
+    const az = wrapDeg360(params.azDeg);
+    const alt = Math.max(-10, Math.min(89.9, params.altDeg));
+    const lst = getLstDeg(Date.now(), this.observerLon);
+    const eq = horizontalToEquatorialHours(alt, az, lst, this.observerLat);
+    return this.syncToCoordinates({
+      name: `수동 각도 (방위 ${az.toFixed(1)}°, 고도 ${alt.toFixed(1)}°)`,
+      raHours: eq.raHours,
+      decDeg: eq.decDeg,
+    });
+  }
+
   public async syncToCoordinates(params: {
     name: string;
     raHours: number;

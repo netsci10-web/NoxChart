@@ -4624,6 +4624,21 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
     }
   });
 
+  app.post('/api/dwarf/sync-horizontal', dwarfJson, async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as { azDeg?: unknown; altDeg?: unknown; lat?: unknown; lon?: unknown };
+      const status = await dwarfScopeManager.syncToHorizontal({
+        azDeg: Number(body.azDeg),
+        altDeg: Number(body.altDeg),
+        lat: body.lat !== undefined ? Number(body.lat) : undefined,
+        lon: body.lon !== undefined ? Number(body.lon) : undefined,
+      });
+      res.json({ ok: true, status });
+    } catch (err) {
+      handleDwarfRouteError(res, err);
+    }
+  });
+
   app.post('/api/dwarf/handover', async (_req, res) => {
     try {
       abortDwarfStreamChannel('both');

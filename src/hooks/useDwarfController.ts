@@ -1229,6 +1229,25 @@ export function useDwarfController(
     [callApi]
   );
 
+  /** Tell NoxChart where the scope points now (azimuth / altitude), e.g. leveled and facing north. */
+  const syncToHorizontal = useCallback(
+    async (azDeg: number, altDeg: number): Promise<boolean> => {
+      const ctx = connectContextRef.current;
+      const res = await callApi('sync', '/api/dwarf/sync-horizontal', {
+        method: 'POST',
+        body: JSON.stringify({ azDeg, altDeg, lat: ctx?.lat, lon: ctx?.lon }),
+      });
+      if (res?.ok) {
+        setActionNotice({
+          type: 'ok',
+          text: `현재 방향을 방위 ${azDeg.toFixed(1)}° · 고도 ${altDeg.toFixed(1)}°로 설정했습니다.`,
+        });
+      }
+      return Boolean(res?.ok);
+    },
+    [callApi]
+  );
+
   const handoverConsole = useCallback(async (_target: 'modal' | 'floating'): Promise<void> => {
     focusNextCmdRef.current = null;
     joystickNextCmdRef.current = null;
@@ -2245,6 +2264,7 @@ export function useDwarfController(
     stopManualFocus,
     moveFocusToPosition,
     syncToTarget,
+    syncToHorizontal,
     handoverConsole,
     gotoTarget,
     oneClickGotoTarget,

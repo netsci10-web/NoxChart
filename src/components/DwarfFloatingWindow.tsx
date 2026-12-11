@@ -45,6 +45,7 @@ import type {
   DwarfGeneralSubMode,
   DwarfShootingModeKey,
 } from '../hooks/useDwarfController';
+import { DwarfAngleSetPanel } from './DwarfAngleSetPanel';
 import { DwarfJoystickPad } from './DwarfJoystickPad';
 import { DwarfLiveMonitorView } from './DwarfLiveMonitorView';
 import { DwarfManualFocusPad } from './DwarfManualFocusPad';
@@ -172,6 +173,15 @@ export function DwarfFloatingWindow({
     };
   }, [selected, observer]);
 
+  // Estimated direction the scope points at (from the synced / GoTo pointing), used when the
+  // rotation motor cannot report its angle.
+  const scopeHz = useMemo(() => {
+    if (status.pointingRaHours === null || status.pointingDecDeg === null) return null;
+    if (!status.isSynced && status.pointingSource !== 'goto') return null;
+    const lst = getLSTDeg(Date.now(), observer.lon);
+    return equatorialToHorizontal(status.pointingRaHours * 15, status.pointingDecDeg, lst, observer.lat);
+  }, [status.pointingRaHours, status.pointingDecDeg, status.isSynced, status.pointingSource, observer.lat, observer.lon]);
+
   // Clamp dragged position within viewport on resize
   useEffect(() => {
     if (!open || !pos) return;
@@ -295,6 +305,8 @@ export function DwarfFloatingWindow({
   const rotationShortText =
     status.rotationDeg !== null
       ? `${status.rotationDeg.toFixed(0)}°`
+      : scopeHz
+      ? `~${scopeHz.azDeg.toFixed(0)}°`
       : status.rotationLocked
       ? '잠김'
       : status.rotationErrorCode === -14511
@@ -1245,6 +1257,15 @@ export function DwarfFloatingWindow({
                     onStopStream={dwarf.stopJoystick}
                     onEmergencyStop={() => dwarf.motorAction('stop').then(() => undefined)}
                   />
+                  <div className={`pt-2 border-t ${ui.divider}`}>
+                    <DwarfAngleSetPanel
+                      theme={theme}
+                      busy={Boolean(busyAction)}
+                      currentAzDeg={scopeHz?.azDeg ?? null}
+                      currentAltDeg={scopeHz?.altDeg ?? null}
+                      onSet={dwarf.syncToHorizontal}
+                    />
+                  </div>
                 </div>
               </FloatingSection>
             </>
