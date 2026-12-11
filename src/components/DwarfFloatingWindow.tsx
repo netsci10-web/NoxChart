@@ -368,6 +368,19 @@ export function DwarfFloatingWindow({
           </div>
 
           <div className="flex items-center gap-1 shrink-0">
+            {(isConnected || status.connectionState === 'error' || status.connectionState === 'occupied') && (
+              <button
+                type="button"
+                onClick={() => setShowDeviceMenu((v) => !v)}
+                aria-expanded={showDeviceMenu}
+                title="장치 연결·전원 관리 (다시 연결 · 연결 해제 · 재부팅 · 전원 끄기)"
+                aria-label="장치 관리"
+                className={`p-1.5 border cursor-pointer ${showDeviceMenu ? act : ui.buttonIdle}`}
+                style={{ borderRadius: '6px' }}
+              >
+                <Power className="w-3.5 h-3.5" />
+              </button>
+            )}
             {isConnected && onToggleDwarfScopeLock && (
               <button
                 type="button"
@@ -455,6 +468,115 @@ export function DwarfFloatingWindow({
           </div>
         )}
       </div>
+
+      {/* Top device connection / power drawer (toggled from header Power icon) */}
+      {(showDeviceMenu || (isConnected && confirmPowerAction)) &&
+        (isConnected || status.connectionState === 'error' || status.connectionState === 'occupied') && (
+          <div className={`px-2.5 py-2 border-b space-y-1.5 ${ui.panelMuted} ${ui.border}`}>
+            {showDeviceMenu && (
+              <div className={isConnected ? 'grid grid-cols-4 gap-1' : 'grid grid-cols-1'}>
+                <IconTile
+                  ui={ui}
+                  act={act}
+                  icon={<RotateCcw className={`w-3.5 h-3.5 ${busyAction === 'reconnect' ? 'animate-spin' : ''}`} />}
+                  label={busyAction === 'reconnect' ? '재연결 중' : '다시 연결'}
+                  title="응답이 없거나 오류가 났을 때 연결을 끊고 새로 연결"
+                  disabled={deviceBusy}
+                  onClick={() => void dwarf.reconnect()}
+                />
+                {isConnected && (
+                  <>
+                    <IconTile
+                      ui={ui}
+                      act={act}
+                      icon={<WifiOff className="w-3.5 h-3.5" />}
+                      label="연결 해제"
+                      title="망원경 연결 해제"
+                      disabled={deviceBusy}
+                      onClick={() => void dwarf.disconnect()}
+                    />
+                    <IconTile
+                      ui={ui}
+                      act={act}
+                      icon={<RefreshCw className={`w-3.5 h-3.5 ${busyAction === 'reboot' ? 'animate-spin' : ''}`} />}
+                      label={busyAction === 'reboot' ? '재부팅 중' : '재부팅'}
+                      title="망원경을 재부팅합니다 (한 번 더 확인)"
+                      active={confirmPowerAction === 'reboot'}
+                      disabled={deviceBusy}
+                      onClick={() => setConfirmPowerAction((prev) => (prev === 'reboot' ? null : 'reboot'))}
+                    />
+                    <IconTile
+                      ui={ui}
+                      act={act}
+                      icon={<Power className="w-3.5 h-3.5" />}
+                      label={busyAction === 'shutdown' ? '종료 중' : '전원 끄기'}
+                      title="망원경 전원을 끕니다 (한 번 더 확인)"
+                      active={confirmPowerAction === 'shutdown'}
+                      disabled={deviceBusy}
+                      onClick={() => setConfirmPowerAction((prev) => (prev === 'shutdown' ? null : 'shutdown'))}
+                    />
+                  </>
+                )}
+              </div>
+            )}
+
+            {isConnected && confirmPowerAction && (
+              <div
+                className={`px-2.5 py-2 border flex items-center justify-between gap-2 text-[10px] ${
+                  confirmPowerAction === 'shutdown'
+                    ? theme === 'red'
+                      ? 'bg-red-950/60 border-red-700/60 text-red-200'
+                      : theme === 'white'
+                      ? 'bg-red-50 border-red-400 text-red-900'
+                      : 'bg-red-500/12 border-red-500/45 text-red-200'
+                    : theme === 'red'
+                    ? 'bg-amber-950/50 border-amber-700/50 text-amber-200'
+                    : theme === 'white'
+                    ? 'bg-amber-50 border-amber-400 text-amber-950'
+                    : 'bg-amber-500/12 border-amber-500/45 text-amber-200'
+                }`}
+                style={{ borderRadius: '6px' }}
+              >
+                <span className="leading-snug">
+                  {confirmPowerAction === 'reboot'
+                    ? '망원경을 재부팅할까요? 현재 연결이 끊어집니다.'
+                    : '망원경 전원을 끌까요? 다시 켜려면 본체 버튼을 눌러야 합니다.'}
+                </span>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    disabled={busyAction === 'reboot' || busyAction === 'shutdown'}
+                    onClick={() => {
+                      const action = confirmPowerAction;
+                      setConfirmPowerAction(null);
+                      if (action === 'reboot') {
+                        void dwarf.rebootDevice();
+                      } else {
+                        void dwarf.shutdownDevice();
+                      }
+                    }}
+                    className={`px-2 py-1 border text-[10px] font-semibold cursor-pointer disabled:opacity-45 whitespace-nowrap ${
+                      confirmPowerAction === 'shutdown'
+                        ? 'bg-red-600/80 border-red-400/70 text-white hover:bg-red-600'
+                        : 'bg-amber-600/80 border-amber-400/70 text-white hover:bg-amber-600'
+                    }`}
+                    style={{ borderRadius: '5px' }}
+                  >
+                    {confirmPowerAction === 'reboot' ? '재부팅' : '전원 끄기'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmPowerAction(null)}
+                    className={`px-2 py-1 border text-[10px] font-medium cursor-pointer whitespace-nowrap ${ui.buttonIdle}`}
+                    style={{ borderRadius: '5px' }}
+                  >
+                    취소
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
 
       {/* Collapsed: one-line summary only */}
       {collapsed && !isConnected && (
@@ -1172,154 +1294,18 @@ export function DwarfFloatingWindow({
             </>
           )}
 
-          {/* Footer: save folder · device menu */}
-          <div className="pt-0.5 space-y-1.5">
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() => void dwarf.openFolderPicker()}
-                title={dwarf.photoSaveDir ? `사진 저장 위치: ${dwarf.photoSaveDir} (클릭하여 변경)` : '사진 저장 위치 지정'}
-                className={`flex-1 min-w-0 px-2 py-1 border text-[10px] font-medium flex items-center gap-1 cursor-pointer ${ui.buttonIdle}`}
-                style={{ borderRadius: '6px' }}
-              >
-                <FolderOpen className="w-3 h-3 shrink-0" />
-                <span className="truncate">{dwarf.photoSaveDir ? dwarf.photoSaveDir : '사진 저장 폴더 지정'}</span>
-              </button>
-              {(isConnected || status.connectionState === 'error' || status.connectionState === 'occupied') && (
-                <button
-                  type="button"
-                  onClick={() => setShowDeviceMenu((v) => !v)}
-                  aria-expanded={showDeviceMenu}
-                  className={`px-2 py-1 border text-[10px] font-medium flex items-center gap-1 cursor-pointer whitespace-nowrap ${
-                    showDeviceMenu ? act : ui.buttonIdle
-                  }`}
-                  style={{ borderRadius: '6px' }}
-                >
-                  <Power className="w-3 h-3" />
-                  <span>장치</span>
-                  {showDeviceMenu ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
-                </button>
-              )}
-            </div>
-
-            {showDeviceMenu &&
-              (isConnected || status.connectionState === 'error' || status.connectionState === 'occupied') && (
-                <div className="grid grid-cols-2 gap-1">
-                  <button
-                    type="button"
-                    disabled={deviceBusy}
-                    onClick={() => void dwarf.reconnect()}
-                    title="응답이 없거나 오류가 났을 때 연결을 끊고 새로 연결"
-                    className={`px-2 py-1 border text-[10px] font-medium flex items-center justify-center gap-1 cursor-pointer disabled:opacity-45 ${ui.buttonIdle}`}
-                    style={{ borderRadius: '6px' }}
-                  >
-                    <RotateCcw className={`w-3 h-3 ${busyAction === 'reconnect' ? 'animate-spin' : ''}`} />
-                    <span>{busyAction === 'reconnect' ? '재연결 중' : '다시 연결'}</span>
-                  </button>
-                  {isConnected && (
-                    <>
-                      <button
-                        type="button"
-                        disabled={deviceBusy}
-                        onClick={() => void dwarf.disconnect()}
-                        className={`px-2 py-1 border text-[10px] font-medium flex items-center justify-center gap-1 cursor-pointer disabled:opacity-45 ${ui.buttonIdle}`}
-                        style={{ borderRadius: '6px' }}
-                      >
-                        <WifiOff className="w-3 h-3" />
-                        <span>연결 해제</span>
-                      </button>
-                      <button
-                        type="button"
-                        disabled={deviceBusy}
-                        onClick={() => setConfirmPowerAction((prev) => (prev === 'reboot' ? null : 'reboot'))}
-                        title="망원경을 재부팅합니다 (한 번 더 확인)"
-                        className={`px-2 py-1 border text-[10px] font-medium flex items-center justify-center gap-1 cursor-pointer disabled:opacity-45 ${
-                          confirmPowerAction === 'reboot' ? act : ui.buttonIdle
-                        }`}
-                        style={{ borderRadius: '6px' }}
-                      >
-                        <RefreshCw className={`w-3 h-3 ${busyAction === 'reboot' ? 'animate-spin' : ''}`} />
-                        <span>{busyAction === 'reboot' ? '재부팅 중' : '재부팅'}</span>
-                      </button>
-                      <button
-                        type="button"
-                        disabled={deviceBusy}
-                        onClick={() => setConfirmPowerAction((prev) => (prev === 'shutdown' ? null : 'shutdown'))}
-                        title="망원경 전원을 끕니다 (한 번 더 확인)"
-                        className={`px-2 py-1 border text-[10px] font-medium flex items-center justify-center gap-1 cursor-pointer disabled:opacity-45 ${
-                          confirmPowerAction === 'shutdown'
-                            ? theme === 'red'
-                              ? 'bg-red-900/50 border-red-500/70 text-red-100'
-                              : theme === 'white'
-                              ? 'bg-red-100 border-red-500 text-red-900'
-                              : 'bg-red-500/20 border-red-500/60 text-red-200'
-                            : ui.buttonIdle
-                        }`}
-                        style={{ borderRadius: '6px' }}
-                      >
-                        <Power className="w-3 h-3" />
-                        <span>{busyAction === 'shutdown' ? '종료 중' : '전원 끄기'}</span>
-                      </button>
-                    </>
-                  )}
-                </div>
-              )}
-
-            {isConnected && confirmPowerAction && (
-              <div
-                className={`px-2.5 py-2 border flex items-center justify-between gap-2 text-[10px] ${
-                  confirmPowerAction === 'shutdown'
-                    ? theme === 'red'
-                      ? 'bg-red-950/60 border-red-700/60 text-red-200'
-                      : theme === 'white'
-                      ? 'bg-red-50 border-red-400 text-red-900'
-                      : 'bg-red-500/12 border-red-500/45 text-red-200'
-                    : theme === 'red'
-                    ? 'bg-amber-950/50 border-amber-700/50 text-amber-200'
-                    : theme === 'white'
-                    ? 'bg-amber-50 border-amber-400 text-amber-950'
-                    : 'bg-amber-500/12 border-amber-500/45 text-amber-200'
-                }`}
-                style={{ borderRadius: '6px' }}
-              >
-                <span className="leading-snug">
-                  {confirmPowerAction === 'reboot'
-                    ? '망원경을 재부팅할까요? 현재 연결이 끊어집니다.'
-                    : '망원경 전원을 끌까요? 다시 켜려면 본체 버튼을 눌러야 합니다.'}
-                </span>
-                <div className="flex items-center gap-1 shrink-0">
-                  <button
-                    type="button"
-                    disabled={busyAction === 'reboot' || busyAction === 'shutdown'}
-                    onClick={() => {
-                      const action = confirmPowerAction;
-                      setConfirmPowerAction(null);
-                      if (action === 'reboot') {
-                        void dwarf.rebootDevice();
-                      } else {
-                        void dwarf.shutdownDevice();
-                      }
-                    }}
-                    className={`px-2 py-1 border text-[10px] font-semibold cursor-pointer disabled:opacity-45 whitespace-nowrap ${
-                      confirmPowerAction === 'shutdown'
-                        ? 'bg-red-600/80 border-red-400/70 text-white hover:bg-red-600'
-                        : 'bg-amber-600/80 border-amber-400/70 text-white hover:bg-amber-600'
-                    }`}
-                    style={{ borderRadius: '5px' }}
-                  >
-                    {confirmPowerAction === 'reboot' ? '재부팅' : '전원 끄기'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmPowerAction(null)}
-                    className={`px-2 py-1 border text-[10px] font-medium cursor-pointer whitespace-nowrap ${ui.buttonIdle}`}
-                    style={{ borderRadius: '5px' }}
-                  >
-                    취소
-                  </button>
-                </div>
-              </div>
-            )}
+          {/* Footer: save folder */}
+          <div className="pt-0.5">
+            <button
+              type="button"
+              onClick={() => void dwarf.openFolderPicker()}
+              title={dwarf.photoSaveDir ? `사진 저장 위치: ${dwarf.photoSaveDir} (클릭하여 변경)` : '사진 저장 위치 지정'}
+              className={`w-full min-w-0 px-2 py-1 border text-[10px] font-medium flex items-center gap-1 cursor-pointer ${ui.buttonIdle}`}
+              style={{ borderRadius: '6px' }}
+            >
+              <FolderOpen className="w-3 h-3 shrink-0" />
+              <span className="truncate">{dwarf.photoSaveDir ? dwarf.photoSaveDir : '사진 저장 폴더 지정'}</span>
+            </button>
           </div>
         </div>
       )}

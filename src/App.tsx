@@ -9670,16 +9670,17 @@ export default function App() {
           <button
             type="button"
             onClick={() => {
-              if (dwarf.status.connectionState === 'connected') {
-                setDwarfHudOpen((o) => !o);
+              if (dwarfModalOpen) {
+                handleCloseDwarfModal();
+                setDwarfHudOpen(true);
               } else {
-                handleOpenDwarfModal();
+                setDwarfHudOpen((o) => !o);
               }
             }}
             title={
               dwarf.status.connectionState === 'connected'
-                ? `DWARF 연결됨 (${dwarf.status.modelName || 'DWARF'} · ${dwarf.status.host}) — 클릭하여 화면 제어창 토글`
-                : 'DWARF mini / DWARF 3 스마트 망원경 직접 제어 콘솔 열기'
+                ? `DWARF 연결됨 (${dwarf.status.modelName || 'DWARF'} · ${dwarf.status.host}) — 클릭하여 작은 제어창 열기/닫기`
+                : 'DWARF 작은 제어창 열기/닫기 (큰 창은 상단의 상세 제어 화면 열기로 이동)'
             }
             aria-label="DWARF 스마트 망원경 제어"
             aria-pressed={
