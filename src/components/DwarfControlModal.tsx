@@ -61,6 +61,7 @@ import type {
   DwarfShootingModeKey,
   DwarfTelemetrySnapshot,
 } from '../hooks/useDwarfController';
+import { DwarfAngleSetPanel } from './DwarfAngleSetPanel';
 import { DwarfJoystickPad } from './DwarfJoystickPad';
 import { DwarfLiveMonitorView } from './DwarfLiveMonitorView';
 import { DwarfManualFocusPad } from './DwarfManualFocusPad';
@@ -144,6 +145,7 @@ export interface DwarfControlModalProps {
   onStartManualFocus?: (direction: 'near' | 'far', speed?: number) => Promise<void>;
   onStopManualFocus?: () => Promise<void>;
   onMoveFocusToPosition?: (targetPosition: number) => Promise<boolean>;
+  onSyncToHorizontal?: (azDeg: number, altDeg: number) => Promise<boolean>;
   onSyncToTarget?: (payload: {
     name: string;
     raHours: number;
@@ -277,6 +279,7 @@ export function DwarfControlModal({
   onStartManualFocus,
   onStopManualFocus,
   onMoveFocusToPosition,
+  onSyncToHorizontal,
   onSyncToTarget,
   onGotoTarget,
   onOneClickGotoTarget,
@@ -325,6 +328,14 @@ export function DwarfControlModal({
   const ui = getUiTheme(theme);
   const act = getNightActiveClass(theme);
   const [showConnDetails, setShowConnDetails] = useState(false);
+  // Estimated direction the scope points at (from the synced / GoTo pointing), used when the
+  // rotation motor cannot report its angle.
+  const scopeHz = useMemo(() => {
+    if (status.pointingRaHours === null || status.pointingDecDeg === null) return null;
+    if (!status.isSynced && status.pointingSource !== 'goto') return null;
+    const lst = getLSTDeg(Date.now(), observer.lon);
+    return equatorialToHorizontal(status.pointingRaHours * 15, status.pointingDecDeg, lst, observer.lat);
+  }, [status.pointingRaHours, status.pointingDecDeg, status.isSynced, status.pointingSource, observer.lat, observer.lon]);
   const [activeTab, setActiveTab] = useState<'goto' | 'capture' | 'motor' | 'dark'>('capture');
   const [paramLensTab, setParamLensTab] = useState<'tele' | 'wide'>('tele');
   const [hostLabelInput, setHostLabelInput] = useState('');
@@ -1245,6 +1256,8 @@ export function DwarfControlModal({
               <div className={`mt-0.5 font-mono text-[13px] font-bold tabular-nums ${ui.textPrimary}`}>
                 {status.rotationDeg !== null
                   ? `${status.rotationDeg.toFixed(1)}°`
+                  : scopeHz
+                  ? `약 ${scopeHz.azDeg.toFixed(0)}°`
                   : status.rotationLocked
                   ? '잠김(EQ)'
                   : status.rotationErrorCode === -14511
@@ -2942,6 +2955,21 @@ export function DwarfControlModal({
           {/* Tab 3: Motor & Joystick */}
           {activeTab === 'motor' && (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {onSyncToHorizontal && (
+                <div
+                  className={`sm:col-span-2 p-2.5 border ${ui.panelMuted} ${ui.border}`}
+                  style={{ borderRadius: '6px' }}
+                >
+                  <DwarfAngleSetPanel
+                    theme={theme}
+                    disabled={!isConnected}
+                    busy={Boolean(busyAction)}
+                    currentAzDeg={scopeHz?.azDeg ?? null}
+                    currentAltDeg={scopeHz?.altDeg ?? null}
+                    onSet={onSyncToHorizontal}
+                  />
+                </div>
+              )}
               <div
                 className={`p-2.5 border space-y-2 ${ui.panelMuted} ${ui.border}`}
                 style={{ borderRadius: '6px' }}
