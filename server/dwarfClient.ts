@@ -5262,6 +5262,30 @@ export class DwarfScopeManager extends EventEmitter {
     this.emitStatus();
   }
 
+  /**
+   * Sky altitude the scope points at, for converting a sideways offset into an azimuth turn.
+   * The raw pitch motor angle is NOT the altitude on V3 models (DWARF 3: about 82.5° at the
+   * horizon and 172.5° at the zenith; DWARF mini unknown), and reading it as altitude made a
+   * pitch of ~100° look like 80° altitude — so centering turned 2–3× too far sideways.
+   * Use the pointing NoxChart tracks (after a sync / GoTo); otherwise a typical 35°.
+   */
+  private estimateSkyAltitudeDeg(): number {
+    const { pointingRaHours, pointingDecDeg } = this.state;
+    const pointingKnown =
+      pointingRaHours !== null &&
+      pointingDecDeg !== null &&
+      (this.state.isSynced || this.state.pointingSource === 'goto' || this.state.trackingState === 1);
+    if (pointingKnown) {
+      const lst = getLstDeg(Date.now(), this.observerLon);
+      return equatorialHoursToHorizontal(pointingRaHours!, pointingDecDeg!, lst, this.observerLat).altDeg;
+    }
+    if (this.virtualPointingAltDeg !== null) return this.virtualPointingAltDeg;
+    if (this.model.key === 'dwarf3' && this.state.pitchDeg !== null && this.state.pitchErrorCode === null) {
+      return Math.max(-5, Math.min(89.5, this.state.pitchDeg - 82.5));
+    }
+    return 35;
+  }
+
   public async centerByViewOffset(params: {
     channel: 'wide' | 'tele';
     normX: number;
@@ -5296,11 +5320,9 @@ export class DwarfScopeManager extends EventEmitter {
     this.activeJoystickVector = null;
     this.stopJoystickTimer();
 
-    const curAltDeg =
-      this.state.pitchDeg !== null
-        ? pitchToAltitudeDeg(this.state.pitchDeg)
-        : this.virtualPointingAltDeg ?? 35;
-    const cosAlt = Math.max(0.3, Math.cos((Math.max(0, Math.min(80, curAltDeg)) * Math.PI) / 180));
+    const curAltDeg = this.estimateSkyAltitudeDeg();
+    // cos(alt) floor 0.5 (alt 60°): a wrong altitude must not turn a click into a huge slew.
+    const cosAlt = Math.max(0.5, Math.cos((Math.max(0, Math.min(80, curAltDeg)) * Math.PI) / 180));
     const deltaAzDeg = dxDeg / cosAlt;
 
     if (this.simMode) {
