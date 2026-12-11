@@ -153,9 +153,10 @@ function parseCoordinateQuery(raw: string): { raDeg: number; decDeg: number } | 
   const s = raw.trim();
   if (!s) return null;
 
-  // Format: "05h 35m 17s -05° 23' 28"" or "5 35 -5 23"
+  // Formats: "05h 35m 17s -05° 23' 28"", "5 35 -5 23", "05h35m -05°", "5시 35분 -5도 23분",
+  // "05:35:17 -05:23:28", "12h 30m +12.5", "5h35.3m -5°23'" (seconds / arc-minutes optional).
   const hmsDms =
-    /^(\d{1,2})\s*[h시:\s]\s*(\d{1,2})(?:\s*[m분:\s]\s*(\d{1,2}(?:\.\d+)?)\s*s?)?\s*[,/\s]+\s*([+-]?\d{1,2})\s*[°d도:\s]\s*(\d{1,2})(?:\s*['′분:\s]\s*(\d{1,2}(?:\.\d+)?)\s*["″]?)?$/i.exec(
+    /^(\d{1,2})\s*[h시:\s]\s*(\d{1,2}(?:\.\d+)?)\s*(?:[m분'′:]\s*)?(?:(\d{1,2}(?:\.\d+)?)\s*[s초"″]?)?\s*[,/\s]+\s*([+-]?\d{1,2}(?:\.\d+)?)\s*(?:[°d도:]\s*)?(?:(\d{1,2})\s*(?:['′분:]\s*)?(?:(\d{1,2}(?:\.\d+)?)\s*["″초]?)?)?$/i.exec(
       s
     );
   if (hmsDms) {
@@ -164,10 +165,10 @@ function parseCoordinateQuery(raw: string): { raDeg: number; decDeg: number } | 
     const rs = hmsDms[3] ? Number(hmsDms[3]) : 0;
     const decStr = hmsDms[4];
     const ddAbs = Math.abs(Number(decStr));
-    const dm = Number(hmsDms[5]);
+    const dm = hmsDms[5] ? Number(hmsDms[5]) : 0;
     const ds = hmsDms[6] ? Number(hmsDms[6]) : 0;
     const sign = decStr.startsWith('-') ? -1 : 1;
-    if (rh >= 0 && rh < 24 && rm >= 0 && rm < 60 && ddAbs <= 90 && dm >= 0 && dm < 60) {
+    if (rh >= 0 && rh < 24 && rm >= 0 && rm < 60 && rs < 60 && ddAbs <= 90 && dm >= 0 && dm < 60 && ds < 60) {
       const raDeg = (rh + rm / 60 + rs / 3600) * 15;
       const decDeg = sign * (ddAbs + dm / 60 + ds / 3600);
       if (Math.abs(decDeg) <= 90) return { raDeg, decDeg };
@@ -347,6 +348,15 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
     }
   };
 
+  // The quick-explore window can close while the NGC/IC list asked the catalog loader for its
+  // extra deep-sky data; release that request when the window goes away.
+  const onSearchActiveChangeRef = useRef(onSearchActiveChange);
+  onSearchActiveChangeRef.current = onSearchActiveChange;
+  useEffect(() => {
+    if (!isModal) return;
+    return () => onSearchActiveChangeRef.current(false);
+  }, [isModal]);
+
   useEffect(() => {
     if (!autoFocusInput) return;
     const raf = window.requestAnimationFrame(() => {
@@ -382,7 +392,7 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
 
   // Live full-sky Hipparcos fallback lookup
   useEffect(() => {
-    const trimmed = query.trim();
+    const trimmed = cleanQuery;
     const compact = trimmed.replace(/\s+/g, '').toLowerCase();
     const hipMatch = /^(?:hip)?(\d{2,6})$/.exec(compact);
     const isHipQuery =
@@ -416,7 +426,7 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
 
   // Live server-cache + Gaia DR3 TAP fallback lookup
   useEffect(() => {
-    const trimmed = query.trim();
+    const trimmed = cleanQuery;
     const compact = trimmed.replace(/\s+/g, '').toLowerCase();
     const isGaiaQuery =
       (exploreCategory === 'all' || exploreCategory === 'star') &&
@@ -473,8 +483,33 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
     }
   }, [query, exploreCategory, starFilter, exploreSort, exploreSortDir]);
 
-  const obsTimeMs = observer.timestampMs;
+  // The chart clock ticks every 250 ms in live time. Altitudes / planet positions in these
+  // lists only need ~15 s resolution (0.06° of sky rotation), and recomputing every search and
+  // sort four times a second made typing and scrolling stutter while the panel was open.
+  const obsTimeMs = Math.floor(observer.timestampMs / 15000) * 15000;
   const lstDeg = getLSTDeg(obsTimeMs, observer.lon);
+
+  // Altitude lookups for sorting: comparators used to convert each object twice per compare
+  // (O(n log n) trig). Cache per time bucket.
+  const altOf = useMemo(() => {
+    const cache = new Map<string, number>();
+    return (raDeg: number, decDeg: number): number => {
+      const key = `${raDeg}|${decDeg}`;
+      let v = cache.get(key);
+      if (v === undefined) {
+        v = equatorialToHorizontal(raDeg, decDeg, lstDeg, observer.lat).altDeg;
+        if (cache.size > 200000) cache.clear();
+        cache.set(key, v);
+      }
+      return v;
+    };
+  }, [lstDeg, observer.lat]);
+
+  // Searches only depend on the chart view in "현재창" (viewport) mode or the star viewport
+  // browse; elsewhere a pan must not re-run the whole catalog search.
+  const isViewportQuery = /^(?:현재\s*(?:창|화면|시야))/.test(cleanQuery.toLowerCase());
+  const searchView =
+    isViewportQuery || (exploreCategory === 'star' && starFilter === 'viewport') ? view : null;
 
   const conLookupByAbbr = useMemo(() => {
     const map = new Map<string, { koName: string; name: string; abbr: string }>();
@@ -543,7 +578,7 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
   }, [catalogs.dsosBright]);
 
   const filteredMessier = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = cleanQuery.toLowerCase();
     const qCompact = q.replace(/\s+/g, '');
     const scored: { item: (typeof messierList)[number]; score: number; num: number }[] = [];
     for (const d of messierList) {
@@ -586,8 +621,8 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
         return a.num - b.num;
       }
       if (exploreSort === 'alt') {
-        const altA = equatorialToHorizontal(a.item.ra, a.item.dec, lstDeg, observer.lat).altDeg;
-        const altB = equatorialToHorizontal(b.item.ra, b.item.dec, lstDeg, observer.lat).altDeg;
+        const altA = altOf(a.item.ra, a.item.dec);
+        const altB = altOf(b.item.ra, b.item.dec);
         const cmp = altA - altB;
         if (cmp !== 0) return cmp * dir;
         return a.num - b.num;
@@ -595,10 +630,10 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
       return b.score - a.score || a.num - b.num;
     });
     return scored.map((s) => s.item);
-  }, [messierList, query, exploreSort, exploreSortDir, conLookupByAbbr, lstDeg, observer.lat, nameLang]);
+  }, [messierList, query, exploreSort, exploreSortDir, conLookupByAbbr, lstDeg, observer.lat, altOf, nameLang]);
 
   const filteredCaldwell = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = cleanQuery.toLowerCase();
     const qCompact = q.replace(/\s+/g, '');
     const scored: { item: (typeof catalogs.caldwell)[number]; score: number }[] = [];
     for (const c of catalogs.caldwell) {
@@ -646,8 +681,8 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
         return a.item.caldwellNumber - b.item.caldwellNumber;
       }
       if (exploreSort === 'alt') {
-        const altA = equatorialToHorizontal(a.item.ra, a.item.dec, lstDeg, observer.lat).altDeg;
-        const altB = equatorialToHorizontal(b.item.ra, b.item.dec, lstDeg, observer.lat).altDeg;
+        const altA = altOf(a.item.ra, a.item.dec);
+        const altB = altOf(b.item.ra, b.item.dec);
         const cmp = altA - altB;
         if (cmp !== 0) return cmp * dir;
         return a.item.caldwellNumber - b.item.caldwellNumber;
@@ -655,7 +690,7 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
       return b.score - a.score || a.item.caldwellNumber - b.item.caldwellNumber;
     });
     return scored.map((s) => s.item);
-  }, [catalogs.caldwell, query, exploreSort, exploreSortDir, conLookupByAbbr, lstDeg, observer.lat, nameLang]);
+  }, [catalogs.caldwell, query, exploreSort, exploreSortDir, conLookupByAbbr, lstDeg, observer.lat, altOf, nameLang]);
 
   const ngcIcList = useMemo(() => {
     if (exploreCategory !== 'ngcic') return [];
@@ -757,7 +792,7 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
         ? ngcIcList
         : ngcIcList.filter((item) => item.catalog === ngcIcFilter);
 
-    const q = query.trim().toLowerCase();
+    const q = cleanQuery.toLowerCase();
     const qCompact = q.replace(/\s+/g, '');
     const scored: { item: (typeof pool)[number]; score: number }[] = [];
     for (const item of pool) {
@@ -814,10 +849,8 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
         return a.item.displayId.localeCompare(b.item.displayId, 'en', { numeric: true });
       }
       if (exploreSort === 'alt') {
-        const altA = equatorialToHorizontal(a.item.dso.ra, a.item.dso.dec, lstDeg, observer.lat)
-          .altDeg;
-        const altB = equatorialToHorizontal(b.item.dso.ra, b.item.dso.dec, lstDeg, observer.lat)
-          .altDeg;
+        const altA = altOf(a.item.dso.ra, a.item.dso.dec);
+        const altB = altOf(b.item.dso.ra, b.item.dso.dec);
         const cmp = altA - altB;
         if (cmp !== 0) return cmp * dir;
         return a.item.dso.mag - b.item.dso.mag;
@@ -837,6 +870,7 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
     exploreSortDir,
     conLookupByAbbr,
     lstDeg,
+    altOf,
     observer.lat,
     nameLang,
   ]);
@@ -854,7 +888,7 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
       if (b.group !== 'comet') continue;
       total++;
       const altDeg = needAlt
-        ? equatorialToHorizontal(b.ra, b.dec, lstDeg, observer.lat).altDeg
+        ? altOf(b.ra, b.dec)
         : undefined;
       if (isCometVisibleByFilter(b, layers, altDeg)) {
         visible++;
@@ -868,11 +902,12 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
     layers.cometHideBelowHorizon,
     layers.cometHideNearSun,
     lstDeg,
+    altOf,
     observer.lat,
   ]);
 
   const filteredSolarExploreTools = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = cleanQuery.toLowerCase();
     if (!q) return SOLAR_EXPLORE_TOOLS;
     return SOLAR_EXPLORE_TOOLS.filter((item) =>
       `${item.title} ${item.subtitle} ${item.categoryLabel} ${item.keywords}`
@@ -883,7 +918,7 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
 
   const filteredSolar = useMemo(() => {
     if (solarGroupFilter === 'explore') return [];
-    const q = query.trim().toLowerCase();
+    const q = cleanQuery.toLowerCase();
     const needCometAlt = layers.cometHideBelowHorizon ?? false;
     const matched = solarBodies.filter((b) => {
       if (solarGroupFilter === 'planet' && b.group !== 'planet' && b.group !== 'star') {
@@ -898,7 +933,7 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
       }
       if (b.group === 'comet') {
         const altDeg = needCometAlt
-          ? equatorialToHorizontal(b.ra, b.dec, lstDeg, observer.lat).altDeg
+          ? altOf(b.ra, b.dec)
           : undefined;
         if (!isCometVisibleByFilter(b, layers, altDeg)) {
           return false;
@@ -932,8 +967,8 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
       if (exploreSort === 'mag') {
         return (a.mag - b.mag) * dir;
       }
-      const altA = equatorialToHorizontal(a.ra, a.dec, lstDeg, observer.lat).altDeg;
-      const altB = equatorialToHorizontal(b.ra, b.dec, lstDeg, observer.lat).altDeg;
+      const altA = altOf(a.ra, a.dec);
+      const altB = altOf(b.ra, b.dec);
       return (altA - altB) * dir;
     });
   }, [
@@ -943,6 +978,7 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
     exploreSort,
     exploreSortDir,
     lstDeg,
+    altOf,
     observer.lat,
     layers.cometObservableOnly,
     layers.cometMaxMag,
@@ -963,7 +999,7 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
   );
 
   const filteredConstellations = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = cleanQuery.toLowerCase();
     const matched = !q
       ? sortedConstellations
       : sortedConstellations.filter((c) =>
@@ -984,13 +1020,13 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
         return (a.ra - b.ra) * dir;
       }
       if (exploreSort === 'alt') {
-        const altA = equatorialToHorizontal(a.ra, a.dec, lstDeg, observer.lat).altDeg;
-        const altB = equatorialToHorizontal(b.ra, b.dec, lstDeg, observer.lat).altDeg;
+        const altA = altOf(a.ra, a.dec);
+        const altB = altOf(b.ra, b.dec);
         return (altA - altB) * dir;
       }
       return a.abbr.localeCompare(b.abbr, 'en') * dir;
     });
-  }, [sortedConstellations, query, exploreSort, exploreSortDir, lstDeg, observer.lat, nameLang]);
+  }, [sortedConstellations, query, exploreSort, exploreSortDir, lstDeg, observer.lat, altOf, nameLang]);
 
   const allSearchResults = useMemo(() => {
     if (exploreCategory !== 'all') {
@@ -1149,8 +1185,8 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
           return a.star.mag - b.star.mag;
         }
         if (exploreSort === 'alt') {
-          const altA = equatorialToHorizontal(a.star.ra, a.star.dec, lstDeg, observer.lat).altDeg;
-          const altB = equatorialToHorizontal(b.star.ra, b.star.dec, lstDeg, observer.lat).altDeg;
+          const altA = altOf(a.star.ra, a.star.dec);
+          const altB = altOf(b.star.ra, b.star.dec);
           if (altA !== altB) return (altA - altB) * dir;
           return a.star.mag - b.star.mag;
         }
@@ -1288,7 +1324,7 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
     };
     if (catalogs.localStarCount > 0 || localStarState.totalStars > 0) {
       const localHits = searchLocalStarCatalogs(
-        query,
+        cleanQuery,
         { raHours: view.ra, decDeg: view.dec },
         35
       );
@@ -1309,7 +1345,7 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
       }
     }
 
-    const loadedGaiaHits = searchLoadedGaiaStars(query, catalogs.gaiaStars, 35);
+    const loadedGaiaHits = searchLoadedGaiaStars(cleanQuery, catalogs.gaiaStars, 35);
     const gaiaDigitsClean = qCompact.replace(/^gaia(?:dr3)?/i, '');
     for (const star of loadedGaiaHits) {
       if (seenStarKeys.has(getUniqueStarKey(star))) continue;
@@ -1656,7 +1692,7 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
           : item.kind === 'double'
           ? item.sys.dec
           : item.dso.dec;
-      return equatorialToHorizontal(ra, dec, lstDeg, observer.lat).altDeg;
+      return altOf(ra, dec);
     };
 
     results.sort((a, b) => {
@@ -1736,8 +1772,9 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
     catalogs.localStarRevision,
     localStarState.totalStars,
     localStarState.revision,
-    view,
+    searchView,
     lstDeg,
+    altOf,
     observer.lat,
     layers.magOffset,
     viewportResultLimit,
@@ -1764,7 +1801,7 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
       };
     }
 
-    const q = query.trim().toLowerCase();
+    const q = cleanQuery.toLowerCase();
     const qCompact = q.replace(/\s+/g, '');
     const viewportMatch = /^(?:현재\s*(?:창|화면|시야))(?:\s+(.*))?$/.exec(q);
     const useViewport = starFilter === 'viewport' || Boolean(viewportMatch);
@@ -1799,8 +1836,8 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
           return starDisplayName(a.star).localeCompare(starDisplayName(b.star), 'ko');
         }
         if (exploreSort === 'alt') {
-          const altA = equatorialToHorizontal(a.star.ra, a.star.dec, lstDeg, observer.lat).altDeg;
-          const altB = equatorialToHorizontal(b.star.ra, b.star.dec, lstDeg, observer.lat).altDeg;
+          const altA = altOf(a.star.ra, a.star.dec);
+          const altB = altOf(b.star.ra, b.star.dec);
           if (altA !== altB) return (altA - altB) * dir;
           return a.star.mag - b.star.mag;
         }
@@ -2143,7 +2180,7 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
         }
       }
 
-      const loadedGaiaHits = searchLoadedGaiaStars(query, catalogs.gaiaStars, 40);
+      const loadedGaiaHits = searchLoadedGaiaStars(cleanQuery, catalogs.gaiaStars, 40);
       const gaiaDigitsClean = qCompact.replace(/^gaia(?:dr3)?/i, '');
       for (const star of loadedGaiaHits) {
         if (seenKeys.has(getUniqueStarKey(star))) continue;
@@ -2251,8 +2288,9 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
     catalogs.supernovae,
     localStarState.totalStars,
     localStarState.revision,
-    view,
+    searchView,
     lstDeg,
+    altOf,
     observer.lat,
     layers.magOffset,
     viewportResultLimit,
@@ -2277,11 +2315,14 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
   const jumpToDso = (dso: DeepSkyObject) => {
     setActiveConAbbr(null);
     onUnlockCenter?.();
+    // Make sure the object is drawn (a hidden DSO layer left the jump showing an empty field).
+    onChangeLayers((p) => (p.showDso ? p : { ...p, showDso: true }));
+    const majAxArcmin = Number.isFinite(dso.majAx) && dso.majAx > 0 ? dso.majAx : 0;
     onChangeView((p) => ({
       ...p,
       ra: ((dso.ra / 15) % 24 + 24) % 24,
       dec: dso.dec,
-      fsz: Math.max(2.5, Math.min(20, (dso.majAx / 60) * 6)),
+      fsz: Math.max(2.5, Math.min(20, (majAxArcmin / 60) * 6)),
     }));
     onSelect({ kind: 'dso', data: dso });
     onAfterJump?.();
@@ -2395,7 +2436,8 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
       ...p,
       ra: ((sys.ra / 15) % 24 + 24) % 24,
       dec: sys.dec,
-      fsz: Math.max(0.18, Math.min(8, (sys.sep / 3600) * 140)),
+      fsz:
+        Number.isFinite(sys.sep) && sys.sep > 0 ? Math.max(0.18, Math.min(8, (sys.sep / 3600) * 140)) : 2,
     }));
     onSelect({ kind: 'double', data: sys });
     onAfterJump?.();
@@ -3556,7 +3598,7 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
           <>
             <div className={`flex items-center justify-between px-0.5 text-[9.5px] tracking-[-0.05em] ${ui.textMuted}`}>
               <span>
-                {query.trim()
+                {cleanQuery
                   ? `NGC/IC 검색 ${filteredNgcIc.totalMatches.toLocaleString()}건`
                   : `NGC/IC ${filteredNgcIc.totalMatches.toLocaleString()}개 · 밝기순`}
               </span>
