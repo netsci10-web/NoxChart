@@ -133,6 +133,31 @@ export function DwarfManualFocusPad({
   };
 
   const isPhysicallyMoving = focusMoving || steppingBusy || holdingDir !== null;
+
+  // When a move ends — finished, stopped half-way, or a hold released — show where the focuser
+  // really is: the target box takes the current position. The scope's last position report
+  // can arrive just after the stop, so keep following it for a moment.
+  const wasMovingRef = useRef(false);
+  const followPositionUntilRef = useRef(0);
+  useEffect(() => {
+    if (wasMovingRef.current && !isPhysicallyMoving) {
+      followPositionUntilRef.current = Date.now() + 2500;
+      if (focusPosition !== null && !sliderDraggingRef.current) {
+        setTargetPosInput(String(focusPosition));
+      }
+    }
+    wasMovingRef.current = isPhysicallyMoving;
+  }, [isPhysicallyMoving, focusPosition]);
+  useEffect(() => {
+    if (
+      focusPosition !== null &&
+      !isPhysicallyMoving &&
+      !sliderDraggingRef.current &&
+      Date.now() < followPositionUntilRef.current
+    ) {
+      setTargetPosInput(String(focusPosition));
+    }
+  }, [focusPosition, isPhysicallyMoving]);
   const maxBarScale = focusPosition !== null && focusPosition > 1000 ? 5000 : 1000;
   const canSlide = Boolean(onMoveToFocusPosition) && !disabled && !isPhysicallyMoving;
 
@@ -474,6 +499,9 @@ export function DwarfManualFocusPad({
               onClick={() => {
                 activeHoldRef.current = null;
                 setHoldingDir(null);
+                sliderDraggingRef.current = false;
+                dragPreviewPosRef.current = null;
+                setDragPreviewPos(null);
                 void onStopContinuousFocus();
               }}
               title="초점 이동 정지"
@@ -528,6 +556,9 @@ export function DwarfManualFocusPad({
               onClick={() => {
                 activeHoldRef.current = null;
                 setHoldingDir(null);
+                sliderDraggingRef.current = false;
+                dragPreviewPosRef.current = null;
+                setDragPreviewPos(null);
                 void onStopContinuousFocus();
               }}
               className={`px-1.5 py-0.5 border font-semibold flex items-center gap-0.5 cursor-pointer ${act}`}
