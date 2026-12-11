@@ -5649,6 +5649,7 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
 
     const httpCandidates = dwarfScopeManager.getStreamCandidateUrls(channel);
     const rtspCandidates = dwarfScopeManager.getRtspCandidateUrls(channel);
+    dwarfRtspHub.setFrameIntervalMs(channel, dwarfScopeManager.getFrameIntervalMs(channel));
     const preferRtsp = dwarfScopeManager.shouldPreferRtsp(channel);
     const dynamicTimeoutMs = dwarfScopeManager.getStreamTimeoutMs(channel);
     const requestController = new AbortController();
@@ -5727,7 +5728,7 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
         channel,
         rtspCandidates,
         sendFrame,
-        Math.min(12000, Math.max(7000, dynamicTimeoutMs)),
+        Math.min(45000, Math.max(7000, dynamicTimeoutMs)),
         requestController.signal
       );
       if (!sub) return false;
@@ -5879,6 +5880,7 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
 
       const httpCandidates = dwarfScopeManager.getStreamCandidateUrls(channel);
       const rtspCandidates = dwarfScopeManager.getRtspCandidateUrls(channel);
+    dwarfRtspHub.setFrameIntervalMs(channel, dwarfScopeManager.getFrameIntervalMs(channel));
       const preferRtsp = dwarfScopeManager.shouldPreferRtsp(channel);
       const snapTimeoutMs = dwarfScopeManager.getStreamTimeoutMs(channel);
 
@@ -5901,7 +5903,7 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
           host,
           channel,
           rtspCandidates,
-          Math.min(11000, Math.max(6500, snapTimeoutMs)),
+          Math.min(30000, Math.max(6500, snapTimeoutMs)),
           requestController.signal
         );
         return cap?.jpeg ?? null;
@@ -6064,6 +6066,7 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
         // Use the same transport order as the live monitor and reuse the running RTSP worker.
         const tryRtsp = async (): Promise<Buffer | null> => {
           const rtspCandidates = dwarfScopeManager.getRtspCandidateUrls(channel);
+    dwarfRtspHub.setFrameIntervalMs(channel, dwarfScopeManager.getFrameIntervalMs(channel));
           if (!snap.host || rtspCandidates.length === 0 || !dwarfRtspHub.isFfmpegAvailable()) return null;
           const cap = await dwarfRtspHub.captureSnapshot(snap.host, channel, rtspCandidates, 9000);
           return cap?.jpeg ?? null;
