@@ -5781,12 +5781,23 @@ export class DwarfScopeManager extends EventEmitter {
 
     // Current DWARF firmware (DWARF II / 3 / mini): POST :8082/album/list/mediaInfos, files served
     // from the plain web server on port 80 at their filePath (dwarfii_api HTTP_API.md).
+    let albumFailure = '';
     try {
-      const items = await this.fetchAlbumMediaInfos(host);
-      if (items) return items;
-    } catch {
-      // fall back to older endpoint guesses below
+      const result = await this.fetchAlbumMediaInfos(host);
+      if (Array.isArray(result)) {
+        this.pushLog('info', `망원경 앨범 목록: ${result.length}건 (album/list/mediaInfos)`);
+        return result;
+      }
+      albumFailure = result.reason;
+    } catch (err) {
+      albumFailure =
+        err instanceof Error && err.name === 'AbortError'
+          ? '응답 시간 초과'
+          : err instanceof Error
+          ? err.message
+          : '알 수 없는 오류';
     }
+    this.pushLog('warn', `망원경 앨범 목록을 읽지 못했습니다 (album/list/mediaInfos): ${albumFailure}`);
 
     const candidateEndpoints = ['/getMediaList', '/album/list', '/media/list', '/getAlbumList'];
     for (const ep of candidateEndpoints) {
@@ -5850,9 +5861,12 @@ export class DwarfScopeManager extends EventEmitter {
     return [];
   }
 
-  private async fetchAlbumMediaInfos(host: string): Promise<DwarfAlbumItem[] | null> {
+  private async fetchAlbumMediaInfos(
+    host: string
+  ): Promise<DwarfAlbumItem[] | { reason: string }> {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 8000);
+    // A full album (every photo, video and stack) can take a while to list over the scope's Wi-Fi.
+    const timer = setTimeout(() => controller.abort(), 20000);
     try {
       const resp = await fetch(`http://${host}:${API_PORT}/album/list/mediaInfos`, {
         method: 'POST',
@@ -5860,13 +5874,37 @@ export class DwarfScopeManager extends EventEmitter {
         body: JSON.stringify({ mediaTypeList: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] }),
         signal: controller.signal,
       });
-      if (!resp.ok) return null;
-      const json = (await resp.json()) as { code?: number; data?: unknown };
-      if (!Array.isArray(json?.data)) return null;
+      if (!resp.ok) return { reason: `HTTP ${resp.status}` };
+      const text = await resp.text();
+      let json: { code?: number; data?: unknown; list?: unknown } & Record<string, unknown>;
+      try {
+        json = JSON.parse(text);
+      } catch {
+        return { reason: `JSON이 아닌 응답: ${text.slice(0, 80)}` };
+      }
+      if (typeof json.code === 'number' && json.code !== 0) {
+        return { reason: `망원경 응답 코드 ${json.code}` };
+      }
+      // Firmware versions differ: the list may be data itself or data.list / data.mediaInfos.
+      const dataObj = json.data && typeof json.data === 'object' ? (json.data as Record<string, unknown>) : null;
+      const rawList: unknown[] | null = Array.isArray(json.data)
+        ? json.data
+        : dataObj && Array.isArray(dataObj.list)
+        ? (dataObj.list as unknown[])
+        : dataObj && Array.isArray(dataObj.mediaInfos)
+        ? (dataObj.mediaInfos as unknown[])
+        : dataObj && Array.isArray(dataObj.mediaInfoList)
+        ? (dataObj.mediaInfoList as unknown[])
+        : Array.isArray(json.list)
+        ? (json.list as unknown[])
+        : json.data === null || json.data === undefined
+        ? []
+        : null;
+      if (!rawList) return { reason: `알 수 없는 응답 형식: ${text.slice(0, 80)}` };
       const fileUrl = (p: string) =>
         p.startsWith('http') ? p : `http://${host}${p.startsWith('/') ? '' : '/'}${encodeURI(p)}`;
       const items: DwarfAlbumItem[] = [];
-      json.data.forEach((raw, i) => {
+      rawList.forEach((raw, i) => {
         const row = raw as Record<string, unknown>;
         if (!row || typeof row !== 'object') return;
         const filePath = typeof row.filePath === 'string' ? row.filePath.trim() : '';
