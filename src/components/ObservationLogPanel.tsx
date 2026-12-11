@@ -1,6 +1,10 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
+  ArrowUpDown,
   BookOpen,
+  Eye,
+  Filter,
+  SortAsc,
   Calendar,
   CheckCircle2,
   ChevronDown,
@@ -44,6 +48,9 @@ import {
 } from '../utils/observationLogStorage';
 import { getUiTheme } from '../utils/themeClasses';
 import { useConfirmDialog } from './ConfirmDialog';
+import { IconTile } from './DwarfIconTile';
+import { MetaChip } from './MetaChip';
+import { getNightActiveClass } from '../utils/themeClasses';
 
 interface ObservationLogPanelProps {
   theme: ThemeMode;
@@ -54,7 +61,8 @@ interface ObservationLogPanelProps {
   savedSites: SavedObservingSite[];
   store: ObservationLogStoreState;
   onSaveLog: (entry: ObservationLogEntry) => void;
-  onDeleteLog: (logId: string) => void;
+  /** Confirms with the user itself; resolves true when the entry was removed. */
+  onDeleteLog: (logId: string) => void | boolean | Promise<boolean>;
   onToggleObservedStatus: (
     meta: {
       objectId: string;
@@ -112,6 +120,7 @@ export function ObservationLogPanel({
   onReorderLogs,
 }: ObservationLogPanelProps) {
   const ui = getUiTheme(theme);
+  const act = getNightActiveClass(theme);
   const confirmDialog = useConfirmDialog();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -238,6 +247,19 @@ export function ObservationLogPanel({
     showNotice(existing ? '관측기록을 수정했습니다.' : `‘${trimmedName}’ 관측기록을 저장했습니다.`);
   };
 
+  // Custom (typed-in) targets are stored at RA/Dec 0,0 — never "jump" there.
+  const hasUsableCoord = (o: { objectId: string; raDeg: number; decDeg: number }) =>
+    Number.isFinite(o.raDeg) &&
+    Number.isFinite(o.decDeg) &&
+    (o.raDeg !== 0 || o.decDeg !== 0 || !o.objectId.startsWith('custom_'));
+
+  const handleDeleteLog = async (log: ObservationLogEntry) => {
+    const removed = await onDeleteLog(log.id);
+    if (removed === false) return;
+    // Close the editor if it was open on the deleted entry (saving would resurrect it).
+    setDraft((cur) => (cur && cur.id === log.id ? null : cur));
+  };
+
   const uniqueLocations = useMemo(() => {
     const set = new Set<string>();
     for (const l of store.logs) {
@@ -308,12 +330,13 @@ export function ObservationLogPanel({
     const baseOrder =
       sortBy === 'custom'
         ? store.logs.map((l) => l.id)
-        : [
-            ...filteredLogs.map((l) => l.id),
-            ...store.logs
-              .map((l) => l.id)
-              .filter((id) => !filteredLogs.some((fl) => fl.id === id)),
-          ];
+        : (() => {
+            const shown = new Set(filteredLogs.map((l) => l.id));
+            return [
+              ...filteredLogs.map((l) => l.id),
+              ...store.logs.map((l) => l.id).filter((id) => !shown.has(id)),
+            ];
+          })();
     const fromIdx = baseOrder.indexOf(fromId);
     const toIdx = baseOrder.indexOf(toId);
     if (fromIdx < 0 || toIdx < 0) return;
@@ -392,95 +415,79 @@ export function ObservationLogPanel({
         style={{ borderRadius: '6px' }}
       >
         <div className="flex items-center justify-between gap-1.5">
-          <div className="min-w-0">
-            <div className={`font-semibold flex items-center gap-1 tracking-[-0.04em] ${ui.textPrimary}`}>
-              <BookOpen className="w-3.5 h-3.5 shrink-0" />
-              <span>나의 관측기록부</span>
-            </div>
-            <div className={`text-[9.5px] font-mono tabular-nums ${ui.textMuted}`}>
-              기록 {store.logs.length}건 · 관측 완료 {observedObjects.length}천체
-            </div>
+          <div className={`font-semibold flex items-center gap-1 tracking-[-0.04em] min-w-0 ${ui.textPrimary}`}>
+            <BookOpen className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">나의 관측기록부</span>
           </div>
-          <button
-            type="button"
+          <span className={`flex items-center gap-2 shrink-0 ${ui.textMuted}`}>
+            <MetaChip icon={<BookOpen className="w-2.5 h-2.5" />} title="관측기록 수">
+              {store.logs.length}
+            </MetaChip>
+            <MetaChip icon={<CheckCircle2 className="w-2.5 h-2.5" />} title="관측 완료 천체 수">
+              {observedObjects.length}
+            </MetaChip>
+          </span>
+        </div>
+
+        <div className="grid grid-cols-4 gap-1">
+          <IconTile
+            ui={ui}
+            act={act}
+            active={!draft}
+            icon={draft ? <X className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
+            label={draft ? '닫기' : '새 기록'}
+            title={draft ? '작성 창 닫기' : '선택한 천체로 새 관측기록 작성'}
             onClick={() => (draft ? setDraft(null) : openNewDraft())}
-            className={`px-2 py-1 border text-[10px] font-semibold tracking-[-0.05em] flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
-              draft ? ui.buttonIdle : ui.buttonActive
-            }`}
-            style={{ borderRadius: '4px' }}
-          >
-            {draft ? (
-              <>
-                <X className="w-3 h-3" />
-                <span>닫기</span>
-              </>
-            ) : (
-              <>
-                <Plus className="w-3 h-3" />
-                <span>새 기록</span>
-              </>
-            )}
-          </button>
-        </div>
-
-        {/* Backup & Import directly below 나의 관측기록부 */}
-        <div className={`pt-1.5 border-t ${ui.divider} grid grid-cols-3 gap-1`}>
-          <button
-            type="button"
-            onClick={() => downloadObservationLogsJson(store)}
+          />
+          <IconTile
+            ui={ui}
+            act={act}
             disabled={store.logs.length === 0 && observedObjects.length === 0}
-            className={`py-1 px-1 border text-[9.5px] font-medium flex items-center justify-center gap-0.5 whitespace-nowrap disabled:opacity-40 cursor-pointer transition-colors ${ui.buttonSave}`}
-            style={{ borderRadius: '4px' }}
+            icon={<Download className="w-4 h-4" />}
+            label="백업"
             title="관측기록 및 관측여부를 JSON 파일로 백업"
-          >
-            <Download className="w-3 h-3 shrink-0" />
-            <span>JSON 백업</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            className={`py-1 px-1 border text-[9.5px] font-medium flex items-center justify-center gap-0.5 whitespace-nowrap cursor-pointer transition-colors ${ui.buttonLoad}`}
-            style={{ borderRadius: '4px' }}
+            onClick={() => downloadObservationLogsJson(store)}
+          />
+          <IconTile
+            ui={ui}
+            act={act}
+            icon={<Upload className="w-4 h-4" />}
+            label="불러오기"
             title="백업한 JSON 파일에서 관측기록 불러오기"
-          >
-            <Upload className="w-3 h-3 shrink-0" />
-            <span>불러오기</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => downloadObservationLogsCsv(store.logs)}
+            onClick={() => fileInputRef.current?.click()}
+          />
+          <IconTile
+            ui={ui}
+            act={act}
             disabled={store.logs.length === 0}
-            className={`py-1 px-1 border text-[9.5px] font-medium flex items-center justify-center gap-0.5 whitespace-nowrap disabled:opacity-40 cursor-pointer transition-colors ${ui.buttonSave}`}
-            style={{ borderRadius: '4px' }}
+            icon={<FileSpreadsheet className="w-4 h-4" />}
+            label="CSV"
             title="관측기록을 엑셀용 CSV로 저장"
-          >
-            <FileSpreadsheet className="w-3 h-3 shrink-0" />
-            <span>CSV 저장</span>
-          </button>
+            onClick={() => downloadObservationLogsCsv(store.logs)}
+          />
         </div>
 
-        {/* Sub-Tabs: 기록 목록 vs 관측 완료 천체 */}
         <div className="grid grid-cols-2 gap-1">
-          <button
-            type="button"
+          <IconTile
+            ui={ui}
+            act={act}
+            row
+            role="tab"
+            active={subTab === 'logs'}
+            icon={<BookOpen className="w-3.5 h-3.5" />}
+            label={`관측 기록 ${store.logs.length}`}
             onClick={() => setSubTab('logs')}
-            className={`py-1 px-1.5 border text-[10px] tracking-[-0.05em] font-semibold transition-colors ${
-              subTab === 'logs' ? ui.buttonActive : ui.buttonIdle
-            }`}
-            style={{ borderRadius: '4px' }}
-          >
-            관측 기록 ({store.logs.length})
-          </button>
-          <button
-            type="button"
+          />
+          <IconTile
+            ui={ui}
+            act={act}
+            row
+            role="tab"
+            active={subTab === 'observed'}
+            icon={<CheckCircle2 className="w-3.5 h-3.5" />}
+            label={`관측 완료 ${observedObjects.length}`}
             onClick={() => setSubTab('observed')}
-            className={`py-1 px-1.5 border text-[10px] tracking-[-0.05em] font-semibold transition-colors ${
-              subTab === 'observed' ? ui.buttonActive : ui.buttonIdle
-            }`}
-            style={{ borderRadius: '4px' }}
-          >
-            관측 완료 ({observedObjects.length})
-          </button>
+          />
         </div>
       </div>
 
@@ -769,48 +776,56 @@ export function ObservationLogPanel({
 
         {subTab === 'logs' && store.logs.length > 0 && (
           <div className="flex items-center gap-1">
-            <select
-              value={sortBy}
-              onChange={(e) =>
-                setSortBy(e.target.value as 'custom' | 'newest' | 'oldest' | 'rating' | 'name')
-              }
-              aria-label="관측기록 정렬"
-              className={`flex-1 min-w-0 px-1.5 py-1 border text-[10px] ${ui.input}`}
-              style={{ borderRadius: '4px' }}
-            >
-              <option value="custom">사용자 지정순</option>
-              <option value="newest">최신 관측순</option>
-              <option value="oldest">오래된순</option>
-              <option value="rating">만족도순</option>
-              <option value="name">대상명순</option>
-            </select>
-            {uniqueLocations.length > 1 && (
+            <label className="relative flex-1 min-w-0">
+              <SortAsc className={`w-3 h-3 absolute left-1.5 top-1/2 -translate-y-1/2 pointer-events-none ${ui.textMuted}`} />
               <select
-                value={locationFilter}
-                onChange={(e) => setLocationFilter(e.target.value)}
-                aria-label="장소 필터"
-                className={`flex-1 min-w-0 px-1.5 py-1 border text-[10px] truncate ${ui.input}`}
+                value={sortBy}
+                onChange={(e) =>
+                  setSortBy(e.target.value as 'custom' | 'newest' | 'oldest' | 'rating' | 'name')
+                }
+                aria-label="관측기록 정렬"
+                className={`w-full pl-5 pr-1 py-1 border text-[10px] ${ui.input}`}
                 style={{ borderRadius: '4px' }}
               >
-                <option value="__all__">모든 장소 ({uniqueLocations.length})</option>
-                {uniqueLocations.map((loc) => (
-                  <option key={loc} value={loc}>
-                    {loc}
-                  </option>
-                ))}
+                <option value="custom">사용자 지정순</option>
+                <option value="newest">최신 관측순</option>
+                <option value="oldest">오래된순</option>
+                <option value="rating">만족도순</option>
+                <option value="name">대상명순</option>
               </select>
+            </label>
+            {uniqueLocations.length > 1 && (
+              <label className="relative flex-1 min-w-0">
+                <Filter className={`w-3 h-3 absolute left-1.5 top-1/2 -translate-y-1/2 pointer-events-none ${ui.textMuted}`} />
+                <select
+                  value={locationFilter}
+                  onChange={(e) => setLocationFilter(e.target.value)}
+                  aria-label="장소 필터"
+                  className={`w-full pl-5 pr-1 py-1 border text-[10px] truncate ${ui.input}`}
+                  style={{ borderRadius: '4px' }}
+                >
+                  <option value="__all__">모든 장소 ({uniqueLocations.length})</option>
+                  {uniqueLocations.map((loc) => (
+                    <option key={loc} value={loc}>
+                      {loc}
+                    </option>
+                  ))}
+                </select>
+              </label>
             )}
             {filteredLogs.length > 1 && (
               <button
                 type="button"
                 onClick={() => setReorderEditMode((v) => !v)}
-                title={reorderEditMode ? '순서 편집 종료' : '관측기록 순서 편집 (위/아래 이동)'}
-                className={`px-2 py-1 border text-[10px] font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                  reorderEditMode ? ui.buttonActive : ui.buttonIdle
+                title={reorderEditMode ? '순서 편집 종료' : '관측기록 순서 편집 (드래그 · 위/아래 이동)'}
+                aria-label="순서 편집"
+                aria-pressed={reorderEditMode}
+                className={`p-1.5 border shrink-0 transition-colors cursor-pointer ${
+                  reorderEditMode ? act : ui.buttonIdle
                 }`}
                 style={{ borderRadius: '4px' }}
               >
-                <span>{reorderEditMode ? '완료' : '편집'}</span>
+                <ArrowUpDown className="w-3 h-3" />
               </button>
             )}
           </div>
@@ -839,10 +854,8 @@ export function ObservationLogPanel({
             {filteredLogs.map((log, logIdx) => {
               const seeingTxt = getSeeingLabel(log.seeing);
               const transpTxt = getSeeingLabel(log.transparency);
-              const hasCoord =
-                Number.isFinite(log.raDeg) &&
-                Number.isFinite(log.decDeg) &&
-                (log.raDeg !== 0 || log.decDeg !== 0 || !log.objectId.startsWith('custom_'));
+              const hasCoord = hasUsableCoord(log);
+              const stars = Math.max(0, Math.min(5, Math.round(log.rating ?? 0)));
               const canReorderLog = reorderEditMode && filteredLogs.length > 1;
               return (
                 <div
@@ -874,7 +887,7 @@ export function ObservationLogPanel({
                     setDragLogId(null);
                     setDragOverLogId(null);
                   }}
-                  className={`border p-2 space-y-1.5 transition-colors ${ui.border} ${
+                  className={`border px-2 py-1.5 space-y-1.5 transition-colors ${ui.border} ${
                     dragOverLogId === log.id ? 'ring-1 ring-cyan-400' : ''
                   }`}
                   style={{ borderRadius: '6px' }}
@@ -907,13 +920,16 @@ export function ObservationLogPanel({
                         )}
                       </div>
                     </button>
-                    {log.rating && log.rating > 0 ? (
+                    {stars > 0 ? (
                       <span
-                        className={`text-[9.5px] font-mono shrink-0 ${
+                        className={`flex items-center shrink-0 ${
                           theme === 'red' ? 'text-red-400' : 'text-amber-400'
                         }`}
+                        title={`만족도 ${stars}/5`}
                       >
-                        {'★'.repeat(log.rating)}
+                        {Array.from({ length: stars }, (_, k) => (
+                          <Star key={k} className="w-2.5 h-2.5 fill-current" />
+                        ))}
                       </span>
                     ) : null}
                     {canReorderLog && (
@@ -946,34 +962,31 @@ export function ObservationLogPanel({
                     )}
                   </div>
 
-                  {/* Metadata Rows: DateTime / Seeing / Location / Equipment */}
-                  <div className={`space-y-0.5 text-[10px] ${ui.textSecondary}`}>
-                    <div className="flex items-center justify-between gap-1">
-                      <span className="inline-flex items-center gap-1 font-mono tabular-nums">
-                        <Calendar className={`w-3 h-3 shrink-0 ${ui.textMuted}`} />
-                        <span>{formatObservationDateTime(log.observedAt)}</span>
-                      </span>
-                      {(seeingTxt || transpTxt) && (
-                        <span className={`text-[9px] font-mono shrink-0 ${ui.accentText}`}>
-                          {seeingTxt ? `시상 ${seeingTxt}` : ''}
-                          {seeingTxt && transpTxt ? ' · ' : ''}
-                          {transpTxt ? `투명 ${transpTxt}` : ''}
-                        </span>
-                      )}
-                    </div>
-
-                    {log.location && (
-                      <div className="flex items-center gap-1 min-w-0">
-                        <MapPin className={`w-3 h-3 shrink-0 ${ui.textMuted}`} />
-                        <span className="truncate">{log.location}</span>
-                      </div>
+                  {/* Metadata chips: DateTime / Seeing / Location / Equipment */}
+                  <div className={`flex flex-wrap items-center gap-x-2.5 gap-y-1 ${ui.textSecondary}`}>
+                    <MetaChip icon={<Calendar className="w-2.5 h-2.5" />} title="관측 일시">
+                      {formatObservationDateTime(log.observedAt)}
+                    </MetaChip>
+                    {(seeingTxt || transpTxt) && (
+                      <MetaChip
+                        icon={<Eye className="w-2.5 h-2.5" />}
+                        title="시상 / 투명도"
+                        className={ui.accentText}
+                      >
+                        {[seeingTxt && `시상 ${seeingTxt}`, transpTxt && `투명 ${transpTxt}`]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </MetaChip>
                     )}
-
+                    {log.location && (
+                      <MetaChip icon={<MapPin className="w-2.5 h-2.5" />} title={log.location} className="max-w-full">
+                        {log.location}
+                      </MetaChip>
+                    )}
                     {log.equipment && (
-                      <div className="flex items-center gap-1 min-w-0">
-                        <Wrench className={`w-3 h-3 shrink-0 ${ui.textMuted}`} />
-                        <span className="truncate">{log.equipment}</span>
-                      </div>
+                      <MetaChip icon={<Wrench className="w-2.5 h-2.5" />} title={log.equipment} className="max-w-full">
+                        {log.equipment}
+                      </MetaChip>
                     )}
                   </div>
 
@@ -999,30 +1012,33 @@ export function ObservationLogPanel({
                             decDeg: log.decDeg,
                           })
                         }
-                        className={`px-1.5 py-0.5 border text-[9.5px] flex items-center gap-0.5 ${ui.buttonIdle}`}
+                        title="성도에서 이 천체로 이동"
+                        aria-label={`${log.objectName}(으)로 이동`}
+                        className={`p-1 border ${ui.buttonIdle}`}
                         style={{ borderRadius: '4px' }}
                       >
-                        <Compass className="w-2.5 h-2.5" />
-                        <span>이동</span>
+                        <Compass className="w-3 h-3" />
                       </button>
                     )}
                     <button
                       type="button"
                       onClick={() => openEditDraft(log)}
-                      className={`px-1.5 py-0.5 border text-[9.5px] flex items-center gap-0.5 ${ui.buttonIdle}`}
+                      title="기록 수정"
+                      aria-label={`${log.objectName} 기록 수정`}
+                      className={`p-1 border ${ui.buttonIdle}`}
                       style={{ borderRadius: '4px' }}
                     >
-                      <Pencil className="w-2.5 h-2.5" />
-                      <span>수정</span>
+                      <Pencil className="w-3 h-3" />
                     </button>
                     <button
                       type="button"
-                      onClick={() => onDeleteLog(log.id)}
-                      className={`px-1.5 py-0.5 border text-[9.5px] flex items-center gap-0.5 ${ui.buttonIdle} hover:text-rose-400`}
+                      onClick={() => void handleDeleteLog(log)}
+                      title="기록 삭제"
+                      aria-label={`${log.objectName} 기록 삭제`}
+                      className={`p-1 border ${ui.buttonIdle} hover:text-rose-400`}
                       style={{ borderRadius: '4px' }}
                     >
-                      <Trash2 className="w-2.5 h-2.5" />
-                      <span>삭제</span>
+                      <Trash2 className="w-3 h-3" />
                     </button>
                   </div>
                 </div>
@@ -1045,11 +1061,15 @@ export function ObservationLogPanel({
         <div className={`border divide-y ${ui.border} ${ui.divider}`} style={{ borderRadius: '6px' }}>
           {filteredObservedObjects.map((obj) => {
             const count = logCountByObjectId.get(obj.objectId) ?? 0;
+            const canFocus = hasUsableCoord(obj);
             return (
-              <div key={obj.objectId} className="p-2 flex items-center justify-between gap-1.5">
+              <div key={obj.objectId} className="px-2 py-1.5 flex items-center justify-between gap-1.5">
+                <CheckCircle2 className={`w-3.5 h-3.5 shrink-0 ${theme === 'red' ? 'text-red-400' : 'text-emerald-400'}`} />
                 <button
                   type="button"
+                  disabled={!canFocus}
                   onClick={() =>
+                    canFocus &&
                     onFocusTarget({
                       objectId: obj.objectId,
                       objectKind: obj.objectKind,
@@ -1057,15 +1077,24 @@ export function ObservationLogPanel({
                       decDeg: obj.decDeg,
                     })
                   }
-                  className="min-w-0 flex-1 text-left hover:underline"
+                  className={`min-w-0 flex-1 text-left space-y-0.5 ${canFocus ? 'hover:underline' : 'cursor-default'}`}
                   title={obj.objectName}
                 >
                   <div className={`font-medium text-[11px] truncate ${ui.textPrimary}`}>
                     {obj.objectName}
                   </div>
-                  <div className={`text-[9.5px] font-mono ${ui.textMuted}`}>
-                    {obj.constellation ? `${obj.constellation} · ` : ''}
-                    기록 {count}건 · {formatObservationDateTime(obj.updatedAt).slice(0, 10)}
+                  <div className={`flex items-center gap-2 min-w-0 ${ui.textMuted}`}>
+                    {obj.constellation && (
+                      <MetaChip icon={<Star className="w-2.5 h-2.5" />} title="별자리">
+                        {obj.constellation}
+                      </MetaChip>
+                    )}
+                    <MetaChip icon={<BookOpen className="w-2.5 h-2.5" />} title="관측기록 수">
+                      {count}
+                    </MetaChip>
+                    <MetaChip icon={<Calendar className="w-2.5 h-2.5" />} title="마지막 관측">
+                      {formatObservationDateTime(obj.updatedAt).slice(0, 10)}
+                    </MetaChip>
                   </div>
                 </button>
                 <div className="flex items-center gap-1 shrink-0">
@@ -1073,10 +1102,11 @@ export function ObservationLogPanel({
                     type="button"
                     onClick={() => openNewDraft(obj)}
                     title="이 천체의 관측기록 작성"
-                    className={`px-1.5 py-0.5 border text-[9.5px] ${ui.buttonIdle}`}
+                    aria-label={`${obj.objectName} 관측기록 작성`}
+                    className={`p-1 border ${ui.buttonIdle}`}
                     style={{ borderRadius: '4px' }}
                   >
-                    + 기록
+                    <Plus className="w-3 h-3" />
                   </button>
                   <button
                     type="button"

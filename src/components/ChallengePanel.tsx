@@ -6,6 +6,14 @@ import {
   ArrowLeft,
   ArrowUp,
   Award,
+  ArrowUpDown,
+  CalendarDays,
+  Gauge,
+  ListChecks,
+  Mountain,
+  Star as StarIcon,
+  Target,
+  Telescope,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -74,6 +82,9 @@ import {
 import { getUiTheme } from '../utils/themeClasses';
 import { ColorCirclePopover } from './ColorCirclePopover';
 import { useConfirmDialog } from './ConfirmDialog';
+import { IconTile } from './DwarfIconTile';
+import { MetaChip, ProgressRing } from './MetaChip';
+import { getNightActiveClass } from '../utils/themeClasses';
 
 interface ChallengePanelProps {
   tracks: ChallengeTrack[];
@@ -277,6 +288,7 @@ export function ChallengePanel({
   onHoverPreview,
 }: ChallengePanelProps) {
   const ui = getUiTheme(theme);
+  const act = getNightActiveClass(theme);
   const confirmDialog = useConfirmDialog();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -351,44 +363,61 @@ export function ChallengePanel({
       ? 'text-[#551B1B]'
       : 'text-slate-600';
 
+  // Normalised-id lookup tables, rebuilt only when catalogs change. Previously every
+  // checkpoint row ran a linear scan (with regex replace) over ~12k DSOs on every render,
+  // and the panel re-renders on each observer clock tick.
+  const coordIndex = useMemo(() => {
+    const norm = (v?: string) => (v ? v.replace(/\s+/g, '').toUpperCase() : '');
+    const dso = new Map<string, { ra: number; dec: number }>();
+    for (const pool of [catalogs.darkNebulae, catalogs.dsosDeep, catalogs.caldwell, catalogs.dsosBright]) {
+      // Later pools win, so the bright catalogue keeps the former first-match priority.
+      for (const d of pool) {
+        const k1 = norm(d.id);
+        if (k1) dso.set(k1, d);
+        const k2 = norm(d.altId);
+        if (k2) dso.set(k2, d);
+      }
+    }
+    const star = new Map<string, { ra: number; dec: number }>();
+    for (let i = catalogs.brightStars.length - 1; i >= 0; i--) {
+      const st = catalogs.brightStars[i];
+      const kn = norm(st.name);
+      if (kn) star.set(kn, st);
+      if (st.hip) star.set(`HIP${st.hip}`, st);
+      const ki = norm(st.id);
+      if (ki) star.set(ki, st);
+    }
+    const dbl = new Map<string, { ra: number; dec: number }>();
+    for (let i = catalogs.doubleStars.length - 1; i >= 0; i--) {
+      const k = norm(catalogs.doubleStars[i].id);
+      if (k) dbl.set(k, catalogs.doubleStars[i]);
+    }
+    return { dso, star, dbl };
+  }, [catalogs.brightStars, catalogs.dsosBright, catalogs.caldwell, catalogs.dsosDeep, catalogs.darkNebulae, catalogs.doubleStars]);
+
   const resolveCheckpointCoords = (
     cp: ChallengeCheckpoint
   ): { ra: number; dec: number } | null => {
-    if (cp.ra !== undefined && cp.dec !== undefined) {
+    if (
+      typeof cp.ra === 'number' &&
+      typeof cp.dec === 'number' &&
+      Number.isFinite(cp.ra) &&
+      Number.isFinite(cp.dec)
+    ) {
       return { ra: cp.ra, dec: cp.dec };
     }
     const key = cp.catalogId ? cp.catalogId.replace(/\s+/g, '').toUpperCase() : '';
     if (!key) return null;
-    if (cp.kind === 'dso') {
-      const pools = [
-        catalogs.dsosBright,
-        catalogs.caldwell,
-        catalogs.dsosDeep,
-        catalogs.darkNebulae,
-      ];
-      for (const pool of pools) {
-        const hit = pool.find(
-          (d) =>
-            d.id.replace(/\s+/g, '').toUpperCase() === key ||
-            (d.altId && d.altId.replace(/\s+/g, '').toUpperCase() === key)
-        );
-        if (hit) return { ra: hit.ra, dec: hit.dec };
-      }
-    } else if (cp.kind === 'star') {
-      const hit = catalogs.brightStars.find(
-        (s) =>
-          s.id.replace(/\s+/g, '').toUpperCase() === key ||
-          (s.hip && `HIP${s.hip}` === key) ||
-          (s.name && s.name.replace(/\s+/g, '').toUpperCase() === key)
-      );
-      if (hit) return { ra: hit.ra, dec: hit.dec };
-    } else if (cp.kind === 'double') {
-      const hit = catalogs.doubleStars.find(
-        (d) => d.id.replace(/\s+/g, '').toUpperCase() === key
-      );
-      if (hit) return { ra: hit.ra, dec: hit.dec };
-    }
-    return null;
+    const map =
+      cp.kind === 'dso'
+        ? coordIndex.dso
+        : cp.kind === 'star'
+        ? coordIndex.star
+        : cp.kind === 'double'
+        ? coordIndex.dbl
+        : null;
+    const hit = map?.get(key);
+    return hit ? { ra: hit.ra, dec: hit.dec } : null;
   };
 
   const doesCheckpointMatchSelected = (
@@ -466,35 +495,37 @@ export function ChallengePanel({
     const results: CatalogSearchHit[] = [];
     const seen = new Set<string>();
 
-    const allDsos = [
-      ...catalogs.dsosBright,
-      ...catalogs.caldwell,
-      ...catalogs.dsosDeep,
-      ...catalogs.darkNebulae,
-    ];
-    for (const d of allDsos) {
-      if (results.length >= 10) break;
-      const key = d.id.toUpperCase();
-      if (seen.has(key)) continue;
-      if (
-        d.id.toLowerCase().includes(q) ||
-        (d.altId && d.altId.toLowerCase().includes(q)) ||
-        (d.koName && d.koName.toLowerCase().includes(q)) ||
-        (d.name && d.name.toLowerCase().includes(q))
-      ) {
-        seen.add(key);
-        results.push({
-          id: d.id,
-          name: d.koName ? `${d.id} ${d.koName}` : d.name ? `${d.id} (${d.name})` : d.id,
-          kind: 'dso',
-          constellation: d.con,
-          objectType: d.type,
-          mag: d.mag,
-          ra: d.ra,
-          dec: d.dec,
-        });
+    // Per-kind quotas so stars / doubles still show when many DSOs match (previously DSOs
+    // could fill all 8 visible slots and named stars like "시리우스" never appeared).
+    const dsoHits: CatalogSearchHit[] = [];
+    const DSO_MAX = 5;
+    for (const pool of [catalogs.dsosBright, catalogs.caldwell, catalogs.dsosDeep, catalogs.darkNebulae]) {
+      if (dsoHits.length >= DSO_MAX) break;
+      for (const d of pool) {
+        if (dsoHits.length >= DSO_MAX) break;
+        const key = d.id.toUpperCase();
+        if (seen.has(key)) continue;
+        if (
+          d.id.toLowerCase().includes(q) ||
+          (d.altId && d.altId.toLowerCase().includes(q)) ||
+          (d.koName && d.koName.toLowerCase().includes(q)) ||
+          (d.name && d.name.toLowerCase().includes(q))
+        ) {
+          seen.add(key);
+          dsoHits.push({
+            id: d.id,
+            name: d.koName ? `${d.id} ${d.koName}` : d.name ? `${d.id} (${d.name})` : d.id,
+            kind: 'dso',
+            constellation: d.con,
+            objectType: d.type,
+            mag: d.mag,
+            ra: d.ra,
+            dec: d.dec,
+          });
+        }
       }
     }
+    results.push(...dsoHits);
 
     const qNorm = normalizeSuperscriptDigits(q);
     const qCompact = qNorm.replace(/\s+/g, '');
@@ -515,7 +546,7 @@ export function ChallengePanel({
     };
 
     for (const s of catalogs.brightStars) {
-      if (results.length >= 14) break;
+      if (results.length >= dsoHits.length + 4) break;
       const key = `STAR:${s.id.toUpperCase()}`;
       if (seen.has(key)) continue;
       if (
@@ -541,14 +572,18 @@ export function ChallengePanel({
       }
     }
 
+    const beforeDoubles = results.length;
     for (const dbl of catalogs.doubleStars) {
-      if (results.length >= 16) break;
+      if (results.length >= beforeDoubles + 3) break;
+      const dKey = `DBL:${dbl.id.toUpperCase()}`;
+      if (seen.has(dKey)) continue;
       if (
         (dbl.koName && dbl.koName.toLowerCase().includes(q)) ||
         (dbl.name && dbl.name.toLowerCase().includes(q)) ||
         matchesDesignation(dbl.bayer) ||
         dbl.disc.toLowerCase().includes(q)
       ) {
+        seen.add(dKey);
         results.push({
           id: dbl.id,
           name: dbl.koName || dbl.name || dbl.disc,
@@ -562,8 +597,15 @@ export function ChallengePanel({
       }
     }
 
-    return results.slice(0, 8);
-  }, [catalogQuery, catalogs]);
+    return results.slice(0, 12);
+  }, [catalogQuery, catalogs.dsosBright, catalogs.caldwell, catalogs.dsosDeep, catalogs.darkNebulae, catalogs.brightStars, catalogs.doubleStars]);
+
+  const openTrackDetail = (trackId: string) => {
+    setSelectedTrackId(trackId);
+    setFilterStatus('all');
+    setExpandedCpId(null);
+    setMode('detail');
+  };
 
   const startCreateTrack = () => {
     setCatalogQuery('');
@@ -612,7 +654,15 @@ export function ChallengePanel({
   const addManualCheckpointToDraft = () => {
     const raVal = parseFloat(manualRa);
     const decVal = parseFloat(manualDec);
-    if (!manualName.trim() || !Number.isFinite(raVal) || !Number.isFinite(decVal)) {
+    if (
+      !manualName.trim() ||
+      !Number.isFinite(raVal) ||
+      !Number.isFinite(decVal) ||
+      raVal < 0 ||
+      raVal >= 360 ||
+      decVal < -90 ||
+      decVal > 90
+    ) {
       setNotice('천체 이름과 유효한 적경(0~360°), 적위(-90~90°)를 입력해 주세요.');
       return;
     }
@@ -1405,9 +1455,9 @@ export function ChallengePanel({
               type="button"
               onClick={() => onToggleTrackOnChart(selectedTrack.id)}
               title={selectedTrack.activeOnChart ? '성도 오버레이 끄기' : '성도에 코스 표시'}
-              className={`px-1.5 py-1 border text-[10px] tracking-[-0.05em] font-medium flex items-center gap-1 ${
-                selectedTrack.activeOnChart ? ui.buttonActive : ui.buttonIdle
-              }`}
+              aria-pressed={!!selectedTrack.activeOnChart}
+              aria-label="성도에 코스 표시"
+              className={`p-1 border ${selectedTrack.activeOnChart ? ui.buttonActive : ui.buttonIdle}`}
               style={{ borderRadius: '4px' }}
             >
               {selectedTrack.activeOnChart ? (
@@ -1415,7 +1465,6 @@ export function ChallengePanel({
               ) : (
                 <EyeOff className="w-3 h-3" />
               )}
-              <span>{selectedTrack.activeOnChart ? '성도 ON' : '성도 OFF'}</span>
             </button>
             <button
               type="button"
@@ -1626,46 +1675,42 @@ export function ChallengePanel({
         )}
 
         {/* Filter Bar */}
-        <div className="grid grid-cols-3 gap-1">
+        <div className="grid grid-cols-4 gap-1">
           {(
             [
-              ['all', `전체 (${total})`],
-              ['todo', `미관측 (${total - done})`],
-              ['done', `완료 (${done})`],
+              ['all', '전체', total, <ListChecks key="a" className="w-3.5 h-3.5" />],
+              ['todo', '미관측', total - done, <Circle key="t" className="w-3.5 h-3.5" />],
+              ['done', '완료', done, <CheckCircle2 key="d" className="w-3.5 h-3.5" />],
             ] as const
-          ).map(([key, label]) => (
-            <button
+          ).map(([key, label, count, icon]) => (
+            <IconTile
               key={key}
-              type="button"
+              ui={ui}
+              act={act}
+              active={filterStatus === key}
+              icon={icon}
+              label={`${label} ${count}`}
+              title={`${label} 체크포인트 ${count}개`}
               onClick={() => setFilterStatus(key)}
-              className={`py-1 px-1 border text-[9.5px] tracking-[-0.05em] font-medium whitespace-nowrap ${
-                filterStatus === key ? ui.buttonActive : ui.buttonIdle
-              }`}
-              style={{ borderRadius: '4px' }}
-            >
-              {label}
-            </button>
+            />
           ))}
+          <IconTile
+            ui={ui}
+            act={act}
+            active={reorderEditMode}
+            disabled={filterStatus !== 'all' || selectedTrack.checkpoints.length < 2}
+            icon={<ArrowUpDown className="w-3.5 h-3.5" />}
+            label={reorderEditMode ? '완료' : '순서'}
+            title={
+              filterStatus !== 'all'
+                ? '순서 편집은 전체 보기에서 가능합니다'
+                : reorderEditMode
+                ? '순서 편집 종료'
+                : '대상 순서 편집 (드래그 · 위/아래 이동)'
+            }
+            onClick={() => setReorderEditMode((v) => !v)}
+          />
         </div>
-
-        {filterStatus === 'all' && selectedTrack.checkpoints.length > 1 && (
-          <div className="flex items-center justify-between gap-1 px-0.5">
-            <span className={`text-[9.5px] font-medium ${ui.textMuted}`}>
-              대상 목록 ({total})
-            </span>
-            <button
-              type="button"
-              onClick={() => setReorderEditMode((v) => !v)}
-              title={reorderEditMode ? '순서 편집 종료' : '대상 순서 편집 (위/아래 이동)'}
-              className={`px-1.5 py-0.5 border text-[9.5px] font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                reorderEditMode ? ui.buttonActive : ui.buttonIdle
-              }`}
-              style={{ borderRadius: '4px' }}
-            >
-              <span>{reorderEditMode ? '완료' : '편집'}</span>
-            </button>
-          </div>
-        )}
 
         {/* Stage-Grouped Checkpoints */}
         <div className="space-y-2">
@@ -1864,19 +1909,36 @@ export function ChallengePanel({
                                   : ui.textMuted
                               }`}
                             >
-                              {[
-                                cp.constellation,
-                                cp.objectType,
-                                cp.mag !== undefined ? `${cp.mag.toFixed(1)}m` : null,
-                                cp.fovDeg !== undefined
-                                  ? `화각 ${formatFovLabel(cp.fovDeg)}`
-                                  : null,
-                                hz
-                                  ? `고도 ${hz.altDeg.toFixed(0)}°(${getCompassDirection(hz.azDeg)})`
-                                  : null,
-                              ]
-                                .filter(Boolean)
-                                .join(' · ')}
+                              <span className="flex items-center gap-2 min-w-0">
+                                {cp.constellation && (
+                                  <MetaChip icon={<StarIcon className="w-2.5 h-2.5" />} title="별자리">
+                                    {cp.constellation}
+                                  </MetaChip>
+                                )}
+                                {cp.objectType && (
+                                  <MetaChip icon={<Telescope className="w-2.5 h-2.5" />} title="종류">
+                                    {cp.objectType}
+                                  </MetaChip>
+                                )}
+                                {typeof cp.mag === 'number' && Number.isFinite(cp.mag) && (
+                                  <MetaChip icon={<Gauge className="w-2.5 h-2.5" />} title="등급">
+                                    {cp.mag.toFixed(1)}m
+                                  </MetaChip>
+                                )}
+                                {cp.fovDeg !== undefined && (
+                                  <MetaChip icon={<Crosshair className="w-2.5 h-2.5" />} title="화각">
+                                    {formatFovLabel(cp.fovDeg)}
+                                  </MetaChip>
+                                )}
+                                {hz && (
+                                  <MetaChip
+                                    icon={<Mountain className="w-2.5 h-2.5" />}
+                                    title={isBelowHorizon ? '지평선 아래' : '현재 고도 · 방위'}
+                                  >
+                                    {hz.altDeg.toFixed(0)}° {getCompassDirection(hz.azDeg)}
+                                  </MetaChip>
+                                )}
+                              </span>
                             </div>
                           </button>
                           <button
@@ -2263,40 +2325,45 @@ export function ChallengePanel({
 
       {renderChallengeSettings()}
 
-      <div className="grid grid-cols-3 gap-1">
-        <button
-          type="button"
-          onClick={startCreateTrack}
+      <div className="grid grid-cols-4 gap-1">
+        <IconTile
+          ui={ui}
+          act={act}
+          active
+          icon={<Plus className="w-4 h-4" />}
+          label="새 챌린지"
           title="새 커스텀 챌린지 코스 만들기"
-          className={`py-1 px-1 border text-[9.5px] tracking-[-0.05em] font-medium flex items-center justify-center gap-1 whitespace-nowrap ${ui.buttonActive}`}
-          style={{ borderRadius: '4px' }}
-        >
-          <Plus className="w-3 h-3 shrink-0" />
-          <span>새 챌린지</span>
-        </button>
-        <button
-          type="button"
+          onClick={startCreateTrack}
+        />
+        <IconTile
+          ui={ui}
+          act={act}
+          icon={<Download className="w-4 h-4" />}
+          label="저장"
+          title="모든 챌린지 코스와 관측 진행 상황을 .json 파일로 저장"
           onClick={() => {
             downloadChallengesFile(tracks);
             setNotice(`전체 ${tracks.length}개 챌린지 파일을 저장했습니다.`);
           }}
-          title="모든 챌린지 코스와 관측 진행 상황을 .json 파일로 저장"
-          className={`py-1 px-1 border text-[9.5px] tracking-[-0.05em] font-medium flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer transition-colors ${ui.buttonSave}`}
-          style={{ borderRadius: '4px' }}
-        >
-          <Download className="w-3 h-3 shrink-0" />
-          <span>파일 저장</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => fileInputRef.current?.click()}
+        />
+        <IconTile
+          ui={ui}
+          act={act}
+          icon={<Upload className="w-4 h-4" />}
+          label="불러오기"
           title="로컬 .json 챌린지 파일 불러오기"
-          className={`py-1 px-1 border text-[9.5px] tracking-[-0.05em] font-medium flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer transition-colors ${ui.buttonLoad}`}
-          style={{ borderRadius: '4px' }}
-        >
-          <Upload className="w-3 h-3 shrink-0" />
-          <span>불러오기</span>
-        </button>
+          onClick={() => fileInputRef.current?.click()}
+        />
+        <IconTile
+          ui={ui}
+          act={act}
+          active={reorderEditMode}
+          disabled={tracks.length < 2}
+          icon={<ArrowUpDown className="w-4 h-4" />}
+          label={reorderEditMode ? '완료' : '순서'}
+          title={reorderEditMode ? '순서 편집 종료' : '챌린지 순서 편집 (드래그 · 위/아래 이동)'}
+          onClick={() => setReorderEditMode((v) => !v)}
+        />
         <input
           ref={fileInputRef}
           type="file"
@@ -2336,22 +2403,21 @@ export function ChallengePanel({
         </div>
       )}
 
-      {tracks.length > 1 && (
-        <div className="flex items-center justify-between gap-1 px-0.5">
-          <span className={`text-[9.5px] font-medium ${ui.textMuted}`}>
-            챌린지 목록 ({tracks.length})
+      {tracks.length > 0 && (
+        <div className={`flex items-center gap-1 px-0.5 text-[9.5px] font-medium ${ui.textMuted}`}>
+          <ListChecks className="w-3 h-3 shrink-0" />
+          <span>챌린지 {tracks.length}</span>
+          <span className="opacity-60">·</span>
+          <Trophy className={`w-3 h-3 shrink-0 ${goldTextClass}`} />
+          <span>
+            완주{' '}
+            {
+              tracks.filter(
+                (t) => t.checkpoints.length > 0 && t.checkpoints.every((c) => c.observed)
+              ).length
+            }
           </span>
-          <button
-            type="button"
-            onClick={() => setReorderEditMode((v) => !v)}
-            title={reorderEditMode ? '순서 편집 종료' : '챌린지 순서 편집 (위/아래 이동)'}
-            className={`px-1.5 py-0.5 border text-[9.5px] font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-              reorderEditMode ? ui.buttonActive : ui.buttonIdle
-            }`}
-            style={{ borderRadius: '4px' }}
-          >
-            <span>{reorderEditMode ? '완료' : '편집'}</span>
-          </button>
+          {reorderEditMode && <span className={`ml-auto ${ui.accentText}`}>드래그하거나 ▲▼로 순서 변경</span>}
         </div>
       )}
 
@@ -2399,7 +2465,7 @@ export function ChallengePanel({
                 onHoverPreview?.({ kind: 'challenge_track', trackId: track.id })
               }
               onMouseLeave={() => onHoverPreview?.(null)}
-              className={`border p-2 space-y-1.5 transition-colors ${
+              className={`border px-2 py-1.5 space-y-1.5 transition-colors ${
                 selectedTrackId === track.id
                   ? theme === 'white'
                     ? 'border-blue-500/80 bg-sky-100/95 hover:bg-sky-200/85'
@@ -2420,36 +2486,47 @@ export function ChallengePanel({
               } ${dragOverTrackId === track.id ? 'ring-1 ring-cyan-400' : ''}`}
               style={{ borderRadius: '6px' }}
             >
-              <div className="flex items-start justify-between gap-1">
+              <div className="flex items-center justify-between gap-1.5">
                 <button
                   type="button"
-                  onClick={() => {
-                    setSelectedTrackId(track.id);
-                    setFilterStatus('all');
-                    setExpandedCpId(null);
-                    setMode('detail');
-                  }}
-                  title={track.title}
-                  className="flex-1 min-w-0 text-left space-y-0.5"
+                  onClick={() => openTrackDetail(track.id)}
+                  title={`${track.title} — 체크포인트 열기`}
+                  className="flex-1 min-w-0 text-left flex items-center gap-2"
                 >
-                  <div className="flex items-center gap-1.5">
+                  <ProgressRing
+                    pct={pct}
+                    color={isCompleted ? progressFillColor : track.lineColor || progressFillColor}
+                    size={26}
+                    label={isCompleted ? '★' : `${pct}`}
+                  />
+                  <span className="min-w-0 flex-1 space-y-1">
                     <span
-                      className="w-2 h-2 rounded-full shrink-0"
-                      style={{
-                        backgroundColor: isCompleted ? progressFillColor : track.lineColor,
-                      }}
-                    />
-                    <span
-                      className={`text-[11px] font-semibold tracking-[-0.04em] truncate ${ui.textPrimary}`}
+                      className={`block text-[11px] font-semibold tracking-[-0.04em] truncate ${
+                        isCompleted ? goldTextClass : ui.textPrimary
+                      }`}
                     >
                       {track.title}
                     </span>
-                  </div>
-                  <div className={`text-[9.5px] font-mono truncate ${ui.textMuted}`}>
-                    {track.season ? `${SEASON_LABELS[track.season]} · ` : ''}
-                    {total}개 대상
-                    {unlockedBadges > 0 ? ` · 뱃지 ${unlockedBadges}` : ''}
-                  </div>
+                    <span className={`flex items-center gap-2 min-w-0 ${ui.textMuted}`}>
+                      {track.season && (
+                        <MetaChip icon={<CalendarDays className="w-2.5 h-2.5" />} title="계절">
+                          {SEASON_LABELS[track.season]}
+                        </MetaChip>
+                      )}
+                      <MetaChip icon={<Target className="w-2.5 h-2.5" />} title="관측 / 전체 대상">
+                        {done}/{total}
+                      </MetaChip>
+                      {unlockedBadges > 0 && (
+                        <MetaChip
+                          icon={<Award className="w-2.5 h-2.5" />}
+                          title="획득 뱃지"
+                          className={goldTextClass}
+                        >
+                          {unlockedBadges}
+                        </MetaChip>
+                      )}
+                    </span>
+                  </span>
                 </button>
 
                 <div className="flex items-center gap-1 shrink-0">
@@ -2457,9 +2534,9 @@ export function ChallengePanel({
                     type="button"
                     onClick={() => onToggleTrackOnChart(track.id)}
                     title={track.activeOnChart ? '성도 오버레이 끄기' : '성도 위에 점선/황금선 노선 표시 (단일 선택)'}
-                    className={`px-1.5 py-0.5 border text-[9.5px] font-medium flex items-center gap-0.5 ${
-                      track.activeOnChart ? ui.buttonActive : ui.buttonIdle
-                    }`}
+                    aria-pressed={!!track.activeOnChart}
+                    aria-label={`${track.title} 성도 표시`}
+                    className={`p-1 border ${track.activeOnChart ? ui.buttonActive : ui.buttonIdle}`}
                     style={{ borderRadius: '4px' }}
                   >
                     {track.activeOnChart ? (
@@ -2467,7 +2544,6 @@ export function ChallengePanel({
                     ) : (
                       <EyeOff className="w-3 h-3" />
                     )}
-                    <span>{track.activeOnChart ? 'ON' : 'OFF'}</span>
                   </button>
                   <button
                     type="button"
@@ -2520,35 +2596,12 @@ export function ChallengePanel({
                 </div>
               </div>
 
-              {/* Progress Bar */}
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedTrackId(track.id);
-                  setFilterStatus('all');
-                  setExpandedCpId(null);
-                  setMode('detail');
-                }}
-                className="w-full block space-y-1 text-left"
-              >
-                <div className="w-full h-1.5 rounded-full bg-slate-500/20 overflow-hidden">
-                  <div
-                    className="h-full transition-all duration-300"
-                    style={{
-                      width: `${pct}%`,
-                      backgroundColor: progressFillColor,
-                    }}
-                  />
-                </div>
-                <div className="flex items-center justify-between text-[9.5px] font-mono tabular-nums">
-                  <span className={isCompleted ? `font-semibold ${goldTextClass}` : ui.textMuted}>
-                    {isCompleted ? '★ 완주 완료' : '클릭하여 체크포인트 열기'}
-                  </span>
-                  <span className={isCompleted ? `font-bold ${goldTextClass}` : ui.textSecondary}>
-                    {done}/{total} ({pct}%)
-                  </span>
-                </div>
-              </button>
+              <div className="w-full h-1 rounded-full bg-slate-500/20 overflow-hidden">
+                <div
+                  className="h-full transition-all duration-300"
+                  style={{ width: `${pct}%`, backgroundColor: progressFillColor }}
+                />
+              </div>
             </div>
           );
         })}

@@ -1,6 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  ArrowUpDown,
+  BookOpen,
+  Gauge,
+  Mountain,
+  PenTool,
+  Trophy,
   Check,
   CheckCircle2,
   CheckSquare,
@@ -63,6 +69,9 @@ import { AsterismPanel } from './AsterismPanel';
 import { ChallengePanel } from './ChallengePanel';
 import { ColorCirclePopover } from './ColorCirclePopover';
 import { useConfirmDialog } from './ConfirmDialog';
+import { IconTile } from './DwarfIconTile';
+import { MetaChip } from './MetaChip';
+import { getNightActiveClass } from '../utils/themeClasses';
 import { ObservationLogPanel } from './ObservationLogPanel';
 import { ObservingWeatherCard } from './ObservingWeatherCard';
 
@@ -197,7 +206,7 @@ interface ObjectInspectorProps {
   // Observation Logbook & Observed Status
   observationLogStore: ObservationLogStoreState;
   onSaveObservationLog: (entry: ObservationLogEntry) => void;
-  onDeleteObservationLog: (logId: string) => void;
+  onDeleteObservationLog: (logId: string) => void | boolean | Promise<boolean>;
   onToggleObjectObserved: (
     meta: {
       objectId: string;
@@ -338,6 +347,7 @@ export function ObjectInspector({
   onImportObservationLogs,
   onReorderObservationLogs,
 }: ObjectInspectorProps) {
+  const act = getNightActiveClass(theme);
   const ui = getUiTheme(theme);
   const confirmDialog = useConfirmDialog();
   const skylistInputRef = useRef<HTMLInputElement>(null);
@@ -479,22 +489,45 @@ export function ObjectInspector({
     return `${h}h${m}m`;
   };
 
-  const resolveEntriesList = useMemo(() => {
-    const allDsos = [
-      ...catalogs.dsosBright,
-      ...catalogs.darkNebulae,
-      ...catalogs.dsosDeep,
-      ...catalogs.caldwell,
-    ];
-    const allStars = [...catalogs.brightStars, ...catalogs.deepStars, ...catalogs.gaiaStars];
-    for (const tile of catalogs.ultraStarTiles.values()) {
-      for (const st of tile) allStars.push(st);
+  // Catalog id lookups depend only on the catalogs: build them once instead of on every clock
+  // tick (live time used to rebuild maps over ~40k+ stars each render).
+  const catalogIdIndex = useMemo(() => {
+    const dsoById = new Map<string, (typeof catalogs.dsosBright)[number]>();
+    // Same precedence as before (later pools overwrite earlier ones).
+    for (const pool of [catalogs.dsosBright, catalogs.darkNebulae, catalogs.dsosDeep, catalogs.caldwell]) {
+      for (const d of pool) dsoById.set(d.id, d);
     }
-    const solarBodies = getSolarSystemBodies(obsTimeMs);
-    const dsoById = new Map(allDsos.map((d) => [d.id, d] as const));
-    const starById = new Map(allStars.map((s) => [s.id, s] as const));
+    const starById = new Map<string, (typeof catalogs.brightStars)[number]>();
+    for (const pool of [catalogs.brightStars, catalogs.deepStars, catalogs.gaiaStars]) {
+      for (const st of pool) starById.set(st.id, st);
+    }
+    for (const tile of catalogs.ultraStarTiles.values()) {
+      for (const st of tile) starById.set(st.id, st);
+    }
     const doubleById = new Map(catalogs.doubleStars.map((d) => [d.id, d] as const));
-    const solarById = new Map(solarBodies.map((b) => [b.id, b] as const));
+    return { dsoById, starById, doubleById };
+  }, [
+    catalogs.caldwell,
+    catalogs.dsosDeep,
+    catalogs.darkNebulae,
+    catalogs.dsosBright,
+    catalogs.ultraStarTiles,
+    catalogs.ultraStarTiles.size,
+    catalogs.gaiaStars,
+    catalogs.deepStars,
+    catalogs.brightStars,
+    catalogs.doubleStars,
+  ]);
+
+  // Solar-system positions for list rows: 1-minute resolution is plenty for alt/az readouts.
+  const solarBucketMs = Math.floor(obsTimeMs / 60000) * 60000;
+  const solarById = useMemo(
+    () => new Map(getSolarSystemBodies(solarBucketMs).map((b) => [b.id, b] as const)),
+    [solarBucketMs]
+  );
+
+  const resolveEntriesList = useMemo(() => {
+    const { dsoById, starById, doubleById } = catalogIdIndex;
     const solarSnapshotCache = new Map<number, Map<string, { ra: number; dec: number }>>();
 
     const getSolarBodyAtTime = (bodyId: string, tMs: number) => {
@@ -565,7 +598,8 @@ export function ObjectInspector({
         windowEval: TargetWindowEvaluation;
       }[];
   }, [
-    catalogs,
+    catalogIdIndex,
+    solarById,
     lstDeg,
     observer.lat,
     observer.lon,
@@ -702,67 +736,68 @@ export function ObjectInspector({
     >
       {/* Header Tabs (4 tabs: 관측목록, 챌린지, 성군작도, 관측기록) */}
       <div className={`flex items-center justify-between gap-1 border-b px-1.5 py-1.5 ${ui.divider}`}>
-        <div className="flex items-center gap-1 min-w-0 flex-1">
-          <button
-            type="button"
-            onClick={() => onTabChange('session')}
-            className={`px-2 py-1 text-[10px] tracking-[-0.05em] font-medium border transition-colors whitespace-nowrap shrink-0 ${
-              activeTab === 'session' ? ui.buttonActive : ui.buttonIdle
-            }`}
-            style={{ borderRadius: '4px' }}
-          >
-            관측목록{sessionPlan.length > 0 ? `(${sessionPlan.length})` : ''}
-          </button>
-          <button
-            type="button"
-            onClick={() => onTabChange('challenge')}
-            className={`px-2 py-1 text-[10px] tracking-[-0.05em] font-medium border transition-colors whitespace-nowrap shrink-0 flex items-center gap-0.5 ${
-              activeTab === 'challenge' ? ui.buttonActive : ui.buttonIdle
-            }`}
-            style={{ borderRadius: '4px' }}
-          >
-            <span>챌린지</span>
-            {(tourState.active || challenges.some((t) => t.activeOnChart)) && (
-              <span
-                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                  tourState.active ? 'bg-cyan-400 animate-pulse' : 'bg-amber-400'
-                }`}
-                aria-hidden="true"
+        <div className="grid grid-cols-4 gap-1 min-w-0 flex-1" role="tablist">
+          {(
+            [
+              {
+                id: 'session' as const,
+                icon: <ListChecks className="w-4 h-4" />,
+                label: sessionPlan.length > 0 ? `관측목록 ${sessionPlan.length}` : '관측목록',
+                title: '오늘 밤 관측목록 · 목록관리',
+                dot: null as string | null,
+              },
+              {
+                id: 'challenge' as const,
+                icon: <Trophy className="w-4 h-4" />,
+                label: '챌린지',
+                title: '관측 투어 · 챌린지',
+                dot: tourState.active
+                  ? 'bg-cyan-400 animate-pulse'
+                  : challenges.some((t) => t.activeOnChart)
+                  ? 'bg-amber-400'
+                  : null,
+              },
+              {
+                id: 'asterism' as const,
+                icon: <PenTool className="w-4 h-4" />,
+                label:
+                  asterismStore.asterisms.length > 0
+                    ? `그리기 ${asterismStore.asterisms.length}`
+                    : '그리기',
+                title: '그리기 그룹 · 성군 · 호핑 · 스타체인 및 도형 관리',
+                dot: null,
+              },
+              {
+                id: 'log' as const,
+                icon: <BookOpen className="w-4 h-4" />,
+                label:
+                  observationLogStore.logs.length > 0
+                    ? `기록 ${observationLogStore.logs.length}`
+                    : '관측기록',
+                title: '관측기록 관리 (일시·장비·장소·관측내용)',
+                dot: null,
+              },
+            ]
+          ).map((tab) => (
+            <div key={tab.id} className="relative min-w-0 grid">
+              <IconTile
+                ui={ui}
+                act={act}
+                role="tab"
+                active={activeTab === tab.id}
+                icon={tab.icon}
+                label={tab.label}
+                title={tab.title}
+                onClick={() => onTabChange(tab.id)}
               />
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={() => onTabChange('asterism')}
-            title="그리기 그룹 · 성군 · 호핑 · 스타체인 및 도형 관리"
-            className={`px-2 py-1 text-[10px] tracking-[-0.05em] font-medium border transition-colors whitespace-nowrap shrink-0 flex items-center gap-0.5 ${
-              activeTab === 'asterism' ? ui.buttonActive : ui.buttonIdle
-            }`}
-            style={{ borderRadius: '4px' }}
-          >
-            <span>그리기</span>
-            {asterismStore.asterisms.length > 0 && (
-              <span className="font-mono text-[8.5px] tabular-nums opacity-80">
-                {asterismStore.asterisms.length}
-              </span>
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={() => onTabChange('log')}
-            title="관측기록 관리 (일시·장비·장소·관측내용)"
-            className={`px-2 py-1 text-[10px] tracking-[-0.05em] font-medium border transition-colors whitespace-nowrap shrink-0 flex items-center gap-0.5 ${
-              activeTab === 'log' ? ui.buttonActive : ui.buttonIdle
-            }`}
-            style={{ borderRadius: '4px' }}
-          >
-            <span>관측기록</span>
-            {observationLogStore.logs.length > 0 && (
-              <span className="font-mono text-[8.5px] tabular-nums opacity-80">
-                {observationLogStore.logs.length}
-              </span>
-            )}
-          </button>
+              {tab.dot && (
+                <span
+                  className={`absolute top-1 right-1 w-1.5 h-1.5 rounded-full pointer-events-none ${tab.dot}`}
+                  aria-hidden="true"
+                />
+              )}
+            </div>
+          ))}
         </div>
         <button
           type="button"
@@ -899,20 +934,26 @@ export function ObjectInspector({
             />
 
             {/* Sub-Tabs: 오늘 밤 관측목록 | 목록관리 */}
-            <div className="grid grid-cols-2 gap-1">
-              <button
-                type="button"
+            <div className="grid grid-cols-2 gap-1" role="tablist">
+              <IconTile
+                ui={ui}
+                act={act}
+                row
+                role="tab"
+                active={sessionSubTab === 'tonight'}
+                icon={<Star className="w-3.5 h-3.5" />}
+                label="오늘 밤 관측목록"
                 onClick={() => setSessionSubTab('tonight')}
-                className={`py-1.5 px-1.5 border text-[10.5px] tracking-[-0.05em] font-semibold flex items-center justify-center gap-1 whitespace-nowrap transition-colors ${
-                  sessionSubTab === 'tonight' ? ui.buttonActive : ui.buttonIdle
-                }`}
-                style={{ borderRadius: '4px' }}
-              >
-                <Star className="w-3 h-3 shrink-0" />
-                <span>오늘 밤 관측목록</span>
-              </button>
-              <button
-                type="button"
+              />
+              <IconTile
+                ui={ui}
+                act={act}
+                row
+                role="tab"
+                active={sessionSubTab === 'manage'}
+                icon={<ListChecks className="w-3.5 h-3.5" />}
+                label={`목록관리 ${observingLists.length}`}
+                title={sessionSubTab === 'manage' ? '목록 선택 화면으로' : '관측 목록 관리'}
                 onClick={() => {
                   if (sessionSubTab === 'manage') {
                     setSelectedManageListId(null);
@@ -921,14 +962,7 @@ export function ObjectInspector({
                     setSessionSubTab('manage');
                   }
                 }}
-                className={`py-1.5 px-1.5 border text-[10.5px] tracking-[-0.05em] font-semibold flex items-center justify-center gap-1 whitespace-nowrap transition-colors ${
-                  sessionSubTab === 'manage' ? ui.buttonActive : ui.buttonIdle
-                }`}
-                style={{ borderRadius: '4px' }}
-              >
-                <ListChecks className="w-3 h-3 shrink-0" />
-                <span>목록관리 ({observingLists.length})</span>
-              </button>
+              />
             </div>
 
             {skylistNotice && (
@@ -1185,56 +1219,42 @@ export function ObjectInspector({
 
                 {/* Quick Actions: 25°+ 추천 | 파일 불러오기 | 내보내기 */}
                 <div className="grid grid-cols-3 gap-1">
-                  <button
-                    type="button"
-                    aria-pressed={recommend25Active}
-                    onClick={handleToggleRecommend25}
+                  <IconTile
+                    ui={ui}
+                    act={act}
+                    active={recommend25Active}
+                    icon={<Sparkles className="w-4 h-4" />}
+                    label="25°+ 추천"
                     title={
                       recommend25Active
                         ? '고도 25° 이상 추천 구분 보기 해제'
                         : '고도 25° 이상 추천 대상 / 저고도 / 지평 아래로 목록 구분 표시 (빈 목록이면 밝은 천체 자동 추가)'
                     }
-                    className={`py-1 px-1 border text-[9.5px] tracking-[-0.05em] font-medium flex items-center justify-center gap-0.5 whitespace-nowrap transition-colors ${
-                      recommend25Active ? ui.buttonActive : ui.buttonIdle
-                    }`}
-                    style={{ borderRadius: '4px' }}
-                  >
-                    <Sparkles className="w-3 h-3 shrink-0" />
-                    <span>25°+ 추천</span>
-                  </button>
-                  <button
-                    type="button"
+                    onClick={handleToggleRecommend25}
+                  />
+                  <IconTile
+                    ui={ui}
+                    act={act}
                     disabled={skylistBusy}
-                    onClick={() => triggerSkylistFilePicker({ makeTonight: true })}
+                    icon={<Upload className="w-4 h-4" />}
+                    label={skylistBusy ? '분석 중…' : '불러오기'}
                     title="SkySafari .skylist 파일을 파일명 그대로 목록관리에 등록하고 오늘 관측으로 연동"
-                    className={`py-1 px-1 border text-[9.5px] tracking-[-0.05em] font-medium flex items-center justify-center gap-0.5 whitespace-nowrap transition-colors cursor-pointer ${ui.buttonLoad} ${
-                      skylistBusy ? 'opacity-50 cursor-wait' : ''
-                    }`}
-                    style={{ borderRadius: '4px' }}
-                  >
-                    <Upload className="w-3 h-3 shrink-0" />
-                    <span>불러오기</span>
-                  </button>
-                  <button
-                    type="button"
+                    onClick={() => triggerSkylistFilePicker({ makeTonight: true })}
+                  />
+                  <IconTile
+                    ui={ui}
+                    act={act}
                     disabled={sessionPlan.length === 0}
+                    icon={<Download className="w-4 h-4" />}
+                    label="내보내기"
+                    title="오늘 밤 관측목록을 SkySafari 호환 .skylist 파일로 내보내기"
                     onClick={() => {
                       onExportSkylist('__tonight__');
                       setSkylistNotice(
                         `‘오늘 밤 관측목록’ .skylist 저장 완료 (${sessionPlan.length}개)`
                       );
                     }}
-                    title="오늘 밤 관측목록을 SkySafari 호환 .skylist 파일로 내보내기"
-                    className={`py-1 px-1 border text-[9.5px] tracking-[-0.05em] font-medium flex items-center justify-center gap-0.5 whitespace-nowrap transition-colors ${
-                      sessionPlan.length === 0
-                        ? `${ui.buttonSave} opacity-45 cursor-not-allowed`
-                        : `${ui.buttonSave} cursor-pointer`
-                    }`}
-                    style={{ borderRadius: '4px' }}
-                  >
-                    <Download className="w-3 h-3 shrink-0" />
-                    <span>내보내기</span>
-                  </button>
+                  />
                 </div>
 
                 {/* Tonight Observation Time Planner Card */}
@@ -1607,37 +1627,48 @@ export function ObjectInspector({
                               </span>
                             )}
                           </div>
-                          <div
-                            className={`text-[9.5px] font-mono tracking-[-0.04em] tabular-nums truncate ${metaColorClass}`}
-                          >
-                            {item.data.mag.toFixed(1)}m ·{' '}
-                            <span
+                          <div className={`flex items-center gap-2 min-w-0 mt-0.5 ${metaColorClass}`}>
+                            {typeof item.data.mag === 'number' &&
+                              Number.isFinite(item.data.mag) &&
+                              item.data.mag < 90 && (
+                                <MetaChip icon={<Gauge className="w-2.5 h-2.5" />} title="등급">
+                                  {item.data.mag.toFixed(1)}m
+                                </MetaChip>
+                              )}
+                            <MetaChip
+                              icon={<Mountain className="w-2.5 h-2.5" />}
+                              title={
+                                tonightPlanTime.enabled && !tonightWindow.isSingleInstant
+                                  ? '관측시간 중 최고 고도 · 방위'
+                                  : '현재 고도 · 방위'
+                              }
                               className={
                                 highlightRecommended && !isBelowHorizon
                                   ? `${ui.accentText} font-semibold`
                                   : ''
                               }
                             >
-                              {tonightPlanTime.enabled && !tonightWindow.isSingleInstant
-                                ? `최고 ${displayAltDeg.toFixed(1)}°(${getCompassDirection(displayAzDeg)})`
-                                : `고도 ${displayAltDeg.toFixed(1)}°(${getCompassDirection(displayAzDeg)})`}
-                            </span>
-                            {tonightPlanTime.enabled
-                              ? isBelowHorizon
-                                ? ' · 관측시간 지평 아래'
-                                : ` @${formatTimeHHMM(windowEval.peakTimeMs)}`
-                              : isBelowHorizon
-                              ? ' · 지평 아래'
-                              : ''}
+                              {tonightPlanTime.enabled && !tonightWindow.isSingleInstant ? '최고 ' : ''}
+                              {displayAltDeg.toFixed(1)}° {getCompassDirection(displayAzDeg)}
+                            </MetaChip>
+                            {isBelowHorizon ? (
+                              <MetaChip title="지평선 아래">
+                                {tonightPlanTime.enabled ? '관측시간 지평 아래' : '지평 아래'}
+                              </MetaChip>
+                            ) : tonightPlanTime.enabled ? (
+                              <MetaChip icon={<Clock className="w-2.5 h-2.5" />} title="최고 고도 시각">
+                                {formatTimeHHMM(windowEval.peakTimeMs)}
+                              </MetaChip>
+                            ) : null}
                           </div>
                           {tonightPlanTime.enabled && !isBelowHorizon && !tonightWindow.isSingleInstant && windowEval.visibleStartMs !== null && windowEval.visibleEndMs !== null && (
-                            <div
-                              className={`text-[9px] font-mono tracking-[-0.04em] tabular-nums truncate ${metaColorClass}`}
-                            >
-                              가능 {formatTimeHHMM(windowEval.visibleStartMs)}~
-                              {formatTimeHHMM(windowEval.visibleEndMs)} (
-                              {formatObsDuration(windowEval.observableMinutes)}) ·{' '}
-                              {Math.round(windowEval.startAltDeg)}°→{Math.round(windowEval.endAltDeg)}°
+                            <div className={`flex items-center gap-2 min-w-0 mt-0.5 ${metaColorClass}`}>
+                              <MetaChip title="관측 가능 시간대">
+                                가능 {formatTimeHHMM(windowEval.visibleStartMs)}~{formatTimeHHMM(windowEval.visibleEndMs)} ({formatObsDuration(windowEval.observableMinutes)})
+                              </MetaChip>
+                              <MetaChip title="시작 → 끝 고도">
+                                {Math.round(windowEval.startAltDeg)}°→{Math.round(windowEval.endAltDeg)}°
+                              </MetaChip>
                             </div>
                           )}
                         </button>
@@ -1783,13 +1814,15 @@ export function ObjectInspector({
                               <button
                                 type="button"
                                 onClick={() => setReorderEditMode((v) => !v)}
-                                title={reorderEditMode ? '순서 편집 종료' : '대상 순서 편집 (위/아래 이동)'}
-                                className={`px-1.5 py-0.5 border text-[9.5px] font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                                  reorderEditMode ? ui.buttonActive : ui.buttonIdle
+                                title={reorderEditMode ? '순서 편집 종료' : '대상 순서 편집 (드래그 · 위/아래 이동)'}
+                                aria-label="순서 편집"
+                                aria-pressed={reorderEditMode}
+                                className={`p-1 border shrink-0 transition-colors cursor-pointer ${
+                                  reorderEditMode ? act : ui.buttonIdle
                                 }`}
                                 style={{ borderRadius: '4px' }}
                               >
-                                <span>{reorderEditMode ? '완료' : '편집'}</span>
+                                <ArrowUpDown className="w-3 h-3" />
                               </button>
                             )}
                           </div>
@@ -2179,13 +2212,13 @@ export function ObjectInspector({
                             <button
                               type="button"
                               onClick={() => setReorderEditMode((v) => !v)}
-                              title={reorderEditMode ? '순서 편집 종료' : '대상 순서 편집 (위/아래 이동)'}
-                              className={`px-1.5 py-0.5 border text-[9.5px] font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                                reorderEditMode ? ui.buttonActive : ui.buttonIdle
-                              }`}
+                              title={reorderEditMode ? '순서 편집 종료' : '대상 순서 편집 (드래그 · 위/아래 이동)'}
+                              aria-label="순서 편집"
+                              aria-pressed={reorderEditMode}
+                              className={`p-1 border shrink-0 transition-colors cursor-pointer ${reorderEditMode ? act : ui.buttonIdle}`}
                               style={{ borderRadius: '4px' }}
                             >
-                              <span>{reorderEditMode ? '완료' : '편집'}</span>
+                              <ArrowUpDown className="w-3 h-3" />
                             </button>
                           </div>
                         )}
@@ -2373,20 +2406,25 @@ export function ObjectInspector({
                                 >
                                   {title}
                                 </div>
-                                <div
-                                  className={`text-[9.5px] font-mono tracking-[-0.04em] tabular-nums truncate ${metaColorClass}`}
-                                >
-                                  {item.data.mag.toFixed(1)}m ·{' '}
-                                  {tonightPlanTime.enabled && !tonightWindow.isSingleInstant
-                                    ? `최고 ${displayAltDeg.toFixed(1)}°(${getCompassDirection(displayAzDeg)})`
-                                    : `고도 ${displayAltDeg.toFixed(1)}°(${getCompassDirection(displayAzDeg)})`}
-                                  {tonightPlanTime.enabled
-                                    ? isBelowHorizon
-                                      ? ' · 지평 아래'
-                                      : ` @${formatTimeHHMM(windowEval.peakTimeMs)}`
-                                    : isBelowHorizon
-                                    ? ' · 지평 아래'
-                                    : ''}
+<div className={`flex items-center gap-2 min-w-0 mt-0.5 ${metaColorClass}`}>
+                                  {typeof item.data.mag === 'number' &&
+                                    Number.isFinite(item.data.mag) &&
+                                    item.data.mag < 90 && (
+                                      <MetaChip icon={<Gauge className="w-2.5 h-2.5" />} title="등급">
+                                        {item.data.mag.toFixed(1)}m
+                                      </MetaChip>
+                                    )}
+                                  <MetaChip icon={<Mountain className="w-2.5 h-2.5" />} title="고도 · 방위">
+                                    {tonightPlanTime.enabled && !tonightWindow.isSingleInstant ? '최고 ' : ''}
+                                    {displayAltDeg.toFixed(1)}° {getCompassDirection(displayAzDeg)}
+                                  </MetaChip>
+                                  {isBelowHorizon ? (
+                                    <MetaChip title="지평선 아래">지평 아래</MetaChip>
+                                  ) : tonightPlanTime.enabled ? (
+                                    <MetaChip icon={<Clock className="w-2.5 h-2.5" />} title="최고 고도 시각">
+                                      {formatTimeHHMM(windowEval.peakTimeMs)}
+                                    </MetaChip>
+                                  ) : null}
                                 </div>
                               </button>
                               <button
@@ -2539,13 +2577,13 @@ export function ObjectInspector({
                         <button
                           type="button"
                           onClick={() => setReorderEditMode((v) => !v)}
-                          title={reorderEditMode ? '순서 편집 종료' : '목록 순서 편집 (위/아래 이동)'}
-                          className={`px-1.5 py-0.5 border text-[9.5px] font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                            reorderEditMode ? ui.buttonActive : ui.buttonIdle
-                          }`}
+                          title={reorderEditMode ? '순서 편집 종료' : '목록 순서 편집 (드래그 · 위/아래 이동)'}
+                          aria-label="순서 편집"
+                          aria-pressed={reorderEditMode}
+                          className={`p-1 border shrink-0 transition-colors cursor-pointer ${reorderEditMode ? act : ui.buttonIdle}`}
                           style={{ borderRadius: '4px' }}
                         >
-                          <span>{reorderEditMode ? '완료' : '편집'}</span>
+                          <ArrowUpDown className="w-3 h-3" />
                         </button>
                       </div>
                     )}
