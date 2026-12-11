@@ -621,10 +621,13 @@ export function DwarfControlModal({
               className={`px-2.5 py-2 border text-[10.5px] leading-relaxed ${ui.panelMuted} ${ui.border}`}
               style={{ borderRadius: '5px' }}
             >
-              <strong className={ui.textPrimary}>로컬 Wi-Fi 안내:</strong> 현재 원격 HTTPS 웹 환경에서
-              실행 중입니다. 원격 서버는 가정 내 망원경 IP(<code>192.168.x.x</code>)에 접근할 수
-              없으므로, 실제 망원경 연동 시 NoxChart 데스크톱 앱(Electron) 또는 로컬 PC 서버(
-              <code>npm run dev</code>)를 망원경과 같은 Wi-Fi에서 실행해 주세요.
+              <strong className={ui.textPrimary}>로컬 Wi-Fi 안내:</strong> 현재 원격 HTTPS 프리뷰 창에서
+              실행 중이라 가정 내 망원경 IP(<code>192.168.x.x</code>)에 접근할 수 없습니다. 터미널에서{' '}
+              <code>npm run dev</code>를 실행하신 뒤에는 이 창이 아니라{' '}
+              <strong className={ui.textPrimary}>
+                브라우저 새 탭 주소창에 <code className="underline">http://localhost:3000</code> 을 입력해 접속
+              </strong>
+              하거나 NoxChart 데스크톱 앱(Electron)을 사용해 주세요.
             </div>
           )}
 
@@ -1196,8 +1199,10 @@ export function DwarfControlModal({
             </div>
           )}
 
-          {/* Telemetry Readout Strip */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          {isConnected && (
+            <>
+              {/* Telemetry Readout Strip */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
             <div className={`px-2.5 py-2 border ${ui.panelMuted} ${ui.border}`} style={{ borderRadius: '5px' }}>
               <div className={`text-[9.5px] flex items-center gap-1 ${ui.textMuted}`}>
                 <Battery className="w-3 h-3" />
@@ -1269,7 +1274,6 @@ export function DwarfControlModal({
           </div>
 
           {/* Step 1: observation setup */}
-          {isConnected && (
           <div className={`p-2.5 border space-y-2 ${ui.panelMuted} ${ui.border}`} style={{ borderRadius: '8px' }}>
           <div className="flex items-center gap-2">
             <span
@@ -1353,7 +1357,6 @@ export function DwarfControlModal({
             </button>
           </div>
           </div>
-          )}
 
           {/* Live Operation Status Bar */}
           <div
@@ -3208,6 +3211,8 @@ export function DwarfControlModal({
                 </div>
               </div>
             </div>
+          )}
+            </>
           )}
         </div>
       </div>
