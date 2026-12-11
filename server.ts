@@ -5495,9 +5495,7 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
       const fresh = items.filter(
         (it) =>
           it.downloadUrl &&
-          it.albumMediaType !== 1 &&
           it.albumMediaType !== 4 &&
-          it.albumMediaType !== 7 &&
           (before ? !before.has(it.id) : it.capturedAt !== undefined && it.capturedAt >= Date.now() - 60000)
       );
       if (fresh.length === 0) continue;
