@@ -620,6 +620,13 @@ export class DwarfScopeManager extends EventEmitter {
     };
   }
 
+  /** Live-stream diagnostics from the RTSP hub (server.ts). */
+  public logStreamEvent(level: DwarfLogEntry['level'], message: string): void {
+    if (this.state.connectionState !== 'connected' || this.simMode) return;
+    this.pushLog(level, message);
+    this.emitStatus();
+  }
+
   private pushLog(level: DwarfLogEntry['level'], message: string): void {
     const entry: DwarfLogEntry = {
       id: this.logSeq++,

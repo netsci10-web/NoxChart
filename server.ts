@@ -5424,6 +5424,18 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
     abortDwarfStreamChannel('both');
   });
 
+  // Show RTSP (re)connects in the control log: lets a live-view glitch be matched to a
+  // stream reconnect on either camera.
+  dwarfRtspHub.onEvent = (e) => {
+    const lens = e.channel === 'wide' ? '광각' : '망원';
+    const path = e.url.replace(/^rtsp:\/\/[^/]+\//, '');
+    if (e.kind === 'start') {
+      dwarfScopeManager.logStreamEvent('info', `${lens} RTSP 연결 시작 (${path}, ${e.transport})`);
+    } else {
+      dwarfScopeManager.logStreamEvent('warn', `${lens} RTSP 끊김 (${path}): ${e.reason ?? '종료'}`);
+    }
+  };
+
   const maybeAutoWakeCamera = async (channel: 'tele' | 'wide'): Promise<void> => {
     const now = Date.now();
     if (now - lastStreamAutoWakeAt[channel] < 8000) return;
