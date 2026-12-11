@@ -446,7 +446,7 @@ export function DwarfFloatingWindow({
                 </span>
               ) : status.captureState === 1 ? (
                 <span className={ui.accentText}>
-                  촬영 {status.stackedCount}/{status.totalFrameCount || '?'}
+                  촬영 {status.currentFrameCount}/{status.totalFrameCount || '?'}
                 </span>
               ) : status.trackingState === 1 ? (
                 <span className={ui.accentText}>추적 · {status.activeTargetName || '대상'}</span>
@@ -800,7 +800,7 @@ export function DwarfFloatingWindow({
                 title="촬영"
                 hint={
                   status.captureState === 1
-                    ? `${status.stackedCount}/${status.totalFrameCount || '?'} 장`
+                    ? `${status.currentFrameCount}/${status.totalFrameCount || '?'}장 · 스택 ${status.stackedCount}`
                     : status.isRecording
                     ? '녹화 중'
                     : status.isTimelapsing
@@ -1101,7 +1101,7 @@ export function DwarfFloatingWindow({
                         >
                           <Square className="w-4 h-4" />
                           <span>
-                            촬영 중지 · {status.stackedCount}/{status.totalFrameCount || '?'}
+                            촬영 중지 · {status.currentFrameCount}/{status.totalFrameCount || '?'}장 · 스택 {status.stackedCount}
                           </span>
                         </button>
                       );

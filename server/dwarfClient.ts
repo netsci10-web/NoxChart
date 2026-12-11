@@ -2482,7 +2482,17 @@ export class DwarfScopeManager extends EventEmitter {
                 : DWARF_CMD.ASTRO_STOP_CAPTURE_RAW_LIVE_STACKING,
               Buffer.alloc(0)
             );
-            this.pushLog('ok', `목표 ${this.captureGoal}장 촬영 완료 — 라이브 스태킹 자동 정지 요청`);
+            this.pushLog(
+              'ok',
+              `목표 ${this.captureGoal}장 촬영 완료 (스택 성공 ${this.state.stackedCount}장) — 라이브 스태킹 자동 정지 요청`
+            );
+            if (this.state.stackedCount < Math.ceil(this.state.currentFrameCount / 2)) {
+              // Frames were shot but most could not be aligned into the stack.
+              this.pushLog(
+                'warn',
+                `찍은 ${this.state.currentFrameCount}장 중 ${this.state.stackedCount}장만 스택에 합쳐졌습니다. 별을 맞추지 못한 프레임은 빠집니다 — GoTo로 대상을 잡은 뒤(별 정렬 필요) 촬영하거나, 초점·구름·노출을 확인하세요.`
+              );
+            }
             break;
           } catch {
             // socket closed; state notifications / reconnect will resolve it
@@ -5315,15 +5325,19 @@ export class DwarfScopeManager extends EventEmitter {
       }
     }
 
-    const angleDeg = ((Math.atan2(dyDeg, dxDeg) * 180) / Math.PI + 360) % 360;
+    // The joystick drives the two motors (azimuth, altitude). A sideways sky offset dx needs an
+    // azimuth turn of dx / cos(altitude) — without this the horizontal part of a move fell
+    // short (by ~30 % at 45° altitude). Plan the move in motor degrees.
+    const motorDistDeg = Math.hypot(deltaAzDeg, dyDeg);
+    const angleDeg = ((Math.atan2(dyDeg, deltaAzDeg) * 180) / Math.PI + 360) % 360;
     let length = 0.2;
     let degPerSec = 4.0;
     let tier: 0 | 1 | 2 = 0;
-    if (angDistDeg >= 4.0) {
+    if (motorDistDeg >= 4.0) {
       length = 0.75;
       degPerSec = 15.0;
       tier = 2;
-    } else if (angDistDeg >= 1.0) {
+    } else if (motorDistDeg >= 1.0) {
       length = 0.45;
       degPerSec = 9.0;
       tier = 1;
@@ -5334,20 +5348,22 @@ export class DwarfScopeManager extends EventEmitter {
     // the stop command (deceleration ramp + network delay), so an unmeasured move tended to
     // overshoot. The closed loop below finishes a short move and learns the speed.
     const STOP_LAG_MS = 90;
-    const aimFraction = this.joystickSpeedLearned[tier] ? 1 : 0.85;
+    // Aim short only when the pitch closed loop below can measure and finish the move.
+    const canMeasure = this.state.pitchErrorCode === null && this.state.pitchDeg !== null && Math.abs(dyDeg) >= 0.3;
+    const aimFraction = this.joystickSpeedLearned[tier] || !canMeasure ? 1 : 0.85;
     let effDegPerSec = degPerSec * this.joystickSpeedScale[tier];
     // A move shorter than the shortest pulse (110 ms + stop lag) at this speed: slow the
     // joystick down (speed scales with stick length) instead of overshooting.
     let lengthFactor = 1;
     const minPulseDeg = (effDegPerSec * (110 + STOP_LAG_MS)) / 1000;
-    if (angDistDeg * aimFraction < minPulseDeg * 1.2) {
-      lengthFactor = Math.max(0.2, (angDistDeg * aimFraction) / (minPulseDeg * 1.5));
+    if (motorDistDeg * aimFraction < minPulseDeg * 1.2) {
+      lengthFactor = Math.max(0.2, (motorDistDeg * aimFraction) / (minPulseDeg * 1.5));
       length = Math.max(0.05, length * lengthFactor);
       effDegPerSec *= lengthFactor;
     }
     const durationMs = Math.max(
       110,
-      Math.min(3500, Math.round(((angDistDeg * aimFraction) / effDegPerSec) * 1000) - STOP_LAG_MS)
+      Math.min(3500, Math.round(((motorDistDeg * aimFraction) / effDegPerSec) * 1000) - STOP_LAG_MS)
     );
     this.pushLog(
       'info',
@@ -5365,7 +5381,7 @@ export class DwarfScopeManager extends EventEmitter {
       const ratio = Math.abs(pitchAfter - pitchBefore) / Math.abs(dyDeg);
       if (ratio > 0.2 && ratio < 3) {
         // Model: travel = speed × (burst + stop lag). Measure the real speed for this tier.
-        const movedDeg = ratio * angDistDeg;
+        const movedDeg = ratio * motorDistDeg;
         const realDegPerSec = movedDeg / ((durationMs + STOP_LAG_MS) / 1000);
         const measuredScale = realDegPerSec / (degPerSec * lengthFactor);
         const firstMeasure = !this.joystickSpeedLearned[tier];
@@ -5374,7 +5390,7 @@ export class DwarfScopeManager extends EventEmitter {
           Math.min(4, firstMeasure ? measuredScale : 0.5 * this.joystickSpeedScale[tier] + 0.5 * measuredScale)
         );
         this.joystickSpeedLearned[tier] = true;
-        const remainingDeg = angDistDeg - movedDeg; // < 0 means overshoot
+        const remainingDeg = motorDistDeg - movedDeg; // < 0 means overshoot
         // The shortest pulse (110 ms + stop lag) moves this far; correcting an error smaller
         // than that would only overshoot the other way.
         const minStepDeg = (realDegPerSec * (110 + STOP_LAG_MS)) / 1000;

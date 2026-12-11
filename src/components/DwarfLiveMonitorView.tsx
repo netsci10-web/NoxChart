@@ -1041,8 +1041,8 @@ export function DwarfLiveMonitorView({
                   ? `GoTo 이동 (${Math.round((status.gotoProgress ?? 0) * 100)}%)`
                   : status.captureState === 1
                   ? compact
-                    ? `스태킹 ${status.stackedCount}/${status.totalFrameCount || activeTargetStackCount}`
-                    : `라이브 스태킹 ${status.stackedCount}/${status.totalFrameCount || activeTargetStackCount}매 · ${activeShutterDisplay} G${activeGainValue}`
+                    ? `촬영 ${status.currentFrameCount}/${status.totalFrameCount || activeTargetStackCount} · 스택 ${status.stackedCount}`
+                    : `라이브 스태킹 촬영 ${status.currentFrameCount}/${status.totalFrameCount || activeTargetStackCount}매 · 스택 ${status.stackedCount} · ${activeShutterDisplay} G${activeGainValue}`
                   : status.trackingState === 1
                   ? `추적 중 · ${activeShutterDisplay} G${activeGainValue}`
                   : status.isSimulated

@@ -1382,7 +1382,7 @@ export function DwarfControlModal({
               촬영:{' '}
               <strong className={status.captureState === 1 ? ui.accentText : ui.textPrimary}>
                 {status.captureState === 1
-                  ? `스태킹 중 (${status.stackedCount}/${status.totalFrameCount || '?'})`
+                  ? `촬영 중 (${status.currentFrameCount}/${status.totalFrameCount || '?'}장 · 스택 ${status.stackedCount})`
                   : '대기'}
               </strong>
             </span>

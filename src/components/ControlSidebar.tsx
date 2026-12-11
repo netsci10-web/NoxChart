@@ -6926,7 +6926,7 @@ export function ControlSidebar({
                                 }
                               >
                                 {status.captureState === 1
-                                  ? `${status.stackedCount}/${status.totalFrameCount || '?'}`
+                                  ? `${status.currentFrameCount}/${status.totalFrameCount || '?'} · 스택 ${status.stackedCount}`
                                   : status.trackingState === 1
                                   ? '추적 중'
                                   : '대기'}
