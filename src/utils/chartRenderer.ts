@@ -77,6 +77,8 @@ import {
   projectHorizontalRaw,
   projectRadialFactor,
   projectStereographic,
+  projectUnitVector,
+  getCachedUnitVectors,
   projectStereographicRaw,
   ProjectionParams,
   RAD2DEG,
@@ -2230,6 +2232,66 @@ interface PassOptions {
   sensorPhotoMode?: boolean;
 }
 
+// Uniform screen-space grid over drawn stars: lets per-object "snap to nearest rendered star"
+// lookups visit only nearby cells instead of scanning every rendered star (was O(objects × stars)).
+interface ScreenPointGrid {
+  cell: number;
+  cells: Map<number, number[]>;
+}
+function buildScreenPointGrid(items: ReadonlyArray<{ x: number; y: number }>, cell: number): ScreenPointGrid {
+  const cells = new Map<number, number[]>();
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    if (!Number.isFinite(it.x) || !Number.isFinite(it.y)) continue;
+    const key = Math.floor(it.x / cell) * 131071 + Math.floor(it.y / cell);
+    const bucket = cells.get(key);
+    if (bucket) bucket.push(i);
+    else cells.set(key, [i]);
+  }
+  return { cell, cells };
+}
+/** Indices of grid items whose cell overlaps the square of half-size r around (x, y). */
+function queryScreenPointGrid(grid: ScreenPointGrid, x: number, y: number, r: number, out: number[]): number[] {
+  out.length = 0;
+  const c = grid.cell;
+  const x0 = Math.floor((x - r) / c);
+  const x1 = Math.floor((x + r) / c);
+  const y0 = Math.floor((y - r) / c);
+  const y1 = Math.floor((y + r) / c);
+  for (let cx = x0; cx <= x1; cx++) {
+    for (let cy = y0; cy <= y1; cy++) {
+      const bucket = grid.cells.get(cx * 131071 + cy);
+      if (!bucket) continue;
+      for (let k = 0; k < bucket.length; k++) out.push(bucket[k]);
+    }
+  }
+  return out;
+}
+
+// DSO id helpers are evaluated for every catalog object on every frame; ids are a fixed,
+// finite set, so memoize the string work instead of re-running regex/replace each frame.
+const normDsoIdMemo = new Map<string, string>();
+function normDsoIdCached(s?: string): string {
+  if (!s) return '';
+  let v = normDsoIdMemo.get(s);
+  if (v === undefined) {
+    v = s.replace(/\s+/g, '').toUpperCase();
+    if (normDsoIdMemo.size > 200000) normDsoIdMemo.clear();
+    normDsoIdMemo.set(s, v);
+  }
+  return v;
+}
+const messierIdMemo = new Map<string, boolean>();
+function isMessierIdCached(id: string): boolean {
+  let v = messierIdMemo.get(id);
+  if (v === undefined) {
+    v = /^M([1-9]|[1-9]\d|10\d|110)$/i.test(id);
+    if (messierIdMemo.size > 200000) messierIdMemo.clear();
+    messierIdMemo.set(id, v);
+  }
+  return v;
+}
+
 function renderStarChartPass(
   ctx: CanvasRenderingContext2D,
   width: number,
@@ -3074,7 +3136,7 @@ function renderStarChartPass(
   const showKnownMessier = Boolean(layers.showMessierCatalog);
   const showKnownCaldwell = Boolean(layers.showCaldwellCatalog);
   const renderAnyDso = layers.showDso || showKnownMessier || showKnownCaldwell;
-  const isMessierId = (id: string) => /^M([1-9]|[1-9]\d|10\d|110)$/i.test(id);
+  const isMessierId = isMessierIdCached;
   let visibleDsoCount = 0;
   if (renderAnyDso) {
     interface PendingDso {
@@ -3088,7 +3150,7 @@ function renderStarChartPass(
       extMag: number;
     }
 
-    const normDsoId = (s?: string) => (s ? s.replace(/\s+/g, '').toUpperCase() : '');
+    const normDsoId = normDsoIdCached;
     const selectedDsoKeys = new Set<string>();
     if (selected?.kind === 'dso') {
       const k1 = normDsoId(selected.data.id);
@@ -3697,11 +3759,12 @@ function renderStarChartPass(
   // 8d. Deep Hipparcos Stars (mag 6.01 - 8.00)
   if (magLimit > 5.8 && catalogs.deepStars.length > 0) {
     const deepList = catalogs.deepStars;
+    const deepVecs = getCachedUnitVectors(deepList);
     for (let i = 0; i < deepList.length; i++) {
       const star = deepList[i];
       if (star.mag > magLimit) break;
       if (gaiaActive && star.mag > 8.3 && isInsideGaiaPatch(star.ra, star.dec, star.mag)) continue;
-      const pt = projectStereographic(star.ra, star.dec, proj, 12);
+      const pt = projectUnitVector(deepVecs[i * 3], deepVecs[i * 3 + 1], deepVecs[i * 3 + 2], proj, 12);
       if (!pt) continue;
       const isSelected = selected?.kind === 'star' && selected.data.id === star.id;
       const altCheck = evalStarAltitude(star.ra, star.dec, isSelected, star.mag);
@@ -4227,6 +4290,8 @@ function renderStarChartPass(
         ? layers.doubleStarColor.trim()
         : '';
 
+    const renderStarGrid = buildScreenPointGrid(renderStars, 32);
+    const gridScratch: number[] = [];
     ctx.save();
     for (const entry of pendingDoubles) {
       if (!allowedDoubles.has(entry)) continue;
@@ -4241,7 +4306,10 @@ function renderStarChartPass(
       const primarySnapR = 8.5;
       const primarySnapRSq = primarySnapR * primarySnapR;
       const targetPrimMag = Number.isFinite(sys.mag1) ? sys.mag1 : sys.mag;
-      for (let si = renderStars.length - 1; si >= 0; si--) {
+      let bestPrimaryIdx = -1;
+      const primaryCands = queryScreenPointGrid(renderStarGrid, pt.x, pt.y, primarySnapR, gridScratch);
+      for (let ci = 0; ci < primaryCands.length; ci++) {
+        const si = primaryCands[ci];
         const cand = renderStars[si];
         const dx = cand.x - pt.x;
         const dy = cand.y - pt.y;
@@ -4251,8 +4319,10 @@ function renderStarChartPass(
         const magDiff = Math.abs(cand.star.mag - targetPrimMag);
         if (magDiff > 2.8 && d > 3.5) continue;
         const score = d + magDiff * 1.6;
-        if (score < bestPrimaryScore) {
+        // Ties keep the brighter (later-sorted) star, matching the former back-to-front scan.
+        if (score < bestPrimaryScore || (score === bestPrimaryScore && si > bestPrimaryIdx)) {
           bestPrimaryScore = score;
+          bestPrimaryIdx = si;
           matchedPrimary = cand;
         }
       }
@@ -4315,7 +4385,10 @@ function renderStarChartPass(
           const minDistFromPrimarySq = (sepPx * 0.62) * (sepPx * 0.62);
           let matchedComp: DrawableStar | null = null;
           let bestCompScore = Infinity;
-          for (let si = renderStars.length - 1; si >= 0; si--) {
+          let bestCompIdx = -1;
+          const compCands = queryScreenPointGrid(renderStarGrid, compPt.x, compPt.y, compSnapR, gridScratch);
+          for (let ci = 0; ci < compCands.length; ci++) {
+            const si = compCands[ci];
             const cand = renderStars[si];
             if (cand === matchedPrimary) continue;
             const dx = cand.x - compPt.x;
@@ -4329,8 +4402,9 @@ function renderStarChartPass(
             const magDiff = Number.isFinite(pair.mag2) ? Math.abs(cand.star.mag - pair.mag2) : 0;
             if (magDiff > 3.2 && d > Math.min(8, compSnapR * 0.45)) continue;
             const score = d + magDiff * 2.0;
-            if (score < bestCompScore) {
+            if (score < bestCompScore || (score === bestCompScore && si > bestCompIdx)) {
               bestCompScore = score;
+              bestCompIdx = si;
               matchedComp = cand;
             }
           }
