@@ -34,6 +34,7 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
+import { useDraggablePanel } from '../hooks/useDraggablePanel';
 import {
   CobsCometDetails,
   fetchCobsCometDetails,
@@ -308,6 +309,15 @@ export function CelestialInfoWindow({
   const ui = getUiTheme(theme);
   const [detailTargetListId, setDetailTargetListId] = useState<string>('__tonight__');
   const [shareOpen, setShareOpen] = useState(false);
+  const infoDrag = useDraggablePanel('celestial-info-window');
+  // Picking a dock side means "put it there": drop any manual drag offset.
+  const prevDockSideRef = useRef(dockSide);
+  useEffect(() => {
+    if (prevDockSideRef.current !== dockSide) {
+      prevDockSideRef.current = dockSide;
+      infoDrag.resetOffset();
+    }
+  }, [dockSide, infoDrag.resetOffset]);
   const [solarWeatherExpanded, setSolarWeatherExpanded] = useState(true);
   const [solarRefreshTick, setSolarRefreshTick] = useState(0);
   const [solarActiveTab, setSolarActiveTab] = useState<SolarWeatherTab>('sun');
@@ -1329,6 +1339,7 @@ export function CelestialInfoWindow({
 
   return (
     <section
+      ref={infoDrag.panelRef}
       aria-label="천체 정보"
       onPointerDown={(e) => e.stopPropagation()}
       onWheel={(e) => e.stopPropagation()}
@@ -1340,10 +1351,15 @@ export function CelestialInfoWindow({
           ? { left: `${leftDrawerOpen ? 282 : 12}px` }
           : { right: `${(rightDrawerOpen ? 292 : 0) + (asterismMode ? 84 : 12)}px` }),
         borderRadius: '8px',
+        ...infoDrag.transformStyle,
       }}
     >
-      {/* Window Header */}
-      <div className={`flex items-center justify-between gap-1.5 px-2.5 py-1.5 border-b shrink-0 ${ui.divider}`}>
+      {/* Window Header (drag handle) */}
+      <div
+        {...infoDrag.handleProps}
+        title={infoDrag.handleTitle}
+        className={`flex items-center justify-between gap-1.5 px-2.5 py-1.5 border-b shrink-0 ${ui.divider}`}
+      >
         <div className="flex items-center gap-1.5 min-w-0">
           <Target className={`w-3.5 h-3.5 shrink-0 ${ui.accentText}`} />
           <span className={`text-[11px] font-semibold tracking-[-0.04em] truncate ${ui.textPrimary}`}>

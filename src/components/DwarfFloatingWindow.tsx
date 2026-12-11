@@ -39,6 +39,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
+import { usePanelLayoutReset } from '../hooks/useDraggablePanel';
 import { ObserverConfig, SelectedItem, ThemeMode } from '../types/astronomy';
 import { equatorialToHorizontal, formatDec, formatRA, getLSTDeg } from '../utils/astronomy';
 import { formatObjectDisplayName } from '../utils/catalogNames';
@@ -120,6 +121,8 @@ export function DwarfFloatingWindow({
   const [confirmPowerAction, setConfirmPowerAction] = useState<'reboot' | 'shutdown' | null>(null);
   const [showDeviceMenu, setShowDeviceMenu] = useState(false);
   const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
+  // NoxChart title click → back to the default docked spot
+  usePanelLayoutReset(() => setPos(null));
   const panelRef = useRef<HTMLDivElement>(null);
   const prevConnectedRef = useRef<boolean>(false);
   const dragRef = useRef<{
