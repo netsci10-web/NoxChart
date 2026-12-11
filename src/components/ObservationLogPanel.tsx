@@ -4,7 +4,6 @@ import {
   BookOpen,
   Eye,
   Filter,
-  SortAsc,
   Calendar,
   CheckCircle2,
   ChevronDown,
@@ -777,7 +776,7 @@ export function ObservationLogPanel({
         {subTab === 'logs' && store.logs.length > 0 && (
           <div className="flex items-center gap-1">
             <label className="relative flex-1 min-w-0">
-              <SortAsc className={`w-3 h-3 absolute left-1.5 top-1/2 -translate-y-1/2 pointer-events-none ${ui.textMuted}`} />
+              <ArrowUpDown className={`w-3 h-3 absolute left-1.5 top-1/2 -translate-y-1/2 pointer-events-none ${ui.textMuted}`} />
               <select
                 value={sortBy}
                 onChange={(e) =>

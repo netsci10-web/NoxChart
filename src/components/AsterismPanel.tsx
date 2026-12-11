@@ -6,6 +6,9 @@ import {
   ChevronRight,
   ChevronUp,
   Download,
+  Filter,
+  ScanEye,
+  Shapes,
   Eye,
   EyeOff,
   FolderPlus,
@@ -37,7 +40,9 @@ import {
   parseAsterismsFromJson,
 } from '../utils/asterismStorage';
 import { formatAngularSeparation, getCircleRadiusDeg } from '../utils/asterismRenderer';
-import { getUiTheme } from '../utils/themeClasses';
+import { getNightActiveClass, getUiTheme } from '../utils/themeClasses';
+import { IconTile } from './DwarfIconTile';
+import { MetaChip } from './MetaChip';
 
 interface AsterismPanelProps {
   theme: ThemeMode;
@@ -140,6 +145,7 @@ export function AsterismPanel({
   onHoverPreview,
 }: AsterismPanelProps) {
   const ui = getUiTheme(theme);
+  const act = getNightActiveClass(theme);
   const [newLayerName, setNewLayerName] = useState('');
   const [showAddLayer, setShowAddLayer] = useState(false);
   const [renamingLayerId, setRenamingLayerId] = useState<string | null>(null);
@@ -267,6 +273,10 @@ export function AsterismPanel({
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
+    reader.onerror = () => {
+      setNotice('파일을 읽는 중 오류가 발생했습니다.');
+      if (importInputRef.current) importInputRef.current.value = '';
+    };
     reader.onload = () => {
       const text = typeof reader.result === 'string' ? reader.result : '';
       const parsed = parseAsterismsFromJson(text, store.activeLayerId);
@@ -396,8 +406,8 @@ export function AsterismPanel({
         onChange={handleImportJson}
       />
 
-      {/* Top Header & Prominent Drawing Mode Controls */}
-      <div className="space-y-2">
+      {/* Top Header & Drawing Controls (icon-first) */}
+      <div className={`space-y-2 pb-2 border-b ${ui.divider}`}>
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 min-w-0">
             <Layers className={`w-4 h-4 shrink-0 ${ui.accentText}`} />
@@ -405,8 +415,17 @@ export function AsterismPanel({
               그리기 관리
             </span>
           </div>
-          <button
-            type="button"
+          <span className={`text-[9.5px] font-mono tabular-nums shrink-0 ${ui.textMuted}`}>
+            그룹 {store.layers.length} · 그리기 {store.asterisms.length} · 도형 {store.objects.length}
+          </span>
+        </div>
+        <div className="grid grid-cols-4 gap-1">
+          <IconTile
+            ui={ui}
+            act={act}
+            icon={<Plus className="w-4 h-4" strokeWidth={2.5} />}
+            label="새 그리기"
+            title="이름·분류·그룹을 선택하여 새 그리기 생성"
             onClick={() => {
               if (onRequestNewAsterism) {
                 onRequestNewAsterism(store.activeLayerId);
@@ -417,73 +436,33 @@ export function AsterismPanel({
                 if (!asterismMode) onToggleAsterismMode();
               }
             }}
-            className={`px-3 py-1.5 border text-[11.5px] font-semibold flex items-center gap-1 shrink-0 transition-colors cursor-pointer ${
-              theme === 'white'
-                ? 'bg-emerald-600 border-emerald-700 text-white hover:bg-emerald-700'
-                : theme === 'red'
-                ? 'bg-[#3D080A] border-[#FF5C5C] text-[#FFD4D4] hover:bg-[#520B0E]'
-                : 'bg-emerald-500/22 border-emerald-400/80 text-emerald-200 hover:bg-emerald-500/32'
-            }`}
-            style={{ borderRadius: '6px' }}
-            title="이름·분류·그룹을 선택하여 새 그리기 생성"
-          >
-            <Plus
-              className={`w-3.5 h-3.5 shrink-0 ${
-                theme === 'white'
-                  ? 'text-white'
-                  : theme === 'red'
-                  ? 'text-[#FF8585]'
-                  : 'text-emerald-300'
-              }`}
-              strokeWidth={2.5}
-            />
-            <span>새 그리기</span>
-          </button>
-        </div>
-
-        {/* Dedicated Full-Width Start Drawing Edit Action Row */}
-        <button
-          type="button"
-          onClick={onToggleAsterismMode}
-          className={`w-full py-2.5 px-3 border text-[12.5px] font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer shadow-sm ${
-            asterismMode ? ui.buttonActive : ui.buttonIdle
-          }`}
-          style={{ borderRadius: '6px' }}
-          title="선택한 그리기의 편집 도구 열기/닫기"
-        >
-          <PenTool className={`w-4 h-4 shrink-0 ${asterismMode ? '' : ui.accentText}`} />
-          <span>{asterismMode ? '그리기 편집 종료' : '그리기 편집 시작'}</span>
-        </button>
-      </div>
-
-      {/* Full JSON Backup / Import directly below header */}
-      <div className={`pb-2 border-b space-y-1 ${ui.divider}`}>
-        <div className="grid grid-cols-2 gap-1.5">
-          <button
-            type="button"
+          />
+          <IconTile
+            ui={ui}
+            act={act}
+            active={asterismMode}
+            icon={<PenTool className="w-4 h-4" />}
+            label={asterismMode ? '편집 종료' : '편집 시작'}
+            title="선택한 그리기의 편집 도구 열기/닫기"
+            onClick={onToggleAsterismMode}
+          />
+          <IconTile
+            ui={ui}
+            act={act}
             disabled={store.asterisms.length === 0}
-            onClick={() => downloadAsterismsJson(store)}
-            className={`py-1.5 px-2 border text-[10px] font-medium flex items-center justify-center gap-1 transition-colors ${
-              store.asterisms.length === 0
-                ? `${ui.buttonSave} opacity-45 cursor-not-allowed`
-                : `${ui.buttonSave} cursor-pointer`
-            }`}
-            style={{ borderRadius: '5px' }}
+            icon={<Download className="w-4 h-4" />}
+            label="백업"
             title="모든 그룹과 그리기를 JSON 파일로 백업"
-          >
-            <Download className="w-3 h-3 shrink-0" />
-            <span>전체 그리기 백업</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => importInputRef.current?.click()}
-            className={`py-1.5 px-2 border text-[10px] font-medium flex items-center justify-center gap-1 transition-colors cursor-pointer ${ui.buttonLoad}`}
-            style={{ borderRadius: '5px' }}
+            onClick={() => downloadAsterismsJson(store)}
+          />
+          <IconTile
+            ui={ui}
+            act={act}
+            icon={<Upload className="w-4 h-4" />}
+            label="불러오기"
             title="백업한 그리기 JSON 파일 불러오기"
-          >
-            <Upload className="w-3 h-3 shrink-0" />
-            <span>JSON 백업 불러오기</span>
-          </button>
+            onClick={() => importInputRef.current?.click()}
+          />
         </div>
       </div>
 
@@ -502,95 +481,83 @@ export function AsterismPanel({
           <span className={`text-[10.5px] font-semibold whitespace-nowrap ${ui.textSecondary}`}>
             그리기({store.asterisms.length})
           </span>
-          <div className="flex flex-wrap items-center justify-end gap-1">
-            <button
-              type="button"
-              onClick={() => onSetAllLayersVisible(true)}
-              disabled={allLayersVisible}
-              title="모든 그룹 표시"
-              className={`px-1.5 py-0.5 border text-[9.5px] whitespace-nowrap shrink-0 ${
-                allLayersVisible ? `${ui.buttonIdle} opacity-40 cursor-not-allowed` : ui.buttonIdle
-              }`}
-              style={{ borderRadius: '4px' }}
-            >
-              모두 표시
-            </button>
-            <button
-              type="button"
-              onClick={() => onSetAllLayersVisible(false)}
-              disabled={!anyLayerVisible}
-              title="모든 그룹 숨기기"
-              className={`px-1.5 py-0.5 border text-[9.5px] whitespace-nowrap shrink-0 ${
-                !anyLayerVisible ? `${ui.buttonIdle} opacity-40 cursor-not-allowed` : ui.buttonIdle
-              }`}
-              style={{ borderRadius: '4px' }}
-            >
-              모두 숨김
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowOnlyChartVisible((prev) => !prev)}
-              aria-pressed={showOnlyChartVisible}
-              title={
-                showOnlyChartVisible
-                  ? '성도 표시 필터 해제 (전체 항목 보기)'
-                  : '성도에 표시 중인 항목만 리스트에 보기'
-              }
-              className={`px-1.5 py-0.5 border text-[9.5px] font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                showOnlyChartVisible ? ui.buttonActive : ui.buttonIdle
-              }`}
-              style={{ borderRadius: '4px' }}
-            >
-              성도표시
-            </button>
-            <button
-              type="button"
-              disabled={asterismMode}
-              onClick={() => {
-                if (asterismMode) return;
-                setReorderEditMode((v) => {
-                  const next = !v;
-                  if (next) setSortMode('custom');
-                  return next;
-                });
-              }}
-              title={
-                asterismMode
-                  ? '그리기 중에는 순서를 편집할 수 없습니다'
-                  : reorderEditMode
-                  ? '순서 편집 종료'
-                  : '그룹·그리기·도형 순서 및 분류 편집'
-              }
-              className={`px-1.5 py-0.5 border text-[9.5px] font-medium whitespace-nowrap shrink-0 transition-colors ${
-                asterismMode
-                  ? `${ui.buttonIdle} opacity-40 cursor-not-allowed`
-                  : reorderEditMode
-                  ? `${ui.buttonActive} cursor-pointer`
-                  : `${ui.buttonIdle} cursor-pointer`
-              }`}
-              style={{ borderRadius: '4px' }}
-            >
-              <span>{reorderEditMode ? '완료' : '편집'}</span>
-            </button>
-            <button
-              type="button"
-              disabled={asterismMode}
-              onClick={() => {
-                if (asterismMode) return;
-                setShowAddLayer((v) => !v);
-              }}
-              title={asterismMode ? '그리기 중에는 새 그룹을 추가할 수 없습니다' : '새 그룹 추가'}
-              className={`p-1 border shrink-0 ${
-                asterismMode
-                  ? `${ui.buttonIdle} opacity-40 cursor-not-allowed`
-                  : showAddLayer
-                  ? ui.buttonActive
-                  : ui.buttonIdle
-              }`}
-              style={{ borderRadius: '4px' }}
-            >
-              <FolderPlus className="w-3 h-3" />
-            </button>
+          <div className="flex items-center justify-end gap-1">
+            {(() => {
+              const iconBtn = (opts: {
+                icon: React.ReactNode;
+                title: string;
+                onClick: () => void;
+                disabled?: boolean;
+                active?: boolean;
+              }) => (
+                <button
+                  type="button"
+                  onClick={opts.onClick}
+                  disabled={opts.disabled}
+                  aria-pressed={opts.active}
+                  title={opts.title}
+                  aria-label={opts.title}
+                  className={`p-1 border shrink-0 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                    opts.active ? act : ui.buttonIdle
+                  }`}
+                  style={{ borderRadius: '4px' }}
+                >
+                  {opts.icon}
+                </button>
+              );
+              return (
+                <>
+                  {iconBtn({
+                    icon: <Eye className="w-3 h-3" />,
+                    title: '모든 그룹 표시',
+                    disabled: allLayersVisible,
+                    onClick: () => onSetAllLayersVisible(true),
+                  })}
+                  {iconBtn({
+                    icon: <EyeOff className="w-3 h-3" />,
+                    title: '모든 그룹 숨기기',
+                    disabled: !anyLayerVisible,
+                    onClick: () => onSetAllLayersVisible(false),
+                  })}
+                  {iconBtn({
+                    icon: <Filter className="w-3 h-3" />,
+                    title: showOnlyChartVisible
+                      ? '성도 표시 필터 해제 (전체 항목 보기)'
+                      : '성도에 표시 중인 항목만 리스트에 보기',
+                    active: showOnlyChartVisible,
+                    onClick: () => setShowOnlyChartVisible((prev) => !prev),
+                  })}
+                  {iconBtn({
+                    icon: <ArrowUpDown className="w-3 h-3" />,
+                    title: asterismMode
+                      ? '그리기 중에는 순서를 편집할 수 없습니다'
+                      : reorderEditMode
+                      ? '순서 편집 종료'
+                      : '그룹·그리기·도형 순서 및 분류 편집',
+                    disabled: asterismMode,
+                    active: reorderEditMode,
+                    onClick: () => {
+                      if (asterismMode) return;
+                      setReorderEditMode((v) => {
+                        const next = !v;
+                        if (next) setSortMode('custom');
+                        return next;
+                      });
+                    },
+                  })}
+                  {iconBtn({
+                    icon: <FolderPlus className="w-3 h-3" />,
+                    title: asterismMode ? '그리기 중에는 새 그룹을 추가할 수 없습니다' : '새 그룹 추가',
+                    disabled: asterismMode,
+                    active: showAddLayer,
+                    onClick: () => {
+                      if (asterismMode) return;
+                      setShowAddLayer((v) => !v);
+                    },
+                  })}
+                </>
+              );
+            })()}
           </div>
         </div>
 
@@ -675,10 +642,15 @@ export function AsterismPanel({
         <div className="space-y-1.5">
           {(() => {
             const effectiveSort: AsterismSortMode = reorderEditMode ? 'custom' : sortMode;
-            const shapeCountByGrp = new Map<string, number>();
+            // One pass over shapes: per-drawing lists + counts (was a full filter per drawing).
+            const objectsByGrp = new Map<string, AsterismObject[]>();
             for (const o of store.objects) {
-              shapeCountByGrp.set(o.asterismId, (shapeCountByGrp.get(o.asterismId) ?? 0) + 1);
+              const arr = objectsByGrp.get(o.asterismId);
+              if (arr) arr.push(o);
+              else objectsByGrp.set(o.asterismId, [o]);
             }
+            const shapeCountByGrp = new Map<string, number>();
+            for (const [k, arr] of objectsByGrp) shapeCountByGrp.set(k, arr.length);
             const compareNames = (a: string, b: string) =>
               a.localeCompare(b, 'ko', { numeric: true, sensitivity: 'base' });
 
@@ -1055,7 +1027,7 @@ export function AsterismPanel({
               (!isLayerCollapsed || isFlat) && layerAsterisms.length > 0 ? (
                 <div className={isFlat ? 'space-y-1.5' : `border-t p-1.5 space-y-1.5 ${ui.divider}`}>
                   {layerAsterisms.map(({ grp, layer: itemLayer }) => {
-                    const shapes = store.objects.filter((o) => o.asterismId === grp.id);
+                    const shapes = objectsByGrp.get(grp.id) ?? [];
                     const isActiveGrp = store.activeAsterismId === grp.id;
                     const isLockedOpenGrp = asterismMode && isActiveGrp;
                     const isLockedOtherGrp = asterismMode && !isActiveGrp;
@@ -1327,26 +1299,26 @@ export function AsterismPanel({
                                     </span>
                                   )}
                                 </div>
-                                <div
-                                  className={`text-[8.5px] font-mono tabular-nums truncate flex items-center gap-1 ${ui.textMuted}`}
-                                >
+                                <div className={`flex items-center gap-2 min-w-0 mt-0.5 ${ui.textMuted}`}>
                                   {isFlat && (
-                                    <>
-                                      <span className="truncate max-w-[80px] opacity-90">
-                                        {itemLayer.name}
-                                      </span>
-                                      <span>·</span>
-                                    </>
+                                    <MetaChip icon={<Layers className="w-2.5 h-2.5" />} title="그룹" className="max-w-[80px]">
+                                      {itemLayer.name}
+                                    </MetaChip>
                                   )}
-                                  <span>도형 {shapes.length}</span>
-                                  <span>·</span>
-                                  <span>
-                                    표시 {grp.visibleFovRange[0]}°~{grp.visibleFovRange[1]}°
-                                  </span>
+                                  <MetaChip icon={<Shapes className="w-2.5 h-2.5" />} title="도형 수">
+                                    {shapes.length}
+                                  </MetaChip>
+                                  <MetaChip icon={<ScanEye className="w-2.5 h-2.5" />} title="성도에 표시되는 화각 범위">
+                                    {grp.visibleFovRange[0]}°~{grp.visibleFovRange[1]}°
+                                  </MetaChip>
                                   {grp.savedView && (
-                                    <span className="inline-flex items-center gap-0.5 text-amber-400">
-                                      <MapPin className="w-2.5 h-2.5" />
-                                    </span>
+                                    <MetaChip
+                                      icon={<MapPin className="w-2.5 h-2.5" />}
+                                      title="저장된 위치·시야 있음"
+                                      className="text-amber-400"
+                                    >
+                                      {''}
+                                    </MetaChip>
                                   )}
                                 </div>
                               </button>
