@@ -1,12 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Image as ImageIcon,
   AlertTriangle,
   Aperture,
   Battery,
   BookmarkPlus,
   Camera,
   Check,
-  CheckCircle2,
   ChevronDown,
   ChevronUp,
   Clock,
@@ -18,23 +18,26 @@ import {
   Focus,
   FolderOpen,
   HardDrive,
-  Image as ImageIcon,
   Info,
   Layers,
   Lightbulb,
   Loader2,
   Lock,
+  MapPin,
   Moon,
+  Navigation,
   Orbit,
   Play,
   Power,
   RefreshCw,
   RotateCcw,
-  Sliders,
+  SlidersHorizontal,
   Sparkles,
   Square,
+  Star,
   Sun,
   Target,
+  Telescope,
   Thermometer,
   Trash2,
   Unlock,
@@ -62,6 +65,7 @@ import type {
   DwarfTelemetrySnapshot,
 } from '../hooks/useDwarfController';
 import { DwarfAngleSetPanel } from './DwarfAngleSetPanel';
+import { IconTile } from './DwarfIconTile';
 import { DwarfJoystickPad } from './DwarfJoystickPad';
 import { DwarfLiveMonitorView } from './DwarfLiveMonitorView';
 import { DwarfManualFocusPad } from './DwarfManualFocusPad';
@@ -77,6 +81,14 @@ const SOLAR_SYSTEM_IDS = new Set([
   'Moon',
   'Sun',
 ]);
+
+const MODE_ICONS: Record<DwarfShootingModeKey, typeof Camera> = {
+  general: Camera,
+  deep_sky: Telescope,
+  solar_system: Sun,
+  milky_way: Sparkles,
+  star_trails: Orbit,
+};
 
 const DWARF_SHOOTING_MODES: Array<{
   key: DwarfShootingModeKey;
@@ -242,13 +254,6 @@ export interface DwarfControlModalProps {
     normY: number
   ) => Promise<boolean>;
   canPickNativeDirectory?: boolean;
-}
-
-function formatOperationLabel(state: number, activeLabel: string, idleLabel = '대기'): string {
-  if (state === 1) return activeLabel;
-  if (state === 2) return '중단 중';
-  if (state === 4) return '별 인식(Solving) 중';
-  return idleLabel;
 }
 
 export function DwarfControlModal({
@@ -1201,238 +1206,178 @@ export function DwarfControlModal({
 
           {isConnected && (
             <>
-              {/* Telemetry Readout Strip */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-            <div className={`px-2.5 py-2 border ${ui.panelMuted} ${ui.border}`} style={{ borderRadius: '5px' }}>
-              <div className={`text-[9.5px] flex items-center gap-1 ${ui.textMuted}`}>
-                <Battery className="w-3 h-3" />
-                <span>배터리</span>
-              </div>
-              <div className={`mt-0.5 font-mono text-[13px] font-bold tabular-nums ${ui.textPrimary}`}>
-                {status.batteryPct !== null ? `${status.batteryPct}%` : '—'}
-              </div>
-            </div>
-            <div className={`px-2.5 py-2 border ${ui.panelMuted} ${ui.border}`} style={{ borderRadius: '5px' }}>
-              <div className={`text-[9.5px] flex items-center gap-1 ${ui.textMuted}`}>
-                <Thermometer className="w-3 h-3" />
-                <span>본체 / 센서 온도</span>
-              </div>
-              <div className={`mt-0.5 font-mono text-[13px] font-bold tabular-nums ${ui.textPrimary}`}>
-                {status.temperatureC !== null ? `${status.temperatureC}°C` : '—'}
-                {status.cmosTempTeleC !== null ? ` / ${status.cmosTempTeleC}°` : ''}
-              </div>
-            </div>
-            <div
-              className={`px-2.5 py-2 border ${ui.panelMuted} ${ui.border}`}
-              style={{ borderRadius: '5px' }}
-              title={
-                isConnected && !(status.sdTotalMb && status.sdTotalMb > 0)
-                  ? 'DWARF mini는 내장 eMMC 메모리를 사용하며, 펌웨어가 별도 SD 용량을 0으로 보고할 수 있습니다 (별 정렬 여부와 무관).'
-                  : undefined
-              }
-            >
-              <div className={`text-[9.5px] flex items-center gap-1 ${ui.textMuted}`}>
-                <HardDrive className="w-3 h-3" />
-                <span>{status.modelKey === 'dwarfmini' ? '저장공간 (eMMC)' : 'SD 저장공간'}</span>
-              </div>
-              <div className={`mt-0.5 font-mono text-[13px] font-bold tabular-nums ${ui.textPrimary}`}>
-                {status.sdTotalMb !== null && status.sdTotalMb > 0
-                  ? `${status.sdAvailableMb !== null ? (status.sdAvailableMb / 1024).toFixed(1) : '—'} GB / ${(status.sdTotalMb / 1024).toFixed(0)}G`
-                  : isConnected
-                  ? '내장 eMMC (미응답)'
-                  : '—'}
-              </div>
-            </div>
-            <div
-              className={`px-2.5 py-2 border ${ui.panelMuted} ${ui.border}`}
-              style={{ borderRadius: '5px' }}
-              title={
-                isConnected && status.rotationDeg === null
-                  ? '별 정렬과 무관 — 모터 원점 리셋이 필요(-14520)하거나 EQ 모드 회전축 잠김(-14511) 상태입니다.'
-                  : undefined
-              }
-            >
-              <div className={`text-[9.5px] flex items-center gap-1 ${ui.textMuted}`}>
-                <Crosshair className="w-3 h-3" />
-                <span>모터 각도 (방위/고도)</span>
-              </div>
-              <div className={`mt-0.5 font-mono text-[13px] font-bold tabular-nums ${ui.textPrimary}`}>
-                {status.rotationDeg !== null
-                  ? `${status.rotationDeg.toFixed(1)}°`
-                  : scopeHz
-                  ? `약 ${scopeHz.azDeg.toFixed(0)}°`
-                  : status.rotationLocked
-                  ? '잠김(EQ)'
-                  : status.rotationErrorCode === -14511
-                  ? '리셋 실패'
-                  : status.rotationErrorCode === -14520
-                  ? '원점 필요'
-                  : '—'}{' '}
-                / {status.pitchDeg !== null ? `${status.pitchDeg.toFixed(1)}°` : '—'}
-              </div>
-            </div>
-          </div>
-
-          {/* Step 1: observation setup */}
-          <div className={`p-2.5 border space-y-2 ${ui.panelMuted} ${ui.border}`} style={{ borderRadius: '8px' }}>
-          <div className="flex items-center gap-2">
-            <span
-              className={`min-w-[20px] h-[20px] px-1 flex items-center justify-center text-[10.5px] font-bold border ${act}`}
-              style={{ borderRadius: '999px' }}
-            >
-              1
-            </span>
-            <span className={`text-[12px] font-bold ${ui.textPrimary}`}>관측 준비</span>
-            <span className={`ml-auto text-[10px] ${ui.textMuted}`}>
-              위치 준비 → 별 정렬 → 초점 순서로 한 번씩
-            </span>
-          </div>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
-            <button
-              type="button"
-              disabled={!isConnected || Boolean(busyAction)}
-              onClick={() => void onPrepare(observer.lat, observer.lon)}
-              title={`현재 관측지(${observer.lat.toFixed(2)}°, ${observer.lon.toFixed(2)}°)와 시간 동기화 후 천문 모드 진입`}
-              className={`px-2 py-2 border text-[11px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45 ${
-                status.preparedAt ? act : ui.buttonIdle
-              }`}
-              style={{ borderRadius: '5px' }}
-            >
-              {busyAction === 'prepare' ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <CheckCircle2 className="w-3.5 h-3.5" />
-              )}
-              <span>위치·천문 준비</span>
-            </button>
-
-            {status.calibrationState === 1 || status.calibrationState === 4 ? (
-              <button
-                type="button"
-                disabled={!isConnected}
-                onClick={() => void onStopCalibration()}
-                className={`px-2 py-2 border text-[11px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer ${act}`}
-                style={{ borderRadius: '5px' }}
+              {/* Telemetry + live status: one compact strip */}
+              <div
+                className={`px-2.5 py-1.5 border flex flex-wrap items-center gap-x-3.5 gap-y-1 text-[10.5px] font-mono tabular-nums ${ui.panelMuted} ${ui.border} ${ui.textSecondary}`}
+                style={{ borderRadius: '8px' }}
               >
-                <Square className="w-3.5 h-3.5" />
-                <span>별 정렬 중단</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                disabled={!isConnected || Boolean(busyAction)}
-                onClick={() => void onStartCalibration()}
-                className={`px-2 py-2 border text-[11px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45 ${ui.buttonIdle}`}
-                style={{ borderRadius: '5px' }}
-              >
-                <RefreshCw className="w-3.5 h-3.5" />
-                <span>별 정렬</span>
-              </button>
-            )}
-
-            <button
-              type="button"
-              disabled={!isConnected || (status.autofocusState !== 1 && Boolean(busyAction))}
-              onClick={() =>
-                status.autofocusState === 1 ? void onStopAutofocus() : void onRunAutofocus(false)
-              }
-              className={`px-2 py-2 border text-[11px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45 ${
-                status.autofocusState === 1 ? act : ui.buttonIdle
-              }`}
-              style={{ borderRadius: '5px' }}
-            >
-              <Focus className="w-3.5 h-3.5" />
-              <span>{status.autofocusState === 1 ? 'AF 중단' : '정밀 AF'}</span>
-            </button>
-
-            <button
-              type="button"
-              disabled={!isConnected || Boolean(busyAction) || status.autofocusState === 1}
-              onClick={() => void onRunAutofocus(true)}
-              className={`px-2 py-2 border text-[11px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45 ${ui.buttonIdle}`}
-              style={{ borderRadius: '5px' }}
-            >
-              <Focus className="w-3.5 h-3.5" />
-              <span>빠른 AF (무한대)</span>
-            </button>
-          </div>
-          </div>
-
-          {/* Live Operation Status Bar */}
-          <div
-            className={`px-2.5 py-1.5 border flex flex-wrap items-center gap-x-4 gap-y-1 text-[10.5px] font-mono tabular-nums ${ui.panelMuted} ${ui.border}`}
-            style={{ borderRadius: '5px' }}
-          >
-            <span>
-              정렬:{' '}
-              <strong className={ui.textPrimary}>
-                {formatOperationLabel(status.calibrationState, '진행 중')}
-              </strong>
-            </span>
-            <span>
-              GoTo:{' '}
-              <strong className={ui.textPrimary}>
-                {formatOperationLabel(status.gotoState, '이동 중')}
-              </strong>
-            </span>
-            <span>
-              추적:{' '}
-              <strong className={status.trackingState === 1 ? ui.accentText : ui.textPrimary}>
-                {status.trackingState === 1 ? `추적 중 (${status.activeTargetName || '대상'})` : '정지'}
-              </strong>
-            </span>
-            <span>
-              촬영:{' '}
-              <strong className={status.captureState === 1 ? ui.accentText : ui.textPrimary}>
-                {status.captureState === 1
-                  ? `촬영 중 (${status.currentFrameCount}/${status.totalFrameCount || '?'}장 · 스택 ${status.stackedCount})`
-                  : '대기'}
-              </strong>
-            </span>
-            {status.focusPosition !== null && (
-              <span>
-                초점 위치: <strong className={ui.textPrimary}>{status.focusPosition}</strong>
-              </span>
-            )}
-          </div>
-
-          {/* Sub-Tabs */}
-          <div className={`grid grid-cols-4 gap-1 border-b pb-2 ${ui.divider}`}>
-            {[
-              { id: 'goto' as const, step: '2', label: '천체로 이동', icon: Crosshair },
-              { id: 'capture' as const, step: '3', label: '촬영·실시간 화면', icon: Camera },
-              { id: 'motor' as const, step: '', label: '축 리셋·모터', icon: Sliders },
-              { id: 'dark' as const, step: '', label: '다크프레임·로그', icon: Moon },
-            ].map((t) => {
-              const Icon = t.icon;
-              const active = activeTab === t.id;
-              return (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => setActiveTab(t.id)}
-                  className={`py-1.5 px-2 border text-[11px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer ${
-                    active ? act : ui.buttonIdle
-                  }`}
-                  style={{ borderRadius: '5px' }}
+                <span className="flex items-center gap-1" title="배터리">
+                  <Battery className="w-3.5 h-3.5 opacity-70" />
+                  {status.batteryPct !== null ? `${status.batteryPct}%` : '—'}
+                </span>
+                <span className="flex items-center gap-1" title="본체 / 망원 센서 온도">
+                  <Thermometer className="w-3.5 h-3.5 opacity-70" />
+                  {status.temperatureC !== null ? `${status.temperatureC}°` : '—'}
+                  {status.cmosTempTeleC !== null ? `/${status.cmosTempTeleC}°` : ''}
+                </span>
+                <span
+                  className="flex items-center gap-1"
+                  title={
+                    status.sdTotalMb && status.sdTotalMb > 0
+                      ? '저장공간 (남은 / 전체)'
+                      : 'DWARF mini는 내장 eMMC를 쓰며, 펌웨어가 용량을 0으로 보고할 수 있습니다.'
+                  }
                 >
-                  {t.step ? (
-                    <span
-                      className={`shrink-0 min-w-[16px] h-[16px] px-0.5 flex items-center justify-center text-[9.5px] font-bold border ${
-                        active ? 'border-current' : ui.border
-                      }`}
-                      style={{ borderRadius: '999px' }}
-                    >
-                      {t.step}
-                    </span>
-                  ) : (
-                    <Icon className="w-3.5 h-3.5 shrink-0" />
-                  )}
-                  <span className="truncate">{t.label}</span>
-                </button>
-              );
-            })}
+                  <HardDrive className="w-3.5 h-3.5 opacity-70" />
+                  {status.sdTotalMb !== null && status.sdTotalMb > 0
+                    ? `${status.sdAvailableMb !== null ? (status.sdAvailableMb / 1024).toFixed(1) : '—'}/${(status.sdTotalMb / 1024).toFixed(0)}G`
+                    : 'eMMC'}
+                </span>
+                <span
+                  className="flex items-center gap-1"
+                  title={
+                    status.rotationDeg === null
+                      ? '방위축 각도를 읽지 못함 — 원점 리셋 필요(-14520) / 리셋 실패(-14511). "~"는 추정 방위'
+                      : '방위축 / 고도축 모터 각도'
+                  }
+                >
+                  <Crosshair className="w-3.5 h-3.5 opacity-70" />
+                  {status.rotationDeg !== null
+                    ? `${status.rotationDeg.toFixed(1)}°`
+                    : scopeHz
+                    ? `~${scopeHz.azDeg.toFixed(0)}°`
+                    : status.rotationLocked
+                    ? '잠김(EQ)'
+                    : status.rotationErrorCode === -14511
+                    ? '리셋실패'
+                    : status.rotationErrorCode === -14520
+                    ? '원점필요'
+                    : '—'}
+                  /{status.pitchDeg !== null ? `${status.pitchDeg.toFixed(1)}°` : '—'}
+                </span>
+                {status.focusPosition !== null && (
+                  <span className="flex items-center gap-1" title="초점 위치">
+                    <Focus className="w-3.5 h-3.5 opacity-70" />
+                    {status.focusPosition}
+                  </span>
+                )}
+                <span className="ml-auto flex flex-wrap items-center gap-1.5 font-sans">
+                  {[
+                    {
+                      on: status.calibrationState === 1 || status.calibrationState === 4,
+                      text: '별 정렬 중',
+                    },
+                    {
+                      on: status.gotoState === 1 || status.gotoState === 4,
+                      text:
+                        status.gotoState === 4
+                          ? '별 인식 중'
+                          : `GoTo ${Math.round((status.gotoProgress ?? 0) * 100)}%`,
+                    },
+                    { on: status.trackingState === 1, text: `추적 · ${status.activeTargetName || '대상'}` },
+                    {
+                      on: status.captureState === 1,
+                      text: `촬영 ${status.currentFrameCount}/${status.totalFrameCount || '?'} · 스택 ${status.stackedCount}`,
+                    },
+                  ]
+                    .filter((c) => c.on)
+                    .map((c) => (
+                      <span
+                        key={c.text}
+                        className={`px-1.5 py-0.5 border text-[10px] font-semibold ${act}`}
+                        style={{ borderRadius: '999px' }}
+                      >
+                        {c.text}
+                      </span>
+                    ))}
+                  {!(
+                    status.calibrationState === 1 ||
+                    status.calibrationState === 4 ||
+                    status.gotoState === 1 ||
+                    status.gotoState === 4 ||
+                    status.trackingState === 1 ||
+                    status.captureState === 1
+                  ) && <span className={`text-[10px] ${ui.textMuted}`}>대기</span>}
+                </span>
+              </div>
+
+          {/* Setup actions + tabs: icon tiles */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div className="grid grid-cols-4 gap-1" aria-label="관측 준비">
+              <IconTile
+                ui={ui}
+                act={act}
+                icon={busyAction === 'prepare' ? <Loader2 className="w-4 h-4 animate-spin" /> : <MapPin className="w-4 h-4" />}
+                label="위치 준비"
+                title={`현재 관측지(${observer.lat.toFixed(2)}°, ${observer.lon.toFixed(2)}°)와 시간 동기화 후 천문 모드 진입`}
+                active={Boolean(status.preparedAt)}
+                disabled={!isConnected || Boolean(busyAction)}
+                onClick={() => void onPrepare(observer.lat, observer.lon)}
+              />
+              {status.calibrationState === 1 || status.calibrationState === 4 ? (
+                <IconTile
+                  ui={ui}
+                  act={act}
+                  icon={<Square className="w-4 h-4" />}
+                  label="정렬 중지"
+                  title="별 정렬 중단"
+                  active
+                  disabled={!isConnected}
+                  onClick={() => void onStopCalibration()}
+                />
+              ) : (
+                <IconTile
+                  ui={ui}
+                  act={act}
+                  icon={<Star className="w-4 h-4" />}
+                  label="별 정렬"
+                  title="별 정렬 (GoTo 정확도를 위해 필요)"
+                  disabled={!isConnected || Boolean(busyAction)}
+                  onClick={() => void onStartCalibration()}
+                />
+              )}
+              <IconTile
+                ui={ui}
+                act={act}
+                icon={status.autofocusState === 1 ? <Square className="w-4 h-4" /> : <Focus className="w-4 h-4" />}
+                label={status.autofocusState === 1 ? 'AF 중지' : '정밀 AF'}
+                title={status.autofocusState === 1 ? 'AF 중단' : '정밀 자동 초점'}
+                active={status.autofocusState === 1}
+                disabled={!isConnected || (status.autofocusState !== 1 && Boolean(busyAction))}
+                onClick={() => (status.autofocusState === 1 ? void onStopAutofocus() : void onRunAutofocus(false))}
+              />
+              <IconTile
+                ui={ui}
+                act={act}
+                icon={<Zap className="w-4 h-4" />}
+                label="빠른 AF"
+                title="빠른 자동 초점 (무한대)"
+                disabled={!isConnected || Boolean(busyAction) || status.autofocusState === 1}
+                onClick={() => void onRunAutofocus(true)}
+              />
+            </div>
+            <div className="grid grid-cols-4 gap-1" role="tablist" aria-label="제어 화면">
+              {[
+                { id: 'goto' as const, label: '천체 이동', title: 'GoTo · 맞춤 · 좌표 이동 · 극축 정렬', Icon: Navigation },
+                { id: 'capture' as const, label: '촬영·화면', title: '촬영 모드 · 실시간 화면 · 노출 · 초점', Icon: Camera },
+                { id: 'motor' as const, label: '모터', title: '축 리셋 · 모터 · 현재 방향 설정', Icon: SlidersHorizontal },
+                { id: 'dark' as const, label: '다크·로그', title: '다크프레임 · 제어 로그', Icon: Moon },
+              ].map((t) => (
+                <IconTile
+                  key={t.id}
+                  ui={ui}
+                  act={act}
+                  role="tab"
+                  icon={<t.Icon className="w-4 h-4" />}
+                  label={t.label}
+                  title={t.title}
+                  active={activeTab === t.id}
+                  onClick={() => setActiveTab(t.id)}
+                />
+              ))}
+            </div>
           </div>
+          <div className={`border-b ${ui.divider}`} />
 
           {/* Tab 1: GoTo */}
           {activeTab === 'goto' && (
@@ -1835,47 +1780,33 @@ export function DwarfControlModal({
                 className={`p-2.5 border space-y-2 ${ui.panelMuted} ${ui.border}`}
                 style={{ borderRadius: '6px' }}
               >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    <span className={`text-[10px] font-semibold mr-1 ${ui.textSecondary}`}>
-                      촬영 모드
-                    </span>
-                    <div
-                      className={`inline-flex flex-wrap border overflow-hidden ${ui.border}`}
-                      style={{ borderRadius: '4px' }}
-                      role="tablist"
-                      aria-label="DWARF mini 촬영 모드 선택"
-                    >
-                      {DWARF_SHOOTING_MODES.map((m, idx) => {
-                        const active = prefs.shootingMode === m.key;
-                        return (
-                          <button
-                            key={m.key}
-                            type="button"
-                            role="tab"
-                            aria-selected={active}
-                            disabled={Boolean(busyAction)}
-                            onClick={() => {
-                              if (onSelectShootingMode) {
-                                void onSelectShootingMode(m.key);
-                              } else {
-                                onChangePrefs((prev) => ({ ...prev, shootingMode: m.key }));
-                              }
-                            }}
-                            title={m.hint}
-                            className={`px-2.5 py-1 text-[10.5px] font-semibold cursor-pointer whitespace-nowrap disabled:opacity-55 transition-colors ${
-                              idx > 0 ? `border-l ${ui.border}` : ''
-                            } ${active ? act : ui.buttonIdle}`}
-                          >
-                            {m.label}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                  <span className={`text-[10px] ${ui.textMuted}`}>
-                    {DWARF_SHOOTING_MODES.find((m) => m.key === prefs.shootingMode)?.hint}
-                  </span>
+                <div className="grid grid-cols-5 gap-1" role="tablist" aria-label="DWARF mini 촬영 모드 선택">
+                  {DWARF_SHOOTING_MODES.map((m) => {
+                    const ModeIcon = MODE_ICONS[m.key];
+                    return (
+                      <IconTile
+                        key={m.key}
+                        ui={ui}
+                        act={act}
+                        role="tab"
+                        icon={<ModeIcon className="w-4 h-4" />}
+                        label={m.label}
+                        title={`${m.label} — ${m.hint}`}
+                        active={prefs.shootingMode === m.key}
+                        disabled={Boolean(busyAction)}
+                        onClick={() => {
+                          if (onSelectShootingMode) {
+                            void onSelectShootingMode(m.key);
+                          } else {
+                            onChangePrefs((prev) => ({ ...prev, shootingMode: m.key }));
+                          }
+                        }}
+                      />
+                    );
+                  })}
+                </div>
+                <div className={`text-[10px] ${ui.textMuted}`}>
+                  {DWARF_SHOOTING_MODES.find((m) => m.key === prefs.shootingMode)?.hint}
                 </div>
 
                 {/* Contextual Controls per Selected Mode */}
