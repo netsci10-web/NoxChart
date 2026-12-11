@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ChevronsLeft, ChevronsRight, Focus, Loader2, Minus, Plus, Square } from 'lucide-react';
 import { ThemeMode } from '../types/astronomy';
-import { getUiTheme } from '../utils/themeClasses';
+import { getNightActiveClass, getUiTheme } from '../utils/themeClasses';
 
 export interface DwarfManualFocusPadProps {
   theme: ThemeMode;
@@ -35,6 +35,7 @@ export function DwarfManualFocusPad({
   onStopAutofocus,
 }: DwarfManualFocusPadProps) {
   const ui = getUiTheme(theme);
+  const act = getNightActiveClass(theme);
   // Default to ultra-fine speed (1 = ~1.3 steps/sec with hardware ACK + 620ms mechanical settle)
   const [holdSpeed, setHoldSpeed] = useState<1 | 2 | 3>(1);
   const [holdingDir, setHoldingDir] = useState<'near' | 'far' | null>(null);
@@ -254,7 +255,7 @@ export function DwarfManualFocusPad({
                 void onStopContinuousFocus();
               }}
               title="초점 이동 정지"
-              className={`shrink-0 px-2 py-1 border text-[10px] font-semibold flex items-center gap-1 cursor-pointer whitespace-nowrap ${ui.buttonActive}`}
+              className={`shrink-0 px-2 py-1 border text-[10px] font-semibold flex items-center gap-1 cursor-pointer whitespace-nowrap ${act}`}
               style={{ borderRadius: '4px' }}
             >
               <Square className="w-2.5 h-2.5" />
@@ -287,7 +288,7 @@ export function DwarfManualFocusPad({
           onLostPointerCapture={releaseHold}
           title="누르고 있는 동안 한 스텝씩 기계 응답을 확인하며 근거리(Near)로 천천히 이동"
           className={`py-1.5 px-2 border text-[10px] font-semibold flex items-center justify-center gap-1 select-none touch-none cursor-pointer disabled:opacity-45 ${
-            holdingDir === 'near' ? ui.buttonActive : ui.buttonIdle
+            holdingDir === 'near' ? act : ui.buttonIdle
           }`}
           style={{ borderRadius: '4px' }}
         >
@@ -303,7 +304,7 @@ export function DwarfManualFocusPad({
           onLostPointerCapture={releaseHold}
           title="누르고 있는 동안 한 스텝씩 기계 응답을 확인하며 원거리(Far)로 천천히 이동"
           className={`py-1.5 px-2 border text-[10px] font-semibold flex items-center justify-center gap-1 select-none touch-none cursor-pointer disabled:opacity-45 ${
-            holdingDir === 'far' ? ui.buttonActive : ui.buttonIdle
+            holdingDir === 'far' ? act : ui.buttonIdle
           }`}
           style={{ borderRadius: '4px' }}
         >
@@ -330,7 +331,7 @@ export function DwarfManualFocusPad({
                   : '보통 (약 3.5스텝/초)'
               }
               className={`px-1.5 py-0.5 border font-mono cursor-pointer disabled:opacity-45 ${
-                holdSpeed === spd ? ui.buttonActive : ui.buttonIdle
+                holdSpeed === spd ? act : ui.buttonIdle
               }`}
               style={{ borderRadius: '3px' }}
             >
@@ -345,7 +346,7 @@ export function DwarfManualFocusPad({
                 setHoldingDir(null);
                 void onStopContinuousFocus();
               }}
-              className={`px-1.5 py-0.5 border font-semibold flex items-center gap-0.5 cursor-pointer ${ui.buttonActive}`}
+              className={`px-1.5 py-0.5 border font-semibold flex items-center gap-0.5 cursor-pointer ${act}`}
               style={{ borderRadius: '3px' }}
             >
               <Square className="w-2.5 h-2.5" />
@@ -361,7 +362,7 @@ export function DwarfManualFocusPad({
                 type="button"
                 disabled={disabled}
                 onClick={() => void onStopAutofocus()}
-                className={`px-1.5 py-0.5 border font-semibold flex items-center gap-0.5 cursor-pointer ${ui.buttonActive}`}
+                className={`px-1.5 py-0.5 border font-semibold flex items-center gap-0.5 cursor-pointer ${act}`}
                 style={{ borderRadius: '3px' }}
               >
                 <Square className="w-2.5 h-2.5" />

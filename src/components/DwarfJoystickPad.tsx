@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Square } from 'lucide-react';
 import { ThemeMode } from '../types/astronomy';
-import { getUiTheme } from '../utils/themeClasses';
+import { getNightActiveClass, getUiTheme } from '../utils/themeClasses';
 
 const FINE_SPEED_STEPS = [0.01, 0.05, 0.1, 0.15, 0.2, 0.4] as const;
 
@@ -23,6 +23,7 @@ export function DwarfJoystickPad({
   onEmergencyStop,
 }: DwarfJoystickPadProps) {
   const ui = getUiTheme(theme);
+  const act = getNightActiveClass(theme);
   const padRef = useRef<HTMLDivElement>(null);
   const [speedCap, setSpeedCap] = useState(0.75);
   const [fineSpeedIdx, setFineSpeedIdx] = useState(2);
@@ -355,7 +356,7 @@ export function DwarfJoystickPad({
           }
         }}
         className={`${arrowBtnSize} border flex items-center justify-center touch-none select-none transition-colors cursor-pointer disabled:opacity-45 ${
-          isPressed ? ui.buttonActive : ui.buttonIdle
+          isPressed ? act : ui.buttonIdle
         }`}
         style={{ borderRadius: '4px' }}
       >
@@ -500,7 +501,7 @@ export function DwarfJoystickPad({
             {/* Movable thumbstick knob */}
             <div
               className={`absolute rounded-full border shadow-md pointer-events-none flex items-center justify-center transition-transform ${
-                active ? `${ui.buttonActive} duration-0` : `${ui.buttonIdle} duration-150`
+                active ? `${act} duration-0` : `${ui.buttonIdle} duration-150`
               }`}
               style={{
                 width: `${knobSize}px`,
@@ -552,7 +553,7 @@ export function DwarfJoystickPad({
                 releaseStick(false);
                 void onEmergencyStop();
               }}
-              className={`px-2 py-1.5 border text-[10.5px] font-bold flex items-center justify-center gap-1 cursor-pointer disabled:opacity-45 ${ui.buttonActive}`}
+              className={`px-2 py-1.5 border text-[10.5px] font-bold flex items-center justify-center gap-1 cursor-pointer disabled:opacity-45 ${act}`}
               style={{ borderRadius: '4px' }}
             >
               <Square className="w-3 h-3" />
@@ -582,7 +583,7 @@ export function DwarfJoystickPad({
                 aria-pressed={activeStep}
                 onClick={() => setFineSpeedIdx(idx)}
                 className={`py-1 border font-mono tabular-nums text-[9.5px] font-semibold cursor-pointer disabled:opacity-45 transition-colors ${
-                  activeStep ? ui.buttonActive : ui.buttonIdle
+                  activeStep ? act : ui.buttonIdle
                 }`}
                 style={{ borderRadius: '4px' }}
               >
