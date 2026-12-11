@@ -381,3 +381,14 @@ export function getUiTheme(theme: ThemeMode): UiThemeStyles {
     divider: 'border-[var(--ui-border,#383B44)]',
   };
 }
+
+/**
+ * Emphasis for selected / primary controls in the DWARF telescope windows: a tinted accent
+ * instead of a bright solid fill, so the controls don't spoil dark adaptation at night.
+ * The light theme keeps its normal solid accent.
+ */
+export function getNightActiveClass(theme: ThemeMode): string {
+  if (theme === 'white') return getUiTheme('white').buttonActive;
+  if (theme === 'red') return 'bg-red-950/80 border-red-600/70 text-red-200 hover:bg-red-900/70';
+  return 'bg-sky-400/15 border-sky-300/45 text-sky-100 hover:bg-sky-400/25';
+}

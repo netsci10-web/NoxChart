@@ -15,7 +15,7 @@ import {
   Thermometer,
 } from 'lucide-react';
 import { ThemeMode } from '../types/astronomy';
-import { getUiTheme } from '../utils/themeClasses';
+import { getNightActiveClass, getUiTheme } from '../utils/themeClasses';
 import type {
   DwarfExposureMode,
   DwarfGeneralSubMode,
@@ -154,6 +154,7 @@ export function DwarfLiveMonitorView({
   onCenterByOffset,
 }: DwarfLiveMonitorViewProps) {
   const ui = getUiTheme(theme);
+  const act = getNightActiveClass(theme);
   const isConnected = status.connectionState === 'connected';
 
   // Main + PIP dual-camera layout (synced with parent camera channel when controlled)
@@ -795,7 +796,7 @@ export function DwarfLiveMonitorView({
             title="메인 화면과 PIP 화면 전환 (망원 ↔ 광각)"
             className={`px-1.5 py-0.5 border font-semibold flex items-center gap-1 cursor-pointer disabled:opacity-45 ${
               compact ? 'text-[9.5px]' : 'text-[10px]'
-            } ${ui.buttonActive}`}
+            } ${act}`}
             style={{ borderRadius: '3px' }}
           >
             <ArrowLeftRight className="w-2.5 h-2.5" />
@@ -809,7 +810,7 @@ export function DwarfLiveMonitorView({
             title={showPip ? 'PIP 보조 화면 숨기기' : 'PIP 보조 화면 표시 (망원/광각 동시 보기)'}
             className={`px-1.5 py-0.5 border font-medium flex items-center gap-0.5 cursor-pointer ${
               compact ? 'text-[9px]' : 'text-[9.5px]'
-            } ${showPip ? ui.buttonActive : ui.buttonIdle}`}
+            } ${showPip ? act : ui.buttonIdle}`}
             style={{ borderRadius: '3px' }}
           >
             <PictureInPicture2 className="w-2.5 h-2.5" />
@@ -823,7 +824,7 @@ export function DwarfLiveMonitorView({
             title={showCrosshair ? '라이브 뷰 십자선 숨기기' : '라이브 뷰 중앙 정렬 십자선 표시'}
             className={`px-1.5 py-0.5 border font-medium flex items-center gap-0.5 cursor-pointer ${
               compact ? 'text-[9px]' : 'text-[9.5px]'
-            } ${showCrosshair ? ui.buttonActive : ui.buttonIdle}`}
+            } ${showCrosshair ? act : ui.buttonIdle}`}
             style={{ borderRadius: '3px' }}
           >
             <Crosshair className="w-2.5 h-2.5" />
@@ -837,7 +838,7 @@ export function DwarfLiveMonitorView({
             title={showFrameOverlay ? '라이브 뷰 프레이밍 테두리 숨기기' : '라이브 뷰 프레이밍 테두리 표시'}
             className={`px-1.5 py-0.5 border font-medium flex items-center gap-0.5 cursor-pointer ${
               compact ? 'text-[9px]' : 'text-[9.5px]'
-            } ${showFrameOverlay ? ui.buttonActive : ui.buttonIdle}`}
+            } ${showFrameOverlay ? act : ui.buttonIdle}`}
             style={{ borderRadius: '3px' }}
           >
             <Frame className="w-2.5 h-2.5" />

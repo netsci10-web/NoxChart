@@ -49,7 +49,7 @@ import { ObserverConfig, SelectedItem, ThemeMode } from '../types/astronomy';
 import { equatorialToHorizontal, formatDec, formatRA, getLSTDeg } from '../utils/astronomy';
 import { formatObjectDisplayName } from '../utils/catalogNames';
 import { getSolarSystemBodies, resolveSelectedCenterCoords } from '../utils/solarSystem';
-import { getUiTheme } from '../utils/themeClasses';
+import { getNightActiveClass, getUiTheme } from '../utils/themeClasses';
 import type {
   DwarfAlbumItem,
   DwarfControllerPrefs,
@@ -323,6 +323,8 @@ export function DwarfControlModal({
   canPickNativeDirectory = false,
 }: DwarfControlModalProps) {
   const ui = getUiTheme(theme);
+  const act = getNightActiveClass(theme);
+  const [showConnDetails, setShowConnDetails] = useState(false);
   const [activeTab, setActiveTab] = useState<'goto' | 'capture' | 'motor' | 'dark'>('capture');
   const [paramLensTab, setParamLensTab] = useState<'tele' | 'wide'>('tele');
   const [hostLabelInput, setHostLabelInput] = useState('');
@@ -617,10 +619,36 @@ export function DwarfControlModal({
             </div>
           )}
 
-          {/* Connection Bar */}
+          {/* Connection: one-line summary while connected; full settings on demand */}
+          {isConnected && (
+            <div
+              className={`px-2.5 py-1.5 border flex items-center gap-2 ${ui.panelMuted} ${ui.border}`}
+              style={{ borderRadius: '8px' }}
+            >
+              <span className="inline-block w-2 h-2 rounded-full shrink-0 bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.7)]" />
+              <span className={`text-[11px] font-semibold truncate ${ui.textPrimary}`}>
+                {status.modelName || 'DWARF'}
+              </span>
+              <span className={`text-[10px] font-mono truncate ${ui.textMuted}`}>{status.host}</span>
+              <button
+                type="button"
+                onClick={() => setShowConnDetails((v) => !v)}
+                aria-expanded={showConnDetails}
+                className={`ml-auto px-2 py-0.5 border text-[10px] font-medium flex items-center gap-1 cursor-pointer whitespace-nowrap ${
+                  showConnDetails ? act : ui.buttonIdle
+                }`}
+                style={{ borderRadius: '6px' }}
+              >
+                <span>연결 설정·장치</span>
+                {showConnDetails ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+              </button>
+            </div>
+          )}
+
+          {(!isConnected || showConnDetails) && (
           <div
             className={`p-2.5 border space-y-2 ${ui.panelMuted} ${ui.border}`}
-            style={{ borderRadius: '6px' }}
+            style={{ borderRadius: '8px' }}
           >
             <div className="flex flex-wrap items-end gap-2">
               <div className="flex-1 min-w-[165px]">
@@ -703,7 +731,7 @@ export function DwarfControlModal({
                     type="button"
                     disabled={isConnecting || !prefs.host.trim()}
                     onClick={() => void onConnect()}
-                    className={`px-3 py-1.5 border font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 ${ui.buttonActive}`}
+                    className={`px-3 py-1.5 border font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 ${act}`}
                     style={{ borderRadius: '4px' }}
                   >
                     {isConnecting ? (
@@ -773,7 +801,7 @@ export function DwarfControlModal({
                       }
                       title="망원경 장치 전원을 재부팅합니다 (2단계 확인)"
                       className={`px-2.5 py-1.5 border font-semibold flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-50 ${
-                        confirmPowerAction === 'reboot' ? ui.buttonActive : ui.buttonIdle
+                        confirmPowerAction === 'reboot' ? act : ui.buttonIdle
                       }`}
                       style={{ borderRadius: '4px' }}
                     >
@@ -894,7 +922,7 @@ export function DwarfControlModal({
                     onClick={() => void onSetRgbLight(!(status.rgbLightOn ?? true))}
                     title="DWARF 전면 RGB 링 LED 켜기/끄기 (암순응 보호)"
                     className={`px-2 py-0.5 border font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-45 ${
-                      status.rgbLightOn ? ui.buttonActive : ui.buttonIdle
+                      status.rgbLightOn ? act : ui.buttonIdle
                     }`}
                     style={{ borderRadius: '4px' }}
                   >
@@ -911,7 +939,7 @@ export function DwarfControlModal({
                     onClick={() => void onSetPowerIndicator(!(status.powerIndOn ?? true))}
                     title="본체 전원 표시 LED 켜기/끄기"
                     className={`px-2 py-0.5 border font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-45 ${
-                      status.powerIndOn ? ui.buttonActive : ui.buttonIdle
+                      status.powerIndOn ? act : ui.buttonIdle
                     }`}
                     style={{ borderRadius: '4px' }}
                   >
@@ -928,7 +956,7 @@ export function DwarfControlModal({
                     onClick={() => void onSetMasterLock(!(status.hostLock ?? false))}
                     title="다른 앱/클라이언트의 호스트 제어권 탈취를 방지하는 Master Lock 토글"
                     className={`px-2 py-0.5 border font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-45 ${
-                      status.hostLock ? ui.buttonActive : ui.buttonIdle
+                      status.hostLock ? act : ui.buttonIdle
                     }`}
                     style={{ borderRadius: '4px' }}
                   >
@@ -953,7 +981,7 @@ export function DwarfControlModal({
                     <div
                       key={entry.id}
                       className={`inline-flex items-center border overflow-hidden ${
-                        active ? ui.buttonActive : ui.buttonIdle
+                        active ? act : ui.buttonIdle
                       }`}
                       style={{ borderRadius: '4px' }}
                     >
@@ -1078,7 +1106,7 @@ export function DwarfControlModal({
                               onClick={() => void handleCopyRtspUrl(row.url)}
                               title={`${row.url} 복사`}
                               className={`px-1.5 py-0.5 border text-[9.5px] font-medium inline-flex items-center gap-1 shrink-0 cursor-pointer ${
-                                copied ? ui.buttonActive : ui.buttonIdle
+                                copied ? act : ui.buttonIdle
                               }`}
                               style={{ borderRadius: '3px' }}
                             >
@@ -1132,6 +1160,7 @@ export function DwarfControlModal({
               )}
             </div>
           </div>
+          )}
 
           {/* Action Notice / Error Banner */}
           {(actionNotice || status.lastError) && (
@@ -1228,7 +1257,21 @@ export function DwarfControlModal({
             </div>
           </div>
 
-          {/* Quick Observation Workflow Row */}
+          {/* Step 1: observation setup */}
+          {isConnected && (
+          <div className={`p-2.5 border space-y-2 ${ui.panelMuted} ${ui.border}`} style={{ borderRadius: '8px' }}>
+          <div className="flex items-center gap-2">
+            <span
+              className={`min-w-[20px] h-[20px] px-1 flex items-center justify-center text-[10.5px] font-bold border ${act}`}
+              style={{ borderRadius: '999px' }}
+            >
+              1
+            </span>
+            <span className={`text-[12px] font-bold ${ui.textPrimary}`}>관측 준비</span>
+            <span className={`ml-auto text-[10px] ${ui.textMuted}`}>
+              위치 준비 → 별 정렬 → 초점 순서로 한 번씩
+            </span>
+          </div>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
             <button
               type="button"
@@ -1236,7 +1279,7 @@ export function DwarfControlModal({
               onClick={() => void onPrepare(observer.lat, observer.lon)}
               title={`현재 관측지(${observer.lat.toFixed(2)}°, ${observer.lon.toFixed(2)}°)와 시간 동기화 후 천문 모드 진입`}
               className={`px-2 py-2 border text-[11px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45 ${
-                status.preparedAt ? ui.buttonActive : ui.buttonIdle
+                status.preparedAt ? act : ui.buttonIdle
               }`}
               style={{ borderRadius: '5px' }}
             >
@@ -1245,7 +1288,7 @@ export function DwarfControlModal({
               ) : (
                 <CheckCircle2 className="w-3.5 h-3.5" />
               )}
-              <span>1. 위치·천문 준비</span>
+              <span>위치·천문 준비</span>
             </button>
 
             {status.calibrationState === 1 || status.calibrationState === 4 ? (
@@ -1253,11 +1296,11 @@ export function DwarfControlModal({
                 type="button"
                 disabled={!isConnected}
                 onClick={() => void onStopCalibration()}
-                className={`px-2 py-2 border text-[11px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer ${ui.buttonActive}`}
+                className={`px-2 py-2 border text-[11px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer ${act}`}
                 style={{ borderRadius: '5px' }}
               >
                 <Square className="w-3.5 h-3.5" />
-                <span>캘리브레이션 중단</span>
+                <span>별 정렬 중단</span>
               </button>
             ) : (
               <button
@@ -1268,7 +1311,7 @@ export function DwarfControlModal({
                 style={{ borderRadius: '5px' }}
               >
                 <RefreshCw className="w-3.5 h-3.5" />
-                <span>2. 별 정렬 (Calibration)</span>
+                <span>별 정렬</span>
               </button>
             )}
 
@@ -1279,12 +1322,12 @@ export function DwarfControlModal({
                 status.autofocusState === 1 ? void onStopAutofocus() : void onRunAutofocus(false)
               }
               className={`px-2 py-2 border text-[11px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45 ${
-                status.autofocusState === 1 ? ui.buttonActive : ui.buttonIdle
+                status.autofocusState === 1 ? act : ui.buttonIdle
               }`}
               style={{ borderRadius: '5px' }}
             >
               <Focus className="w-3.5 h-3.5" />
-              <span>{status.autofocusState === 1 ? 'AF 중단' : '3. 정밀 AF (Slow)'}</span>
+              <span>{status.autofocusState === 1 ? 'AF 중단' : '정밀 AF'}</span>
             </button>
 
             <button
@@ -1298,6 +1341,8 @@ export function DwarfControlModal({
               <span>빠른 AF (무한대)</span>
             </button>
           </div>
+          </div>
+          )}
 
           {/* Live Operation Status Bar */}
           <div
@@ -1340,10 +1385,10 @@ export function DwarfControlModal({
           {/* Sub-Tabs */}
           <div className={`grid grid-cols-4 gap-1 border-b pb-2 ${ui.divider}`}>
             {[
-              { id: 'goto' as const, label: 'GoTo 대상 도입', icon: Crosshair },
-              { id: 'capture' as const, label: '라이브·스태킹·조정', icon: Camera },
-              { id: 'motor' as const, label: '축 리셋·모터', icon: Sliders },
-              { id: 'dark' as const, label: '다크프레임·로그', icon: Moon },
+              { id: 'goto' as const, step: '2', label: '천체로 이동', icon: Crosshair },
+              { id: 'capture' as const, step: '3', label: '촬영·실시간 화면', icon: Camera },
+              { id: 'motor' as const, step: '', label: '축 리셋·모터', icon: Sliders },
+              { id: 'dark' as const, step: '', label: '다크프레임·로그', icon: Moon },
             ].map((t) => {
               const Icon = t.icon;
               const active = activeTab === t.id;
@@ -1353,11 +1398,22 @@ export function DwarfControlModal({
                   type="button"
                   onClick={() => setActiveTab(t.id)}
                   className={`py-1.5 px-2 border text-[11px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer ${
-                    active ? ui.buttonActive : ui.buttonIdle
+                    active ? act : ui.buttonIdle
                   }`}
                   style={{ borderRadius: '5px' }}
                 >
-                  <Icon className="w-3.5 h-3.5 shrink-0" />
+                  {t.step ? (
+                    <span
+                      className={`shrink-0 min-w-[16px] h-[16px] px-0.5 flex items-center justify-center text-[9.5px] font-bold border ${
+                        active ? 'border-current' : ui.border
+                      }`}
+                      style={{ borderRadius: '999px' }}
+                    >
+                      {t.step}
+                    </span>
+                  ) : (
+                    <Icon className="w-3.5 h-3.5 shrink-0" />
+                  )}
                   <span className="truncate">{t.label}</span>
                 </button>
               );
@@ -1388,7 +1444,7 @@ export function DwarfControlModal({
                     type="button"
                     disabled={!isConnected}
                     onClick={() => void onStopGoto()}
-                    className={`px-2.5 py-1 border text-[11px] font-semibold flex items-center gap-1 cursor-pointer disabled:opacity-45 ${ui.buttonActive}`}
+                    className={`px-2.5 py-1 border text-[11px] font-semibold flex items-center gap-1 cursor-pointer disabled:opacity-45 ${act}`}
                     style={{ borderRadius: '4px' }}
                   >
                     <Square className="w-3 h-3" />
@@ -1459,7 +1515,7 @@ export function DwarfControlModal({
                           }
                           title="현재 망원경이 이 천체를 바라보고 있는 것으로 간주하여 성도와 정렬 동기화합니다."
                           className={`px-2.5 py-1.5 border font-semibold flex items-center gap-1 cursor-pointer disabled:opacity-45 ${
-                            status.isSynced ? ui.buttonActive : ui.buttonIdle
+                            status.isSynced ? act : ui.buttonIdle
                           }`}
                           style={{ borderRadius: '4px' }}
                         >
@@ -1480,7 +1536,7 @@ export function DwarfControlModal({
                             lon: observer.lon,
                           })
                         }
-                        className={`px-3 py-1.5 border font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-45 ${ui.buttonActive}`}
+                        className={`px-3 py-1.5 border font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-45 ${act}`}
                         style={{ borderRadius: '4px' }}
                       >
                         <Crosshair className="w-3.5 h-3.5" />
@@ -1661,7 +1717,7 @@ export function DwarfControlModal({
                           type="button"
                           disabled={!isConnected}
                           onClick={() => onStopEqSolving && void onStopEqSolving()}
-                          className={`px-2.5 py-1.5 border text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer ${ui.buttonActive}`}
+                          className={`px-2.5 py-1.5 border text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer ${act}`}
                           style={{ borderRadius: '4px' }}
                         >
                           <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -1795,7 +1851,7 @@ export function DwarfControlModal({
                             title={m.hint}
                             className={`px-2.5 py-1 text-[10.5px] font-semibold cursor-pointer whitespace-nowrap disabled:opacity-55 transition-colors ${
                               idx > 0 ? `border-l ${ui.border}` : ''
-                            } ${active ? ui.buttonActive : ui.buttonIdle}`}
+                            } ${active ? act : ui.buttonIdle}`}
                           >
                             {m.label}
                           </button>
@@ -1828,7 +1884,7 @@ export function DwarfControlModal({
                               }
                             }}
                             className={`px-2 py-0.5 border text-[10px] font-semibold flex items-center gap-1 cursor-pointer whitespace-nowrap disabled:opacity-50 ${
-                              active ? ui.buttonActive : ui.buttonIdle
+                              active ? act : ui.buttonIdle
                             }`}
                             style={{ borderRadius: '4px' }}
                           >
@@ -2025,7 +2081,7 @@ export function DwarfControlModal({
                               }
                             }}
                             className={`px-2 py-0.5 border font-mono tabular-nums text-[10px] font-semibold cursor-pointer whitespace-nowrap ${
-                              active ? ui.buttonActive : ui.buttonIdle
+                              active ? act : ui.buttonIdle
                             }`}
                             style={{ borderRadius: '4px' }}
                           >
@@ -2175,7 +2231,7 @@ export function DwarfControlModal({
                         aria-selected={paramLensTab === 'tele'}
                         onClick={() => setParamLensTab('tele')}
                         className={`px-2.5 py-1 text-[10.5px] font-semibold cursor-pointer transition-colors ${
-                          paramLensTab === 'tele' ? ui.buttonActive : ui.buttonIdle
+                          paramLensTab === 'tele' ? act : ui.buttonIdle
                         }`}
                       >
                         망원 (롱포커스)
@@ -2186,7 +2242,7 @@ export function DwarfControlModal({
                         aria-selected={paramLensTab === 'wide'}
                         onClick={() => setParamLensTab('wide')}
                         className={`px-2.5 py-1 text-[10.5px] font-semibold border-l cursor-pointer transition-colors ${ui.border} ${
-                          paramLensTab === 'wide' ? ui.buttonActive : ui.buttonIdle
+                          paramLensTab === 'wide' ? act : ui.buttonIdle
                         }`}
                       >
                         광각 (Wide)
@@ -2238,7 +2294,7 @@ export function DwarfControlModal({
                           }
                           title="망원 자동 노출(AE) / 수동 셔터 선택 (적용 버튼으로 모니터 반영)"
                           className={`px-1.5 py-[1px] border font-mono text-[9px] font-semibold flex items-center gap-0.5 cursor-pointer ${
-                            prefs.teleExpMode === 'auto' ? ui.buttonActive : ui.buttonIdle
+                            prefs.teleExpMode === 'auto' ? act : ui.buttonIdle
                           }`}
                           style={{ borderRadius: '3px' }}
                         >
@@ -2335,7 +2391,7 @@ export function DwarfControlModal({
                               onChangePrefs((prev) => ({ ...prev, binning: bin }))
                             }
                             className={`px-2 py-1 border font-mono text-[10.5px] font-semibold cursor-pointer ${
-                              prefs.binning === bin ? ui.buttonActive : ui.buttonIdle
+                              prefs.binning === bin ? act : ui.buttonIdle
                             }`}
                             style={{ borderRadius: '4px' }}
                           >
@@ -2358,7 +2414,7 @@ export function DwarfControlModal({
                               onChangePrefs((prev) => ({ ...prev, stackFormat: fmt }))
                             }
                             className={`px-2 py-1 border font-mono text-[10.5px] font-semibold uppercase cursor-pointer ${
-                              prefs.stackFormat === fmt ? ui.buttonActive : ui.buttonIdle
+                              prefs.stackFormat === fmt ? act : ui.buttonIdle
                             }`}
                             style={{ borderRadius: '4px' }}
                           >
@@ -2385,7 +2441,7 @@ export function DwarfControlModal({
                           }
                           title="광각 자동 노출(AE) / 수동 셔터 선택 (적용 버튼으로 모니터 반영)"
                           className={`px-1.5 py-[1px] border font-mono text-[9px] font-semibold flex items-center gap-0.5 cursor-pointer ${
-                            prefs.wideExpMode === 'auto' ? ui.buttonActive : ui.buttonIdle
+                            prefs.wideExpMode === 'auto' ? act : ui.buttonIdle
                           }`}
                           style={{ borderRadius: '3px' }}
                         >
@@ -2470,7 +2526,7 @@ export function DwarfControlModal({
                         : void onApplyCaptureParams()
                     }
                     className={`px-3 py-1.5 border font-semibold cursor-pointer disabled:opacity-45 ${
-                      isActiveParamDirty ? ui.buttonActive : ui.buttonIdle
+                      isActiveParamDirty ? act : ui.buttonIdle
                     }`}
                     style={{ borderRadius: '4px' }}
                   >
@@ -2500,7 +2556,7 @@ export function DwarfControlModal({
                         type="button"
                         disabled={!isConnected || Boolean(busyAction)}
                         onClick={() => void onTriggerGeneralShoot('photo', monitorChannel)}
-                        className={`px-3.5 py-1.5 border font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-45 ${ui.buttonActive}`}
+                        className={`px-3.5 py-1.5 border font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-45 ${act}`}
                         style={{ borderRadius: '4px' }}
                       >
                         <Camera className="w-3.5 h-3.5" />
@@ -2516,7 +2572,7 @@ export function DwarfControlModal({
                             monitorChannel
                           )
                         }
-                        className={`px-3.5 py-1.5 border font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-45 ${ui.buttonActive}`}
+                        className={`px-3.5 py-1.5 border font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-45 ${act}`}
                         style={{ borderRadius: '4px' }}
                       >
                         {status.isBursting ? (
@@ -2541,7 +2597,7 @@ export function DwarfControlModal({
                             monitorChannel
                           )
                         }
-                        className={`px-3.5 py-1.5 border font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-45 ${ui.buttonActive}`}
+                        className={`px-3.5 py-1.5 border font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-45 ${act}`}
                         style={{ borderRadius: '4px' }}
                       >
                         {status.isRecording ? (
@@ -2566,7 +2622,7 @@ export function DwarfControlModal({
                             monitorChannel
                           )
                         }
-                        className={`px-3.5 py-1.5 border font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-45 ${ui.buttonActive}`}
+                        className={`px-3.5 py-1.5 border font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-45 ${act}`}
                         style={{ borderRadius: '4px' }}
                       >
                         {status.isTimelapsing ? (
@@ -2587,7 +2643,7 @@ export function DwarfControlModal({
                       type="button"
                       disabled={!isConnected}
                       onClick={() => void onStopCapture()}
-                      className={`px-3.5 py-1.5 border font-semibold flex items-center gap-1.5 cursor-pointer ${ui.buttonActive}`}
+                      className={`px-3.5 py-1.5 border font-semibold flex items-center gap-1.5 cursor-pointer ${act}`}
                       style={{ borderRadius: '4px' }}
                     >
                       <Square className="w-3.5 h-3.5" />
@@ -2602,7 +2658,7 @@ export function DwarfControlModal({
                       type="button"
                       disabled={!isConnected || Boolean(busyAction)}
                       onClick={() => void onStartCapture()}
-                      className={`px-3.5 py-1.5 border font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-45 ${ui.buttonActive}`}
+                      className={`px-3.5 py-1.5 border font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-45 ${act}`}
                       style={{ borderRadius: '4px' }}
                     >
                       <Play className="w-3.5 h-3.5" />
@@ -2733,7 +2789,7 @@ export function DwarfControlModal({
                       type="button"
                       disabled={Boolean(busyAction) || !photoDirDraft.trim()}
                       onClick={() => void onUpdatePhotoSaveDir(photoDirDraft.trim(), false)}
-                      className={`px-2.5 py-1.5 border text-[10.5px] font-semibold cursor-pointer disabled:opacity-45 whitespace-nowrap ${ui.buttonActive}`}
+                      className={`px-2.5 py-1.5 border text-[10.5px] font-semibold cursor-pointer disabled:opacity-45 whitespace-nowrap ${act}`}
                       style={{ borderRadius: '4px' }}
                     >
                       저장 위치 적용
@@ -3046,7 +3102,7 @@ export function DwarfControlModal({
                       type="button"
                       disabled={!isConnected}
                       onClick={() => void onStopDark(darkWide)}
-                      className={`px-2 py-1 border font-semibold flex items-center justify-center gap-1 cursor-pointer disabled:opacity-45 ${ui.buttonActive}`}
+                      className={`px-2 py-1 border font-semibold flex items-center justify-center gap-1 cursor-pointer disabled:opacity-45 ${act}`}
                       style={{ borderRadius: '4px' }}
                     >
                       <Square className="w-3 h-3" />
