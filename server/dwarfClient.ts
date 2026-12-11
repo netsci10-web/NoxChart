@@ -4515,58 +4515,6 @@ export class DwarfScopeManager extends EventEmitter {
     return this.getSnapshot();
   }
 
-  public async setBothCaptureParams(params: {
-    tele?: {
-      exposure: string;
-      expMode?: DwarfExposureMode;
-      gain: number;
-      filterKey: string;
-      stackCount?: number;
-      binning?: '1x1' | '2x2';
-      stackFormat?: 'fits' | 'tiff';
-    };
-    wide?: {
-      exposure: string;
-      expMode?: DwarfExposureMode;
-      gain: number;
-      stackCount?: number;
-    };
-  }): Promise<DwarfTelemetrySnapshot> {
-    this.ensureConnected();
-    const teleCfg = params.tele
-      ? params.tele
-      : this.resolveTeleParamsForModel(
-          this.state.lastCaptureParams
-            ? {
-                exposure: this.state.lastCaptureParams.exposureName,
-                expMode: this.state.lastCaptureParams.expMode,
-                gain: this.state.lastCaptureParams.gain,
-                filterKey: this.state.lastCaptureParams.filterKey,
-                stackCount: this.state.lastCaptureParams.stackCount,
-                binning: this.state.lastCaptureParams.binning,
-                stackFormat: this.state.lastCaptureParams.stackFormat,
-              }
-            : null
-        );
-    const wideCfg = params.wide
-      ? params.wide
-      : this.resolveWideParamsForModel(
-          this.state.lastWideCaptureParams
-            ? {
-                exposure: this.state.lastWideCaptureParams.exposureName,
-                expMode: this.state.lastWideCaptureParams.expMode,
-                gain: this.state.lastWideCaptureParams.gain,
-                stackCount: this.state.lastWideCaptureParams.stackCount,
-              }
-            : null
-        );
-
-    await this.setCaptureParams(teleCfg, false);
-    await this.delay(180);
-    await this.setWideCaptureParams(wideCfg, false);
-    return this.getSnapshot();
-  }
-
   public async setShootingMode(params: {
     mode: DwarfShootingModeKey;
     generalSubMode?: DwarfGeneralSubMode;

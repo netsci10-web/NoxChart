@@ -1443,52 +1443,6 @@ export function useDwarfController(
     [callApi, prefs.wideExposure, prefs.wideExpMode, prefs.wideGain, prefs.wideStackCount]
   );
 
-  const applyBothCaptureParams = useCallback(async () => {
-    const res = await callApi('paramsBoth', '/api/dwarf/capture/params', {
-      method: 'POST',
-      body: JSON.stringify({
-        channel: 'both',
-        tele: {
-          exposure: prefs.exposure,
-          expMode: prefs.teleExpMode,
-          gain: prefs.gain,
-          filterKey: prefs.filterKey,
-          stackCount: prefs.stackCount,
-          binning: prefs.binning,
-          stackFormat: prefs.stackFormat,
-        },
-        wide: {
-          exposure: prefs.wideExposure,
-          expMode: prefs.wideExpMode,
-          gain: prefs.wideGain,
-          stackCount: prefs.wideStackCount,
-        },
-      }),
-    });
-    if (res?.ok) {
-      setTeleRefreshToken((t) => t + 1);
-      setWideRefreshToken((t) => t + 1);
-      setActionNotice({
-        type: 'ok',
-        text: `망원(${prefs.teleExpMode === 'auto' ? 'AE' : `${prefs.exposure}s`} G${prefs.gain}) · 광각(${prefs.wideExpMode === 'auto' ? 'AE' : `${prefs.wideExposure}s`} G${prefs.wideGain}) 동시 적용 완료`,
-      });
-    }
-    return Boolean(res?.ok);
-  }, [
-    callApi,
-    prefs.exposure,
-    prefs.teleExpMode,
-    prefs.gain,
-    prefs.filterKey,
-    prefs.stackCount,
-    prefs.binning,
-    prefs.stackFormat,
-    prefs.wideExposure,
-    prefs.wideExpMode,
-    prefs.wideGain,
-    prefs.wideStackCount,
-  ]);
-
   const toggleExposureMode = useCallback(
     async (channel: 'tele' | 'wide'): Promise<boolean> => {
       const nextExpMode: DwarfExposureMode =
@@ -2273,7 +2227,6 @@ export function useDwarfController(
     stopEqSolving,
     applyCaptureParams,
     applyWideCaptureParams,
-    applyBothCaptureParams,
     toggleExposureMode,
     selectShootingMode,
     triggerGeneralShoot,

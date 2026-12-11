@@ -1020,16 +1020,6 @@ export function DwarfFloatingWindow({
                         {isActiveParamDirty ? '● ' : ''}
                         {paramLensTab === 'tele' ? '망원에 적용' : '광각에 적용'}
                       </button>
-                      <button
-                        type="button"
-                        disabled={Boolean(busyAction)}
-                        onClick={() => void dwarf.applyBothCaptureParams()}
-                        title="망원·광각 설정을 함께 적용"
-                        className={`px-2 py-1 border text-[10px] font-medium cursor-pointer disabled:opacity-45 whitespace-nowrap ${ui.buttonIdle}`}
-                        style={{ borderRadius: '5px' }}
-                      >
-                        둘 다 적용
-                      </button>
                     </div>
                   </div>
 
