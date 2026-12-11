@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Compass, Maximize2, Minimize2, X } from 'lucide-react';
+import { Compass, GripVertical, Maximize2, Minimize2, X } from 'lucide-react';
 import { CatalogSnapshot } from '../data/catalogLoader';
+import { useDraggablePanel } from '../hooks/useDraggablePanel';
 import {
   AsterismStoreState,
   ChartViewState,
@@ -118,6 +119,7 @@ export const WideFieldInset: React.FC<WideFieldInsetProps> = ({
   } | null>(null);
 
   const [minimized, setMinimized] = useState(false);
+  const drag = useDraggablePanel('wide-field-inset');
   const [fovPreset, setFovPreset] = useState<InsetFovPreset>('auto');
   const [customFovDeg, setCustomFovDeg] = useState<number | null>(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -906,15 +908,25 @@ export const WideFieldInset: React.FC<WideFieldInsetProps> = ({
   if (minimized) {
     return (
       <div
-        className={`no-print absolute z-20 flex items-center gap-1.5 border px-2 py-1 text-[11px] backdrop-blur-sm shadow-lg transition-[left] duration-200 ease-out ${ui.hudOverlay}`}
+        ref={drag.panelRef}
+        className={`no-print absolute z-20 flex items-center gap-1.5 border pl-1 pr-2 py-1 text-[11px] backdrop-blur-sm shadow-lg transition-[left] duration-200 ease-out ${ui.hudOverlay}`}
         style={{
           left: `${hudLeftPx}px`,
           bottom: '48px',
           borderRadius: '6px',
+          ...drag.transformStyle,
         }}
         onPointerDown={(e) => e.stopPropagation()}
         onWheel={(e) => e.stopPropagation()}
       >
+        <span
+          {...drag.handleProps}
+          title={drag.handleTitle}
+          className={`self-stretch flex items-center px-0.5 ${ui.textMuted}`}
+          aria-hidden="true"
+        >
+          <GripVertical className="w-3 h-3" />
+        </span>
         <button
           type="button"
           onClick={() => setMinimized(false)}
@@ -950,18 +962,22 @@ export const WideFieldInset: React.FC<WideFieldInsetProps> = ({
 
   return (
     <div
+      ref={drag.panelRef}
       className={`no-print absolute z-20 border backdrop-blur-sm shadow-xl overflow-hidden select-none transition-[left] duration-200 ease-out ${ui.hudOverlay}`}
       style={{
         left: `${hudLeftPx}px`,
         bottom: '48px',
         borderRadius: '8px',
         width: `${canvasW + 2}px`,
+        ...drag.transformStyle,
       }}
       onPointerDown={(e) => e.stopPropagation()}
       onWheel={(e) => e.stopPropagation()}
     >
-      {/* Compact Header Bar */}
+      {/* Compact Header Bar (drag handle) */}
       <div
+        {...drag.handleProps}
+        title={drag.handleTitle}
         className={`flex items-center justify-between gap-1 px-2 py-1 border-b ${ui.divider}`}
       >
         <div className="flex items-center gap-1 min-w-0">

@@ -37,7 +37,9 @@ import {
   Waypoints,
   WifiOff,
   X,
+  GripVertical,
 } from 'lucide-react';
+import { useDraggablePanel } from '../hooks/useDraggablePanel';
 import { CatalogSnapshot, GAIA_LIVE_MAX_FSZ } from '../data/catalogLoader';
 import {
   AsterismDraftState,
@@ -708,6 +710,10 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
     const [asterismHoverSnap, setAsterismHoverSnap] = useState<AsterismSnapPreview | null>(null);
     const [rulerHoverPoint, setRulerHoverPoint] = useState<RulerPoint | null>(null);
     const [starHopHoverAnchor, setStarHopHoverAnchor] = useState<StarHopAnchor | null>(null);
+    // Movable overlay windows (drag the title area; NoxChart title click resets them)
+    const starHopDrag = useDraggablePanel('star-hop-guide');
+    const rulerDrag = useDraggablePanel('ruler-banner');
+    const challengePickDrag = useDraggablePanel('challenge-pick-banner');
     const [contextMenu, setContextMenu] = useState<
       | {
           mode: 'chart';
@@ -4132,8 +4138,16 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
         {/* Bottom-Right Challenge Route Picking Banner */}
         {challengePickMode && (
           <div
+            ref={challengePickDrag.panelRef}
+            {...challengePickDrag.handleProps}
+            title={challengePickDrag.handleTitle}
             className={`no-print absolute z-20 bottom-3 border px-2.5 py-1.5 text-[11px] backdrop-blur-sm transition-[right] duration-200 ease-out flex items-center gap-2 shadow-lg ${ui.hudOverlay}`}
-            style={{ borderRadius: '6px', right: rightDrawerOpen ? '282px' : '12px' }}
+            style={{
+              borderRadius: '6px',
+              right: rightDrawerOpen ? '282px' : '12px',
+              ...challengePickDrag.handleProps.style,
+              ...challengePickDrag.transformStyle,
+            }}
           >
             <MapPin className={`w-3.5 h-3.5 shrink-0 ${ui.accentText}`} />
             <div className="flex items-center gap-1.5 whitespace-nowrap">
@@ -4162,8 +4176,16 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
         {/* Bottom-Right Angular Distance Ruler Banner */}
         {rulerMode && !challengePickMode && (
           <div
+            ref={rulerDrag.panelRef}
+            {...rulerDrag.handleProps}
+            title={rulerDrag.handleTitle}
             className={`no-print absolute z-20 bottom-3 border px-2.5 py-1.5 text-[11px] backdrop-blur-sm transition-[right] duration-200 ease-out flex items-center gap-2 shadow-lg ${ui.hudOverlay}`}
-            style={{ borderRadius: '6px', right: rightDrawerOpen ? '282px' : '12px' }}
+            style={{
+              borderRadius: '6px',
+              right: rightDrawerOpen ? '282px' : '12px',
+              ...rulerDrag.handleProps.style,
+              ...rulerDrag.transformStyle,
+            }}
           >
             <Ruler className={`w-3.5 h-3.5 shrink-0 ${ui.accentText}`} />
             <div className="flex items-center gap-1.5 whitespace-nowrap">
@@ -4259,11 +4281,21 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
         {/* Bottom-Right Interactive Star Hopping Guide HUD */}
         {(starHopMode || starHopRoute) && !challengePickMode && !rulerMode && (
           <div
+            ref={starHopDrag.panelRef}
             className={`no-print absolute z-20 bottom-3 border px-2.5 py-2 text-[11px] backdrop-blur-sm transition-[right] duration-200 ease-out shadow-lg max-w-[340px] w-[min(340px,calc(100vw-24px))] ${ui.hudOverlay}`}
-            style={{ borderRadius: '6px', right: rightDrawerOpen ? '282px' : '12px' }}
+            style={{
+              borderRadius: '6px',
+              right: rightDrawerOpen ? '282px' : '12px',
+              ...starHopDrag.transformStyle,
+            }}
           >
-            <div className="flex items-center justify-between gap-1.5">
+            <div
+              {...starHopDrag.handleProps}
+              title={starHopDrag.handleTitle}
+              className="flex items-center justify-between gap-1.5"
+            >
               <div className="flex items-center gap-1.5 min-w-0">
+                <GripVertical className={`w-3 h-3 shrink-0 -ml-1 ${ui.textMuted}`} aria-hidden="true" />
                 <Route className={`w-3.5 h-3.5 shrink-0 ${ui.accentText}`} />
                 <span className={`font-semibold truncate ${ui.accentText}`}>스타 호핑</span>
                 {starHopRoute && (

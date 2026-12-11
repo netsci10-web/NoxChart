@@ -36,6 +36,7 @@ import {
   Frame as FrameIcon,
   MonitorSmartphone,
 } from 'lucide-react';
+import { resetAllPanelPositions } from './hooks/useDraggablePanel';
 import { IconTile } from './components/DwarfIconTile';
 import { AuthSyncControls } from './components/AuthSyncControls';
 import {
@@ -6905,6 +6906,8 @@ export default function App() {
 
   // Clicking "NoxChart" resets ONLY the camera/FOV back to initial view, keeping all settings intact
   const handleResetViewOnly = useCallback(() => {
+    // Also put every movable window (wide-field inset, star hopping, info window, …) back home.
+    resetAllPanelPositions();
     lockedHzRef.current = null;
     centerLockedRef.current = false;
     setCenterLocked(false);
@@ -8496,7 +8499,7 @@ export default function App() {
           <button
             type="button"
             onClick={handleResetViewOnly}
-            title="초기 화각으로 되돌리기 (설정은 유지)"
+            title="초기 화각 · 창 위치를 처음 배치로 되돌리기 (설정은 유지)"
             className="text-sm font-bold tracking-tight whitespace-nowrap shrink-0 cursor-pointer hover:opacity-80 transition-opacity"
           >
             NoxChart
