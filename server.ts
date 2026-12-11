@@ -5436,6 +5436,68 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
     }
   };
 
+  // Live stacking results stay on the telescope. When a real stacking session ends, copy the
+  // newest stacked image from the telescope album into the photo save folder.
+  let autoSaveSessionStart: number | null = null;
+  let autoSavePrevCapture = 0;
+  const autoSaveStackedResult = async (sessionStart: number) => {
+    const snap = dwarfScopeManager.getSnapshot();
+    if (snap.connectionState !== 'connected' || snap.isSimulated) return;
+    const targetDir = getConfiguredPhotoSaveDir();
+    // The scope needs a few seconds to write the stacked file after stopping.
+    for (const waitMs of [8000, 12000, 20000]) {
+      await new Promise((r) => setTimeout(r, waitMs));
+      if (dwarfScopeManager.getSnapshot().connectionState !== 'connected') return;
+      let items: Awaited<ReturnType<typeof dwarfScopeManager.fetchAlbumPhotos>> = [];
+      try {
+        items = await dwarfScopeManager.fetchAlbumPhotos();
+      } catch {
+        items = [];
+      }
+      const fresh = items.filter(
+        (it) =>
+          it.albumMediaType === 4 &&
+          it.downloadUrl &&
+          (it.capturedAt === undefined || it.capturedAt >= sessionStart - 120000)
+      );
+      const pick = fresh.find((it) => it.capturedAt !== undefined) ?? null;
+      if (!pick || !pick.downloadUrl) continue;
+      try {
+        const dl = await dwarfScopeManager.downloadAlbumUrl(pick.downloadUrl);
+        const savedPath = writeBufferToDir(targetDir, sanitizePhotoFileName(pick.fileName, '.jpg'), dl.buffer);
+        dwarfScopeManager.logServerEvent('ok', `스태킹 결과를 PC에 저장했습니다: ${savedPath}`);
+      } catch (err) {
+        dwarfScopeManager.logServerEvent(
+          'warn',
+          `스태킹 결과 자동 저장 실패: ${err instanceof Error ? err.message : '다운로드 오류'} — 망원경 앨범에는 남아 있습니다.`
+        );
+      }
+      return;
+    }
+    dwarfScopeManager.logServerEvent(
+      'info',
+      '망원경 앨범에서 새 스태킹 결과를 찾지 못했습니다. 결과는 망원경 저장공간에 있으며 "망원경 사진"으로 불러올 수 있습니다.'
+    );
+  };
+  dwarfScopeManager.on('status', (snap: ReturnType<typeof dwarfScopeManager.getSnapshot>) => {
+    const cur = snap.connectionState === 'connected' ? snap.captureState : 0;
+    if (cur === 1 && autoSavePrevCapture !== 1 && !snap.isSimulated) {
+      autoSaveSessionStart = Date.now();
+    }
+    if (autoSavePrevCapture === 1 && cur !== 1 && autoSaveSessionStart !== null) {
+      const started = autoSaveSessionStart;
+      autoSaveSessionStart = null;
+      if (
+        snap.connectionState === 'connected' &&
+        !snap.isSimulated &&
+        (snap.stackedCount > 0 || Date.now() - started > 30000)
+      ) {
+        void autoSaveStackedResult(started);
+      }
+    }
+    autoSavePrevCapture = cur;
+  });
+
   const maybeAutoWakeCamera = async (channel: 'tele' | 'wide'): Promise<void> => {
     const now = Date.now();
     if (now - lastStreamAutoWakeAt[channel] < 8000) return;

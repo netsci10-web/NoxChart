@@ -86,6 +86,8 @@ export interface DwarfAlbumItem {
   sizeBytes?: number;
   capturedAt?: number;
   simulated?: boolean;
+  /** Album media type (DWARF: 0 photo, 1 video, 3 timelapse, 4 astro stack, 5 burst, 7 dark). */
+  albumMediaType?: number;
 }
 
 export interface DwarfTelemetrySnapshot {
@@ -5733,6 +5735,16 @@ export class DwarfScopeManager extends EventEmitter {
 
     const host = this.state.host;
     if (!host) return [];
+
+    // Current DWARF firmware (DWARF II / 3 / mini): POST :8082/album/list/mediaInfos, files served
+    // from the plain web server on port 80 at their filePath (dwarfii_api HTTP_API.md).
+    try {
+      const items = await this.fetchAlbumMediaInfos(host);
+      if (items) return items;
+    } catch {
+      // fall back to older endpoint guesses below
+    }
+
     const candidateEndpoints = ['/getMediaList', '/album/list', '/media/list', '/getAlbumList'];
     for (const ep of candidateEndpoints) {
       const controller = new AbortController();
@@ -5793,6 +5805,71 @@ export class DwarfScopeManager extends EventEmitter {
       }
     }
     return [];
+  }
+
+  private async fetchAlbumMediaInfos(host: string): Promise<DwarfAlbumItem[] | null> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    try {
+      const resp = await fetch(`http://${host}:${API_PORT}/album/list/mediaInfos`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mediaTypeList: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] }),
+        signal: controller.signal,
+      });
+      if (!resp.ok) return null;
+      const json = (await resp.json()) as { code?: number; data?: unknown };
+      if (!Array.isArray(json?.data)) return null;
+      const fileUrl = (p: string) =>
+        p.startsWith('http') ? p : `http://${host}${p.startsWith('/') ? '' : '/'}${encodeURI(p)}`;
+      const items: DwarfAlbumItem[] = [];
+      json.data.forEach((raw, i) => {
+        const row = raw as Record<string, unknown>;
+        if (!row || typeof row !== 'object') return;
+        const filePath = typeof row.filePath === 'string' ? row.filePath.trim() : '';
+        const fileName =
+          (typeof row.fileName === 'string' && row.fileName.trim()) ||
+          filePath.split('/').pop() ||
+          `dwarf_${i + 1}.jpg`;
+        const mediaType = typeof row.mediaType === 'number' ? row.mediaType : undefined;
+        const details =
+          row.astroImageDetails && typeof row.astroImageDetails === 'object'
+            ? (row.astroImageDetails as Record<string, unknown>)
+            : null;
+        const target =
+          (typeof row.astroTargetName === 'string' && row.astroTargetName.trim()) ||
+          (details && typeof details.target === 'string' && details.target.trim()) ||
+          '';
+        const stacked = details && typeof details.shotsStacked === 'number' ? details.shotsStacked : null;
+        const mtime = typeof row.modificationTime === 'number' ? row.modificationTime : undefined;
+        const thumbPath = typeof row.thumbnailPath === 'string' ? row.thumbnailPath.trim() : '';
+        items.push({
+          id: filePath || `${i}_${fileName}`,
+          fileName,
+          title:
+            mediaType === 4 && target
+              ? `${target} 스태킹${stacked !== null ? ` (${stacked}장)` : ''}`
+              : target || fileName,
+          mediaType: /\.fits?$/i.test(fileName) ? 'fits' : 'image',
+          thumbnailUrl: thumbPath ? fileUrl(thumbPath) : undefined,
+          downloadUrl: filePath ? fileUrl(filePath) : undefined,
+          sizeBytes: typeof row.fileSize === 'number' ? row.fileSize : undefined,
+          // modificationTime is in seconds
+          capturedAt: mtime !== undefined ? (mtime < 1e12 ? mtime * 1000 : mtime) : undefined,
+          albumMediaType: mediaType,
+        });
+      });
+      items.sort((a, b) => (b.capturedAt ?? 0) - (a.capturedAt ?? 0));
+      return items;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /** General-purpose control-log line from server.ts (e.g. automatic photo saving). */
+  public logServerEvent(level: DwarfLogEntry['level'], message: string): void {
+    if (this.state.connectionState !== 'connected') return;
+    this.pushLog(level, message);
   }
 
   public isRtspPrimaryModel(): boolean {
