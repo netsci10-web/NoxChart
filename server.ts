@@ -699,6 +699,7 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
   port: number;
   host: string;
   downloadsDir: string;
+  shutdown: () => Promise<void>;
 }> {
   const effectivePort = options.port ?? PORT;
   const effectiveHost = options.host ?? HOST;

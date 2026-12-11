@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ChevronsLeft, ChevronsRight, Focus, Loader2, Minus, Plus, Square } from 'lucide-react';
+import { ChevronsLeft, ChevronsRight, Focus, Loader2, Square } from 'lucide-react';
 import { ThemeMode } from '../types/astronomy';
 import { getNightActiveClass, getUiTheme } from '../utils/themeClasses';
 
@@ -41,8 +41,12 @@ export function DwarfManualFocusPad({
   const [holdingDir, setHoldingDir] = useState<'near' | 'far' | null>(null);
   const [steppingBusy, setSteppingBusy] = useState(false);
   const [targetPosInput, setTargetPosInput] = useState('');
+  const [dragPreviewPos, setDragPreviewPos] = useState<number | null>(null);
   const hasSeededInputRef = useRef(false);
   const activeHoldRef = useRef<'near' | 'far' | null>(null);
+  const sliderTrackRef = useRef<HTMLDivElement | null>(null);
+  const sliderDraggingRef = useRef(false);
+  const dragPreviewPosRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (focusPosition !== null && !hasSeededInputRef.current) {
@@ -65,6 +69,11 @@ export function DwarfManualFocusPad({
         setHoldingDir(null);
         void onStopContinuousFocus();
       }
+      if (sliderDraggingRef.current) {
+        sliderDraggingRef.current = false;
+        dragPreviewPosRef.current = null;
+        setDragPreviewPos(null);
+      }
     };
     window.addEventListener('blur', onBlur);
     return () => {
@@ -86,9 +95,10 @@ export function DwarfManualFocusPad({
     }
   };
 
-  const handleMoveToTarget = async () => {
+  const handleMoveToTarget = async (explicitTarget?: number) => {
     if (!onMoveToFocusPosition || disabled || steppingBusy || holdingDir || focusMoving) return;
-    const parsed = Number(targetPosInput.trim());
+    const parsed =
+      explicitTarget !== undefined ? explicitTarget : Number(targetPosInput.trim());
     if (!Number.isFinite(parsed)) return;
     const clamped = Math.max(0, Math.min(5000, Math.round(parsed)));
     setTargetPosInput(String(clamped));
@@ -124,14 +134,92 @@ export function DwarfManualFocusPad({
 
   const isPhysicallyMoving = focusMoving || steppingBusy || holdingDir !== null;
   const maxBarScale = focusPosition !== null && focusPosition > 1000 ? 5000 : 1000;
-  const focusPct =
+  const canSlide = Boolean(onMoveToFocusPosition) && !disabled && !isPhysicallyMoving;
+
+  const computeSliderPositionFromClientX = (clientX: number): number | null => {
+    const track = sliderTrackRef.current;
+    if (!track) return null;
+    const rect = track.getBoundingClientRect();
+    if (rect.width <= 0) return null;
+    const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    return Math.round(ratio * maxBarScale);
+  };
+
+  const handleSliderPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!canSlide || e.button !== 0) return;
+    const nextPos = computeSliderPositionFromClientX(e.clientX);
+    if (nextPos === null) return;
+    e.preventDefault();
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore if unsupported
+    }
+    sliderDraggingRef.current = true;
+    dragPreviewPosRef.current = nextPos;
+    setDragPreviewPos(nextPos);
+    setTargetPosInput(String(nextPos));
+  };
+
+  const handleSliderPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!sliderDraggingRef.current) return;
+    const nextPos = computeSliderPositionFromClientX(e.clientX);
+    if (nextPos === null) return;
+    dragPreviewPosRef.current = nextPos;
+    setDragPreviewPos(nextPos);
+    setTargetPosInput(String(nextPos));
+  };
+
+  const handleSliderPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!sliderDraggingRef.current) return;
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // ignore
+    }
+    const finalPos =
+      computeSliderPositionFromClientX(e.clientX) ?? dragPreviewPosRef.current;
+    sliderDraggingRef.current = false;
+    dragPreviewPosRef.current = null;
+    setDragPreviewPos(null);
+    if (finalPos !== null && (focusPosition === null || finalPos !== focusPosition)) {
+      void handleMoveToTarget(finalPos);
+    }
+  };
+
+  const handleSliderPointerCancel = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!sliderDraggingRef.current) return;
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // ignore
+    }
+    sliderDraggingRef.current = false;
+    dragPreviewPosRef.current = null;
+    setDragPreviewPos(null);
+  };
+
+  const isDraggingSlider = dragPreviewPos !== null;
+  const activeDisplayPos = dragPreviewPos !== null ? dragPreviewPos : focusPosition;
+  const actualFocusPct =
     focusPosition !== null
       ? Math.max(0, Math.min(100, (focusPosition / maxBarScale) * 100))
+      : null;
+  const displayPct =
+    activeDisplayPos !== null
+      ? Math.max(0, Math.min(100, (activeDisplayPos / maxBarScale) * 100))
       : null;
   const parsedTarget =
     targetPosInput.trim() === '' ? NaN : Number(targetPosInput.trim());
   const isTargetValid =
     Number.isFinite(parsedTarget) && parsedTarget >= 0 && parsedTarget <= 5000;
+
+  const barAccentColor =
+    theme === 'red' ? '#ef4444' : theme === 'white' ? '#1d4ed8' : '#38bdf8';
 
   return (
     <div className={compact ? 'space-y-1.5' : 'space-y-2'}>
@@ -157,75 +245,164 @@ export function DwarfManualFocusPad({
         </div>
       </div>
 
-      {focusPct !== null && (
-        <div
-          className={`w-full h-1.5 overflow-hidden border ${ui.border} bg-black/30`}
-          style={{ borderRadius: '2px' }}
-          title={`현재 초점 스텝 위치: ${focusPosition} / ${maxBarScale}`}
+      {/* Interactive Focus Position Slider Bar: Click or Drag-and-Release to Move */}
+      <div className="flex items-end gap-1.5">
+        <span
+          className={`font-mono text-[9.5px] tabular-nums leading-none pb-[2px] shrink-0 ${ui.textMuted}`}
         >
-          <div
-            className="h-full transition-all duration-150"
-            style={{
-              width: `${focusPct}%`,
-              background:
-                theme === 'red'
-                  ? '#ef4444'
-                  : theme === 'white'
-                  ? '#1d4ed8'
-                  : '#38bdf8',
-            }}
-          />
-        </div>
-      )}
+          0
+        </span>
+        <div className="relative flex-1 min-w-0 pt-4">
+          {displayPct !== null && activeDisplayPos !== null && (
+            <div
+              className={`absolute top-0 pointer-events-none ${
+                isDraggingSlider ? '' : 'transition-all duration-150'
+              }`}
+              style={{
+                left: `${displayPct}%`,
+                transform: `translateX(-${displayPct}%)`,
+              }}
+            >
+              <span
+                className={`inline-block px-1 py-px font-mono text-[9.5px] font-bold tabular-nums leading-tight border ${
+                  isDraggingSlider
+                    ? 'bg-amber-950/95 border-amber-400 text-amber-200'
+                    : theme === 'red'
+                    ? 'bg-red-950/95 border-red-500/70 text-red-200'
+                    : theme === 'white'
+                    ? 'bg-blue-700 border-blue-800 text-white'
+                    : 'bg-sky-950/95 border-sky-400/70 text-sky-200'
+                }`}
+                style={{ borderRadius: '3px' }}
+              >
+                {activeDisplayPos}
+              </span>
+            </div>
+          )}
 
-      {/* One row: discrete step buttons (hardware-ACK verified per step) + numeric target move */}
-      <div className="flex items-center gap-1">
+          <div
+            ref={sliderTrackRef}
+            role="slider"
+            aria-label="초점 위치 슬라이더 (클릭 또는 드래그하여 이동)"
+            aria-valuemin={0}
+            aria-valuemax={maxBarScale}
+            aria-valuenow={activeDisplayPos ?? undefined}
+            aria-disabled={!canSlide}
+            onPointerDown={handleSliderPointerDown}
+            onPointerMove={handleSliderPointerMove}
+            onPointerUp={handleSliderPointerUp}
+            onPointerCancel={handleSliderPointerCancel}
+            className={`relative w-full py-1.5 -my-1.5 select-none touch-none ${
+              canSlide
+                ? isDraggingSlider
+                  ? 'cursor-grabbing'
+                  : 'cursor-pointer'
+                : 'cursor-default opacity-75'
+            }`}
+            title={
+              canSlide
+                ? `클릭하거나 드래그해서 놓으면 해당 초점 위치로 이동합니다 (${focusPosition ?? '—'} / ${maxBarScale})`
+                : focusPosition !== null
+                ? `현재 초점 스텝 위치: ${focusPosition} / ${maxBarScale}`
+                : `초점 범위: 0 ~ ${maxBarScale}`
+            }
+          >
+            <div
+              className={`relative w-full h-2 border ${ui.border} bg-black/30`}
+              style={{ borderRadius: '2px' }}
+            >
+              {displayPct !== null && (
+                <div
+                  className={`h-full ${isDraggingSlider ? '' : 'transition-all duration-150'}`}
+                  style={{
+                    width: `${displayPct}%`,
+                    background: isDraggingSlider ? '#f59e0b' : barAccentColor,
+                  }}
+                />
+              )}
+
+              {/* Subtle ghost reference of actual focus position while dragging to a new target */}
+              {isDraggingSlider && actualFocusPct !== null && (
+                <div
+                  className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-1 h-2.5 bg-white/55 pointer-events-none"
+                  style={{ left: `${actualFocusPct}%`, borderRadius: '1px' }}
+                />
+              )}
+
+              {/* Draggable current/target position handle */}
+              {displayPct !== null && (
+                <div
+                  className={`absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-2.5 h-3.5 border shadow-sm ${
+                    isDraggingSlider
+                      ? 'scale-110 border-amber-950'
+                      : 'border-black/70 transition-all duration-150'
+                  }`}
+                  style={{
+                    left: `${displayPct}%`,
+                    background: isDraggingSlider
+                      ? '#fde68a'
+                      : theme === 'red'
+                      ? '#fca5a5'
+                      : theme === 'white'
+                      ? '#1e40af'
+                      : '#e0f2fe',
+                    borderRadius: '2px',
+                  }}
+                />
+              )}
+            </div>
+          </div>
+        </div>
+        <span
+          className={`font-mono text-[9.5px] tabular-nums leading-none pb-[2px] shrink-0 ${ui.textMuted}`}
+        >
+          {maxBarScale}
+        </span>
+      </div>
+
+      {/* Single Row: Near | -5 | -1 | [Direct Target Input] | +1 | +5 | Far | Move/Stop */}
+      <div className="flex items-stretch gap-[3px]">
+        <button
+          type="button"
+          disabled={disabled || steppingBusy || focusMoving}
+          onPointerDown={(e) => handleHoldDown('near', e)}
+          onPointerUp={handleHoldUp}
+          onPointerCancel={handleHoldUp}
+          onLostPointerCapture={releaseHold}
+          title="누르고 있는 동안 한 스텝씩 기계 응답을 확인하며 근거리(Near)로 연속 이동"
+          className={`flex-[1.35] min-w-0 py-1 px-1 border text-[9.5px] font-semibold flex items-center justify-center gap-0.5 select-none touch-none cursor-pointer whitespace-nowrap disabled:opacity-45 ${
+            holdingDir === 'near' ? act : ui.buttonIdle
+          }`}
+          style={{ borderRadius: '4px' }}
+        >
+          <ChevronsLeft className="w-3 h-3 shrink-0" />
+          <span>Near</span>
+        </button>
+
         <button
           type="button"
           disabled={disabled || isPhysicallyMoving}
           onClick={() => void handleDiscreteStep('near', 5)}
           title="근거리(Near) 방향 -5 스텝 (매 스텝 기계 완료 확인 후 이동)"
-          className={`flex-1 min-w-0 py-1 border font-mono text-[10px] font-semibold flex items-center justify-center gap-0.5 cursor-pointer disabled:opacity-45 ${ui.buttonIdle}`}
+          className={`flex-1 min-w-0 py-1 px-0.5 border font-mono text-[10px] font-semibold flex items-center justify-center cursor-pointer disabled:opacity-45 ${ui.buttonIdle}`}
           style={{ borderRadius: '4px' }}
         >
-          <span>-5</span>
+          -5
         </button>
+
         <button
           type="button"
           disabled={disabled || isPhysicallyMoving}
           onClick={() => void handleDiscreteStep('near', 1)}
           title="근거리(Near) 방향 -1 정밀 스텝"
-          className={`flex-1 min-w-0 py-1 border font-mono text-[10px] font-semibold flex items-center justify-center gap-0.5 cursor-pointer disabled:opacity-45 ${ui.buttonIdle}`}
+          className={`flex-1 min-w-0 py-1 px-0.5 border font-mono text-[10px] font-semibold flex items-center justify-center cursor-pointer disabled:opacity-45 ${ui.buttonIdle}`}
           style={{ borderRadius: '4px' }}
         >
-          <Minus className="w-2.5 h-2.5" />
-          <span>1</span>
-        </button>
-        <button
-          type="button"
-          disabled={disabled || isPhysicallyMoving}
-          onClick={() => void handleDiscreteStep('far', 1)}
-          title="원거리(Far) 방향 +1 정밀 스텝"
-          className={`flex-1 min-w-0 py-1 border font-mono text-[10px] font-semibold flex items-center justify-center gap-0.5 cursor-pointer disabled:opacity-45 ${ui.buttonIdle}`}
-          style={{ borderRadius: '4px' }}
-        >
-          <Plus className="w-2.5 h-2.5" />
-          <span>1</span>
-        </button>
-        <button
-          type="button"
-          disabled={disabled || isPhysicallyMoving}
-          onClick={() => void handleDiscreteStep('far', 5)}
-          title="원거리(Far) 방향 +5 스텝 (매 스텝 기계 완료 확인 후 이동)"
-          className={`flex-1 min-w-0 py-1 border font-mono text-[10px] font-semibold flex items-center justify-center gap-0.5 cursor-pointer disabled:opacity-45 ${ui.buttonIdle}`}
-          style={{ borderRadius: '4px' }}
-        >
-          <span>+5</span>
+          -1
         </button>
 
-      {/* Numeric Target Position Move Input */}
-      {onMoveToFocusPosition && (
-        <>
+        {/* Center: Direct Numeric Target Position Input */}
+        {onMoveToFocusPosition && (
           <input
             type="number"
             min={0}
@@ -241,12 +418,57 @@ export function DwarfManualFocusPad({
               }
             }}
             placeholder="목표"
-            title="목표 초점 위치 (0~5000)"
+            title="목표 초점 위치 (0~5000) 입력 후 Enter 또는 이동 클릭"
             aria-label="목표 초점 위치 숫자 입력"
-            className={`w-14 shrink-0 px-1.5 py-1 border font-mono text-[10.5px] tabular-nums disabled:opacity-55 ${ui.input}`}
+            className={`${
+              compact ? 'w-11' : 'w-12'
+            } shrink-0 px-1 py-1 border text-center font-mono text-[10px] tabular-nums disabled:opacity-55 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none ${ui.input}`}
             style={{ borderRadius: '4px' }}
           />
-          {focusMoving ? (
+        )}
+
+        <button
+          type="button"
+          disabled={disabled || isPhysicallyMoving}
+          onClick={() => void handleDiscreteStep('far', 1)}
+          title="원거리(Far) 방향 +1 정밀 스텝"
+          className={`flex-1 min-w-0 py-1 px-0.5 border font-mono text-[10px] font-semibold flex items-center justify-center cursor-pointer disabled:opacity-45 ${ui.buttonIdle}`}
+          style={{ borderRadius: '4px' }}
+        >
+          +1
+        </button>
+
+        <button
+          type="button"
+          disabled={disabled || isPhysicallyMoving}
+          onClick={() => void handleDiscreteStep('far', 5)}
+          title="원거리(Far) 방향 +5 스텝 (매 스텝 기계 완료 확인 후 이동)"
+          className={`flex-1 min-w-0 py-1 px-0.5 border font-mono text-[10px] font-semibold flex items-center justify-center cursor-pointer disabled:opacity-45 ${ui.buttonIdle}`}
+          style={{ borderRadius: '4px' }}
+        >
+          +5
+        </button>
+
+        <button
+          type="button"
+          disabled={disabled || steppingBusy || focusMoving}
+          onPointerDown={(e) => handleHoldDown('far', e)}
+          onPointerUp={handleHoldUp}
+          onPointerCancel={handleHoldUp}
+          onLostPointerCapture={releaseHold}
+          title="누르고 있는 동안 한 스텝씩 기계 응답을 확인하며 원거리(Far)로 연속 이동"
+          className={`flex-[1.35] min-w-0 py-1 px-1 border text-[9.5px] font-semibold flex items-center justify-center gap-0.5 select-none touch-none cursor-pointer whitespace-nowrap disabled:opacity-45 ${
+            holdingDir === 'far' ? act : ui.buttonIdle
+          }`}
+          style={{ borderRadius: '4px' }}
+        >
+          <span>Far</span>
+          <ChevronsRight className="w-3 h-3 shrink-0" />
+        </button>
+
+        {/* Move / Stop button placed after Far */}
+        {onMoveToFocusPosition &&
+          (focusMoving ? (
             <button
               type="button"
               onClick={() => {
@@ -255,10 +477,10 @@ export function DwarfManualFocusPad({
                 void onStopContinuousFocus();
               }}
               title="초점 이동 정지"
-              className={`shrink-0 px-2 py-1 border text-[10px] font-semibold flex items-center gap-1 cursor-pointer whitespace-nowrap ${act}`}
+              className={`shrink-0 px-1.5 py-1 border text-[9.5px] font-semibold flex items-center gap-0.5 cursor-pointer whitespace-nowrap ${act}`}
               style={{ borderRadius: '4px' }}
             >
-              <Square className="w-2.5 h-2.5" />
+              <Square className="w-2.5 h-2.5 shrink-0" />
               <span>정지</span>
             </button>
           ) : (
@@ -267,50 +489,12 @@ export function DwarfManualFocusPad({
               disabled={disabled || isPhysicallyMoving || !isTargetValid}
               onClick={() => void handleMoveToTarget()}
               title="입력한 초점 위치 숫자까지 자동으로 한 스텝씩 정확히 이동합니다"
-              className={`shrink-0 px-2 py-1 border text-[10px] font-semibold cursor-pointer disabled:opacity-45 whitespace-nowrap ${ui.buttonIdle}`}
+              className={`shrink-0 px-1.5 py-1 border text-[9.5px] font-semibold cursor-pointer disabled:opacity-45 whitespace-nowrap ${ui.buttonIdle}`}
               style={{ borderRadius: '4px' }}
             >
               이동
             </button>
-          )}
-        </>
-      )}
-      </div>
-
-      {/* Hardware-Paced Press-and-Hold Near / Far Controls */}
-      <div className="grid grid-cols-2 gap-1.5">
-        <button
-          type="button"
-          disabled={disabled || steppingBusy || focusMoving}
-          onPointerDown={(e) => handleHoldDown('near', e)}
-          onPointerUp={handleHoldUp}
-          onPointerCancel={handleHoldUp}
-          onLostPointerCapture={releaseHold}
-          title="누르고 있는 동안 한 스텝씩 기계 응답을 확인하며 근거리(Near)로 천천히 이동"
-          className={`py-1.5 px-2 border text-[10px] font-semibold flex items-center justify-center gap-1 select-none touch-none cursor-pointer disabled:opacity-45 ${
-            holdingDir === 'near' ? act : ui.buttonIdle
-          }`}
-          style={{ borderRadius: '4px' }}
-        >
-          <ChevronsLeft className="w-3.5 h-3.5 shrink-0" />
-          <span>Near (홀드)</span>
-        </button>
-        <button
-          type="button"
-          disabled={disabled || steppingBusy || focusMoving}
-          onPointerDown={(e) => handleHoldDown('far', e)}
-          onPointerUp={handleHoldUp}
-          onPointerCancel={handleHoldUp}
-          onLostPointerCapture={releaseHold}
-          title="누르고 있는 동안 한 스텝씩 기계 응답을 확인하며 원거리(Far)로 천천히 이동"
-          className={`py-1.5 px-2 border text-[10px] font-semibold flex items-center justify-center gap-1 select-none touch-none cursor-pointer disabled:opacity-45 ${
-            holdingDir === 'far' ? act : ui.buttonIdle
-          }`}
-          style={{ borderRadius: '4px' }}
-        >
-          <span>Far (홀드)</span>
-          <ChevronsRight className="w-3.5 h-3.5 shrink-0" />
-        </button>
+          ))}
       </div>
 
       {/* Hold Speed & Immediate Stop / Quick AF */}
