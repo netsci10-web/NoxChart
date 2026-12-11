@@ -277,44 +277,173 @@ export function projectStereographicRaw(
   p: ProjectionParams,
   minCosC = -0.35
 ): ProjectedPoint | null {
-  if (p.coordSystem === 'horizontal') {
-    const hz = equatorialToHorizontal(raDeg, decDeg, p.lstDeg, p.latDeg);
-    return projectHorizontalRaw(hz.altDeg, hz.azDeg, p, minCosC);
-  }
-
+  // Single fused path for both frames: J2000 unit vector -> view-local (east, north, centre)
+  // via one cached 3x3 matrix per ProjectionParams. Equivalent to the former
+  // equatorialToHorizontal + projectHorizontalRaw chain, without asin/atan2 per object.
   const a = raDeg * DEG2RAD;
   const d = decDeg * DEG2RAD;
+  const cosD = Math.cos(d);
+  return projectUnitVectorRaw(cosD * Math.cos(a), cosD * Math.sin(a), Math.sin(d), p, minCosC);
+}
+
+/**
+ * Per-frame view matrix cache. Rows: [east·dirX, north·dirY, centre], each expressed against the
+ * J2000 unit vector, so a projection is three dot products. Keyed by the (immutable) params object
+ * and invalidated when the apparent-epoch precession matrix changes.
+ */
+interface ViewMatrixEntry {
+  m: Float64Array;
+  prec: Mat3 | null;
+}
+const viewMatrixCache = new WeakMap<ProjectionParams, ViewMatrixEntry>();
+
+function buildViewMatrix(p: ProjectionParams): Float64Array {
+  const out = new Float64Array(9);
+  if (p.coordSystem === 'horizontal') {
+    const az0 = p.az0Deg * DEG2RAD;
+    const alt0 = p.alt0Deg * DEG2RAD;
+    const sA = Math.sin(az0);
+    const cA = Math.cos(az0);
+    const sH = Math.sin(alt0);
+    const cH = Math.cos(alt0);
+    const dirX = p.flipH ? -1 : 1;
+    const dirY = p.flipV ? 1 : -1;
+    // Rows in local horizontal space (x = north, y = east, z = up)
+    const rows = [
+      [-sA * dirX, cA * dirX, 0],
+      [-sH * cA * dirY, -sH * sA * dirY, cH * dirY],
+      [cH * cA, cH * sA, sH],
+    ];
+    // Local horizontal <- equinox-of-date equatorial (same algebra as equatorialToHorizontal)
+    const lst = p.lstDeg * DEG2RAD;
+    const lat = p.latDeg * DEG2RAD;
+    const cL = Math.cos(lst);
+    const sL = Math.sin(lst);
+    const cP = Math.cos(lat);
+    const sP = Math.sin(lat);
+    const L = [
+      [-sP * cL, -sP * sL, cP],
+      [-sL, cL, 0],
+      [cP * cL, cP * sL, sP],
+    ];
+    const P = apparentPrecession;
+    for (let r = 0; r < 3; r++) {
+      // row_h · L
+      const t0 = rows[r][0] * L[0][0] + rows[r][1] * L[1][0] + rows[r][2] * L[2][0];
+      const t1 = rows[r][0] * L[0][1] + rows[r][1] * L[1][1] + rows[r][2] * L[2][1];
+      const t2 = rows[r][0] * L[0][2] + rows[r][1] * L[1][2] + rows[r][2] * L[2][2];
+      // (row_h · L) · P   (P is row-major: v_date = P · e)
+      out[r * 3] = t0 * P[0] + t1 * P[3] + t2 * P[6];
+      out[r * 3 + 1] = t0 * P[1] + t1 * P[4] + t2 * P[7];
+      out[r * 3 + 2] = t0 * P[2] + t1 * P[5] + t2 * P[8];
+    }
+    return out;
+  }
   const a0 = p.ra0Deg * DEG2RAD;
   const d0 = p.dec0Deg * DEG2RAD;
-
-  const sinD = Math.sin(d);
-  const cosD = Math.cos(d);
-  const sinD0 = Math.sin(d0);
-  const cosD0 = Math.cos(d0);
-  const dA = a - a0;
-  const cosDA = Math.cos(dA);
-
-  const cosC = sinD0 * sinD + cosD0 * cosD * cosDA;
-  const effMinCosC = Math.max(minCosC, -p.projD + 0.04);
-  if (cosC < effMinCosC) return null;
-
-  const k = (1 + p.projD) / (p.projD + cosC);
-  const projX = k * cosD * Math.sin(dA);
-  const projY = k * (cosD0 * sinD - sinD0 * cosD * cosDA);
-
+  const sA = Math.sin(a0);
+  const cA = Math.cos(a0);
+  const sD = Math.sin(d0);
+  const cD = Math.cos(d0);
   const dirX = p.flipH ? 1 : -1;
   const dirY = p.flipV ? 1 : -1;
-  const u = projX * p.scale * dirX;
-  const v = projY * p.scale * dirY;
+  out[0] = -sA * dirX;
+  out[1] = cA * dirX;
+  out[2] = 0;
+  out[3] = -sD * cA * dirY;
+  out[4] = -sD * sA * dirY;
+  out[5] = cD * dirY;
+  out[6] = cD * cA;
+  out[7] = cD * sA;
+  out[8] = sD;
+  return out;
+}
+
+let lastViewParams: ProjectionParams | null = null;
+let lastViewPrec: Mat3 | null = null;
+let lastViewMatrix: Float64Array = new Float64Array(9);
+
+function getViewMatrix(p: ProjectionParams): Float64Array {
+  const prec = p.coordSystem === 'horizontal' ? apparentPrecession : null;
+  // Hot path: consecutive calls almost always use the same params object.
+  if (p === lastViewParams && prec === lastViewPrec) return lastViewMatrix;
+  const hit = viewMatrixCache.get(p);
+  let m: Float64Array;
+  if (hit && hit.prec === prec) {
+    m = hit.m;
+  } else {
+    m = buildViewMatrix(p);
+    viewMatrixCache.set(p, { m, prec });
+  }
+  lastViewParams = p;
+  lastViewPrec = prec;
+  lastViewMatrix = m;
+  return m;
+}
+
+/**
+ * Project a J2000 unit vector (x, y, z) without screen clipping.
+ * Hot loops can pass cached unit vectors (see getCachedUnitVectors) to skip all trig.
+ */
+export function projectUnitVectorRaw(
+  x: number,
+  y: number,
+  z: number,
+  p: ProjectionParams,
+  minCosC = -0.35
+): ProjectedPoint | null {
+  const m = getViewMatrix(p);
+  const cosC = m[6] * x + m[7] * y + m[8] * z;
+  const effMinCosC = Math.max(minCosC, -p.projD + 0.04);
+  if (cosC < effMinCosC) return null;
+  const ks = ((1 + p.projD) / (p.projD + cosC)) * p.scale;
+  const u = ks * (m[0] * x + m[1] * y + m[2] * z);
+  const v = ks * (m[3] * x + m[4] * y + m[5] * z);
   const rx = p.rotationDeg !== 0 ? u * p.cosRot - v * p.sinRot : u;
   const ry = p.rotationDeg !== 0 ? u * p.sinRot + v * p.cosRot : v;
-
   return {
     x: p.width / 2 + rx,
     y: p.height / 2 + ry,
     cosC,
     scale: p.scale,
   };
+}
+
+/** projectUnitVectorRaw + the same screen-margin clip as projectStereographic. */
+export function projectUnitVector(
+  x: number,
+  y: number,
+  z: number,
+  p: ProjectionParams,
+  margin = 80
+): ProjectedPoint | null {
+  const pt = projectUnitVectorRaw(x, y, z, p, -0.15);
+  if (!pt) return null;
+  if (pt.x < -margin || pt.x > p.width + margin || pt.y < -margin || pt.y > p.height + margin) {
+    return null;
+  }
+  return pt;
+}
+
+/**
+ * J2000 unit vectors for a catalog array (x,y,z interleaved), computed once per array identity.
+ * Catalog arrays are replaced (not mutated) when they change, so identity is a safe key.
+ */
+const unitVectorCache = new WeakMap<object, Float64Array>();
+export function getCachedUnitVectors(list: ReadonlyArray<{ ra: number; dec: number }>): Float64Array {
+  const hit = unitVectorCache.get(list);
+  if (hit && hit.length === list.length * 3) return hit;
+  const out = new Float64Array(list.length * 3);
+  for (let i = 0; i < list.length; i++) {
+    const a = list[i].ra * DEG2RAD;
+    const d = list[i].dec * DEG2RAD;
+    const cosD = Math.cos(d);
+    out[i * 3] = cosD * Math.cos(a);
+    out[i * 3 + 1] = cosD * Math.sin(a);
+    out[i * 3 + 2] = Math.sin(d);
+  }
+  unitVectorCache.set(list, out);
+  return out;
 }
 
 /**
