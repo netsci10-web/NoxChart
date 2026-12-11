@@ -32,7 +32,11 @@ import {
   Trophy,
   Waypoints,
   X,
+  Contrast as ContrastIcon,
+  Frame as FrameIcon,
+  MonitorSmartphone,
 } from 'lucide-react';
+import { IconTile } from './components/DwarfIconTile';
 import { AuthSyncControls } from './components/AuthSyncControls';
 import {
   ConfirmDialogContext,
@@ -242,6 +246,7 @@ import {
 import {
   applyUiThemePresetToDom,
   getDefaultPresetForThemeMode,
+  getNightActiveClass,
   getUiTheme,
   getUiThemePreset,
   isValidUiThemePresetId,
@@ -11157,87 +11162,81 @@ export default function App() {
                 </span>
               </div>
 
-              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                {printPreview.sensorFovAvailable && (
-                  <label
-                    className={`h-7 px-2.5 border text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer select-none transition-colors ${
-                      printPreview.sensorFovOnly ? ui.buttonActive : ui.buttonIdle
-                    }`}
-                    style={{ borderRadius: '5px' }}
-                    title="활성화된 촬영센서 화각 프레임 영역에 맞춰서 인쇄합니다"
-                  >
-                    <input
-                      type="checkbox"
-                      checked={Boolean(printPreview.sensorFovOnly)}
-                      onChange={(e) => handleTogglePrintSensorFov(e.target.checked)}
-                      className="w-3.5 h-3.5 accent-sky-500 cursor-pointer"
-                    />
-                    <span className="whitespace-nowrap">촬영센서 화각 프레임</span>
-                  </label>
-                )}
-
-                {/* Print color mode switcher */}
-                <div
-                  className={`inline-flex items-center border p-0.5 ${ui.divider}`}
-                  style={{ borderRadius: '5px' }}
-                  role="group"
-                  aria-label="인쇄 색상 방식"
-                >
-                  <button
-                    type="button"
-                    onClick={() => handleChangePrintMode('as-is')}
-                    className={`h-6 px-2.5 text-[11px] font-semibold transition-colors ${
-                      printPreview.mode === 'as-is'
-                        ? ui.buttonActive
-                        : `${ui.textSecondary} hover:opacity-100 opacity-80`
-                    }`}
-                    style={{ borderRadius: '3px' }}
-                    title="현재 화면의 테마와 배경(HiPS 포함)을 있는 그대로 인쇄합니다"
-                  >
-                    있는 그대로 인쇄
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleChangePrintMode('inverted')}
-                    className={`h-6 px-2.5 text-[11px] font-semibold transition-colors ${
-                      printPreview.mode === 'inverted'
-                        ? ui.buttonActive
-                        : `${ui.textSecondary} hover:opacity-100 opacity-80`
-                    }`}
-                    style={{ borderRadius: '3px' }}
-                    title="종이 인쇄용으로 흑백 색상을 반전해 선명하게 인쇄합니다"
-                  >
-                    반전해서 인쇄
-                  </button>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={handleDownloadPrintablePng}
-                  className={`h-7 px-2.5 border text-xs font-medium flex items-center gap-1.5 transition-colors ${ui.buttonIdle}`}
-                  style={{ borderRadius: '4px' }}
-                >
-                  <Download className="w-3.5 h-3.5 shrink-0" />
-                  <span>PNG 저장</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => window.print()}
-                  className={`h-7 px-3 border text-xs font-semibold flex items-center gap-1.5 transition-colors ${ui.buttonActive}`}
-                  style={{ borderRadius: '4px' }}
-                >
-                  <Printer className="w-3.5 h-3.5 shrink-0" />
-                  <span>인쇄하기</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPrintPreview(null)}
-                  aria-label="인쇄 미리보기 닫기"
-                  className={`w-7 h-7 border flex items-center justify-center transition-colors ${ui.buttonIdle}`}
-                  style={{ borderRadius: '4px' }}
-                >
-                  <X className="w-4 h-4" />
-                </button>
+              <div className="flex items-stretch gap-1 shrink-0">
+                {(() => {
+                  const printAct = getNightActiveClass(theme);
+                  return (
+                    <>
+                      {printPreview.sensorFovAvailable && (
+                        <div className="w-[64px] grid">
+                          <IconTile
+                            ui={ui}
+                            act={printAct}
+                            active={Boolean(printPreview.sensorFovOnly)}
+                            icon={<FrameIcon className="w-4 h-4" />}
+                            label="센서 화각"
+                            title="활성화된 촬영센서 화각 프레임 영역에 맞춰서 인쇄합니다"
+                            onClick={() => handleTogglePrintSensorFov(!printPreview.sensorFovOnly)}
+                          />
+                        </div>
+                      )}
+                      <div className="w-[64px] grid" role="radiogroup" aria-label="인쇄 색상 방식">
+                        <IconTile
+                          ui={ui}
+                          act={printAct}
+                          active={printPreview.mode === 'as-is'}
+                          icon={<MonitorSmartphone className="w-4 h-4" />}
+                          label="그대로"
+                          title="현재 화면의 테마와 배경(HiPS 포함)을 있는 그대로 인쇄합니다"
+                          onClick={() => handleChangePrintMode('as-is')}
+                        />
+                      </div>
+                      <div className="w-[64px] grid">
+                        <IconTile
+                          ui={ui}
+                          act={printAct}
+                          active={printPreview.mode === 'inverted'}
+                          icon={<ContrastIcon className="w-4 h-4" />}
+                          label="색 반전"
+                          title="종이 인쇄용으로 흑백 색상을 반전해 선명하게 인쇄합니다"
+                          onClick={() => handleChangePrintMode('inverted')}
+                        />
+                      </div>
+                      <span className={`w-px mx-0.5 self-stretch ${ui.divider} border-l`} aria-hidden="true" />
+                      <div className="w-[64px] grid">
+                        <IconTile
+                          ui={ui}
+                          act={printAct}
+                          icon={<Download className="w-4 h-4" />}
+                          label="PNG 저장"
+                          title="인쇄용 성도를 PNG 이미지로 저장"
+                          onClick={handleDownloadPrintablePng}
+                        />
+                      </div>
+                      <div className="w-[64px] grid">
+                        <IconTile
+                          ui={ui}
+                          act={printAct}
+                          active
+                          icon={<Printer className="w-4 h-4" />}
+                          label="인쇄"
+                          title="인쇄하기"
+                          onClick={() => window.print()}
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setPrintPreview(null)}
+                        aria-label="인쇄 미리보기 닫기"
+                        title="닫기"
+                        className={`w-8 border flex items-center justify-center transition-colors ${ui.buttonIdle}`}
+                        style={{ borderRadius: '7px' }}
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </>
+                  );
+                })()}
               </div>
             </div>
 
