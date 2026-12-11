@@ -46,6 +46,11 @@ import {
   Wifi,
   WifiOff,
   X,
+  Orbit,
+  Star as StarIcon,
+  Zap,
+  ShieldCheck,
+  ExternalLink,
 } from 'lucide-react';
 import {
   CatalogSnapshot,
@@ -196,7 +201,8 @@ import {
   syncSupernovae,
 } from '../utils/supernovae';
 import type { DwarfControllerHandle, DwarfModelKey } from '../hooks/useDwarfController';
-import { getUiTheme, UI_THEME_PRESETS } from '../utils/themeClasses';
+import { getNightActiveClass, getUiTheme, UI_THEME_PRESETS } from '../utils/themeClasses';
+import { DATA_SOURCE_GROUP_LABELS, DataSourceGroup, getDataSources } from '../data/dataSources';
 import { ColorCirclePopover } from './ColorCirclePopover';
 import { EquipmentLockerPanel } from './EquipmentLockerPanel';
 import { ExplorePanel } from './ExplorePanel';
@@ -420,6 +426,8 @@ export function ControlSidebar({
   const siteFileInputRef = useRef<HTMLInputElement>(null);
   const layerFileInputRef = useRef<HTMLInputElement>(null);
   const ui = getUiTheme(theme);
+  const act = getNightActiveClass(theme);
+  const [dataSourcesOpen, setDataSourcesOpen] = useState<DataSourceGroup | null>(null);
   const nameLang = layers.starLabelLanguage ?? 'ko';
 
   useEffect(() => {
@@ -8637,17 +8645,154 @@ export function ControlSidebar({
                 <p className={`text-[9.5px] leading-relaxed break-keep ${ui.textMuted}`}>
                   별 목록(stars) · 소행성(asteroids) · 혜성(comets) 다운로드 데이터를 하나의 폴더에서 함께 저장·동기화합니다.
                 </p>
-                <div className="grid grid-cols-3 gap-1 text-[9px] font-mono tabular-nums">
-                  <div className={`px-1.5 py-1 rounded border text-center ${ui.border} ${ui.textSecondary}`}>
-                    별 {localStarState.installedTiers.length}/{STAR_CATALOG_TIERS.length}단계
-                  </div>
-                  <div className={`px-1.5 py-1 rounded border text-center ${ui.border} ${ui.textSecondary}`}>
-                    소행성 {mpcMeta ? `${mpcMeta.totalCount}개` : '기본'}
-                  </div>
-                  <div className={`px-1.5 py-1 rounded border text-center ${ui.border} ${ui.textSecondary}`}>
-                    혜성 {cometMeta ? `${cometMeta.totalCount}개` : `${getBuiltinCometCount()}개`}
-                  </div>
+                {/* One-tap update hub: 별 목록 · 소행성 · 혜성 · 초신성 */}
+                <div className="grid grid-cols-4 gap-1">
+                  {(
+                    [
+                      {
+                        group: 'stars' as const,
+                        icon: <StarIcon className="w-4 h-4" />,
+                        label: '별 목록',
+                        status: localStarState.downloading
+                          ? `${localStarState.downloading.tier}단계 받는 중`
+                          : `${localStarState.installedTiers.length}/${STAR_CATALOG_TIERS.length}단계`,
+                        busy: Boolean(localStarState.downloading),
+                        title: localStarState.downloading
+                          ? '별 목록 다운로드 진행 중 (자세히 보기)'
+                          : nextStarTier
+                          ? `${nextStarTier.tier}단계 별 목록 받기 (${nextStarTier.estSizeLabel} · ${nextStarTier.estStarsLabel})`
+                          : '모든 단계 설치됨 (자세히 보기)',
+                        onClick: () => {
+                          if (!isSectionOpen('settings_star_catalog')) toggleSection('settings_star_catalog');
+                          if (!localStarState.downloading && nextStarTier) {
+                            void handleDownloadStarTier(nextStarTier.tier);
+                          }
+                        },
+                      },
+                      {
+                        group: 'asteroids' as const,
+                        icon: <Orbit className="w-4 h-4" />,
+                        label: '소행성',
+                        status: mpcSyncing ? '갱신 중' : mpcMeta ? `${mpcMeta.totalCount}개` : '기본',
+                        busy: mpcSyncing,
+                        title: 'IAU MPC 밝은 소행성 궤도요소 최신으로 갱신',
+                        onClick: () => void handleSyncMpcAsteroids(),
+                      },
+                      {
+                        group: 'comets' as const,
+                        icon: <Sparkles className="w-4 h-4" />,
+                        label: '혜성',
+                        status: cometSyncing
+                          ? '갱신 중'
+                          : cometMeta
+                          ? `${cometMeta.totalCount}개`
+                          : `${getBuiltinCometCount()}개`,
+                        busy: cometSyncing,
+                        title: 'IAU MPC 혜성 궤도요소 최신으로 갱신',
+                        onClick: () => void handleSyncMpcComets(),
+                      },
+                      {
+                        group: 'supernovae' as const,
+                        icon: <Zap className="w-4 h-4" />,
+                        label: '초신성',
+                        status: snSyncing ? '갱신 중' : snMeta ? `${snMeta.totalCount}개` : '미수신',
+                        busy: snSyncing,
+                        title: '최신 초신성 목록(Rochester) 받아오기',
+                        onClick: () => void handleSyncSupernovae(),
+                      },
+                    ]
+                  ).map((tile) => (
+                    <button
+                      key={tile.group}
+                      type="button"
+                      onClick={tile.onClick}
+                      disabled={tile.busy && tile.group !== 'stars'}
+                      title={tile.title}
+                      aria-label={tile.title}
+                      className={`min-w-0 border flex flex-col items-center justify-center gap-0.5 pt-1.5 pb-1 px-0.5 cursor-pointer disabled:cursor-wait ${
+                        tile.busy ? act : ui.buttonIdle
+                      }`}
+                      style={{ borderRadius: '7px' }}
+                    >
+                      <span className="relative shrink-0 flex items-center justify-center">
+                        {tile.busy ? <Loader2 className="w-4 h-4 animate-spin" /> : tile.icon}
+                        {!tile.busy && (
+                          <RefreshCw className="w-2 h-2 absolute -right-1.5 -bottom-0.5 opacity-70" aria-hidden="true" />
+                        )}
+                      </span>
+                      <span className="text-[9px] font-semibold leading-none max-w-full truncate">{tile.label}</span>
+                      <span className="text-[8px] font-mono tabular-nums leading-none opacity-75 max-w-full truncate">
+                        {tile.status}
+                      </span>
+                    </button>
+                  ))}
                 </div>
+
+                {/* Verified download sources */}
+                <div className="flex items-center gap-1 flex-wrap">
+                  <span className={`flex items-center gap-0.5 text-[9px] ${ui.textMuted}`}>
+                    <ShieldCheck className="w-3 h-3 shrink-0" />
+                    <span>출처</span>
+                  </span>
+                  {(['stars', 'asteroids', 'comets', 'supernovae'] as const).map((g) => (
+                    <button
+                      key={g}
+                      type="button"
+                      onClick={() => setDataSourcesOpen((cur) => (cur === g ? null : g))}
+                      aria-pressed={dataSourcesOpen === g}
+                      className={`px-1.5 py-0.5 border text-[9px] cursor-pointer ${
+                        dataSourcesOpen === g ? act : ui.buttonIdle
+                      }`}
+                      style={{ borderRadius: '4px' }}
+                    >
+                      {g === 'stars' ? '별' : g === 'asteroids' ? '소행성' : g === 'comets' ? '혜성' : '초신성'}
+                    </button>
+                  ))}
+                </div>
+                {dataSourcesOpen && (
+                  <div className={`border divide-y ${ui.border} ${ui.divider}`} style={{ borderRadius: '5px' }}>
+                    <div className={`px-2 py-1 text-[9.5px] font-semibold ${ui.textPrimary}`}>
+                      {DATA_SOURCE_GROUP_LABELS[dataSourcesOpen]} · 실패 시 위에서부터 자동 전환
+                    </div>
+                    {getDataSources(dataSourcesOpen).map((src, idx) => (
+                      <div key={src.id} className="px-2 py-1 space-y-0.5">
+                        <div className="flex items-center justify-between gap-1">
+                          <span className={`text-[9.5px] font-medium truncate ${ui.textPrimary}`}>
+                            {idx + 1}. {src.label}
+                          </span>
+                          <span
+                            className={`text-[8px] px-1 border shrink-0 ${
+                              src.status === 'verified'
+                                ? theme === 'red'
+                                  ? 'text-red-300 border-red-800'
+                                  : 'text-emerald-400 border-emerald-500/40'
+                                : `${ui.textMuted} ${ui.border}`
+                            }`}
+                            style={{ borderRadius: '3px' }}
+                            title={src.status === 'verified' ? '제공처 문서로 주소·테이블 확인됨' : '예비 경로'}
+                          >
+                            {src.status === 'verified' ? '확인됨' : '예비'}
+                          </span>
+                        </div>
+                        <div className={`text-[8.5px] font-mono break-all leading-snug ${ui.textMuted}`}>
+                          {src.url} · {src.target}
+                        </div>
+                        {src.note && (
+                          <div className={`text-[8.5px] leading-snug break-keep ${ui.textMuted}`}>{src.note}</div>
+                        )}
+                        <a
+                          href={src.docsUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className={`inline-flex items-center gap-0.5 text-[8.5px] ${ui.accentText} hover:underline`}
+                        >
+                          <ExternalLink className="w-2.5 h-2.5" />
+                          <span>제공처 문서</span>
+                        </a>
+                      </div>
+                    ))}
+                  </div>
+                )}
                 <div className="flex items-center gap-1">
                   {localStarState.folderStatus === 'connected' ? (
                     <>

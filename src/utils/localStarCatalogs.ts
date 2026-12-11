@@ -122,7 +122,7 @@ export const STAR_PACK_MIRROR_OPTIONS: StarPackMirrorOption[] = [
   { id: 'auto', label: '자동 (GitHub 우선 → 서버 + 직접)' },
   { id: 'github', label: 'GitHub 저장소 · 릴리즈 (고속 다운로드)' },
   { id: 'gavo-direct', label: '직접 연결 · GAVO 독일 (GitHub 호환)' },
-  { id: 'esasky-direct', label: '직접 연결 · ESASky 유럽 (GitHub 호환)' },
+  { id: 'esasky-direct', label: '직접 연결 · ESASky 유럽 (예비 경로)' },
   { id: 'aip', label: '서버 경유 · Gaia@AIP (독일)' },
   { id: 'ari', label: '서버 경유 · ARI Heidelberg (독일)' },
   { id: 'gavo', label: '서버 경유 · GAVO (독일)' },
