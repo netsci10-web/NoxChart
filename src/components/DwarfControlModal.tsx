@@ -174,7 +174,6 @@ export interface DwarfControlModalProps {
   onStopEqSolving?: () => Promise<boolean>;
   onApplyCaptureParams: () => Promise<boolean>;
   onApplyWideCaptureParams?: () => Promise<boolean>;
-  onApplyBothCaptureParams?: () => Promise<boolean>;
   onToggleExposureMode?: (channel: 'tele' | 'wide') => Promise<boolean>;
   onSelectShootingMode?: (
     mode: DwarfShootingModeKey,
@@ -288,7 +287,6 @@ export function DwarfControlModal({
   onStopEqSolving,
   onApplyCaptureParams,
   onApplyWideCaptureParams,
-  onApplyBothCaptureParams,
   onToggleExposureMode,
   onSelectShootingMode,
   onTriggerGeneralShoot,
@@ -2497,19 +2495,6 @@ export function DwarfControlModal({
                       ? '망원 파라미터 적용'
                       : '광각 파라미터 적용'}
                   </button>
-                  {onApplyBothCaptureParams && (
-                    <button
-                      type="button"
-                      disabled={!isConnected || Boolean(busyAction)}
-                      onClick={() => void onApplyBothCaptureParams()}
-                      title="망원(롱포커스)과 광각(Wide) 파라미터를 동시에 적용하여 메인·PIP 스트림을 즉시 활성화합니다."
-                      className={`px-2.5 py-1.5 border font-medium cursor-pointer disabled:opacity-45 ${ui.buttonIdle}`}
-                      style={{ borderRadius: '4px' }}
-                    >
-                      {busyAction === 'paramsBoth' ? '동시 적용 중...' : '망원·광각 동시 적용'}
-                    </button>
-                  )}
-
                   {/* Mode-Aware Primary Shutter / Stacking Button */}
                   {prefs.shootingMode === 'general' && onTriggerGeneralShoot ? (
                     prefs.generalSubMode === 'photo' ? (

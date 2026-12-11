@@ -10525,7 +10525,6 @@ export default function App() {
               onStopEqSolving={dwarf.stopEqSolving}
               onApplyCaptureParams={() => dwarf.applyCaptureParams()}
               onApplyWideCaptureParams={() => dwarf.applyWideCaptureParams()}
-              onApplyBothCaptureParams={() => dwarf.applyBothCaptureParams()}
               onToggleExposureMode={dwarf.toggleExposureMode}
               onSelectShootingMode={dwarf.selectShootingMode}
               onTriggerGeneralShoot={dwarf.triggerGeneralShoot}

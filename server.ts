@@ -4738,8 +4738,8 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
         };
       };
       const rawChannel = typeof body.channel === 'string' ? body.channel.trim().toLowerCase() : 'tele';
-      if (rawChannel !== 'tele' && rawChannel !== 'wide' && rawChannel !== 'both') {
-        res.status(400).json({ error: '지원하지 않는 카메라 채널입니다 (tele | wide | both).' });
+      if (rawChannel !== 'tele' && rawChannel !== 'wide') {
+        res.status(400).json({ error: '지원하지 않는 카메라 채널입니다 (tele | wide).' });
         return;
       }
 
@@ -4764,35 +4764,6 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
           gain: Number(body.gain),
           stackCount: body.stackCount !== undefined ? Number(body.stackCount) : undefined,
         });
-        res.json({ ok: true, status });
-        return;
-      }
-
-      if (rawChannel === 'both') {
-        const tele =
-          body.tele && typeof body.tele === 'object'
-            ? {
-                exposure: String(body.tele.exposure ?? '').trim(),
-                expMode: parseExpMode(body.tele.expMode),
-                gain: Number(body.tele.gain),
-                filterKey: String(body.tele.filterKey ?? '').trim(),
-                stackCount:
-                  body.tele.stackCount !== undefined ? Number(body.tele.stackCount) : undefined,
-                binning: parseBinning(body.tele.binning),
-                stackFormat: parseStackFormat(body.tele.stackFormat),
-              }
-            : undefined;
-        const wide =
-          body.wide && typeof body.wide === 'object'
-            ? {
-                exposure: String(body.wide.exposure ?? '').trim(),
-                expMode: parseExpMode(body.wide.expMode),
-                gain: Number(body.wide.gain),
-                stackCount:
-                  body.wide.stackCount !== undefined ? Number(body.wide.stackCount) : undefined,
-              }
-            : undefined;
-        const status = await dwarfScopeManager.setBothCaptureParams({ tele, wide });
         res.json({ ok: true, status });
         return;
       }
