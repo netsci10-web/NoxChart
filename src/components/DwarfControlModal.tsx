@@ -2126,8 +2126,9 @@ export function DwarfControlModal({
               {/* Side-by-side Live Monitor (Left) + Live Manual Focus & Motor Joystick (Right) */}
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-2.5 items-start">
                 {/* Live Camera Monitor & Live Stacking Preview (Main + PIP Tele/Wide + Key Parameter Bar) */}
+                <div className="lg:col-span-7 space-y-2.5">
                 <div
-                  className={`lg:col-span-7 p-2.5 border ${ui.panelMuted} ${ui.border}`}
+                  className={`p-2.5 border ${ui.panelMuted} ${ui.border}`}
                   style={{ borderRadius: '6px' }}
                 >
                   <DwarfLiveMonitorView
@@ -2158,60 +2159,7 @@ export function DwarfControlModal({
                   />
                 </div>
 
-                {/* Right Live Tuning Column: Manual Focus + Motor Joystick side-by-side with Monitor */}
-                <div className="lg:col-span-5 space-y-2.5">
-                  {/* Live Manual Focus Panel */}
-                  <div
-                    className={`p-2.5 border ${ui.panelMuted} ${ui.border}`}
-                    style={{ borderRadius: '6px' }}
-                  >
-                    <DwarfManualFocusPad
-                      compact
-                      theme={theme}
-                      disabled={!isConnected}
-                      focusPosition={status.focusPosition}
-                      focusMoving={status.focusMoving}
-                      autofocusState={status.autofocusState}
-                      isLiveStacking={status.captureState === 1}
-                      onStepFocus={
-                        onManualFocusStep ?? (async () => false)
-                      }
-                      onStartContinuousFocus={
-                        onStartManualFocus ?? (async () => undefined)
-                      }
-                      onStopContinuousFocus={
-                        onStopManualFocus ?? (async () => undefined)
-                      }
-                      onMoveToFocusPosition={onMoveFocusToPosition}
-                      onRunAutofocus={onRunAutofocus}
-                      onStopAutofocus={onStopAutofocus}
-                    />
-                  </div>
-
-                  {/* Live Motor Joystick Panel */}
-                  <div
-                    className={`p-2.5 border ${ui.panelMuted} ${ui.border}`}
-                    style={{ borderRadius: '6px' }}
-                  >
-                    <DwarfJoystickPad
-                      compact
-                      theme={theme}
-                      disabled={!isConnected}
-                      onStartStream={
-                        onStartJoystick ??
-                        ((angleDeg, length) =>
-                          onMotorAction('joystick', { angleDeg, length, durationMs: 250 }).then(() => undefined))
-                      }
-                      onStopStream={
-                        onStopJoystick ??
-                        (() => onMotorAction('stop').then(() => undefined))
-                      }
-                      onEmergencyStop={() => onMotorAction('stop').then(() => undefined)}
-                    />
-                  </div>
-                </div>
-              </div>
-
+                {/* Camera parameters, as wide as the monitor */}
               <div
                 className={`p-2.5 border space-y-2.5 ${ui.panelMuted} ${ui.border}`}
                 style={{ borderRadius: '6px' }}
@@ -2278,7 +2226,7 @@ export function DwarfControlModal({
 
                 {/* Active Parameter Editing Tab Inputs (draft until Apply is clicked) */}
                 {paramLensTab === 'tele' ? (
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  <div className="grid grid-cols-2 gap-2">
                     <div>
                       <div className="flex items-center justify-between gap-1 mb-1">
                         <label className={`text-[9.5px] ${ui.textMuted}`}>
@@ -2425,7 +2373,7 @@ export function DwarfControlModal({
                     </div>
                   </div>
                 ) : (
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  <div className="grid grid-cols-2 gap-2">
                     <div>
                       <div className="flex items-center justify-between gap-1 mb-1">
                         <label className={`text-[9.5px] ${ui.textMuted}`}>
@@ -2732,16 +2680,69 @@ export function DwarfControlModal({
                   </div>
                 )}
               </div>
+                </div>
 
-              {/* Photo Save Location & Telescope Album */}
-              <div
-                className={`p-2.5 border space-y-2.5 ${ui.panelMuted} ${ui.border}`}
+                {/* Right Live Tuning Column: Manual Focus + Motor Joystick side-by-side with Monitor */}
+                <div className="lg:col-span-5 space-y-2.5">
+                  {/* Live Manual Focus Panel */}
+                  <div
+                    className={`p-2.5 border ${ui.panelMuted} ${ui.border}`}
+                    style={{ borderRadius: '6px' }}
+                  >
+                    <DwarfManualFocusPad
+                      compact
+                      theme={theme}
+                      disabled={!isConnected}
+                      focusPosition={status.focusPosition}
+                      focusMoving={status.focusMoving}
+                      autofocusState={status.autofocusState}
+                      isLiveStacking={status.captureState === 1}
+                      onStepFocus={
+                        onManualFocusStep ?? (async () => false)
+                      }
+                      onStartContinuousFocus={
+                        onStartManualFocus ?? (async () => undefined)
+                      }
+                      onStopContinuousFocus={
+                        onStopManualFocus ?? (async () => undefined)
+                      }
+                      onMoveToFocusPosition={onMoveFocusToPosition}
+                      onRunAutofocus={onRunAutofocus}
+                      onStopAutofocus={onStopAutofocus}
+                    />
+                  </div>
+
+                  {/* Live Motor Joystick Panel */}
+                  <div
+                    className={`p-2.5 border ${ui.panelMuted} ${ui.border}`}
+                    style={{ borderRadius: '6px' }}
+                  >
+                    <DwarfJoystickPad
+                      compact
+                      theme={theme}
+                      disabled={!isConnected}
+                      onStartStream={
+                        onStartJoystick ??
+                        ((angleDeg, length) =>
+                          onMotorAction('joystick', { angleDeg, length, durationMs: 250 }).then(() => undefined))
+                      }
+                      onStopStream={
+                        onStopJoystick ??
+                        (() => onMotorAction('stop').then(() => undefined))
+                      }
+                      onEmergencyStop={() => onMotorAction('stop').then(() => undefined)}
+                    />
+                  </div>
+
+                  {/* Photo Save Location & Telescope Album (compact, beside the parameters) */}
+                  <div
+                    className={`p-2.5 border space-y-2 ${ui.panelMuted} ${ui.border}`}
                 style={{ borderRadius: '6px' }}
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className={`text-[10.5px] font-semibold flex items-center gap-1.5 ${ui.textSecondary}`}>
                     <FolderOpen className="w-3.5 h-3.5" />
-                    <span>사진 저장 위치 설정 및 앨범 저장</span>
+                    <span>사진 저장 위치</span>
                   </div>
                   {defaultPhotoSaveDir && photoSaveDir !== defaultPhotoSaveDir && onUpdatePhotoSaveDir && (
                     <button
@@ -2751,21 +2752,22 @@ export function DwarfControlModal({
                       className={`px-2 py-0.5 border text-[10px] cursor-pointer disabled:opacity-45 ${ui.buttonIdle}`}
                       style={{ borderRadius: '4px' }}
                     >
-                      기본 폴더로 복원
+                      기본값
                     </button>
                   )}
                 </div>
 
-                <div className="flex flex-wrap items-center gap-1.5">
+                <div className="space-y-1">
                   <input
                     type="text"
                     value={photoDirDraft}
                     onChange={(e) => setPhotoDirDraft(e.target.value)}
                     placeholder={defaultPhotoSaveDir || '예: C:\\Users\\user\\Pictures\\NoxChart'}
                     aria-label="사진 저장 폴더 경로"
-                    className={`flex-1 min-w-[200px] px-2 py-1.5 border font-mono text-[10.5px] ${ui.input}`}
+                    className={`w-full min-w-0 px-2 py-1 border font-mono text-[10px] ${ui.input}`}
                     style={{ borderRadius: '4px' }}
                   />
+                  <div className="flex items-center gap-1">
                   {(onOpenFolderPicker || (canPickNativeDirectory && onPickPhotoSaveDir)) && (
                     <button
                       type="button"
@@ -2777,11 +2779,11 @@ export function DwarfControlModal({
                           void onPickPhotoSaveDir();
                         }
                       }}
-                      className={`px-2.5 py-1.5 border text-[10.5px] font-medium flex items-center gap-1 cursor-pointer disabled:opacity-45 whitespace-nowrap ${ui.buttonIdle}`}
+                      className={`flex-1 px-2 py-1 border text-[10px] font-medium flex items-center justify-center gap-1 cursor-pointer disabled:opacity-45 whitespace-nowrap ${ui.buttonIdle}`}
                       style={{ borderRadius: '4px' }}
                     >
-                      <FolderOpen className="w-3.5 h-3.5" />
-                      <span>폴더 찾아보기</span>
+                      <FolderOpen className="w-3 h-3" />
+                      <span>찾아보기</span>
                     </button>
                   )}
                   {onUpdatePhotoSaveDir && (
@@ -2789,28 +2791,29 @@ export function DwarfControlModal({
                       type="button"
                       disabled={Boolean(busyAction) || !photoDirDraft.trim()}
                       onClick={() => void onUpdatePhotoSaveDir(photoDirDraft.trim(), false)}
-                      className={`px-2.5 py-1.5 border text-[10.5px] font-semibold cursor-pointer disabled:opacity-45 whitespace-nowrap ${act}`}
+                      className={`flex-1 px-2 py-1 border text-[10px] font-semibold cursor-pointer disabled:opacity-45 whitespace-nowrap ${act}`}
                       style={{ borderRadius: '4px' }}
                     >
-                      저장 위치 적용
+                      적용
                     </button>
                   )}
+                  </div>
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                   <span className={`text-[10px] ${ui.textMuted}`}>
-                    현재 저장 폴더 파일: <strong className={ui.textPrimary}>{savedPhotos.length}개</strong>
+                    저장된 파일 <strong className={ui.textPrimary}>{savedPhotos.length}개</strong>
                   </span>
                   {onFetchAlbum && (
                     <button
                       type="button"
                       disabled={!isConnected || Boolean(busyAction)}
                       onClick={() => void onFetchAlbum()}
-                      className={`px-2.5 py-1 border text-[10.5px] font-medium flex items-center gap-1 cursor-pointer disabled:opacity-45 ${ui.buttonIdle}`}
+                      className={`px-2 py-0.5 border text-[10px] font-medium flex items-center gap-1 cursor-pointer disabled:opacity-45 ${ui.buttonIdle}`}
                       style={{ borderRadius: '4px' }}
                     >
                       <Download className="w-3 h-3" />
-                      <span>망원경 사진 불러오기</span>
+                      <span>망원경 사진</span>
                     </button>
                   )}
                 </div>
@@ -2851,7 +2854,7 @@ export function DwarfControlModal({
                         </div>
                       </div>
                     )}
-                    <div className="max-h-[150px] overflow-y-auto astro-scroll space-y-1">
+                    <div className="max-h-[180px] overflow-y-auto astro-scroll space-y-1">
                       {albumItems.map((item) => {
                         const thumbUrl =
                           item.simulated || status.isSimulated
@@ -2873,7 +2876,7 @@ export function DwarfControlModal({
                                   type="button"
                                   onClick={() => setPreviewAlbumItem(item)}
                                   title="사진 미리보기 확대"
-                                  className="w-12 h-8 border border-white/15 bg-black overflow-hidden shrink-0 cursor-pointer"
+                                  className="w-10 h-7 border border-white/15 bg-black overflow-hidden shrink-0 cursor-pointer"
                                   style={{ borderRadius: '3px' }}
                                 >
                                   <img
@@ -2922,7 +2925,7 @@ export function DwarfControlModal({
                 {savedPhotos.length > 0 && (
                   <div className={`text-[10px] font-mono tabular-nums space-y-0.5 pt-1 border-t ${ui.divider}`}>
                     <div className={ui.textMuted}>최근 저장된 사진:</div>
-                    {savedPhotos.slice(0, 4).map((f) => (
+                    {savedPhotos.slice(0, 3).map((f) => (
                       <div key={f.fileName} className={`truncate ${ui.textSecondary}`}>
                         • {f.fileName} ({Math.max(1, Math.round(f.sizeBytes / 1024))} KB)
                       </div>
@@ -2930,6 +2933,9 @@ export function DwarfControlModal({
                   </div>
                 )}
               </div>
+                </div>
+              </div>
+
             </div>
           )}
 
