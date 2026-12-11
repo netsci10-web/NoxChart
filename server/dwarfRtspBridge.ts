@@ -146,6 +146,22 @@ function raceAbort<T>(work: Promise<T>, signal?: AbortSignal): Promise<T | null>
 
 type LiveWorkerResult = { worker: ChannelWorker; initialFrame: Buffer } | null;
 
+export interface DwarfRtspEvent {
+  channel: DwarfStreamChannel;
+  kind: 'start' | 'exit';
+  url: string;
+  transport: 'tcp' | 'udp';
+  reason?: string;
+}
+
+/**
+ * When an RTSP session is (re)opened on one channel, the DWARF mini briefly sends that
+ * camera's picture on the other channel's stream too (seen as ~1 s of tele frames in the wide
+ * Main view). Frames of the other channel are held back for this long after such a start; the
+ * viewer keeps the last good frame instead.
+ */
+const CROSS_CHANNEL_HOLD_MS = 1800;
+
 export class DwarfRtspHub {
   private workers = new Map<DwarfStreamChannel, ChannelWorker>();
   private lastErrors = new Map<DwarfStreamChannel, string | null>();
@@ -159,6 +175,18 @@ export class DwarfRtspHub {
   private pendingStarts = new Map<DwarfStreamChannel, Promise<LiveWorkerResult>>();
   /** Bumped by stopChannel() so an in-flight start stops retrying after a restart/abort. */
   private channelEpoch: Record<DwarfStreamChannel, number> = { tele: 0, wide: 0 };
+  /** Until when frames of a channel are held back (see CROSS_CHANNEL_HOLD_MS). */
+  private holdFramesUntil: Record<DwarfStreamChannel, number> = { tele: 0, wide: 0 };
+  /** Diagnostics hook: RTSP worker starts/exits (forwarded to the control log by server.ts). */
+  public onEvent: ((event: DwarfRtspEvent) => void) | null = null;
+
+  private emitEvent(event: DwarfRtspEvent): void {
+    try {
+      this.onEvent?.(event);
+    } catch {
+      // diagnostics must never break streaming
+    }
+  }
 
   public isFfmpegAvailable(): boolean {
     return resolveFfmpegPath() !== null;
@@ -252,6 +280,12 @@ export class DwarfRtspHub {
       this.destroyWorker(existing);
     }
 
+    const other: DwarfStreamChannel = channel === 'tele' ? 'wide' : 'tele';
+    const otherWorker = this.workers.get(other);
+    if (otherWorker && !otherWorker.exited && otherWorker.latestFrame) {
+      this.holdFramesUntil[other] = Date.now() + CROSS_CHANNEL_HOLD_MS;
+    }
+
     const generation = ++this.generationSeq;
     const args = [
       '-hide_banner',
@@ -318,6 +352,7 @@ export class DwarfRtspHub {
     };
 
     this.workers.set(channel, worker);
+    this.emitEvent({ channel, kind: 'start', url: rtspUrl, transport });
 
     proc.stdout?.on('data', (chunk: Buffer) => {
       if (worker.exited) return;
@@ -344,6 +379,10 @@ export class DwarfRtspHub {
         }
         const frame = Buffer.from(worker.buffer.subarray(soi, eoi + 2));
         worker.buffer = worker.buffer.subarray(eoi + 2);
+        if (worker.latestFrame && Date.now() < this.holdFramesUntil[channel]) {
+          // The other channel's session just (re)started: this frame may be the other camera.
+          continue;
+        }
         worker.latestFrame = frame;
         worker.latestFrameAt = Date.now();
         worker.lastError = null;
@@ -372,6 +411,7 @@ export class DwarfRtspHub {
     const handleFinish = (reason: string) => {
       if (worker.exited) return;
       worker.lastError = worker.stderrTail || reason;
+      this.emitEvent({ channel, kind: 'exit', url: rtspUrl, transport, reason });
       this.lastErrors.set(channel, worker.lastError);
       this.destroyWorker(worker);
     };
