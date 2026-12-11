@@ -4849,6 +4849,16 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
         return;
       }
       const channel = body.channel === 'wide' ? 'wide' : 'tele';
+      const snapBefore = dwarfScopeManager.getSnapshot();
+      // For a single photo, note what the album held just before, so the new file can be
+      // found afterwards (by id, so a telescope clock that is off does not matter).
+      const albumBefore =
+        action === 'photo' && !snapBefore.isSimulated
+          ? dwarfScopeManager
+              .fetchAlbumPhotos({ quiet: true })
+              .then((items) => new Set(items.map((it) => it.id)))
+              .catch(() => null)
+          : null;
       const status = await dwarfScopeManager.triggerGeneralShoot({
         action: action as
           | 'photo'
@@ -4861,6 +4871,9 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
         channel,
       });
       res.json({ ok: true, status });
+      if (albumBefore) {
+        void confirmAndSavePhoto(albumBefore, channel === 'wide' ? '광각' : '망원');
+      }
     } catch (err) {
       handleDwarfRouteError(res, err);
     }
@@ -5466,6 +5479,53 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
       '망원경 앨범에서 새 스태킹 결과를 찾지 못했습니다. 결과는 망원경 저장공간에 있으며 "망원경 사진"으로 불러올 수 있습니다.'
     );
   };
+  // After a single photo: confirm the file reached the telescope album and copy it to the PC.
+  const confirmAndSavePhoto = async (beforePromise: Promise<Set<string> | null>, lens: string) => {
+    const before = await beforePromise;
+    for (const waitMs of [2500, 4000, 8000]) {
+      await new Promise((r) => setTimeout(r, waitMs));
+      if (dwarfScopeManager.getSnapshot().connectionState !== 'connected') return;
+      let items: Awaited<ReturnType<typeof dwarfScopeManager.fetchAlbumPhotos>> = [];
+      try {
+        items = await dwarfScopeManager.fetchAlbumPhotos({ quiet: true });
+      } catch {
+        items = [];
+      }
+      if (items.length === 0) continue;
+      const fresh = items.filter(
+        (it) =>
+          it.downloadUrl &&
+          it.albumMediaType !== 1 &&
+          it.albumMediaType !== 4 &&
+          it.albumMediaType !== 7 &&
+          (before ? !before.has(it.id) : it.capturedAt !== undefined && it.capturedAt >= Date.now() - 60000)
+      );
+      if (fresh.length === 0) continue;
+      const pick = fresh[0];
+      try {
+        const dl = await dwarfScopeManager.downloadAlbumUrl(pick.downloadUrl!);
+        const savedPath = writeBufferToDir(
+          getConfiguredPhotoSaveDir(),
+          sanitizePhotoFileName(pick.fileName, '.jpg'),
+          dl.buffer
+        );
+        dwarfScopeManager.logServerEvent('ok', `${lens} 사진 촬영 확인 — PC에 저장했습니다: ${savedPath}`);
+      } catch (err) {
+        dwarfScopeManager.logServerEvent(
+          'warn',
+          `${lens} 사진은 망원경에 저장됐지만 PC로 받지 못했습니다 (${pick.fileName}): ${
+            err instanceof Error ? err.message : '다운로드 오류'
+          }`
+        );
+      }
+      return;
+    }
+    dwarfScopeManager.logServerEvent(
+      'warn',
+      `${lens} 사진이 망원경 앨범에 나타나지 않았습니다. 촬영이 안 됐거나 앨범 목록을 읽지 못했습니다 — "망원경 사진"으로 확인해 보세요.`
+    );
+  };
+
   dwarfScopeManager.on('status', (snap: ReturnType<typeof dwarfScopeManager.getSnapshot>) => {
     const cur = snap.connectionState === 'connected' ? snap.captureState : 0;
     if (cur === 1 && autoSavePrevCapture !== 1 && !snap.isSimulated) {

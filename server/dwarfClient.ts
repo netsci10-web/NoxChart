@@ -5751,7 +5751,7 @@ export class DwarfScopeManager extends EventEmitter {
     return this.disconnect(false, false);
   }
 
-  public async fetchAlbumPhotos(): Promise<DwarfAlbumItem[]> {
+  public async fetchAlbumPhotos(opts: { quiet?: boolean } = {}): Promise<DwarfAlbumItem[]> {
     this.ensureConnected();
     if (this.simMode) {
       const target = this.state.activeTargetName || 'M42_Orion';
@@ -5785,7 +5785,7 @@ export class DwarfScopeManager extends EventEmitter {
     try {
       const result = await this.fetchAlbumMediaInfos(host);
       if (Array.isArray(result)) {
-        this.pushLog('info', `망원경 앨범 목록: ${result.length}건 (album/list/mediaInfos)`);
+        if (!opts.quiet) this.pushLog('info', `망원경 앨범 목록: ${result.length}건 (album/list/mediaInfos)`);
         return result;
       }
       albumFailure = result.reason;
@@ -5797,7 +5797,9 @@ export class DwarfScopeManager extends EventEmitter {
           ? err.message
           : '알 수 없는 오류';
     }
-    this.pushLog('warn', `망원경 앨범 목록을 읽지 못했습니다 (album/list/mediaInfos): ${albumFailure}`);
+    if (!opts.quiet) {
+      this.pushLog('warn', `망원경 앨범 목록을 읽지 못했습니다 (album/list/mediaInfos): ${albumFailure}`);
+    }
 
     const candidateEndpoints = ['/getMediaList', '/album/list', '/media/list', '/getAlbumList'];
     for (const ep of candidateEndpoints) {
