@@ -175,6 +175,24 @@ export class DwarfRtspHub {
   private pendingStarts = new Map<DwarfStreamChannel, Promise<LiveWorkerResult>>();
   /** Bumped by stopChannel() so an in-flight start stops retrying after a restart/abort. */
   private channelEpoch: Record<DwarfStreamChannel, number> = { tele: 0, wide: 0 };
+  /**
+   * Expected time between camera frames per channel. With a long manual exposure (e.g. 4 s)
+   * the live view delivers one frame per exposure; the fixed 3 s "stalled" rule then kept
+   * killing and respawning a healthy stream ("재연결 중" forever).
+   */
+  private frameIntervalMs: Record<DwarfStreamChannel, number> = { tele: 1000, wide: 1000 };
+
+  public setFrameIntervalMs(channel: DwarfStreamChannel, ms: number): void {
+    if (Number.isFinite(ms) && ms > 0) {
+      this.frameIntervalMs[channel] = Math.max(100, Math.min(120000, ms));
+    }
+  }
+
+  /** A worker whose last frame is older than this is treated as stalled. */
+  private staleAfterMs(channel: DwarfStreamChannel): number {
+    return Math.max(3000, this.frameIntervalMs[channel] * 1.5 + 1000);
+  }
+
   /** Until when frames of a channel are held back (see CROSS_CHANNEL_HOLD_MS). */
   private holdFramesUntil: Record<DwarfStreamChannel, number> = { tele: 0, wide: 0 };
   /** Diagnostics hook: RTSP worker starts/exits (forwarded to the control log by server.ts). */
@@ -298,7 +316,8 @@ export class DwarfRtspHub {
       '-flags',
       'low_delay',
       '-analyzeduration',
-      '1500000',
+      // Long exposures deliver few frames: give the stream probe enough time to see them.
+      String(Math.round(Math.max(1.5, Math.min(30, (this.frameIntervalMs[channel] * 2.5) / 1000)) * 1_000_000)),
       '-probesize',
       '1000000',
       '-i',
@@ -491,7 +510,7 @@ export class DwarfRtspHub {
     const epoch = this.channelEpoch[channel];
     const existing = this.workers.get(channel);
     if (existing && !existing.exited && existing.host === host) {
-      if (existing.latestFrame && Date.now() - existing.latestFrameAt < 3000) {
+      if (existing.latestFrame && Date.now() - existing.latestFrameAt < this.staleAfterMs(channel)) {
         // Restart the idle countdown (subscribe() cancels it when a client attaches).
         this.scheduleIdleCheck(existing);
         return { worker: existing, initialFrame: existing.latestFrame };
@@ -499,9 +518,12 @@ export class DwarfRtspHub {
       // A worker that was already producing frames (10 fps) and has gone quiet for 3 s is
       // stalled; give it 2.5 s more instead of 6.5 s before respawning, so a camera switch
       // doesn't sit on a dead stream. A worker still starting up gets the full allowance.
+      const interval = this.frameIntervalMs[channel];
       const next = await this.waitForNextFrame(
         existing,
-        Math.min(firstFrameTimeoutMs, existing.latestFrame ? 2500 : 6500)
+        existing.latestFrame
+          ? Math.max(2500, interval * 1.5 + 1500)
+          : Math.max(Math.min(firstFrameTimeoutMs, 6500), interval * 2 + 4000)
       );
       if (next && !existing.exited) {
         this.scheduleIdleCheck(existing);
@@ -519,7 +541,10 @@ export class DwarfRtspHub {
       attempts.push({ url: rtspUrls[0], transport: 'udp' });
     }
 
-    const perAttemptMs = Math.max(4500, Math.min(9000, firstFrameTimeoutMs));
+    const perAttemptMs = Math.max(
+      Math.max(4500, Math.min(9000, firstFrameTimeoutMs)),
+      Math.min(60000, this.frameIntervalMs[channel] * 2.5 + 5000)
+    );
     for (const attempt of attempts) {
       if (epoch !== this.channelEpoch[channel]) return null;
       const worker = this.spawnWorker(host, channel, attempt.url, attempt.transport);

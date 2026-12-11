@@ -6140,6 +6140,15 @@ export class DwarfScopeManager extends EventEmitter {
     return [`http://${host}:${STREAM_PORT}/mainstream`];
   }
 
+  /** Expected time between live-view frames: one manual exposure, about 1 s in auto exposure. */
+  public getFrameIntervalMs(channel: 'tele' | 'wide'): number {
+    const params = channel === 'wide' ? this.state.lastWideCaptureParams : this.state.lastCaptureParams;
+    if (!params || params.expMode !== 'manual') return 1000;
+    const list = channel === 'wide' ? this.model.wideExposures : this.model.exposures;
+    const matched = list.find((e) => e.name === params.exposureName);
+    return matched ? Math.max(100, Math.round(matched.seconds * 1000) + 300) : 1000;
+  }
+
   public getStreamTimeoutMs(channel: 'tele' | 'wide'): number {
     const expName =
       channel === 'wide'
