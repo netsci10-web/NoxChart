@@ -5,7 +5,6 @@ import {
   BookmarkPlus,
   Camera,
   Check,
-  CheckCircle2,
   ChevronDown,
   ChevronUp,
   Clock,
@@ -15,16 +14,20 @@ import {
   FolderOpen,
   Layers,
   Loader2,
+  LocateFixed,
   Lock,
-  Orbit,
+  MapPin,
   Maximize2,
+  Navigation,
+  Orbit,
   Play,
   Power,
   RefreshCw,
   RotateCcw,
-  Sliders,
+  SlidersHorizontal,
   Sparkles,
   Square,
+  Star,
   Sun,
   Target,
   Telescope,
@@ -34,6 +37,7 @@ import {
   Video,
   WifiOff,
   X,
+  Zap,
 } from 'lucide-react';
 import { ObserverConfig, SelectedItem, ThemeMode } from '../types/astronomy';
 import { equatorialToHorizontal, formatDec, formatRA, getLSTDeg } from '../utils/astronomy';
@@ -114,9 +118,6 @@ export function DwarfFloatingWindow({
   const [showMonitor, setShowMonitor] = useState(true);
   const [confirmPowerAction, setConfirmPowerAction] = useState<'reboot' | 'shutdown' | null>(null);
   const [showDeviceMenu, setShowDeviceMenu] = useState(false);
-  const [sectionOpen, setSectionOpen] = useState({ prep: true, goto: true, capture: true });
-  const toggleSection = (key: 'prep' | 'goto' | 'capture') =>
-    setSectionOpen((prev) => ({ ...prev, [key]: !prev[key] }));
   const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const prevConnectedRef = useRef<boolean>(false);
@@ -323,7 +324,6 @@ export function DwarfFloatingWindow({
   const gotoActive = status.gotoState === 1 || status.gotoState === 4;
   const calibrating = status.calibrationState === 1 || status.calibrationState === 4;
   const prepDone = Boolean(status.preparedAt);
-  const stepBtn = `px-1 py-1.5 border text-[10px] min-w-0 font-semibold flex items-center justify-center gap-1 cursor-pointer disabled:opacity-45 whitespace-nowrap`;
   const statusDotClass =
     status.connectionState === 'connected'
       ? 'bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.7)]'
@@ -332,11 +332,6 @@ export function DwarfFloatingWindow({
       : status.connectionState === 'error' || status.connectionState === 'occupied'
       ? 'bg-rose-500'
       : 'bg-slate-500';
-
-  const shootLabel =
-    prefs.shootingMode === 'general'
-      ? FLOATING_GENERAL_SUBS.find((s) => s.key === prefs.generalSubMode)?.label ?? '일반'
-      : FLOATING_MODES.find((m) => m.key === prefs.shootingMode)?.label ?? '';
 
   return (
     <div
@@ -590,256 +585,161 @@ export function DwarfFloatingWindow({
 
           {isConnected && (
             <>
-              {/* Step 1: setup */}
-              <FloatingSection
-                ui={ui}
-                act={act}
-                step="1"
-                title="관측 준비"
-                hint={calibrating ? '별 정렬 중' : prepDone ? '위치 설정됨' : '처음 한 번'}
-                hintActive={calibrating || prepDone}
-                open={sectionOpen.prep}
-                onToggle={() => toggleSection('prep')}
-              >
-                <div className="grid grid-cols-4 gap-1">
-                  <button
-                    type="button"
-                    disabled={Boolean(busyAction)}
-                    onClick={() => void dwarf.prepare(observer.lat, observer.lon)}
-                    title="위치·시간을 망원경에 보내고 천문 모드를 준비합니다"
-                    className={`${stepBtn} ${prepDone ? act : ui.buttonIdle}`}
-                    style={{ borderRadius: '6px' }}
-                  >
-                    {busyAction === 'prepare' ? (
-                      <Loader2 className="w-3 h-3 shrink-0 animate-spin" />
-                    ) : (
-                      <CheckCircle2 className="w-3 h-3 shrink-0" />
-                    )}
-                    <span className="truncate">위치 준비</span>
-                  </button>
-                  {calibrating ? (
-                    <button
-                      type="button"
-                      onClick={() => void dwarf.stopCalibration()}
-                      title="별 정렬 중단"
-                      className={`${stepBtn} ${act}`}
-                      style={{ borderRadius: '6px' }}
-                    >
-                      <Square className="w-3 h-3 shrink-0" />
-                      <span className="truncate">정렬 중단</span>
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      disabled={Boolean(busyAction)}
-                      onClick={() => void dwarf.startCalibration()}
-                      title="별 정렬 (GoTo 정확도를 위해 필요)"
-                      className={`${stepBtn} ${ui.buttonIdle}`}
-                      style={{ borderRadius: '6px' }}
-                    >
-                      <RefreshCw className="w-3 h-3 shrink-0" />
-                      <span className="truncate">별 정렬</span>
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    disabled={Boolean(busyAction) && status.autofocusState !== 1}
-                    title={status.autofocusState === 1 ? 'AF 중단' : '정밀 자동 초점'}
-                    onClick={() =>
-                      status.autofocusState === 1 ? void dwarf.stopAutofocus() : void dwarf.runAutofocus(false)
-                    }
-                    className={`${stepBtn} ${status.autofocusState === 1 ? act : ui.buttonIdle}`}
-                    style={{ borderRadius: '6px' }}
-                  >
-                    <Focus className="w-3 h-3 shrink-0" />
-                    <span className="truncate">{status.autofocusState === 1 ? 'AF 중단' : '정밀 AF'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={Boolean(busyAction)}
-                    onClick={() => void dwarf.runAutofocus(true)}
-                    title="빠른 자동 초점 (무한대)"
-                    className={`${stepBtn} ${ui.buttonIdle}`}
-                    style={{ borderRadius: '6px' }}
-                  >
-                    <Focus className="w-3 h-3 shrink-0" />
-                    <span className="truncate">빠른 AF</span>
-                  </button>
-                </div>
-              </FloatingSection>
-
-              {/* Step 2: go to target */}
-              <FloatingSection
-                ui={ui}
-                act={act}
-                step="2"
-                title="천체로 이동"
-                hint={
-                  gotoActive
-                    ? status.gotoState === 4
-                      ? '별 인식 중'
-                      : `이동 중 ${Math.round((status.gotoProgress ?? 0) * 100)}%`
-                    : status.isSynced
-                    ? `기준: ${status.syncedTargetName || '사용자 좌표'}`
-                    : undefined
-                }
-                hintActive={gotoActive}
-                open={sectionOpen.goto}
-                onToggle={() => toggleSection('goto')}
-              >
-                {selectedSummary ? (
-                  <div className="space-y-1.5">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className={`text-[12.5px] font-bold truncate ${ui.textPrimary}`}>
-                          {selectedSummary.label}
-                        </div>
-                        <div className={`text-[9.5px] font-mono tabular-nums truncate ${ui.textMuted}`}>
-                          {formatRA(selectedSummary.raDeg)} · {formatDec(selectedSummary.decDeg)}
-                        </div>
-                      </div>
-                      <div
-                        className={`shrink-0 text-right text-[9.5px] font-mono tabular-nums leading-tight ${
-                          selectedSummary.altDeg < 0 ? 'text-rose-400' : ui.textSecondary
-                        }`}
-                      >
-                        <div>고도 {selectedSummary.altDeg.toFixed(0)}°</div>
-                        <div className={ui.textMuted}>방위 {selectedSummary.azDeg.toFixed(0)}°</div>
-                      </div>
-                    </div>
-                    {gotoActive && (
-                      <div
-                        className={`h-1 w-full overflow-hidden ${ui.panel}`}
-                        style={{ borderRadius: '999px' }}
-                        aria-hidden="true"
-                      >
-                        <div
-                          className={`h-full ${act}`}
-                          style={{ width: `${Math.max(4, Math.round((status.gotoProgress ?? 0) * 100))}%` }}
-                        />
-                      </div>
-                    )}
-                    <div className="flex items-center gap-1">
-                      {gotoActive ? (
-                        <button
-                          type="button"
-                          onClick={() => void dwarf.stopGoto()}
-                          className={`flex-1 py-1.5 border text-[11px] font-semibold flex items-center justify-center gap-1 cursor-pointer ${act}`}
-                          style={{ borderRadius: '6px' }}
-                        >
-                          <Square className="w-3.5 h-3.5" />
-                          <span>이동 중단</span>
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          disabled={Boolean(busyAction)}
-                          onClick={() =>
-                            void dwarf.gotoTarget({
-                              name: selectedSummary.label,
-                              raHours: selectedSummary.raHours,
-                              decDeg: selectedSummary.decDeg,
-                              solarSystemId: selectedSummary.solarSystemId,
-                              lat: observer.lat,
-                              lon: observer.lon,
-                            })
-                          }
-                          className={`flex-1 py-1.5 border text-[11px] font-semibold flex items-center justify-center gap-1 cursor-pointer disabled:opacity-45 ${act}`}
-                          style={{ borderRadius: '6px' }}
-                        >
-                          <Crosshair className="w-3.5 h-3.5" />
-                          <span>GoTo</span>
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        disabled={Boolean(busyAction)}
-                        title="망원경이 지금 이 천체를 보고 있다고 성도에 맞춥니다 (Sync)"
-                        onClick={() =>
-                          void dwarf.syncToTarget({
-                            name: selectedSummary.label,
-                            raHours: selectedSummary.raHours,
-                            decDeg: selectedSummary.decDeg,
-                            lat: observer.lat,
-                            lon: observer.lon,
-                          })
-                        }
-                        className={`px-2.5 py-1.5 border text-[10.5px] font-semibold flex items-center gap-1 cursor-pointer disabled:opacity-45 whitespace-nowrap ${ui.buttonIdle}`}
-                        style={{ borderRadius: '6px' }}
-                      >
-                        <Target className="w-3.5 h-3.5" />
-                        <span>여기로 맞춤</span>
-                      </button>
-                    </div>
-                  </div>
+              {/* Quick actions: setup · target (icon + short label) */}
+              <div className="grid grid-cols-6 gap-1">
+                <IconTile
+                  ui={ui}
+                  act={act}
+                  icon={busyAction === 'prepare' ? <Loader2 className="w-4 h-4 animate-spin" /> : <MapPin className="w-4 h-4" />}
+                  label="위치"
+                  title="위치·시간을 망원경에 보내고 천문 모드 준비"
+                  active={prepDone}
+                  disabled={Boolean(busyAction)}
+                  onClick={() => void dwarf.prepare(observer.lat, observer.lon)}
+                />
+                {calibrating ? (
+                  <IconTile
+                    ui={ui}
+                    act={act}
+                    icon={<Square className="w-4 h-4" />}
+                    label="정렬중지"
+                    title="별 정렬 중단"
+                    active
+                    onClick={() => void dwarf.stopCalibration()}
+                  />
                 ) : (
-                  <div className="space-y-1.5">
-                    <div className={`text-[10px] leading-snug ${ui.textMuted}`}>
-                      성도에서 천체를 클릭하면 여기에 나타납니다. 우클릭 메뉴로도 GoTo·맞춤을 할 수 있어요.
-                    </div>
-                    {gotoActive && (
-                      <button
-                        type="button"
-                        onClick={() => void dwarf.stopGoto()}
-                        className={`w-full py-1.5 border text-[11px] font-semibold flex items-center justify-center gap-1 cursor-pointer ${act}`}
-                        style={{ borderRadius: '6px' }}
-                      >
-                        <Square className="w-3.5 h-3.5" />
-                        <span>이동 중단 ({status.activeTargetName || '대상'})</span>
-                      </button>
-                    )}
-                  </div>
+                  <IconTile
+                    ui={ui}
+                    act={act}
+                    icon={<Star className="w-4 h-4" />}
+                    label="별정렬"
+                    title="별 정렬 (GoTo 정확도를 위해 필요)"
+                    disabled={Boolean(busyAction)}
+                    onClick={() => void dwarf.startCalibration()}
+                  />
                 )}
-              </FloatingSection>
+                <IconTile
+                  ui={ui}
+                  act={act}
+                  icon={status.autofocusState === 1 ? <Square className="w-4 h-4" /> : <Focus className="w-4 h-4" />}
+                  label={status.autofocusState === 1 ? 'AF중지' : '정밀AF'}
+                  title={status.autofocusState === 1 ? 'AF 중단' : '정밀 자동 초점'}
+                  active={status.autofocusState === 1}
+                  disabled={Boolean(busyAction) && status.autofocusState !== 1}
+                  onClick={() =>
+                    status.autofocusState === 1 ? void dwarf.stopAutofocus() : void dwarf.runAutofocus(false)
+                  }
+                />
+                <IconTile
+                  ui={ui}
+                  act={act}
+                  icon={<Zap className="w-4 h-4" />}
+                  label="빠른AF"
+                  title="빠른 자동 초점 (무한대)"
+                  disabled={Boolean(busyAction)}
+                  onClick={() => void dwarf.runAutofocus(true)}
+                />
+                {gotoActive ? (
+                  <IconTile
+                    ui={ui}
+                    act={act}
+                    icon={<Square className="w-4 h-4" />}
+                    label="이동중지"
+                    title={`GoTo 중단 (${status.activeTargetName || '대상'})`}
+                    active
+                    onClick={() => void dwarf.stopGoto()}
+                  />
+                ) : (
+                  <IconTile
+                    ui={ui}
+                    act={act}
+                    icon={<Navigation className="w-4 h-4" />}
+                    label="GoTo"
+                    title={selectedSummary ? `${selectedSummary.label}(으)로 이동` : '성도에서 천체를 먼저 선택하세요'}
+                    active={Boolean(selectedSummary)}
+                    disabled={Boolean(busyAction) || !selectedSummary}
+                    onClick={() =>
+                      selectedSummary &&
+                      void dwarf.gotoTarget({
+                        name: selectedSummary.label,
+                        raHours: selectedSummary.raHours,
+                        decDeg: selectedSummary.decDeg,
+                        solarSystemId: selectedSummary.solarSystemId,
+                        lat: observer.lat,
+                        lon: observer.lon,
+                      })
+                    }
+                  />
+                )}
+                <IconTile
+                  ui={ui}
+                  act={act}
+                  icon={<LocateFixed className="w-4 h-4" />}
+                  label="맞춤"
+                  title={
+                    selectedSummary
+                      ? `망원경이 지금 ${selectedSummary.label}을(를) 보고 있다고 성도에 맞춤 (Sync)`
+                      : '성도에서 천체를 먼저 선택하세요'
+                  }
+                  disabled={Boolean(busyAction) || !selectedSummary}
+                  onClick={() =>
+                    selectedSummary &&
+                    void dwarf.syncToTarget({
+                      name: selectedSummary.label,
+                      raHours: selectedSummary.raHours,
+                      decDeg: selectedSummary.decDeg,
+                      lat: observer.lat,
+                      lon: observer.lon,
+                    })
+                  }
+                />
+              </div>
 
-              {/* Step 3: capture */}
-              <FloatingSection
-                ui={ui}
-                act={act}
-                step="3"
-                title="촬영"
-                hint={
-                  status.captureState === 1
-                    ? `${status.currentFrameCount}/${status.totalFrameCount || '?'}장 · 스택 ${status.stackedCount}`
-                    : status.isRecording
-                    ? '녹화 중'
-                    : status.isTimelapsing
-                    ? '타임랩스 중'
-                    : status.isBursting
-                    ? '연사 중'
-                    : shootLabel
-                }
-                hintActive={
-                  status.captureState === 1 || status.isRecording || status.isTimelapsing || status.isBursting
-                }
-                open={sectionOpen.capture}
-                onToggle={() => toggleSection('capture')}
-              >
-                <div className="space-y-2">
-                  {/* Shooting modes */}
-                  <div className="grid grid-cols-5 gap-1" role="tablist" aria-label="촬영 모드">
-                    {FLOATING_MODES.map((m) => {
-                      const active = prefs.shootingMode === m.key;
-                      return (
-                        <button
-                          key={m.key}
-                          type="button"
-                          role="tab"
-                          aria-selected={active}
-                          disabled={Boolean(busyAction)}
-                          onClick={() => void dwarf.selectShootingMode(m.key)}
-                          title={m.label}
-                          aria-label={m.label}
-                          className={`py-1.5 border flex items-center justify-center cursor-pointer disabled:opacity-50 ${
-                            active ? act : ui.buttonIdle
-                          }`}
-                          style={{ borderRadius: '6px' }}
-                        >
-                          <m.Icon className="w-4 h-4" aria-hidden="true" />
-                        </button>
-                      );
-                    })}
-                  </div>
+              {/* Target line */}
+              <div className={`flex items-center gap-2 px-1 text-[10px] ${ui.textMuted}`}>
+                <Target className="w-3 h-3 shrink-0" />
+                {selectedSummary ? (
+                  <>
+                    <span className={`truncate font-semibold ${ui.textPrimary}`}>{selectedSummary.label}</span>
+                    <span
+                      className={`ml-auto shrink-0 font-mono tabular-nums ${
+                        selectedSummary.altDeg < 0 ? 'text-rose-400' : ''
+                      }`}
+                    >
+                      고도 {selectedSummary.altDeg.toFixed(0)}° · 방위 {selectedSummary.azDeg.toFixed(0)}°
+                    </span>
+                  </>
+                ) : (
+                  <span className="truncate">성도에서 천체를 클릭해 선택</span>
+                )}
+              </div>
+              {gotoActive && (
+                <div className={`h-1 w-full overflow-hidden ${ui.panel}`} style={{ borderRadius: '999px' }} aria-hidden="true">
+                  <div
+                    className={`h-full ${act}`}
+                    style={{ width: `${Math.max(4, Math.round((status.gotoProgress ?? 0) * 100))}%` }}
+                  />
+                </div>
+              )}
+
+              {/* Capture */}
+              <div className={`pt-2 border-t space-y-1.5 ${ui.divider}`}>
+                <div className="grid grid-cols-5 gap-1" role="tablist" aria-label="촬영 모드">
+                  {FLOATING_MODES.map((m) => (
+                    <IconTile
+                      key={m.key}
+                      ui={ui}
+                      act={act}
+                      role="tab"
+                      icon={<m.Icon className="w-4 h-4" aria-hidden="true" />}
+                      label={m.label}
+                      title={`${m.label} 모드`}
+                      active={prefs.shootingMode === m.key}
+                      disabled={Boolean(busyAction)}
+                      onClick={() => void dwarf.selectShootingMode(m.key)}
+                    />
+                  ))}
+                </div>
 
                   {prefs.shootingMode === 'general' && (
                     <div className={`grid grid-cols-4 border overflow-hidden ${ui.border}`} style={{ borderRadius: '6px' }}>
@@ -1025,7 +925,7 @@ export function DwarfFloatingWindow({
 
                   {/* Primary shutter */}
                   {(() => {
-                    const primary = `w-full py-2 border text-[11.5px] font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45 ${act}`;
+                    const primary = `w-full py-1.5 border text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45 ${act}`;
                     if (prefs.shootingMode === 'general') {
                       if (prefs.generalSubMode === 'photo') {
                         return (
@@ -1119,20 +1019,44 @@ export function DwarfFloatingWindow({
                       </button>
                     );
                   })()}
-                </div>
-              </FloatingSection>
+              </div>
 
-              {/* Live view */}
-              <FloatingSection
-                ui={ui}
-                act={act}
-                icon={<Eye className="w-3 h-3" />}
-                title="실시간 화면"
-                hint={monitorChannel === 'wide' ? '광각 메인' : '망원 메인'}
-                open={showMonitor}
-                onToggle={() => setShowMonitor((v) => !v)}
-                flush
-              >
+              {/* Tools: live view · manual focus · joystick */}
+              <div className={`pt-2 border-t grid grid-cols-3 gap-1 ${ui.divider}`}>
+                <IconTile
+                  ui={ui}
+                  act={act}
+                  row
+                  icon={<Eye className="w-3.5 h-3.5" />}
+                  label="실시간 화면"
+                  title={`실시간 화면 (${monitorChannel === 'wide' ? '광각' : '망원'} 메인)`}
+                  active={showMonitor}
+                  onClick={() => setShowMonitor((v) => !v)}
+                />
+                <IconTile
+                  ui={ui}
+                  act={act}
+                  row
+                  icon={<Focus className="w-3.5 h-3.5" />}
+                  label={status.focusPosition !== null && status.focusPosition !== undefined ? `초점 ${status.focusPosition}` : '수동 초점'}
+                  title="수동 초점"
+                  active={showFocusPad}
+                  onClick={() => setShowFocusPad((v) => !v)}
+                />
+                <IconTile
+                  ui={ui}
+                  act={act}
+                  row
+                  icon={<SlidersHorizontal className="w-3.5 h-3.5" />}
+                  label="수동 이동"
+                  title="조이스틱 · 축 리셋 · 현재 방향 설정"
+                  active={showMotorPad}
+                  onClick={() => setShowMotorPad((v) => !v)}
+                />
+              </div>
+
+              {showMonitor && (
+                <div className={`border p-1 ${ui.border}`} style={{ borderRadius: '8px' }}>
                 <DwarfLiveMonitorView
                   compact
                   theme={theme}
@@ -1160,18 +1084,10 @@ export function DwarfFloatingWindow({
                   onSaveLiveSnapshot={dwarf.saveLiveSnapshot}
                   onCenterByOffset={dwarf.centerByViewOffset}
                 />
-              </FloatingSection>
-
-              {/* Manual focus */}
-              <FloatingSection
-                ui={ui}
-                act={act}
-                icon={<Focus className="w-3 h-3" />}
-                title="수동 초점"
-                hint={status.focusPosition !== null && status.focusPosition !== undefined ? `위치 ${status.focusPosition}` : undefined}
-                open={showFocusPad}
-                onToggle={() => setShowFocusPad((v) => !v)}
-              >
+                </div>
+              )}
+              {showFocusPad && (
+                <div className={`border p-2 ${ui.border}`} style={{ borderRadius: '8px' }}>
                 <DwarfManualFocusPad
                   compact
                   theme={theme}
@@ -1187,17 +1103,10 @@ export function DwarfFloatingWindow({
                   onRunAutofocus={dwarf.runAutofocus}
                   onStopAutofocus={dwarf.stopAutofocus}
                 />
-              </FloatingSection>
-
-              {/* Manual motor */}
-              <FloatingSection
-                ui={ui}
-                act={act}
-                icon={<Sliders className="w-3 h-3" />}
-                title="수동 이동 (조이스틱)"
-                open={showMotorPad}
-                onToggle={() => setShowMotorPad((v) => !v)}
-              >
+                </div>
+              )}
+              {showMotorPad && (
+                <div className={`border p-2 ${ui.border}`} style={{ borderRadius: '8px' }}>
                 <div className="space-y-2">
                   <div className="flex items-center justify-end gap-1">
                     <button
@@ -1257,7 +1166,8 @@ export function DwarfFloatingWindow({
                     />
                   </div>
                 </div>
-              </FloatingSection>
+                </div>
+              )}
             </>
           )}
 
@@ -1487,5 +1397,53 @@ function FloatingSection({
       )}
       {open && <div className={flush ? 'px-1.5 pb-1.5' : 'px-2.5 pb-2.5'}>{children}</div>}
     </section>
+  );
+}
+
+/** Compact icon button with a very short label (icon-first control panel). */
+function IconTile({
+  ui,
+  act,
+  icon,
+  label,
+  title,
+  active = false,
+  disabled = false,
+  row = false,
+  role,
+  onClick,
+}: {
+  ui: ReturnType<typeof getUiTheme>;
+  act: string;
+  icon: React.ReactNode;
+  label: string;
+  title?: string;
+  active?: boolean;
+  disabled?: boolean;
+  /** Icon and label side by side (for wider tiles). */
+  row?: boolean;
+  role?: string;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      role={role}
+      aria-selected={role === 'tab' ? active : undefined}
+      aria-pressed={role ? undefined : active}
+      title={title ?? label}
+      aria-label={title ?? label}
+      disabled={disabled}
+      onClick={onClick}
+      className={`min-w-0 border flex ${
+        row ? 'flex-row gap-1 py-1.5 px-1' : 'flex-col gap-0.5 pt-1.5 pb-1 px-0.5'
+      } items-center justify-center cursor-pointer disabled:opacity-40 ${active ? act : ui.buttonIdle}`}
+      style={{ borderRadius: '7px' }}
+    >
+      <span className="shrink-0 flex items-center justify-center">{icon}</span>
+      <span className={`max-w-full truncate leading-none ${row ? 'text-[10px] font-semibold' : 'text-[9px] font-medium'}`}>
+        {label}
+      </span>
+    </button>
   );
 }
