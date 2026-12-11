@@ -5885,17 +5885,19 @@ export class DwarfScopeManager extends EventEmitter {
     return [];
   }
 
-  private async fetchAlbumMediaInfos(
-    host: string
-  ): Promise<DwarfAlbumItem[] | { reason: string }> {
+  /** POST :8082/album/list/mediaInfos with `body`; returns the raw rows or why it failed. */
+  private async postAlbumMediaInfos(
+    host: string,
+    body: Record<string, unknown>,
+    timeoutMs: number
+  ): Promise<unknown[] | { reason: string }> {
     const controller = new AbortController();
-    // A full album (every photo, video and stack) can take a while to list over the scope's Wi-Fi.
-    const timer = setTimeout(() => controller.abort(), 20000);
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
       const resp = await fetch(`http://${host}:${API_PORT}/album/list/mediaInfos`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mediaTypeList: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] }),
+        body: JSON.stringify(body),
         signal: controller.signal,
       });
       if (!resp.ok) return { reason: `HTTP ${resp.status}` };
@@ -5919,56 +5921,123 @@ export class DwarfScopeManager extends EventEmitter {
         ? (dataObj.mediaInfos as unknown[])
         : dataObj && Array.isArray(dataObj.mediaInfoList)
         ? (dataObj.mediaInfoList as unknown[])
+        : dataObj && Array.isArray(dataObj.items)
+        ? (dataObj.items as unknown[])
+        : dataObj && Array.isArray(dataObj.records)
+        ? (dataObj.records as unknown[])
         : Array.isArray(json.list)
         ? (json.list as unknown[])
         : json.data === null || json.data === undefined
         ? []
         : null;
       if (!rawList) return { reason: `알 수 없는 응답 형식: ${text.slice(0, 80)}` };
-      const fileUrl = (p: string) =>
-        p.startsWith('http') ? p : `http://${host}${p.startsWith('/') ? '' : '/'}${encodeURI(p)}`;
-      const items: DwarfAlbumItem[] = [];
-      rawList.forEach((raw, i) => {
-        const row = raw as Record<string, unknown>;
-        if (!row || typeof row !== 'object') return;
-        const filePath = typeof row.filePath === 'string' ? row.filePath.trim() : '';
-        const fileName =
-          (typeof row.fileName === 'string' && row.fileName.trim()) ||
-          filePath.split('/').pop() ||
-          `dwarf_${i + 1}.jpg`;
-        const mediaType = typeof row.mediaType === 'number' ? row.mediaType : undefined;
-        const details =
-          row.astroImageDetails && typeof row.astroImageDetails === 'object'
-            ? (row.astroImageDetails as Record<string, unknown>)
-            : null;
-        const target =
-          (typeof row.astroTargetName === 'string' && row.astroTargetName.trim()) ||
-          (details && typeof details.target === 'string' && details.target.trim()) ||
-          '';
-        const stacked = details && typeof details.shotsStacked === 'number' ? details.shotsStacked : null;
-        const mtime = typeof row.modificationTime === 'number' ? row.modificationTime : undefined;
-        const thumbPath = typeof row.thumbnailPath === 'string' ? row.thumbnailPath.trim() : '';
-        items.push({
-          id: filePath || `${i}_${fileName}`,
-          fileName,
-          title:
-            mediaType === 4 && target
-              ? `${target} 스태킹${stacked !== null ? ` (${stacked}장)` : ''}`
-              : target || fileName,
-          mediaType: /\.fits?$/i.test(fileName) ? 'fits' : 'image',
-          thumbnailUrl: thumbPath ? fileUrl(thumbPath) : undefined,
-          downloadUrl: filePath ? fileUrl(filePath) : undefined,
-          sizeBytes: typeof row.fileSize === 'number' ? row.fileSize : undefined,
-          // modificationTime is in seconds
-          capturedAt: mtime !== undefined ? (mtime < 1e12 ? mtime * 1000 : mtime) : undefined,
-          albumMediaType: mediaType,
-        });
-      });
-      items.sort((a, b) => (b.capturedAt ?? 0) - (a.capturedAt ?? 0));
-      return items;
+      return rawList;
+    } catch (err) {
+      return {
+        reason:
+          err instanceof Error && err.name === 'AbortError'
+            ? '응답 시간 초과'
+            : err instanceof Error
+            ? err.message
+            : '알 수 없는 오류',
+      };
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  /**
+   * The DWARF app (APK MediaInfoRequest) lists the album one media type at a time:
+   * { mediaType, pageIndex, pageSize } — 1 = photos, 4 = astro stacks (dwarfAlp). The
+   * { mediaTypeList: [...] } body from the dwarfii_api notes came back empty on a DWARF mini,
+   * so ask per type and merge; that body is kept only as a last fallback.
+   */
+  private async fetchAlbumMediaInfos(
+    host: string
+  ): Promise<DwarfAlbumItem[] | { reason: string }> {
+    const TYPES = [4, 1, 0, 2, 3, 5, 6];
+    const rows: Array<{ row: unknown; type: number | undefined }> = [];
+    const failures: string[] = [];
+    let anyOk = false;
+    for (const t of TYPES) {
+      const res = await this.postAlbumMediaInfos(host, { mediaType: t, pageIndex: 0, pageSize: 60 }, 8000);
+      if (Array.isArray(res)) {
+        anyOk = true;
+        for (const row of res) rows.push({ row, type: t });
+      } else {
+        failures.push(`종류 ${t}: ${res.reason}`);
+        if (res.reason.startsWith('HTTP 4') || res.reason === '응답 시간 초과') break;
+      }
+    }
+    if (rows.length === 0) {
+      const legacy = await this.postAlbumMediaInfos(
+        host,
+        { mediaTypeList: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] },
+        15000
+      );
+      if (Array.isArray(legacy)) {
+        anyOk = true;
+        for (const row of legacy) rows.push({ row, type: undefined });
+      } else {
+        failures.push(`목록 요청: ${legacy.reason}`);
+      }
+    }
+    if (!anyOk) return { reason: failures.slice(0, 3).join(' · ') || '응답 없음' };
+
+    const seen = new Set<string>();
+    const rawList: unknown[] = [];
+    const requestedType = new Map<unknown, number | undefined>();
+    for (const { row, type } of rows) {
+      const r = row as Record<string, unknown>;
+      const key = r && typeof r === 'object' && typeof r.filePath === 'string' ? r.filePath : null;
+      if (key) {
+        if (seen.has(key)) continue;
+        seen.add(key);
+      }
+      rawList.push(row);
+      requestedType.set(row, type);
+    }
+    const fileUrl = (p: string) =>
+      p.startsWith('http') ? p : `http://${host}${p.startsWith('/') ? '' : '/'}${encodeURI(p)}`;
+    const items: DwarfAlbumItem[] = [];
+    rawList.forEach((raw, i) => {
+      const row = raw as Record<string, unknown>;
+      if (!row || typeof row !== 'object') return;
+      const filePath = typeof row.filePath === 'string' ? row.filePath.trim() : '';
+      const fileName =
+        (typeof row.fileName === 'string' && row.fileName.trim()) ||
+        filePath.split('/').pop() ||
+        `dwarf_${i + 1}.jpg`;
+      const mediaType = typeof row.mediaType === 'number' ? row.mediaType : requestedType.get(raw);
+      const details =
+        row.astroImageDetails && typeof row.astroImageDetails === 'object'
+          ? (row.astroImageDetails as Record<string, unknown>)
+          : null;
+      const target =
+        (typeof row.astroTargetName === 'string' && row.astroTargetName.trim()) ||
+        (details && typeof details.target === 'string' && details.target.trim()) ||
+        '';
+      const stacked = details && typeof details.shotsStacked === 'number' ? details.shotsStacked : null;
+      const mtime = typeof row.modificationTime === 'number' ? row.modificationTime : undefined;
+      const thumbPath = typeof row.thumbnailPath === 'string' ? row.thumbnailPath.trim() : '';
+      items.push({
+        id: filePath || `${i}_${fileName}`,
+        fileName,
+        title:
+          mediaType === 4 && target
+            ? `${target} 스태킹${stacked !== null ? ` (${stacked}장)` : ''}`
+            : target || fileName,
+        mediaType: /\.fits?$/i.test(fileName) ? 'fits' : 'image',
+        thumbnailUrl: thumbPath ? fileUrl(thumbPath) : undefined,
+        downloadUrl: filePath ? fileUrl(filePath) : undefined,
+        sizeBytes: typeof row.fileSize === 'number' ? row.fileSize : undefined,
+        // modificationTime is in seconds
+        capturedAt: mtime !== undefined ? (mtime < 1e12 ? mtime * 1000 : mtime) : undefined,
+        albumMediaType: mediaType,
+      });
+    });
+    items.sort((a, b) => (b.capturedAt ?? 0) - (a.capturedAt ?? 0));
+    return items;
   }
 
   /** General-purpose control-log line from server.ts (e.g. automatic photo saving). */
