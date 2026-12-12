@@ -9765,38 +9765,6 @@ export default function App() {
           </button>
           )}
 
-          {headerToolbarVisibility.dwarfControl && (
-          <button
-            type="button"
-            onClick={() => {
-              if (dwarfModalOpen) {
-                handleCloseDwarfModal();
-                setDwarfHudOpen(true);
-              } else {
-                setDwarfHudOpen((o) => !o);
-              }
-            }}
-            title={
-              dwarf.status.connectionState === 'connected'
-                ? `DWARF 연결됨 (${dwarf.status.modelName || 'DWARF'} · ${dwarf.status.host}) — 클릭하여 작은 제어창 열기/닫기`
-                : 'DWARF 작은 제어창 열기/닫기 (큰 창은 상단의 상세 제어 화면 열기로 이동)'
-            }
-            aria-label="DWARF 스마트 망원경 제어"
-            aria-pressed={
-              dwarfModalOpen || dwarfHudOpen || dwarf.status.connectionState === 'connected'
-            }
-            className={`h-7 px-1.5 sm:px-2 border flex items-center justify-center gap-1 text-[10.5px] font-semibold transition-colors shrink-0 cursor-pointer ${
-              dwarf.status.connectionState === 'connected' || dwarfModalOpen || dwarfHudOpen
-                ? ui.buttonActive
-                : ui.buttonIdle
-            }`}
-            style={{ borderRadius: '4px' }}
-          >
-            <Telescope className="w-3.5 h-3.5 shrink-0" />
-            <span className="hidden md:inline font-mono tracking-tight">DWARF</span>
-          </button>
-          )}
-
           {headerToolbarVisibility.equipmentControl && (
           <button
             type="button"
@@ -9804,12 +9772,17 @@ export default function App() {
             title={
               equipmentPointing
                 ? `장비 제어 — 마운트 연결됨 (${equipmentPointing.label})`
-                : '장비 제어: 마운트·카메라·파인더·포커서·필터 (DWARF · ASCOM · Alpaca · INDI)'
+                : dwarf.status.connectionState === 'connected'
+                ? `장비 제어 — DWARF 연결됨 (${dwarf.status.modelName || 'DWARF'})`
+                : '장비 제어: DWARF · 마운트·카메라·파인더·포커서·필터 (ASCOM · Alpaca · INDI)'
             }
             aria-label="장비 제어"
             aria-pressed={equipmentOpen}
             className={`h-7 px-1.5 sm:px-2 border flex items-center justify-center gap-1 text-[10.5px] font-semibold transition-colors shrink-0 cursor-pointer ${
-              equipmentOpen || Object.values(equipment.snapshot.roles).some((r) => r.connected)
+              equipmentOpen ||
+              dwarfHudOpen ||
+              dwarf.status.connectionState === 'connected' ||
+              Object.values(equipment.snapshot.roles).some((r) => r.connected)
                 ? ui.buttonActive
                 : ui.buttonIdle
             }`}
@@ -10608,7 +10581,11 @@ export default function App() {
               observer={observer}
               selected={selected}
               dwarfConnected={dwarf.status.connectionState === 'connected'}
-              onOpenDwarf={handleOpenDwarfControl}
+              onOpenDwarf={() => {
+                // DWARF is opened as the small floating window (connection panel when disconnected).
+                if (dwarfModalOpen) handleCloseDwarfModal();
+                setDwarfHudOpen(true);
+              }}
               onCenterChart={(raDeg, decDeg) => canvasHandleRef.current?.smoothCenterOn(raDeg, decDeg)}
             />
             <DwarfFloatingWindow

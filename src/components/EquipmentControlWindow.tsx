@@ -135,6 +135,22 @@ export function EquipmentControlWindow({
   const [indiPort, setIndiPort] = useState('7624');
   const [speed, setSpeed] = useState<number>(SPEEDS[2].value);
   const [focusTarget, setFocusTarget] = useState('');
+  const pressingRef = React.useRef(false);
+  const mountMoveRef = React.useRef(ctl.mountMove);
+  mountMoveRef.current = ctl.mountMove;
+  // Never leave the mount moving if the window closes or the app loses focus mid-press.
+  useEffect(() => {
+    const stop = () => {
+      if (!pressingRef.current) return;
+      pressingRef.current = false;
+      void mountMoveRef.current(null, 0);
+    };
+    window.addEventListener('blur', stop);
+    return () => {
+      window.removeEventListener('blur', stop);
+      stop();
+    };
+  }, [open]);
   const [camForm, setCamForm] = useState<
     Record<'camera' | 'finder', { duration: string; gain: string; bin: number; light: boolean; loop: boolean; save: boolean; coolTarget: string }>
   >({
@@ -280,8 +296,12 @@ export function EquipmentControlWindow({
               act={act}
               active={dwarfConnected}
               icon={<Telescope className="w-4 h-4" />}
-              label="내장 DWARF 제어"
-              title="NoxChart에 들어 있는 DWARF 전용 제어창 열기 (실시간 화면·스태킹·초점 등)"
+              label={dwarfConnected ? 'DWARF 제어창' : 'DWARF 연결'}
+              title={
+                dwarfConnected
+                  ? 'DWARF 작은 제어창 열기 (실시간 화면·스태킹·초점 등)'
+                  : 'DWARF 작은 제어창에서 망원경에 바로 연결 (같은 Wi-Fi)'
+              }
               onClick={onOpenDwarf}
             />
             <IconTile
@@ -295,6 +315,7 @@ export function EquipmentControlWindow({
             />
           </div>
           <p className={`text-[9.5px] leading-snug break-keep ${ui.textMuted}`}>
+            <b>DWARF 연결</b>은 NoxChart가 망원경에 직접 연결하는 작은 제어창을 엽니다. NINA 같은 프로그램과 함께 쓰려면
             dwarfAlp를 실행하고 <b>Start server</b>를 누르면 DWARF mini가 Alpaca 마운트·카메라·포커서·필터휠로 잡힙니다
             (기본 포트 11111). DWARF는 한 번에 한 프로그램만 제어할 수 있어, dwarfAlp로 연결할 때는 NoxChart의 내장 DWARF
             연결을 끊어 두세요.
@@ -565,11 +586,24 @@ export function EquipmentControlWindow({
                   onPointerDown={(e) => {
                     if (!cell.d) return;
                     e.currentTarget.setPointerCapture(e.pointerId);
+                    pressingRef.current = true;
                     void ctl.mountMove(cell.d, speed);
                   }}
-                  onPointerUp={() => cell.d && void ctl.mountMove(null, 0)}
-                  onPointerCancel={() => cell.d && void ctl.mountMove(null, 0)}
-                  onClick={() => !cell.d && void ctl.mountMove(null, 0)}
+                  onPointerUp={() => {
+                    if (!cell.d) return;
+                    pressingRef.current = false;
+                    void ctl.mountMove(null, 0);
+                  }}
+                  onPointerCancel={() => {
+                    if (!cell.d) return;
+                    pressingRef.current = false;
+                    void ctl.mountMove(null, 0);
+                  }}
+                  onClick={() => {
+                    if (cell.d) return;
+                    pressingRef.current = false;
+                    void ctl.mountMove(null, 0);
+                  }}
                   className={`h-8 border flex items-center justify-center select-none touch-none disabled:opacity-40 ${ui.buttonIdle}`}
                   style={{ borderRadius: '6px' }}
                 >
@@ -962,7 +996,11 @@ export function EquipmentControlWindow({
               icon={icon}
               label={label}
               title={title}
-              onClick={() => setTab(id)}
+              onClick={() => {
+                setTab(id);
+                // DWARF mini: open its own small control window (connection panel when not connected)
+                if (id === 'dwarf') onOpenDwarf();
+              }}
             />
           ))}
         </div>

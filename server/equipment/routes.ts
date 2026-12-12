@@ -4,6 +4,7 @@
  */
 import type { Express, Request, Response } from 'express';
 import express from 'express';
+import os from 'node:os';
 import { discoverAlpacaServers, listAlpacaDevices } from './alpaca.js';
 import { chooseAscomDriver, listAscomDrivers, stopAscomBridges } from './ascomCom.js';
 import { discoverIndiDevices } from './indi.js';
@@ -71,6 +72,13 @@ function parseHost(v: unknown, fallback: string): string {
 
 export function registerEquipmentRoutes(app: Express, opts: { getSaveDir: () => string }) {
   const manager = new EquipmentManager(opts.getSaveDir);
+  // Safety: a held direction key is refreshed by the client every few seconds; if the
+  // refresh stops (window closed, network hiccup, app crash) the mount is stopped.
+  let moveWatchdog: NodeJS.Timeout | null = null;
+  const clearMoveWatchdog = () => {
+    if (moveWatchdog) clearTimeout(moveWatchdog);
+    moveWatchdog = null;
+  };
   const json = express.json({ limit: '64kb' });
   const wrap =
     (fn: (req: Request, res: Response) => Promise<unknown>) =>
@@ -100,16 +108,18 @@ export function registerEquipmentRoutes(app: Express, opts: { getSaveDir: () => 
       }
       const devices: DeviceRef[] = [];
       const errors: string[] = [];
-      const seen = new Set<string>();
+      // A server on this PC answers both on 127.0.0.1 and on its LAN address(es): treat as one.
+      const local = new Set<string>(['127.0.0.1', 'localhost', '::1']);
+      for (const list of Object.values(os.networkInterfaces())) for (const ni of list ?? []) local.add(ni.address);
+      const uniq = new Map<string, { host: string; port: number }>();
       for (const s of servers) {
+        const key = `${local.has(s.host) ? 'local' : s.host}:${s.port}`;
+        const prev = uniq.get(key);
+        if (!prev || s.host === '127.0.0.1') uniq.set(key, s);
+      }
+      for (const s of uniq.values()) {
         try {
-          for (const d of await listAlpacaDevices(s.host, s.port)) {
-            // The same server may answer from several interfaces (e.g. 127.0.0.1 and LAN IP).
-            const key = `${d.serverName}|${d.kind}|${d.deviceNumber}|${d.name}|${s.port}`;
-            if (seen.has(key)) continue;
-            seen.add(key);
-            devices.push(d);
-          }
+          devices.push(...(await listAlpacaDevices(s.host, s.port)));
         } catch (err) {
           errors.push(`${s.host}:${s.port} — ${(err as Error).message}`);
         }
@@ -159,6 +169,7 @@ export function registerEquipmentRoutes(app: Express, opts: { getSaveDir: () => 
         await m.syncJ2000(requireNum(b.raHours, 'RA'), requireNum(b.decDeg, 'Dec'));
         break;
       case 'abort':
+        clearMoveWatchdog();
         await m.abort();
         break;
       case 'tracking':
@@ -172,7 +183,14 @@ export function registerEquipmentRoutes(app: Express, opts: { getSaveDir: () => 
         break;
       case 'move': {
         const dir = ['N', 'S', 'E', 'W'].includes(b.dir) ? b.dir : null;
+        clearMoveWatchdog();
         await m.move(dir, finiteOrNull(b.speed) ?? 0.5);
+        if (dir) {
+          moveWatchdog = setTimeout(() => {
+            moveWatchdog = null;
+            void m.move(null, 0).catch(() => undefined);
+          }, 8000);
+        }
         break;
       }
       default:

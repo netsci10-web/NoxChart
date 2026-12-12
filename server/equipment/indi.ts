@@ -317,6 +317,10 @@ export async function discoverIndiDevices(host: string, port: number, waitMs = 2
   const client = getIndiClient(host, port);
   await client.connect();
   await new Promise((r) => setTimeout(r, waitMs));
+  // Don't keep an idle socket open just for browsing; connecting re-opens it.
+  const closeIfIdle = () => {
+    if (client.refs === 0) client.close();
+  };
   const refs: DeviceRef[] = [];
   for (const [device, props] of client.props) {
     const ifaceText = props.get('DRIVER_INFO')?.elements.get('DRIVER_INTERFACE');
@@ -338,6 +342,7 @@ export async function discoverIndiDevices(host: string, port: number, waitMs = 2
       refs.push({ id: `indi:${host}:${port}:${device}:${kind}`, protocol: 'indi', kind, name: device, host, port, indiDevice: device });
     }
   }
+  closeIfIdle();
   return refs;
 }
 
@@ -349,21 +354,39 @@ abstract class IndiBase {
   protected get dev() {
     return this.ref.indiDevice!;
   }
+  private holding = false;
   protected async connectDevice() {
     await this.c.connect();
     this.c.refs++;
-    await this.c.waitFor(() => !!this.c.prop(this.dev, 'CONNECTION'), 8000, `${this.dev} 장치 정보`);
-    if (!this.c.switchOn(this.dev, 'CONNECTION', 'CONNECT')) {
-      this.c.setSwitch(this.dev, 'CONNECTION', { CONNECT: true, DISCONNECT: false });
-      await this.c.waitFor(() => this.c.switchOn(this.dev, 'CONNECTION', 'CONNECT') === true, 30000, `${this.dev} 연결`);
+    this.holding = true;
+    try {
+      await this.c.waitFor(() => !!this.c.prop(this.dev, 'CONNECTION'), 8000, `${this.dev} 장치 정보`);
+      if (!this.c.switchOn(this.dev, 'CONNECTION', 'CONNECT')) {
+        this.c.setSwitch(this.dev, 'CONNECTION', { CONNECT: true, DISCONNECT: false });
+        await this.c.waitFor(() => this.c.switchOn(this.dev, 'CONNECTION', 'CONNECT') === true, 30000, `${this.dev} 연결`);
+      }
+    } catch (err) {
+      await this.disconnect();
+      throw err;
     }
     // give the driver a moment to define its connected-only properties
     await new Promise((r) => setTimeout(r, 600));
   }
   async disconnect() {
+    if (!this.holding) return;
+    this.holding = false;
     // Leave the hardware connected for other INDI clients; just drop our socket when unused.
     this.c.refs = Math.max(0, this.c.refs - 1);
     if (this.c.refs === 0) this.c.close();
+  }
+  /** Status reads come from the cached properties; fail loudly if the server went away. */
+  protected alive() {
+    if (!this.c.connected) {
+      throw new EquipmentError(`INDI 서버(${this.c.host}:${this.c.port}) 연결이 끊어졌습니다. 다시 연결하세요.`, 'not_connected', 409);
+    }
+    if (this.c.switchOn(this.dev, 'CONNECTION', 'CONNECT') === false) {
+      throw new EquipmentError(`${this.dev} 장치가 INDI에서 연결 해제되었습니다.`, 'not_connected', 409);
+    }
   }
   protected busy(prop: string) {
     return this.c.prop(this.dev, prop)?.state === 'Busy';
@@ -392,6 +415,7 @@ export class IndiMount extends IndiBase implements MountDriver {
   }
 
   async status(): Promise<MountStatus> {
+    this.alive();
     const cp = this.coordProp();
     let ra = this.c.numberValue(this.dev, cp.name, 'RA');
     let dec = this.c.numberValue(this.dev, cp.name, 'DEC');
@@ -534,6 +558,7 @@ export class IndiCamera extends IndiBase implements CameraDriver {
   }
 
   async status(): Promise<CameraStatus> {
+    this.alive();
     const exp = this.c.prop(this.dev, 'CCD_EXPOSURE');
     const g = this.gainEl();
     const remaining = this.c.numberValue(this.dev, 'CCD_EXPOSURE', 'CCD_EXPOSURE_VALUE');
@@ -589,6 +614,7 @@ export class IndiCamera extends IndiBase implements CameraDriver {
 
   async imageReady() {
     if (this.pendingFits) return true;
+    this.alive();
     if (this.c.prop(this.dev, 'CCD_EXPOSURE')?.state === 'Alert') {
       this.waitingBlob = false;
       throw new EquipmentError(`INDI 카메라 노출 실패${this.c.lastMessage ? `: ${this.c.lastMessage}` : ''}`);
@@ -619,6 +645,7 @@ export class IndiFocuser extends IndiBase implements FocuserDriver {
   }
 
   async status(): Promise<FocuserStatus> {
+    this.alive();
     const abs = !!this.c.prop(this.dev, 'ABS_FOCUS_POSITION');
     return {
       position: abs ? this.c.numberValue(this.dev, 'ABS_FOCUS_POSITION', 'FOCUS_ABSOLUTE_POSITION') : null,
@@ -658,6 +685,7 @@ export class IndiFilterWheel extends IndiBase implements FilterWheelDriver {
   }
 
   async status(): Promise<FilterWheelStatus> {
+    this.alive();
     const names = this.c.prop(this.dev, 'FILTER_NAME');
     const list = names ? [...names.elements.values()] : [];
     const slot = this.c.numberValue(this.dev, 'FILTER_SLOT', 'FILTER_SLOT_VALUE');

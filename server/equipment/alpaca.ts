@@ -221,7 +221,7 @@ export function discoverAlpacaServers(timeoutMs = 1800): Promise<Array<{ host: s
 }
 
 export async function listAlpacaDevices(host: string, port: number): Promise<DeviceRef[]> {
-  const base = `http://${host}:${port}/management/v1/`;
+  const base = `http://${host.includes(':') ? `[${host}]` : host}:${port}/management/v1/`;
   const q = `ClientID=${CLIENT_ID}&ClientTransactionID=${transactionId++}`;
   let serverName = '';
   try {
