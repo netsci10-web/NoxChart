@@ -192,6 +192,9 @@ export interface LayerSettings {
   showSolarMoons: boolean;
   showSolarDwarfs: boolean;
   showSolarAsteroids: boolean;
+  asteroidMaxMag: number; // 6.0..18.0 소행성 한계 실시등급
+  asteroidHideBelowHorizon: boolean; // 지평선 아래(고도 < 0°) 소행성 숨기기
+  asteroidHideNearSun: boolean; // 태양 근처(이각 < 15°) 소행성 숨기기
   showSolarComets: boolean;
   cometObservableOnly: boolean; // 관측 가능한 혜성만 표시 (D/ 소멸·근일점 1년 경과 어두운 혜성 제외)
   cometMaxMag: number; // 6.0..18.0 혜성 한계 실시등급

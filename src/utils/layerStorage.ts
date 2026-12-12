@@ -195,6 +195,15 @@ export function sanitizeLayerSettings(
       obj.showSolarAsteroids,
       typeof obj.showSolarSystem === 'boolean' ? obj.showSolarSystem : fallback.showSolarAsteroids
     ),
+    asteroidMaxMag: clampNum(obj.asteroidMaxMag, fallback.asteroidMaxMag ?? 15.0, 6.0, 18.0),
+    asteroidHideBelowHorizon: readBool(
+      obj.asteroidHideBelowHorizon,
+      fallback.asteroidHideBelowHorizon ?? false
+    ),
+    asteroidHideNearSun: readBool(
+      obj.asteroidHideNearSun,
+      fallback.asteroidHideNearSun ?? false
+    ),
     showSolarComets: readBool(
       obj.showSolarComets,
       typeof obj.showSolarSystem === 'boolean' ? obj.showSolarSystem : fallback.showSolarComets
@@ -571,6 +580,9 @@ const RECOGNIZED_LAYER_KEYS: readonly string[] = [
   'showSolarMoons',
   'showSolarDwarfs',
   'showSolarAsteroids',
+  'asteroidMaxMag',
+  'asteroidHideBelowHorizon',
+  'asteroidHideNearSun',
   'showSolarComets',
   'cometObservableOnly',
   'cometMaxMag',

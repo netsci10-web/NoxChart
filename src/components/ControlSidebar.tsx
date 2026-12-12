@@ -180,6 +180,7 @@ import {
   getMpcCometSyncMeta,
   getSolarSystemBodies,
   importMpcCometFile,
+  isAsteroidVisibleByFilter,
   isCometVisibleByFilter,
   isMpcAutoRefreshDue,
   MPC_AUTO_REFRESH_OPTIONS,
@@ -926,6 +927,30 @@ export function ControlSidebar({
         : '천문 밤';
     return { altDeg, label };
   }, [solarBodies, lstDeg, observer.lat]);
+
+  const asteroidFilterCounts = useMemo(() => {
+    let total = 0;
+    let visible = 0;
+    const needAlt = layers.asteroidHideBelowHorizon ?? false;
+    for (const b of solarBodies) {
+      if (b.group !== 'asteroid') continue;
+      total++;
+      const altDeg = needAlt
+        ? equatorialToHorizontal(b.ra, b.dec, lstDeg, observer.lat).altDeg
+        : undefined;
+      if (isAsteroidVisibleByFilter(b, layers, altDeg)) {
+        visible++;
+      }
+    }
+    return { total, visible };
+  }, [
+    solarBodies,
+    layers.asteroidMaxMag,
+    layers.asteroidHideBelowHorizon,
+    layers.asteroidHideNearSun,
+    lstDeg,
+    observer.lat,
+  ]);
 
   const cometFilterCounts = useMemo(() => {
     let total = 0;
@@ -2247,6 +2272,149 @@ export function ControlSidebar({
               })()}
 
               {(() => {
+                const asteroidsActive = layers.showSolarSystem && (layers.showSolarAsteroids ?? true);
+                const asteroidMaxMag = layers.asteroidMaxMag ?? 15.0;
+                const asteroidPresets = [
+                  { mag: 10.0, label: '쌍안경' },
+                  { mag: 13.5, label: '12″안시' },
+                  { mag: 15.0, label: '전자관측' },
+                  { mag: 18.0, label: '전체' },
+                ];
+                return (
+                  <div className={`space-y-1.5 ${asteroidsActive ? '' : 'opacity-45'}`}>
+                    <div className="flex items-center justify-between gap-1 py-0.5">
+                      <span className={`flex items-center gap-1.5 whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
+                        <span aria-hidden="true" className="text-[13px] leading-none opacity-80 shrink-0">•</span>
+                        <span>소행성 관측 필터</span>
+                      </span>
+                      <span className={`font-mono text-[9.5px] tabular-nums ${ui.accentText}`}>
+                        {asteroidFilterCounts.visible}/{asteroidFilterCounts.total}
+                      </span>
+                    </div>
+                    <div
+                      className={`ml-1.5 pl-2.5 pr-1.5 py-1.5 border-l space-y-1.5 rounded-r-md ${ui.divider} ${
+                        theme === 'white'
+                          ? 'bg-slate-50/80'
+                          : theme === 'red'
+                          ? 'bg-[#160404]/70'
+                          : 'bg-slate-900/45'
+                      }`}
+                    >
+
+                    <div className="space-y-1 pt-0.5">
+                      <div className="flex items-center justify-between gap-1 text-[10.5px]">
+                        <span className={`tracking-[-0.05em] ${ui.textSecondary}`}>
+                          소행성 한계 등급
+                        </span>
+                        <span className={`font-mono text-[10px] tabular-nums ${ui.accentText}`}>
+                          ≤ {asteroidMaxMag.toFixed(1)}m
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={6.0}
+                        max={18.0}
+                        step={0.5}
+                        value={asteroidMaxMag}
+                        disabled={!asteroidsActive}
+                        aria-label="소행성 한계 등급"
+                        onChange={(e) =>
+                          onChangeLayers((p) => ({
+                            ...p,
+                            asteroidMaxMag: parseFloat(e.target.value),
+                          }))
+                        }
+                        className={`w-full h-1.5 accent-cyan-500 ${
+                          asteroidsActive ? 'cursor-pointer' : 'cursor-not-allowed'
+                        }`}
+                      />
+                      <div className="grid grid-cols-4 gap-1">
+                        {asteroidPresets.map((preset) => {
+                          const isSelectedPreset = Math.abs(asteroidMaxMag - preset.mag) < 0.05;
+                          return (
+                            <button
+                              key={preset.mag}
+                              type="button"
+                              disabled={!asteroidsActive}
+                              onClick={() =>
+                                onChangeLayers((p) => ({ ...p, asteroidMaxMag: preset.mag }))
+                              }
+                              title={`${preset.label} (${preset.mag.toFixed(1)}등급 이하)`}
+                              className={`px-1 py-0.5 rounded border text-[9px] leading-tight tracking-[-0.04em] transition-colors ${
+                                asteroidsActive ? 'cursor-pointer' : 'cursor-not-allowed'
+                              } ${
+                                isSelectedPreset
+                                  ? theme === 'white'
+                                    ? 'bg-sky-600 text-white border-sky-600'
+                                    : theme === 'red'
+                                    ? 'bg-red-900/90 text-red-100 border-red-700'
+                                    : 'bg-cyan-500/25 text-cyan-200 border-cyan-500/60'
+                                  : theme === 'white'
+                                  ? 'bg-white text-slate-600 border-slate-300 hover:bg-slate-100'
+                                  : theme === 'red'
+                                  ? 'bg-[#200606] text-red-400/90 border-red-950/70 hover:bg-[#2d0808]'
+                                  : 'bg-slate-800/70 text-slate-400 border-slate-700/80 hover:text-slate-200'
+                              }`}
+                            >
+                              <div>{preset.label}</div>
+                              <div className="font-mono text-[8.5px] opacity-85">
+                                {preset.mag.toFixed(1)}m
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <label
+                      className={`flex items-center justify-between gap-1.5 pt-0.5 ${
+                        asteroidsActive ? 'cursor-pointer' : 'cursor-not-allowed'
+                      }`}
+                    >
+                      <span className={`text-[10.5px] whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
+                        지평선 아래 소행성 숨기기
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={layers.asteroidHideBelowHorizon ?? false}
+                        disabled={!asteroidsActive}
+                        onChange={(e) =>
+                          onChangeLayers((p) => ({
+                            ...p,
+                            asteroidHideBelowHorizon: e.target.checked,
+                          }))
+                        }
+                        className="w-3 h-3 shrink-0 accent-cyan-500"
+                      />
+                    </label>
+
+                    <label
+                      className={`flex items-center justify-between gap-1.5 ${
+                        asteroidsActive ? 'cursor-pointer' : 'cursor-not-allowed'
+                      }`}
+                    >
+                      <span className={`text-[10.5px] whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
+                        태양 근처 숨기기 (이각 &lt; 15°)
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={layers.asteroidHideNearSun ?? false}
+                        disabled={!asteroidsActive}
+                        onChange={(e) =>
+                          onChangeLayers((p) => ({
+                            ...p,
+                            asteroidHideNearSun: e.target.checked,
+                          }))
+                        }
+                      className="w-3 h-3 shrink-0 accent-cyan-500"
+                      />
+                    </label>
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {(() => {
                 const cometsActive = layers.showSolarSystem && (layers.showSolarComets ?? true);
                 const cometMaxMag = layers.cometMaxMag ?? 15.0;
                 const cometPresets = [
@@ -2256,25 +2424,25 @@ export function ControlSidebar({
                   { mag: 18.0, label: '전체' },
                 ];
                 return (
-                  <div
-                    className={`ml-1.5 pl-2.5 pr-1.5 py-1.5 border-l space-y-1.5 rounded-r-md ${ui.divider} ${
-                      cometsActive ? '' : 'opacity-45'
-                    } ${
-                      theme === 'white'
-                        ? 'bg-slate-50/80'
-                        : theme === 'red'
-                        ? 'bg-[#160404]/70'
-                        : 'bg-slate-900/45'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-1">
-                      <span className={`text-[10.5px] font-semibold tracking-[-0.05em] ${ui.textSecondary}`}>
-                        혜성 관측 필터
+                  <div className={`space-y-1.5 ${cometsActive ? '' : 'opacity-45'}`}>
+                    <div className="flex items-center justify-between gap-1 py-0.5">
+                      <span className={`flex items-center gap-1.5 whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
+                        <span aria-hidden="true" className="text-[13px] leading-none opacity-80 shrink-0">•</span>
+                        <span>혜성 관측 필터</span>
                       </span>
                       <span className={`font-mono text-[9.5px] tabular-nums ${ui.accentText}`}>
                         {cometFilterCounts.visible}/{cometFilterCounts.total}
                       </span>
                     </div>
+                    <div
+                      className={`ml-1.5 pl-2.5 pr-1.5 py-1.5 border-l space-y-1.5 rounded-r-md ${ui.divider} ${
+                        theme === 'white'
+                          ? 'bg-slate-50/80'
+                          : theme === 'red'
+                          ? 'bg-[#160404]/70'
+                          : 'bg-slate-900/45'
+                      }`}
+                    >
 
                     <label
                       className={`flex items-start justify-between gap-1.5 ${
@@ -2407,6 +2575,7 @@ export function ControlSidebar({
                         className="w-3 h-3 shrink-0 accent-cyan-500"
                       />
                     </label>
+                    </div>
                   </div>
                 );
               })()}

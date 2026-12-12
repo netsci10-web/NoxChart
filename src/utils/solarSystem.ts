@@ -915,6 +915,32 @@ export function isCometVisibleByFilter(
   return true;
 }
 
+/**
+ * Observable asteroid filter:
+ * 1. Apparent visual magnitude limit (asteroidMaxMag)
+ * 2. Optional near-Sun solar elongation (< 15°) and below-horizon (alt < 0°) hiding
+ */
+export function isAsteroidVisibleByFilter(
+  body: SolarSystemBody,
+  layers: LayerSettings,
+  altDeg?: number
+): boolean {
+  if (body.group !== 'asteroid') return true;
+
+  const maxMag = layers.asteroidMaxMag ?? 15.0;
+  if (body.mag > maxMag) return false;
+
+  if ((layers.asteroidHideNearSun ?? false) && body.elongationDeg < 15) {
+    return false;
+  }
+
+  if ((layers.asteroidHideBelowHorizon ?? false) && altDeg !== undefined && altDeg < 0) {
+    return false;
+  }
+
+  return true;
+}
+
 // Curated notable periodic & recent bright comets (MPC J2000 elements) so comets work out of the box
 const BUILTIN_COMETS: MpcCometElement[] = [
   {

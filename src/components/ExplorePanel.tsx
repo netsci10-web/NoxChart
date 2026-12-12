@@ -60,6 +60,7 @@ import {
 } from '../utils/catalogNames';
 import {
   getSolarSystemBodies,
+  isAsteroidVisibleByFilter,
   isCometNearSunWarning,
   isCometVisibleByFilter,
   resolveCenterTargetBody,
@@ -880,6 +881,29 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
     return getSolarSystemBodies(obsTimeMs);
   }, [obsTimeMs, mpcRev]);
 
+  const asteroidFilterCounts = useMemo(() => {
+    let total = 0;
+    let visible = 0;
+    const needAlt = layers.asteroidHideBelowHorizon ?? false;
+    for (const b of solarBodies) {
+      if (b.group !== 'asteroid') continue;
+      total++;
+      const altDeg = needAlt ? altOf(b.ra, b.dec) : undefined;
+      if (isAsteroidVisibleByFilter(b, layers, altDeg)) {
+        visible++;
+      }
+    }
+    return { total, visible };
+  }, [
+    solarBodies,
+    layers.asteroidMaxMag,
+    layers.asteroidHideBelowHorizon,
+    layers.asteroidHideNearSun,
+    lstDeg,
+    altOf,
+    observer.lat,
+  ]);
+
   const cometFilterCounts = useMemo(() => {
     let total = 0;
     let visible = 0;
@@ -920,6 +944,7 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
     if (solarGroupFilter === 'explore') return [];
     const q = cleanQuery.toLowerCase();
     const needCometAlt = layers.cometHideBelowHorizon ?? false;
+    const needAsteroidAlt = layers.asteroidHideBelowHorizon ?? false;
     const matched = solarBodies.filter((b) => {
       if (solarGroupFilter === 'planet' && b.group !== 'planet' && b.group !== 'star') {
         return false;
@@ -930,6 +955,12 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
         b.group !== solarGroupFilter
       ) {
         return false;
+      }
+      if (b.group === 'asteroid') {
+        const altDeg = needAsteroidAlt ? altOf(b.ra, b.dec) : undefined;
+        if (!isAsteroidVisibleByFilter(b, layers, altDeg)) {
+          return false;
+        }
       }
       if (b.group === 'comet') {
         const altDeg = needCometAlt
@@ -980,6 +1011,9 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
     lstDeg,
     altOf,
     observer.lat,
+    layers.asteroidMaxMag,
+    layers.asteroidHideBelowHorizon,
+    layers.asteroidHideNearSun,
     layers.cometObservableOnly,
     layers.cometMaxMag,
     layers.cometHideBelowHorizon,
@@ -3741,6 +3775,39 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
 
         {exploreCategory === 'solar' && solarGroupFilter !== 'explore' && (
           <>
+            {solarGroupFilter === 'asteroid' && (
+              <div
+                className={`mb-1.5 px-2 py-1.5 rounded-lg border flex items-center justify-between gap-1.5 text-[10px] ${
+                  theme === 'white'
+                    ? 'bg-slate-50 border-slate-200 text-slate-600'
+                    : theme === 'red'
+                    ? 'bg-[#1a0505] border-red-950/70 text-red-400/90'
+                    : 'bg-slate-900/70 border-slate-800 text-slate-300'
+                }`}
+              >
+                <span className="font-mono tabular-nums truncate">
+                  표시 {asteroidFilterCounts.visible}/{asteroidFilterCounts.total} · ≤
+                  {(layers.asteroidMaxMag ?? 15.0).toFixed(1)}m
+                  {layers.asteroidHideBelowHorizon ? ' · 지평선 위' : ''}
+                </span>
+                {onOpenCometFilterSettings && (
+                  <button
+                    type="button"
+                    onClick={onOpenCometFilterSettings}
+                    className={`shrink-0 px-1.5 py-0.5 rounded border text-[9.5px] font-medium transition-colors cursor-pointer ${
+                      theme === 'white'
+                        ? 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
+                        : theme === 'red'
+                        ? 'bg-[#250707] border-red-900/70 text-red-300 hover:bg-[#350a0a]'
+                        : 'bg-slate-800/80 border-slate-700 text-cyan-300 hover:bg-slate-700/80'
+                    }`}
+                  >
+                    필터 설정
+                  </button>
+                )}
+              </div>
+            )}
+
             {solarGroupFilter === 'comet' && (
               <div
                 className={`mb-1.5 px-2 py-1.5 rounded-lg border flex items-center justify-between gap-1.5 text-[10px] ${
@@ -3779,8 +3846,32 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
                 <div>
                   {solarGroupFilter === 'comet'
                     ? '현재 필터 조건에 해당하는 혜성이 없습니다.'
+                    : solarGroupFilter === 'asteroid'
+                    ? '현재 필터 조건에 해당하는 소행성이 없습니다.'
                     : '일치하는 태양계 천체가 없습니다.'}
                 </div>
+                {solarGroupFilter === 'asteroid' && asteroidFilterCounts.total > 0 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onChangeLayers((p) => ({
+                        ...p,
+                        asteroidMaxMag: 18.0,
+                        asteroidHideBelowHorizon: false,
+                        asteroidHideNearSun: false,
+                      }))
+                    }
+                    className={`inline-flex items-center px-2.5 py-1 rounded-md border text-[10.5px] font-medium transition-colors cursor-pointer ${
+                      theme === 'white'
+                        ? 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
+                        : theme === 'red'
+                        ? 'bg-[#250707] border-red-900/70 text-red-300 hover:bg-[#350a0a]'
+                        : 'bg-slate-800/90 border-slate-700 text-cyan-300 hover:bg-slate-700'
+                    }`}
+                  >
+                    소행성 필터 모두 해제 (전체 보기)
+                  </button>
+                )}
                 {solarGroupFilter === 'comet' && cometFilterCounts.total > 0 && (
                   <button
                     type="button"

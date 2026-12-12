@@ -25,6 +25,7 @@ import {
   Settings2,
   SlidersHorizontal,
   Spline,
+  Star as StarIcon,
   StickyNote,
   Sun,
   Target,
@@ -196,6 +197,12 @@ interface StarChartCanvasProps {
   starHopActiveLegIndex?: number | null;
   starHopShowFinderCircles?: boolean;
   starHopCleanView?: boolean;
+  starHopMagLimit?: number;
+  starHopDsoMagLimit?: number;
+  starHopMagOffset?: number;
+  starHopMagTempActive?: boolean;
+  onStarHopChangeMagOffset?: (nextMagOffset: number) => void;
+  onStarHopResetMagOffset?: () => void;
   onStarHopPickAnchor?: (anchor: StarHopAnchor) => void;
   onStarHopSelectLeg?: (legIndex: number | null) => void;
   onStarHopFitRoute?: () => void;
@@ -584,6 +591,12 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
       starHopActiveLegIndex = null,
       starHopShowFinderCircles = false,
       starHopCleanView = false,
+      starHopMagLimit,
+      starHopDsoMagLimit,
+      starHopMagOffset,
+      starHopMagTempActive = false,
+      onStarHopChangeMagOffset,
+      onStarHopResetMagOffset,
       onStarHopPickAnchor,
       onStarHopSelectLeg,
       onStarHopFitRoute,
@@ -4408,6 +4421,77 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
                 )}
               </div>
             </div>
+
+            {onStarHopChangeMagOffset &&
+              starHopMagLimit !== undefined &&
+              starHopDsoMagLimit !== undefined &&
+              starHopMagOffset !== undefined && (
+                <div
+                  className={`mt-1.5 flex items-center justify-between gap-2 border px-2 py-1 text-[10px] ${
+                    starHopMagTempActive
+                      ? 'border-[var(--ui-accent)] bg-[var(--ui-bg-hover)]'
+                      : 'border-[var(--ui-border)] bg-[var(--ui-bg-surface)]'
+                  }`}
+                  style={{ borderRadius: '4px' }}
+                  title="스타 호핑 중 임시 한계등급 조절 (저장된 설정을 바꾸지 않으며 창을 닫으면 자동 원복)"
+                >
+                  <div className="flex items-center gap-1 min-w-0 leading-none">
+                    <span className="rounded border px-1 py-[1px] flex items-center gap-0.5 font-mono text-[10px] font-bold tabular-nums whitespace-nowrap bg-[var(--ui-bg-main)] border-[var(--ui-border)] text-[var(--ui-accent-text)]">
+                      <StarIcon className="w-2.5 h-2.5 fill-current shrink-0" />
+                      <span>{starHopMagLimit.toFixed(1)}</span>
+                    </span>
+                    <span className="rounded border px-1 py-[1px] flex items-center font-mono text-[10px] font-bold tabular-nums whitespace-nowrap bg-[var(--ui-bg-main)] border-[var(--ui-border)] text-[var(--ui-text-secondary)]">
+                      DSO{' '}
+                      {layers.showDso
+                        ? starHopDsoMagLimit.toFixed(1)
+                        : layers.showMessierCatalog && layers.showCaldwellCatalog
+                        ? 'M+C'
+                        : layers.showMessierCatalog
+                        ? 'M'
+                        : layers.showCaldwellCatalog
+                        ? 'C'
+                        : 'OFF'}
+                    </span>
+                    {starHopMagTempActive && (
+                      <span className="text-[9px] font-semibold text-[var(--ui-accent-text)] whitespace-nowrap">
+                        임시
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1 leading-none shrink-0">
+                    <input
+                      type="range"
+                      min={-3.0}
+                      max={3.0}
+                      step={0.2}
+                      value={starHopMagOffset}
+                      onChange={(e) => onStarHopChangeMagOffset(Number(e.target.value))}
+                      aria-label="스타 호핑 임시 한계 등급 보정"
+                      title="임시 한계 등급 보정 (-3.0m ~ +3.0m · 창 닫기 시 원복)"
+                      className="w-[74px] h-1.5 cursor-pointer"
+                    />
+                    <button
+                      type="button"
+                      onClick={onStarHopResetMagOffset}
+                      title={
+                        starHopMagTempActive
+                          ? '클릭하여 원래 한계 등급 설정으로 복원'
+                          : '클릭하여 임시 한계 등급 0.0m로 전환'
+                      }
+                      className={`font-mono text-[9.5px] tabular-nums whitespace-nowrap w-8 text-right hover:opacity-100 transition-opacity cursor-pointer ${
+                        starHopMagTempActive || starHopMagOffset !== 0
+                          ? 'text-[var(--ui-accent-text)] font-semibold'
+                          : ui.textMuted
+                      }`}
+                    >
+                      {starHopMagOffset >= 0
+                        ? `+${starHopMagOffset.toFixed(1)}`
+                        : starHopMagOffset.toFixed(1)}
+                      m
+                    </button>
+                  </div>
+                </div>
+              )}
 
             {!starHopRoute ? (
               <div className={`mt-1.5 space-y-1 text-[10.5px] ${ui.textMuted}`}>

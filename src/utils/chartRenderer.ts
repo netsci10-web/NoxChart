@@ -117,6 +117,7 @@ import {
   getSolarSystemBodies,
   getSolarSystemDailyTrail,
   getSolarSystemOrbitTracks,
+  isAsteroidVisibleByFilter,
   isCometVisibleByFilter,
 } from './solarSystem';
 import { drawCometVisualization } from './cometModule';
@@ -5273,7 +5274,8 @@ function renderStarChartPass(
         ? jupMoonStateMap.get(body.id) ?? satMoonStateMap.get(body.id) ?? null
         : null;
       const isComet = body.group === 'comet';
-      const isMinorBody = body.group === 'dwarf' || body.group === 'asteroid';
+      const isAsteroid = body.group === 'asteroid';
+      const isMinorBody = body.group === 'dwarf' || isAsteroid;
 
       // Occulted Galilean & Saturnian moons are physically hidden behind their host planet's disc
       if (moonPhenomState?.isOcculted) continue;
@@ -5283,6 +5285,9 @@ function renderStarChartPass(
       if (isComet) {
         // Fast pre-check before computing horizon altitude
         if (!isCometVisibleByFilter(body, layers)) continue;
+      }
+      if (isAsteroid && !isSelected) {
+        if (!isAsteroidVisibleByFilter(body, layers)) continue;
       }
       if (isMinorBody && !isSelected) {
         const isMpcExtra = body.id.startsWith('MPC_');
@@ -5301,9 +5306,13 @@ function renderStarChartPass(
       let dimmed = false;
       let bodyExtAlpha = 1.0;
       const needCometAlt = isComet && (layers.cometHideBelowHorizon ?? false);
-      if (altFilterActive || extActive || needCometAlt) {
+      const needAsteroidAlt = isAsteroid && !isSelected && (layers.asteroidHideBelowHorizon ?? false);
+      if (altFilterActive || extActive || needCometAlt || needAsteroidAlt) {
         const hz = equatorialToHorizontal(body.ra, body.dec, lstDeg, observer.lat);
         if (needCometAlt && !isCometVisibleByFilter(body, layers, hz.altDeg)) {
+          continue;
+        }
+        if (needAsteroidAlt && !isAsteroidVisibleByFilter(body, layers, hz.altDeg)) {
           continue;
         }
         if (altFilterActive && hz.altDeg < observer.minAltitudeDeg) {

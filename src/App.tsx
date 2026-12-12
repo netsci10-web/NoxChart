@@ -410,6 +410,9 @@ const DEFAULT_LAYERS: LayerSettings = {
   showSolarMoons: true,
   showSolarDwarfs: true,
   showSolarAsteroids: true,
+  asteroidMaxMag: 15.0,
+  asteroidHideBelowHorizon: false,
+  asteroidHideNearSun: false,
   showSolarComets: true,
   cometObservableOnly: true,
   cometMaxMag: 15.0,
@@ -1085,6 +1088,17 @@ export default function App() {
     []
   );
 
+  const [starHopMode, setStarHopMode] = useState(false);
+  const [starHopFromGuide, setStarHopFromGuide] = useState(false);
+  const [starHopStart, setStarHopStart] = useState<StarHopAnchor | null>(null);
+  const [starHopTarget, setStarHopTarget] = useState<StarHopAnchor | null>(null);
+  const [starHopActiveLegIndex, setStarHopActiveLegIndex] = useState<number | null>(null);
+  const [starHopShowFinderCircles, setStarHopShowFinderCircles] = useState(false);
+  const [starHopCleanView, setStarHopCleanView] = useState(false);
+  const [starHopTempMagOffset, setStarHopTempMagOffset] = useState<number | null>(null);
+  const starHopCleanPrevRightOpenRef = useRef<boolean | null>(null);
+  const starHopMagHudVisible = Boolean(starHopMode || (starHopStart && starHopTarget));
+
   const effectiveLayers = useMemo<LayerSettings>(() => {
     const anyLayerHidden =
       tempHiddenLayers.constellations ||
@@ -1093,9 +1107,25 @@ export default function App() {
       tempHiddenLayers.doubles ||
       tempHiddenLayers.dso ||
       tempHiddenLayers.grids;
-    if (!anyLayerHidden) return layers;
+    const starHopMagOverride =
+      starHopMagHudVisible && starHopTempMagOffset !== null
+        ? {
+            magOffset: starHopTempMagOffset,
+            dsoMagOffset: Math.max(
+              -4.0,
+              Math.min(
+                4.0,
+                Number((layers.dsoMagOffset + (starHopTempMagOffset - layers.magOffset)).toFixed(1))
+              )
+            ),
+          }
+        : null;
+    if (!anyLayerHidden) {
+      return starHopMagOverride ? { ...layers, ...starHopMagOverride } : layers;
+    }
     return {
       ...layers,
+      ...(starHopMagOverride ?? {}),
       // 별자리
       ...(tempHiddenLayers.constellations
         ? {
@@ -1163,7 +1193,7 @@ export default function App() {
           }
         : {}),
     };
-  }, [tempHiddenLayers, layers]);
+  }, [tempHiddenLayers, layers, starHopMagHudVisible, starHopTempMagOffset]);
 
   const effectiveHips = useMemo<HipsSettings>(
     () => (tempHiddenLayers.hips ? { ...hips, enabled: false } : hips),
@@ -2428,15 +2458,6 @@ export default function App() {
   const [rulerMode, setRulerMode] = useState(false);
   const [rulerMeasurement, setRulerMeasurement] = useState<RulerMeasurement | null>(null);
 
-  const [starHopMode, setStarHopMode] = useState(false);
-  const [starHopFromGuide, setStarHopFromGuide] = useState(false);
-  const [starHopStart, setStarHopStart] = useState<StarHopAnchor | null>(null);
-  const [starHopTarget, setStarHopTarget] = useState<StarHopAnchor | null>(null);
-  const [starHopActiveLegIndex, setStarHopActiveLegIndex] = useState<number | null>(null);
-  const [starHopShowFinderCircles, setStarHopShowFinderCircles] = useState(false);
-  const [starHopCleanView, setStarHopCleanView] = useState(false);
-  const starHopCleanPrevRightOpenRef = useRef<boolean | null>(null);
-
   const restoreStarHopCleanView = useCallback(() => {
     setStarHopCleanView(false);
     if (starHopCleanPrevRightOpenRef.current !== null) {
@@ -2491,6 +2512,7 @@ export default function App() {
       setStarHopStart(null);
       setStarHopTarget(null);
       setStarHopActiveLegIndex(null);
+      setStarHopTempMagOffset(null);
       restoreStarHopCleanView();
       return;
     }
@@ -2544,6 +2566,7 @@ export default function App() {
     setStarHopStart(null);
     setStarHopTarget(null);
     setStarHopActiveLegIndex(null);
+    setStarHopTempMagOffset(null);
     restoreStarHopCleanView();
   }, [restoreStarHopCleanView]);
 
@@ -2978,7 +3001,7 @@ export default function App() {
   );
 
   const effectiveCatalogMagOffset =
-    layers.magOffset -
+    effectiveLayers.magOffset -
     (observer.bortleEnabled
       ? computeBortleMagPenalty(clampBortleClass(observer.bortleClass ?? 4), view.fsz)
       : 0);
@@ -2991,7 +3014,7 @@ export default function App() {
     searchActive,
     layers.enableGaiaLive,
     layers.showDoubleStars,
-    layers.dsoMagOffset
+    effectiveLayers.dsoMagOffset
   );
 
   // Feed loaded Korean -> English/IAU astronomy proper names into the live translator glossary
@@ -3048,10 +3071,15 @@ export default function App() {
   const starHopCleanActive = starHopCleanView && starHopHudVisible;
 
   useEffect(() => {
-    if (!starHopHudVisible && starHopCleanView) {
-      restoreStarHopCleanView();
+    if (!starHopHudVisible) {
+      if (starHopCleanView) {
+        restoreStarHopCleanView();
+      }
+      if (starHopTempMagOffset !== null) {
+        setStarHopTempMagOffset(null);
+      }
     }
-  }, [starHopHudVisible, starHopCleanView, restoreStarHopCleanView]);
+  }, [starHopHudVisible, starHopCleanView, starHopTempMagOffset, restoreStarHopCleanView]);
 
   const handleStarHopSelectLeg = useCallback(
     (legIndex: number | null) => {
@@ -9027,6 +9055,8 @@ export default function App() {
   const ui = getUiTheme(theme);
   const magLimit = getLimitingMagnitude(view.fsz, layers.magOffset);
   const dsoMagLimit = getDsoLimitingMagnitude(view.fsz, layers.dsoMagOffset);
+  const starHopMagLimit = getLimitingMagnitude(view.fsz, effectiveLayers.magOffset);
+  const starHopDsoMagLimit = getDsoLimitingMagnitude(view.fsz, effectiveLayers.dsoMagOffset);
 
   return (
     <ConfirmDialogContext.Provider value={requestConfirm}>
@@ -10787,6 +10817,16 @@ export default function App() {
               starHopActiveLegIndex={starHopActiveLegIndex}
               starHopShowFinderCircles={starHopShowFinderCircles}
               starHopCleanView={starHopCleanView}
+              starHopMagLimit={starHopMagLimit}
+              starHopDsoMagLimit={starHopDsoMagLimit}
+              starHopMagOffset={effectiveLayers.magOffset}
+              starHopMagTempActive={starHopTempMagOffset !== null}
+              onStarHopChangeMagOffset={(nextMag) => setStarHopTempMagOffset(nextMag)}
+              onStarHopResetMagOffset={() =>
+                setStarHopTempMagOffset((prev) =>
+                  prev !== null ? null : layers.magOffset !== 0 ? 0 : null
+                )
+              }
               onStarHopPickAnchor={handleStarHopPickAnchor}
               onStarHopSelectLeg={handleStarHopSelectLeg}
               onStarHopFitRoute={handleStarHopFitRoute}
