@@ -415,6 +415,17 @@ function getEffectiveViewRadiusRad(fovDeg: number, projection: ProjectionMode): 
  * Create precomputed ProjectionParams supporting both Equatorial (North-up)
  * and Horizontal (Alt-Az, Zenith-up) across all 7 celestial map projections.
  */
+/**
+ * Angular distance (deg) from the view centre to the farthest screen corner. Catalog
+ * look-ups must cover this whole circle: on a wide window the corners are much farther
+ * from the centre than fov/2 (fsz is measured across the shorter screen side).
+ */
+export function getViewCornerRadiusDeg(p: ProjectionParams): number {
+  if (p.projection === 'equirectangular') return 180;
+  const rho = Math.hypot(p.width, p.height) / 2 / Math.max(1e-9, p.scale);
+  return Math.min(180, unprojectRadialAngle(rho, p.projD, p.projection) * RAD2DEG);
+}
+
 export function getStereographicRadiusPx(
   diameterDeg: number,
   fovDeg: number,

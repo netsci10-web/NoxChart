@@ -375,6 +375,30 @@ export function getExtraAliasesForKnownId(id?: string, altId?: string): string[]
  * Returns formatted secondary catalog designations for a DSO (altId + extra known NGC/IC aliases),
  * deduplicated against the primary ID and sorted with Messier & Caldwell first.
  */
+// Cross designations from the extra DSO catalogs (dso-xids.json + dsos-extra/-galaxies),
+// keyed by the normalized token of the designation NoxChart uses for the object.
+const dsoCrossIds = new Map<string, string[]>();
+
+export function registerDsoCrossIds(id: string, xids: readonly string[]): void {
+  const key = normalizeCatalogToken(id);
+  if (!key || xids.length === 0) return;
+  const cur = dsoCrossIds.get(key);
+  if (!cur) {
+    dsoCrossIds.set(key, [...xids]);
+    return;
+  }
+  for (const x of xids) if (!cur.includes(x)) cur.push(x);
+}
+
+/** Extra catalog designations known for a DSO (Sh2-…, LBN …, Cr …, UGC …), possibly empty. */
+export function getDsoCrossIds(id?: string, altId?: string): string[] {
+  const a = id ? dsoCrossIds.get(normalizeCatalogToken(id)) : undefined;
+  const b = altId ? dsoCrossIds.get(normalizeCatalogToken(altId)) : undefined;
+  if (!a) return b ?? [];
+  if (!b || a === b) return a;
+  return [...a, ...b.filter((x) => !a.includes(x))];
+}
+
 export function getSecondaryDesignations(
   primaryId: string,
   altId?: string,
@@ -397,6 +421,8 @@ export function getSecondaryDesignations(
   for (const alias of getExtraAliasesForKnownId(primaryId, extraKnownKey || altId)) {
     pushUnique(alias);
   }
+  for (const x of getDsoCrossIds(primaryId, altId)) pushUnique(x);
+  if (extraKnownKey) for (const x of getDsoCrossIds(extraKnownKey)) pushUnique(x);
   return sortCatalogDesignations(out);
 }
 
@@ -591,6 +617,9 @@ export function getDsoSearchAliases(dso: DeepSkyObject, extraPrimary?: string): 
   for (const alias of getExtraAliasesForKnownId(extraPrimary || dso.id, dso.altId || dso.id)) {
     push(alias);
   }
+  // Sh2-…, LBN …, Cr …, UGC … from the extra catalogs (searchable once loaded)
+  for (const x of getDsoCrossIds(extraPrimary || dso.id, dso.altId)) push(x);
+  if (dso.xids) for (const x of dso.xids) push(x);
   return sortCatalogDesignations(result);
 }
 

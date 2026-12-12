@@ -3121,7 +3121,9 @@ export function ControlSidebar({
                   {(
                     catalogs.dsosBright.length +
                     catalogs.dsosDeep.length +
-                    catalogs.darkNebulae.length
+                    catalogs.darkNebulae.length +
+                    catalogs.dsosExtra.length +
+                    catalogs.dsosGalaxies.length
                   ).toLocaleString()}{' '}
                   DSO
                 </span>

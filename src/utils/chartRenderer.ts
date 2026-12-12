@@ -8,6 +8,7 @@ import {
   buildLocalStarObject,
   findLocalStarById,
   getVisibleLocalStarCells,
+  countLocalCellStarsUpTo,
   isMagCoveredByLocalCatalog,
   parseStarNumericId,
 } from './localStarCatalogs';
@@ -73,6 +74,7 @@ import {
   getLimitingMagnitude,
   getLSTDeg,
   getPixelsPerDeg,
+  getViewCornerRadiusDeg,
   getProjectionMaxRho,
   getStarRadiusPogson,
   getStereographicRadiusPx,
@@ -858,7 +860,8 @@ function matchesCatalogFilter(
   filter: LayerSettings['catalogFilter']
 ): boolean {
   if (filter === 'all') return true;
-  if (filter === 'messier') return dso.id.startsWith('M');
+  // "Mel 111" / "MWSC …" also start with M: only M1–M110 are Messier objects
+  if (filter === 'messier') return isMessierIdCached(dso.id);
   if (filter === 'ngc') {
     return dso.id.startsWith('NGC') || Boolean(dso.altId?.startsWith('NGC'));
   }
@@ -2526,6 +2529,8 @@ function renderStarChartPass(
   const isSensorPhoto = Boolean(passOptions?.sensorPhotoMode);
 
   const pxPerDeg = getPixelsPerDeg(view.fsz, width, height, proj.projection);
+  // Centre-to-corner sky radius of this frame: catalog look-ups must cover all of it.
+  const viewRadiusDeg = getViewCornerRadiusDeg(proj);
   const bortleActive = Boolean(observer.bortleEnabled) && !isSensorPhoto;
   const bortleClass = clampBortleClass(observer.bortleClass ?? 4);
   const bortleInfo = getBortleInfo(bortleClass);
@@ -3508,10 +3513,37 @@ function renderStarChartPass(
       if (layers.dsoCategories.DARK && catalogs.darkNebulae.length > 0 && view.fsz <= 70) {
         dsoLists.push(catalogs.darkNebulae);
       }
+      // Extra catalogs (Sharpless, LDN/LBN, vdB, RCW, Collinder, Melotte, Abell, PN, SNR …)
+      if (catalogs.dsosExtra.length > 0 && (view.fsz <= 60 || dsoMagCutoff > 10.0)) {
+        dsoLists.push(catalogs.dsosExtra);
+      }
+      // Faint PGC/UGC/ESO-only galaxies once the DSO limit reaches them
+      if (catalogs.dsosGalaxies.length > 0 && dsoMagCutoff > 13.5 && layers.dsoCategories.GX) {
+        dsoLists.push(catalogs.dsosGalaxies);
+      }
+
+      // Cheap angular pre-cull (one dot product) before the full projection; objects larger
+      // than 4° are always passed on (their outline can reach in from far outside).
+      const c0Ra = view.ra * 15 * DEG2RAD;
+      const c0Dec = view.dec * DEG2RAD;
+      const c0x = Math.cos(c0Dec) * Math.cos(c0Ra);
+      const c0y = Math.cos(c0Dec) * Math.sin(c0Ra);
+      const c0z = Math.sin(c0Dec);
+      const cosCull = Math.cos(Math.min(180, viewRadiusDeg + 2.5) * DEG2RAD);
 
       for (const list of dsoLists) {
+        const vecs = list.length > 2000 ? getCachedUnitVectors(list) : null;
         for (let i = 0; i < list.length; i++) {
           const dso = list[i];
+          if (
+            vecs &&
+            dso.majAx < 240 &&
+            vecs[i * 3] * c0x + vecs[i * 3 + 1] * c0y + vecs[i * 3 + 2] * c0z < cosCull
+          ) {
+            // still honour the sorted-magnitude early exit below
+            if (dso.mag > dsoMagCutoff && list !== catalogs.dsosBright) break;
+            continue;
+          }
           const isMessier = isMessierId(dso.id);
           const caldwellMatch =
             caldwellByNormKey.get(normDsoId(dso.id)) ??
@@ -3522,7 +3554,9 @@ function renderStarChartPass(
 
           if (!isKnownForced) {
             if (dso.mag > dsoMagCutoff && !isSelected) {
-              if (list === catalogs.dsosDeep || list === catalogs.darkNebulae) break;
+              // Every list except the bright one (where known Messier/Caldwell objects are
+              // forced regardless of magnitude) is sorted by magnitude: stop at the cutoff.
+              if (list !== catalogs.dsosBright) break;
               continue;
             }
             if (!layers.dsoCategories[dso.type]) continue;
@@ -3884,7 +3918,7 @@ function renderStarChartPass(
 
   // 8a. Optional procedural ultra-faint fill ONLY when neither Gaia live nor local downloaded packs cover the region
   if (layers.showFieldStars && !gaiaActive && !localCoversMag && view.fsz <= 12 && magLimit > 10.2) {
-    const halfSpan = Math.min(25, view.fsz * 0.72);
+    const halfSpan = Math.min(25, viewRadiusDeg + 0.3);
     const decMin = Math.max(-85, view.dec - halfSpan);
     const decMax = Math.min(85, view.dec + halfSpan);
     const cosCenter = Math.max(0.2, Math.cos(view.dec * DEG2RAD));
@@ -3948,10 +3982,35 @@ function renderStarChartPass(
   // 8b-local. Locally Downloaded Tiered Star Catalog Packs (treated as primary built-in stars)
   // Dense 648-cell spatial array + integer selection check + lazy Star/BigInt materialization for 60fps
   if (magLimit > 8.0 && hasLocalStarPacks) {
-    const localCells = getVisibleLocalStarCells(view.ra, view.dec, view.fsz);
+    const localCells = getVisibleLocalStarCells(view.ra, view.dec, view.fsz, viewRadiusDeg + 0.5);
     const maxLocalDrawable = view.fsz > 30 ? 22000 : 32000;
     const [selLocalHi, selLocalLo] =
       selected?.kind === 'star' ? parseStarNumericId(selected.data) : [-1, -1];
+
+    // Per cell: first star fainter than 8.0m (brighter ones come from the built-in Hipparcos
+    // layers). If the frame holds more stars than the budget, lower the magnitude limit for
+    // ALL cells together (binary search on the sorted cells) instead of filling the first
+    // cells and leaving the rest of the frame empty.
+    const cellStart = new Int32Array(localCells.length);
+    const countBetween = (lim: number) => {
+      let n = 0;
+      for (let c = 0; c < localCells.length; c++) {
+        n += Math.max(0, countLocalCellStarsUpTo(localCells[c], lim) - cellStart[c]);
+      }
+      return n;
+    };
+    for (let c = 0; c < localCells.length; c++) cellStart[c] = countLocalCellStarsUpTo(localCells[c], 8.0);
+    let localMagCut = magLimit;
+    if (countBetween(magLimit) > maxLocalDrawable) {
+      let lo = 8.0;
+      let hi = magLimit;
+      for (let it = 0; it < 14; it++) {
+        const mid = (lo + hi) / 2;
+        if (countBetween(mid) > maxLocalDrawable) hi = mid;
+        else lo = mid;
+      }
+      localMagCut = lo;
+    }
     let localDrawnCount = 0;
 
     for (let c = 0; c < localCells.length && localDrawnCount < maxLocalDrawable; c++) {
@@ -3959,10 +4018,10 @@ function renderStarChartPass(
       const flat = cell.coords;
       if (flat.length < 4) continue;
       const ids = cell.ids;
-      for (let i = 0; i < flat.length && localDrawnCount < maxLocalDrawable; i += 4) {
+      for (let i = cellStart[c] * 4; i < flat.length && localDrawnCount < maxLocalDrawable; i += 4) {
         const sMag = flat[i + 2];
-        if (sMag > magLimit) break; // Sorted ascending by magnitude
-        if (sMag <= 8.0) continue; // Covered by built-in Hipparcos bright + deep
+        // Sorted ascending by magnitude (a selected fainter star is added by the fallback below).
+        if (sMag > localMagCut) break;
         const sRa = flat[i];
         const sDec = flat[i + 1];
         const pt = projectStereographic(sRa, sDec, proj, 10);
@@ -4003,7 +4062,7 @@ function renderStarChartPass(
   // 8c. Spatially-Tiled Hipparcos Ultra Stars (mag 8.01 - 13.78)
   // Fills only magnitude ranges not already covered by downloaded local star catalogs or active Gaia patch
   if (magLimit > 8.0 && catalogs.ultraStarTiles.size > 0 && !localCoversMag) {
-    const tileKeys = getVisibleUltraTileKeys(view.ra, view.dec, view.fsz);
+    const tileKeys = getVisibleUltraTileKeys(view.ra, view.dec, view.fsz, viewRadiusDeg + 0.5);
     for (const key of tileKeys) {
       const tileStars = catalogs.ultraStarTiles.get(key);
       if (!tileStars) continue;
