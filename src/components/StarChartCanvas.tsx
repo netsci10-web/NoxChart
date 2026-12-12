@@ -57,6 +57,7 @@ import {
   DEFAULT_SENSOR_EXPORT_CAPTION,
   DeepSkyObject,
   DwarfChartOverlayState,
+  EquipmentPointingOverlay,
   HipsSettings,
   LayerSettings,
   ObserverConfig,
@@ -213,6 +214,7 @@ interface StarChartCanvasProps {
   dwarfSynced?: boolean;
   dwarfSyncedTargetName?: string | null;
   dwarfOverlay?: DwarfChartOverlayState | null;
+  equipmentPointing?: EquipmentPointingOverlay | null;
   onOpenDwarfControl?: () => void;
   onDwarfStartCalibration?: () => void;
   onDwarfStopCalibration?: () => void;
@@ -598,6 +600,7 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
       dwarfSynced = false,
       dwarfSyncedTargetName = null,
       dwarfOverlay = null,
+      equipmentPointing = null,
       onOpenDwarfControl,
       onDwarfStartCalibration,
       onDwarfStopCalibration,
@@ -1812,7 +1815,8 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
                 finderFovDeg: optics.finderFovDeg ?? 7.0,
               }
             : undefined,
-          dwarfOverlay
+          dwarfOverlay,
+          equipmentPointing
         );
         targetsRef.current = result.targets;
         setRenderStats((prev) => {
@@ -1879,6 +1883,7 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
       starHopActiveLegIndex,
       starHopShowFinderCircles,
       dwarfOverlay,
+      equipmentPointing,
     ]);
 
     const findHitTarget = useCallback(

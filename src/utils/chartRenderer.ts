@@ -30,6 +30,7 @@ import {
   DeepSkyObject,
   DoubleStarSystem,
   DwarfChartOverlayState,
+  EquipmentPointingOverlay,
   HipsSettings,
   LayerSettings,
   MilkyWayLayer,
@@ -8444,6 +8445,48 @@ function drawRulerOverlay(
   ctx.restore();
 }
 
+/** Reticle for a generic mount's current pointing (ASCOM / Alpaca / INDI). */
+export function drawEquipmentPointingOverlay(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  theme: ThemeMode,
+  proj: ProjectionParams,
+  p: EquipmentPointingOverlay
+): void {
+  if (!Number.isFinite(p.raDeg) || !Number.isFinite(p.decDeg)) return;
+  const pt = projectStereographic(p.raDeg, p.decDeg, proj, 40);
+  if (!pt) return;
+  const color =
+    theme === 'red' ? '#F87171' : theme === 'white' ? '#B45309' : p.slewing ? '#FDE68A' : '#F59E0B';
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.lineWidth = 1.6;
+  ctx.setLineDash(p.slewing ? [4, 3] : []);
+  const r = 13;
+  ctx.beginPath();
+  ctx.arc(pt.x, pt.y, r, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.beginPath();
+  for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+    ctx.moveTo(pt.x + dx * (r - 5), pt.y + dy * (r - 5));
+    ctx.lineTo(pt.x + dx * (r + 7), pt.y + dy * (r + 7));
+  }
+  ctx.stroke();
+  ctx.font = '600 10.5px ui-sans-serif, system-ui, sans-serif';
+  ctx.textBaseline = 'middle';
+  const label = `${p.label}${p.slewing ? ' · 이동 중' : p.tracking === false ? ' · 추적 꺼짐' : ''}`;
+  const tx = Math.min(width - ctx.measureText(label).width - 4, pt.x + r + 10);
+  const ty = Math.max(10, Math.min(height - 10, pt.y - r - 6));
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = theme === 'white' ? 'rgba(255,255,255,0.9)' : 'rgba(0,0,0,0.75)';
+  ctx.strokeText(label, tx, ty);
+  ctx.fillText(label, tx, ty);
+  ctx.restore();
+}
+
 export function drawDwarfChartOverlay(
   ctx: CanvasRenderingContext2D,
   width: number,
@@ -8917,7 +8960,8 @@ export function renderStarChart(
   rulerCtx?: RulerRenderContext,
   hoverPreview?: ChartHoverPreview | null,
   starHopCtx?: StarHopRenderContext,
-  dwarfOverlay?: DwarfChartOverlayState | null
+  dwarfOverlay?: DwarfChartOverlayState | null,
+  equipmentPointing?: EquipmentPointingOverlay | null
 ): RenderResult {
   const allowOpticalSplit = overrideRotationDeg === undefined && !sensorPhotoMode;
   const diagHalf = Math.hypot(width / 2, height / 2);
@@ -9024,7 +9068,7 @@ export function renderStarChart(
       asterismCtx,
       hoverPreview
     );
-    if ((rulerCtx || starHopCtx || dwarfOverlay?.connected) && !sensorPhotoMode) {
+    if ((rulerCtx || starHopCtx || dwarfOverlay?.connected || equipmentPointing) && !sensorPhotoMode) {
       const lstDeg = getLSTDeg(observer.timestampMs, observer.lon);
       const overlayProj = createProjectionParams(
         baseView,
@@ -9061,6 +9105,9 @@ export function renderStarChart(
       }
       if (dwarfOverlay?.connected) {
         drawDwarfChartOverlay(ctx, width, height, theme, overlayProj, dwarfOverlay);
+      }
+      if (equipmentPointing) {
+        drawEquipmentPointingOverlay(ctx, width, height, theme, overlayProj, equipmentPointing);
       }
     }
     return passRes;
@@ -9185,6 +9232,9 @@ export function renderStarChart(
   }
   if (dwarfOverlay?.connected && !sensorPhotoMode) {
     drawDwarfChartOverlay(ctx, width, height, theme, outerProj, dwarfOverlay);
+  }
+  if (equipmentPointing && !sensorPhotoMode) {
+    drawEquipmentPointingOverlay(ctx, width, height, theme, outerProj, equipmentPointing);
   }
 
   const largestClipR = renderedZones[0].clipR;
