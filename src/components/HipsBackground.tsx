@@ -159,19 +159,24 @@ const float HALF_PI = 1.57079632679;
 const float TWO_PI = 6.28318530718;
 
 vec3 applyTheme(vec3 col, float mode) {
+  vec3 base = max(col - vec3(0.015), vec3(0.0));
   if (mode > 1.5) {
-    // Pure scotopic red night mode (zero green/blue emission)
-    float l = dot(col, vec3(0.299, 0.587, 0.114));
-    return vec3(clamp(l * 1.15, 0.0, 1.0), 0.0, 0.0);
+    // Pure scotopic red night mode (astronomical midtone stretch, zero green/blue)
+    float l = dot(base, vec3(0.299, 0.587, 0.114));
+    float stretched = pow(clamp(l * 1.42, 0.0, 1.0), 0.76);
+    return vec3(stretched, 0.0, 0.0);
   }
   if (mode > 0.5) {
-    // White print inverted atlas mode
-    float l = dot(col, vec3(0.299, 0.587, 0.114));
-    float inv = clamp(1.0 - l * 1.12, 0.0, 1.0);
-    return vec3(inv);
+    // White print inverted atlas mode (crisp nebulosity on white paper)
+    float l = dot(base, vec3(0.299, 0.587, 0.114));
+    float stretched = pow(clamp(l * 1.35, 0.0, 1.0), 0.78);
+    return vec3(clamp(1.0 - stretched, 0.0, 1.0));
   }
-  // Dark space mode: crisp contrast
-  return clamp((col - 0.02) * 1.08, 0.0, 1.0);
+  // Dark space mode: astronomical midtone stretch + gentle chroma lift for vivid nebulae & Milky Way
+  vec3 stretched = pow(clamp(base * 1.42, 0.0, 1.0), vec3(0.74));
+  float lum = dot(stretched, vec3(0.299, 0.587, 0.114));
+  vec3 vivid = mix(vec3(lum), stretched, 1.18);
+  return clamp(vivid, 0.0, 1.0);
 }
 
 void main() {
@@ -212,7 +217,7 @@ void main() {
 
   vec3 bgCol = (uThemeMode > 1.5)
     ? vec3(0.024, 0.0, 0.0)
-    : (uThemeMode > 0.5 ? vec3(1.0) : vec3(0.027, 0.039, 0.071));
+    : (uThemeMode > 0.5 ? vec3(1.0) : vec3(0.008, 0.012, 0.024));
 
   float raRad;
   float decRad;
@@ -399,7 +404,8 @@ void main() {
 
   vec3 texCol = texture2D(uAllsky, uv).rgb;
   vec3 themed = applyTheme(texCol, uThemeMode);
-  vec3 finalCol = mix(bgCol, themed, uOpacity);
+  float effOpacity = pow(clamp(uOpacity, 0.0, 1.0), 0.78);
+  vec3 finalCol = mix(bgCol, themed, effOpacity);
   gl_FragColor = vec4(finalCol, 1.0);
 }
 `;
@@ -426,16 +432,21 @@ uniform float uThemeMode;
 varying vec2 vUv;
 
 vec3 applyTheme(vec3 col, float mode) {
+  vec3 base = max(col - vec3(0.015), vec3(0.0));
   if (mode > 1.5) {
-    float l = dot(col, vec3(0.299, 0.587, 0.114));
-    return vec3(clamp(l * 1.15, 0.0, 1.0), 0.0, 0.0);
+    float l = dot(base, vec3(0.299, 0.587, 0.114));
+    float stretched = pow(clamp(l * 1.42, 0.0, 1.0), 0.76);
+    return vec3(stretched, 0.0, 0.0);
   }
   if (mode > 0.5) {
-    float l = dot(col, vec3(0.299, 0.587, 0.114));
-    float inv = clamp(1.0 - l * 1.12, 0.0, 1.0);
-    return vec3(inv);
+    float l = dot(base, vec3(0.299, 0.587, 0.114));
+    float stretched = pow(clamp(l * 1.35, 0.0, 1.0), 0.78);
+    return vec3(clamp(1.0 - stretched, 0.0, 1.0));
   }
-  return clamp((col - 0.02) * 1.08, 0.0, 1.0);
+  vec3 stretched = pow(clamp(base * 1.42, 0.0, 1.0), vec3(0.74));
+  float lum = dot(stretched, vec3(0.299, 0.587, 0.114));
+  vec3 vivid = mix(vec3(lum), stretched, 1.18);
+  return clamp(vivid, 0.0, 1.0);
 }
 
 void main() {
@@ -448,10 +459,11 @@ void main() {
   }
   vec3 bgCol = (uThemeMode > 1.5)
     ? vec3(0.024, 0.0, 0.0)
-    : (uThemeMode > 0.5 ? vec3(1.0) : vec3(0.027, 0.039, 0.071));
+    : (uThemeMode > 0.5 ? vec3(1.0) : vec3(0.008, 0.012, 0.024));
   vec3 texCol = texture2D(uTile, vUv).rgb;
   vec3 themed = applyTheme(texCol, uThemeMode);
-  gl_FragColor = vec4(mix(bgCol, themed, uOpacity), 1.0);
+  float effOpacity = pow(clamp(uOpacity, 0.0, 1.0), 0.78);
+  gl_FragColor = vec4(mix(bgCol, themed, effOpacity), 1.0);
 }
 `;
 
@@ -943,7 +955,7 @@ export const HipsBackground = forwardRef<HipsBackgroundHandle, HipsBackgroundPro
       } else if (lookTheme === 'red') {
         gl.clearColor(0.024, 0, 0, 1);
       } else {
-        gl.clearColor(0.027, 0.039, 0.071, 1);
+        gl.clearColor(0.008, 0.012, 0.024, 1);
       }
       gl.clear(gl.COLOR_BUFFER_BIT);
 

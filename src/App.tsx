@@ -482,7 +482,7 @@ const DEFAULT_LAYERS: LayerSettings = {
 const DEFAULT_HIPS: HipsSettings = {
   enabled: true,
   survey: 'dss2',
-  opacity: 0.5,
+  opacity: 0.7,
   linkToMagLimit: false,
 };
 
@@ -9060,29 +9060,22 @@ export default function App() {
                     layers.showConstellationNames,
                   icon: (
                     <svg
-                      viewBox="0 0 16 16"
-                      className="w-3.5 h-3.5 shrink-0"
+                      viewBox="0 0 24 24"
+                      className="w-[17px] h-[17px] shrink-0"
                       fill="none"
                       stroke="currentColor"
-                      strokeWidth="1.2"
+                      strokeWidth="1.9"
                       strokeLinecap="round"
                       strokeLinejoin="round"
                       aria-hidden="true"
                     >
-                      <path d="M2.3 13.7L2.3 9.5L5.5 9.5L5.5 13.3Z" />
-                      <path d="M5.5 9.5L7.1 5.9L10.3 3.6L13.7 2.3" />
-                      <circle cx="2.3" cy="9.5" r="1.05" fill="currentColor" stroke="none" />
-                      <circle cx="5.5" cy="9.5" r="1.05" fill="currentColor" stroke="none" />
-                      <circle cx="5.5" cy="13.3" r="1.05" fill="currentColor" stroke="none" />
-                      <circle cx="2.3" cy="13.7" r="1.05" fill="currentColor" stroke="none" />
-                      <circle cx="7.1" cy="5.9" r="1.05" fill="currentColor" stroke="none" />
-                      <circle cx="10.3" cy="3.6" r="1.05" fill="currentColor" stroke="none" />
-                      <circle cx="13.7" cy="2.3" r="1.05" fill="currentColor" stroke="none" />
-                      <path
-                        d="M11.9 9.1L12.35 10.65L13.9 11.1L12.35 11.55L11.9 13.1L11.45 11.55L9.9 11.1L11.45 10.65Z"
-                        fill="currentColor"
-                        stroke="none"
-                      />
+                      <path d="M4.5 18.5 9 13.5 14 15 19.5 6.5" />
+                      <path d="M9 13.5 7 7.5" />
+                      <circle cx="4.5" cy="18.5" r="1.6" fill="currentColor" stroke="none" />
+                      <circle cx="9" cy="13.5" r="1.7" fill="currentColor" stroke="none" />
+                      <circle cx="14" cy="15" r="1.6" fill="currentColor" stroke="none" />
+                      <circle cx="19.5" cy="6.5" r="1.8" fill="currentColor" stroke="none" />
+                      <circle cx="7" cy="7.5" r="1.5" fill="currentColor" stroke="none" />
                     </svg>
                   ),
                 },
@@ -9092,23 +9085,24 @@ export default function App() {
                   configuredOn: layers.showSolarSystem || Object.keys(solarTrails).length > 0,
                   icon: (
                     <svg
-                      viewBox="0 0 16 16"
-                      className="w-3.5 h-3.5 shrink-0"
+                      viewBox="0 0 24 24"
+                      className="w-[17px] h-[17px] shrink-0"
                       fill="none"
                       stroke="currentColor"
-                      strokeWidth="1.05"
+                      strokeWidth="1.9"
                       strokeLinecap="round"
                       strokeLinejoin="round"
                       aria-hidden="true"
                     >
-                      <circle cx="8" cy="8" r="2.2" fill="currentColor" fillOpacity="0.28" />
-                      <circle cx="7.4" cy="7.5" r="0.45" fill="currentColor" stroke="none" />
-                      <circle cx="8" cy="8" r="4.35" strokeOpacity="0.82" />
-                      <circle cx="8" cy="8" r="6.5" strokeOpacity="0.68" />
-                      <circle cx="3.8" cy="3.1" r="1.05" fill="currentColor" stroke="none" />
-                      <circle cx="11.2" cy="5.0" r="0.95" fill="currentColor" stroke="none" />
-                      <circle cx="4.1" cy="13.2" r="1.2" fill="currentColor" stroke="none" />
-                      <circle cx="13.6" cy="11.2" r="0.85" fill="currentColor" stroke="none" />
+                      <circle cx="12" cy="12" r="4" />
+                      <ellipse
+                        cx="12"
+                        cy="12"
+                        rx="9.5"
+                        ry="4.2"
+                        transform="rotate(-28 12 12)"
+                      />
+                      <circle cx="18.6" cy="7.8" r="1.6" fill="currentColor" stroke="none" />
                     </svg>
                   ),
                 },
@@ -9124,16 +9118,16 @@ export default function App() {
                     layers.showFieldStars,
                   icon: (
                     <svg
-                      viewBox="0 0 16 16"
-                      className="w-3.5 h-3.5 shrink-0"
+                      viewBox="0 0 24 24"
+                      className="w-[17px] h-[17px] shrink-0"
                       fill="none"
                       stroke="currentColor"
-                      strokeWidth="1.4"
+                      strokeWidth="1.9"
                       strokeLinecap="round"
                       strokeLinejoin="round"
                       aria-hidden="true"
                     >
-                      <path d="M8 1.6L9.7 6.3L14.4 8L9.7 9.7L8 14.4L6.3 9.7L1.6 8L6.3 6.3Z" />
+                      <path d="M12 3.5 14.3 9.7 20.5 12 14.3 14.3 12 20.5 9.7 14.3 3.5 12 9.7 9.7Z" />
                     </svg>
                   ),
                 },
@@ -9143,18 +9137,18 @@ export default function App() {
                   configuredOn: layers.showDoubleStars,
                   icon: (
                     <svg
-                      viewBox="0 0 16 16"
-                      className="w-3.5 h-3.5 shrink-0"
+                      viewBox="0 0 24 24"
+                      className="w-[17px] h-[17px] shrink-0"
                       fill="none"
                       stroke="currentColor"
-                      strokeWidth="1.4"
+                      strokeWidth="1.9"
                       strokeLinecap="round"
                       strokeLinejoin="round"
                       aria-hidden="true"
                     >
-                      <circle cx="5.6" cy="9.4" r="3.1" fill="currentColor" fillOpacity="0.22" />
-                      <circle cx="11.2" cy="5.2" r="2" fill="currentColor" fillOpacity="0.22" />
-                      <line x1="2.2" y1="9.4" x2="9" y2="9.4" strokeOpacity="0.7" />
+                      <circle cx="9" cy="14.5" r="4" />
+                      <circle cx="16.5" cy="7.5" r="2.7" />
+                      <path d="M5 14.5h8" strokeOpacity="0.7" />
                     </svg>
                   ),
                 },
@@ -9169,31 +9163,20 @@ export default function App() {
                     layers.showMilkyWay,
                   icon: (
                     <svg
-                      viewBox="0 0 16 16"
-                      className="w-3.5 h-3.5 shrink-0"
+                      viewBox="0 0 24 24"
+                      className="w-[17px] h-[17px] shrink-0"
                       fill="none"
                       stroke="currentColor"
-                      strokeWidth="1.15"
+                      strokeWidth="1.9"
                       strokeLinecap="round"
                       strokeLinejoin="round"
                       aria-hidden="true"
                     >
-                      <circle cx="8" cy="8" r="1.45" />
-                      <path d="M8.8 5.2C6.4 4.8 4.4 6.7 4.9 9.1" />
-                      <path d="M5.4 3.4C9.2 1.8 13.4 4.4 13.4 8.5C13.4 10.2 12.6 11.7 11.4 12.7" />
-                      <path d="M7.2 10.8C9.6 11.2 11.6 9.3 11.1 6.9" />
-                      <path d="M10.6 12.6C6.8 14.2 2.6 11.6 2.6 7.5C2.6 5.8 3.4 4.3 4.6 3.3" />
-                      <path
-                        d="M3.4 1.9L3.85 3.15L5.1 3.6L3.85 4.05L3.4 5.3L2.95 4.05L1.7 3.6L2.95 3.15Z"
-                        fill="currentColor"
-                        stroke="none"
-                      />
-                      <path
-                        d="M12.6 10.7L13.0 11.8L14.1 12.2L13.0 12.6L12.6 13.7L12.2 12.6L11.1 12.2L12.2 11.8Z"
-                        fill="currentColor"
-                        stroke="none"
-                      />
-                      <circle cx="12.7" cy="4.2" r="0.8" fill="currentColor" stroke="none" />
+                      <circle cx="12" cy="12" r="2.2" />
+                      <path d="M12 9.8C13.8 7 18.2 6.8 19.6 10.6" />
+                      <path d="M12 14.2C10.2 17 5.8 17.2 4.4 13.4" />
+                      <path d="M14.2 12C17 13.8 17.2 18.2 13.4 19.6" />
+                      <path d="M9.8 12C7 10.2 6.8 5.8 10.6 4.4" />
                     </svg>
                   ),
                 },
@@ -9208,7 +9191,7 @@ export default function App() {
                     layers.showEcliptic ||
                     layers.showLunarOrbit ||
                     layers.showCelestialPoles,
-                  icon: <Grid3x3 className="w-3.5 h-3.5 shrink-0" />,
+                  icon: <Grid3x3 className="w-[17px] h-[17px] shrink-0" strokeWidth={1.9} />,
                 },
                 {
                   key: 'hips' as const,
@@ -9216,38 +9199,23 @@ export default function App() {
                   configuredOn: hips.enabled,
                   icon: (
                     <svg
-                      viewBox="0 0 16 16"
-                      className="w-3.5 h-3.5 shrink-0"
+                      viewBox="0 0 24 24"
+                      className="w-[17px] h-[17px] shrink-0"
                       fill="none"
                       stroke="currentColor"
-                      strokeWidth="1.1"
+                      strokeWidth="1.9"
                       strokeLinecap="round"
                       strokeLinejoin="round"
                       aria-hidden="true"
                     >
-                      <rect x="1.5" y="1.5" width="13" height="13" rx="2.4" fill="currentColor" fillOpacity="0.16" />
-                      <ellipse
-                        cx="8.2"
-                        cy="8.3"
-                        rx="4.2"
-                        ry="2.5"
-                        transform="rotate(-28 8.2 8.3)"
-                        fill="currentColor"
-                        fillOpacity="0.22"
-                        stroke="none"
-                      />
+                      <rect x="3.5" y="4.5" width="17" height="15" rx="3" />
                       <path
-                        d="M8.2 4.3L8.75 6.45L10.9 7.0L8.75 7.55L8.2 9.7L7.65 7.55L5.5 7.0L7.65 6.45Z"
+                        d="M11.5 8.5 12.6 11.4 15.5 12.5 12.6 13.6 11.5 16.5 10.4 13.6 7.5 12.5 10.4 11.4Z"
                         fill="currentColor"
                         stroke="none"
                       />
-                      <circle cx="4.2" cy="5.0" r="1.05" fill="currentColor" stroke="none" />
-                      <circle cx="11.8" cy="4.4" r="0.9" fill="currentColor" stroke="none" />
-                      <circle cx="11.5" cy="9.4" r="1.0" fill="currentColor" stroke="none" />
-                      <circle cx="5.2" cy="11.2" r="0.95" fill="currentColor" stroke="none" />
-                      <circle cx="9.6" cy="11.8" r="0.7" fill="currentColor" stroke="none" />
-                      <circle cx="6.2" cy="3.8" r="0.65" fill="currentColor" stroke="none" />
-                      <circle cx="3.8" cy="8.4" r="0.7" fill="currentColor" stroke="none" />
+                      <circle cx="16.5" cy="9" r="1.2" fill="currentColor" stroke="none" />
+                      <circle cx="7.8" cy="15.8" r="1.1" fill="currentColor" stroke="none" />
                     </svg>
                   ),
                 },

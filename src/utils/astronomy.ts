@@ -1632,11 +1632,11 @@ export function computeMagLinkedHipsOpacity(
   effectiveMagLimit: number
 ): number {
   const clampedBase = Math.max(0, Math.min(1, baseOpacity));
-  if (effectiveMagLimit <= 5.0) return 0;
-  if (effectiveMagLimit >= 10.5) return clampedBase;
-  const t = (effectiveMagLimit - 5.0) / (10.5 - 5.0);
+  if (effectiveMagLimit <= 3.5) return 0;
+  if (effectiveMagLimit >= 9.0) return clampedBase;
+  const t = (effectiveMagLimit - 3.5) / (9.0 - 3.5);
   const smooth = t * t * (3 - 2 * t);
-  return clampedBase * smooth;
+  return clampedBase * (0.25 + 0.75 * smooth);
 }
 
 function smoothstepRange(edge0: number, edge1: number, x: number): number {

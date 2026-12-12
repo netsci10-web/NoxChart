@@ -434,114 +434,230 @@ function drawProjectedTupleCurve(
   ctx.stroke();
 }
 
-function drawMilkyWayContours(
+let milkyWayOffscreenCanvas: HTMLCanvasElement | null = null;
+let milkyWayOffscreenCtx: CanvasRenderingContext2D | null = null;
+
+const GALACTIC_EQUATOR_PTS: readonly { raDeg: number; decDeg: number }[] = (() => {
+  const pts: { raDeg: number; decDeg: number }[] = [];
+  for (let l = 0; l <= 360; l += 4) {
+    pts.push(galacticToEquatorial(l, 0));
+  }
+  return pts;
+})();
+
+function drawMilkyWayLayerPolys(
   ctx: CanvasRenderingContext2D,
-  layers: MilkyWayLayer[],
+  layer: MilkyWayLayer,
   proj: ProjectionParams,
-  fillStyle: string
+  cx: number,
+  cy: number,
+  cz: number,
+  minDot: number,
+  jumpThreshold: number
 ) {
-  ctx.save();
-  ctx.fillStyle = fillStyle;
-  const jumpThreshold = Math.max(proj.width, proj.height) * 0.6;
+  for (const poly of layer.polys) {
+    // Skip the 2 global 360° cap-separating rings in ol1 (handled smoothly by the Gaussian Galactic Plane envelope)
+    if (poly.length > 1000) continue;
 
-  // View center unit vector in J2000 equatorial 3D Cartesian coordinates
-  const ra0Rad = proj.ra0Deg * DEG2RAD;
-  const dec0Rad = proj.dec0Deg * DEG2RAD;
-  const cx = Math.cos(dec0Rad) * Math.cos(ra0Rad);
-  const cy = Math.cos(dec0Rad) * Math.sin(ra0Rad);
-  const cz = Math.sin(dec0Rad);
-  const minDot =
-    proj.projection === 'orthographic'
-      ? 0.02
-      : proj.projection === 'gnomonic'
-        ? 0.08
-        : proj.projection === 'equirectangular'
-          ? -1.01
-          : Math.max(-0.12, -proj.projD + 0.08);
+    // Convert polygon vertices to 3D unit vectors and clip against front hemisphere (dot >= minDot)
+    const clipped: [number, number, number][] = [];
+    const n = poly.length;
+    if (n < 3) continue;
 
-  for (const layer of layers) {
-    for (const poly of layer.polys) {
-      // Skip the 2 global 360° cap-separating rings in ol1 (handled cleanly by the Galactic Plane band)
-      if (poly.length > 1000) continue;
+    const prevRa = poly[n - 1][0] * DEG2RAD;
+    const prevDec = poly[n - 1][1] * DEG2RAD;
+    let prevX = Math.cos(prevDec) * Math.cos(prevRa);
+    let prevY = Math.cos(prevDec) * Math.sin(prevRa);
+    let prevZ = Math.sin(prevDec);
+    let prevDot = prevX * cx + prevY * cy + prevZ * cz;
 
-      // Convert polygon vertices to 3D unit vectors and clip against front hemisphere (dot >= minDot)
-      const clipped: [number, number, number][] = [];
-      const n = poly.length;
-      if (n < 3) continue;
+    for (let i = 0; i < n; i++) {
+      const ra = poly[i][0] * DEG2RAD;
+      const dec = poly[i][1] * DEG2RAD;
+      const vx = Math.cos(dec) * Math.cos(ra);
+      const vy = Math.cos(dec) * Math.sin(ra);
+      const vz = Math.sin(dec);
+      const curDot = vx * cx + vy * cy + vz * cz;
 
-      let prevRa = poly[n - 1][0] * DEG2RAD;
-      let prevDec = poly[n - 1][1] * DEG2RAD;
-      let prevX = Math.cos(prevDec) * Math.cos(prevRa);
-      let prevY = Math.cos(prevDec) * Math.sin(prevRa);
-      let prevZ = Math.sin(prevDec);
-      let prevDot = prevX * cx + prevY * cy + prevZ * cz;
+      const prevInside = prevDot >= minDot;
+      const curInside = curDot >= minDot;
 
-      for (let i = 0; i < n; i++) {
-        const ra = poly[i][0] * DEG2RAD;
-        const dec = poly[i][1] * DEG2RAD;
-        const vx = Math.cos(dec) * Math.cos(ra);
-        const vy = Math.cos(dec) * Math.sin(ra);
-        const vz = Math.sin(dec);
-        const curDot = vx * cx + vy * cy + vz * cz;
-
-        const prevInside = prevDot >= minDot;
-        const curInside = curDot >= minDot;
-
-        if (prevInside !== curInside) {
-          const denom = curDot - prevDot;
-          const t = Math.abs(denom) > 1e-8 ? (minDot - prevDot) / denom : 0.5;
-          const ix = prevX + (vx - prevX) * t;
-          const iy = prevY + (vy - prevY) * t;
-          const iz = prevZ + (vz - prevZ) * t;
-          const len = Math.hypot(ix, iy, iz) || 1;
-          clipped.push([ix / len, iy / len, iz / len]);
-        }
-        if (curInside) {
-          clipped.push([vx, vy, vz]);
-        }
-
-        prevX = vx;
-        prevY = vy;
-        prevZ = vz;
-        prevDot = curDot;
+      if (prevInside !== curInside) {
+        const denom = curDot - prevDot;
+        const t = Math.abs(denom) > 1e-8 ? (minDot - prevDot) / denom : 0.5;
+        const ix = prevX + (vx - prevX) * t;
+        const iy = prevY + (vy - prevY) * t;
+        const iz = prevZ + (vz - prevZ) * t;
+        const len = Math.hypot(ix, iy, iz) || 1;
+        clipped.push([ix / len, iy / len, iz / len]);
+      }
+      if (curInside) {
+        clipped.push([vx, vy, vz]);
       }
 
-      if (clipped.length < 3) continue;
+      prevX = vx;
+      prevY = vy;
+      prevZ = vz;
+      prevDot = curDot;
+    }
 
-      let validPts = 0;
-      let lastX = 0;
-      let lastY = 0;
-      let broken = false;
+    if (clipped.length < 3) continue;
 
-      ctx.beginPath();
-      for (let i = 0; i < clipped.length; i++) {
-        const [vx, vy, vz] = clipped[i];
-        const raDeg = ((Math.atan2(vy, vx) * RAD2DEG) + 360) % 360;
-        const decDeg = Math.asin(Math.max(-1, Math.min(1, vz))) * RAD2DEG;
-        const pt = projectStereographicRaw(raDeg, decDeg, proj, -0.35);
-        if (!pt) {
+    let validPts = 0;
+    let lastX = 0;
+    let lastY = 0;
+    let broken = false;
+
+    ctx.beginPath();
+    for (let i = 0; i < clipped.length; i++) {
+      const [vx, vy, vz] = clipped[i];
+      const raDeg = ((Math.atan2(vy, vx) * RAD2DEG) + 360) % 360;
+      const decDeg = Math.asin(Math.max(-1, Math.min(1, vz))) * RAD2DEG;
+      const pt = projectStereographicRaw(raDeg, decDeg, proj, -0.35);
+      if (!pt) {
+        broken = true;
+        break;
+      }
+      if (validPts === 0) {
+        ctx.moveTo(pt.x, pt.y);
+      } else {
+        if (Math.hypot(pt.x - lastX, pt.y - lastY) > jumpThreshold) {
           broken = true;
           break;
         }
-        if (validPts === 0) {
-          ctx.moveTo(pt.x, pt.y);
-        } else {
-          if (Math.hypot(pt.x - lastX, pt.y - lastY) > jumpThreshold) {
-            broken = true;
-            break;
-          }
-          ctx.lineTo(pt.x, pt.y);
-        }
-        lastX = pt.x;
-        lastY = pt.y;
-        validPts++;
+        ctx.lineTo(pt.x, pt.y);
       }
-      if (!broken && validPts >= 3) {
-        ctx.closePath();
-        ctx.fill();
-      }
+      lastX = pt.x;
+      lastY = pt.y;
+      validPts++;
+    }
+    if (!broken && validPts >= 3) {
+      ctx.closePath();
+      ctx.fill();
     }
   }
+}
+
+function drawMilkyWaySoft(
+  ctx: CanvasRenderingContext2D,
+  layers: MilkyWayLayer[],
+  proj: ProjectionParams,
+  theme: ThemeMode,
+  pxPerDeg: number,
+  fszDeg: number,
+  mwAlpha: number
+) {
+  if (typeof document === 'undefined' || proj.width < 4 || proj.height < 4) return;
+
+  if (!milkyWayOffscreenCanvas) {
+    milkyWayOffscreenCanvas = document.createElement('canvas');
+    milkyWayOffscreenCtx = milkyWayOffscreenCanvas.getContext('2d');
+  }
+  const mctx = milkyWayOffscreenCtx;
+  if (!mctx) return;
+
+  const offW = Math.max(96, Math.min(440, Math.round(proj.width * 0.28)));
+  const offH = Math.max(64, Math.min(340, Math.round(proj.height * 0.28)));
+  const pad = 36;
+  const bufW = offW + pad * 2;
+  const bufH = offH + pad * 2;
+
+  if (milkyWayOffscreenCanvas.width !== bufW || milkyWayOffscreenCanvas.height !== bufH) {
+    milkyWayOffscreenCanvas.width = bufW;
+    milkyWayOffscreenCanvas.height = bufH;
+  }
+
+  const scaleX = offW / proj.width;
+  const scaleY = offH / proj.height;
+  const scaleAvg = 0.5 * (scaleX + scaleY);
+
+  // Smooth multi-stop Milky Way color progression (outer halo -> mid star clouds -> bright core)
+  const paletteRgb =
+    theme === 'white'
+      ? ['120, 136, 158', '104, 120, 144', '90, 106, 130', '76, 92, 116', '64, 78, 102']
+      : theme === 'red'
+        ? ['153, 27, 27', '175, 28, 28', '196, 32, 32', '216, 38, 38', '236, 52, 52']
+        : ['110, 146, 214', '136, 170, 228', '164, 194, 240', '190, 212, 248', '214, 228, 255'];
+
+  mctx.save();
+  mctx.setTransform(1, 0, 0, 1, 0, 0);
+  mctx.filter = 'none';
+  mctx.clearRect(0, 0, bufW, bufH);
+  mctx.translate(pad, pad);
+  mctx.scale(scaleX, scaleY);
+
+  // Pass 1: Smooth concentric Gaussian Galactic Plane glow (replaces hard parallel ribbons)
+  const bandBlurPx = Math.max(4.5, Math.min(16, pxPerDeg * 3.8 * scaleAvg));
+  mctx.filter = `blur(${bandBlurPx.toFixed(1)}px)`;
+  mctx.lineCap = 'round';
+  mctx.lineJoin = 'round';
+  const bandAlphaMul = theme === 'white' ? 0.92 : 1.0;
+  const bandStacks: readonly { widthDeg: number; alpha: number; colorIdx: number }[] = [
+    { widthDeg: 28, alpha: 0.042, colorIdx: 0 },
+    { widthDeg: 19, alpha: 0.048, colorIdx: 0 },
+    { widthDeg: 12, alpha: 0.046, colorIdx: 1 },
+    { widthDeg: 6.5, alpha: 0.032, colorIdx: 2 },
+  ];
+  for (const band of bandStacks) {
+    mctx.strokeStyle = `rgba(${paletteRgb[band.colorIdx]}, ${(band.alpha * bandAlphaMul).toFixed(4)})`;
+    mctx.lineWidth = Math.max(10, Math.min(proj.width * 1.4, pxPerDeg * band.widthDeg));
+    drawProjectedCurve(mctx, GALACTIC_EQUATOR_PTS as { raDeg: number; decDeg: number }[], proj, true);
+  }
+
+  // Pass 2: Feathered multi-level astronomical Milky Way star clouds (ol1..ol5)
+  const contourFade = Math.max(0, Math.min(1, (fszDeg - 2.5) / 7.5));
+  if (layers.length > 0 && contourFade > 0.01) {
+    const jumpThreshold = Math.max(proj.width, proj.height) * 0.6;
+    const ra0Rad = proj.ra0Deg * DEG2RAD;
+    const dec0Rad = proj.dec0Deg * DEG2RAD;
+    const cx = Math.cos(dec0Rad) * Math.cos(ra0Rad);
+    const cy = Math.cos(dec0Rad) * Math.sin(ra0Rad);
+    const cz = Math.sin(dec0Rad);
+    const minDot =
+      proj.projection === 'orthographic'
+        ? 0.02
+        : proj.projection === 'gnomonic'
+          ? 0.08
+          : proj.projection === 'equirectangular'
+            ? -1.01
+            : Math.max(-0.12, -proj.projD + 0.08);
+
+    const blurDegList = [3.6, 2.8, 2.2, 1.75, 1.4];
+    const alphaList =
+      theme === 'white'
+        ? [0.062, 0.070, 0.076, 0.080, 0.084]
+        : [0.070, 0.078, 0.084, 0.090, 0.096];
+
+    for (let idx = 0; idx < layers.length; idx++) {
+      const clampedIdx = Math.min(idx, paletteRgb.length - 1);
+      const blurDeg = blurDegList[Math.min(idx, blurDegList.length - 1)];
+      const layerAlpha = alphaList[Math.min(idx, alphaList.length - 1)] * contourFade;
+      const layerBlurPx = Math.max(2.6, Math.min(16, pxPerDeg * blurDeg * scaleAvg));
+      mctx.filter = `blur(${layerBlurPx.toFixed(1)}px)`;
+      mctx.fillStyle = `rgba(${paletteRgb[clampedIdx]}, ${layerAlpha.toFixed(4)})`;
+      drawMilkyWayLayerPolys(mctx, layers[idx], proj, cx, cy, cz, minDot, jumpThreshold);
+    }
+  }
+
+  mctx.filter = 'none';
+  mctx.restore();
+
+  // Composite feathered Milky Way onto main chart canvas
+  ctx.save();
+  ctx.globalAlpha = mwAlpha;
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(
+    milkyWayOffscreenCanvas,
+    pad,
+    pad,
+    offW,
+    offH,
+    0,
+    0,
+    proj.width,
+    proj.height
+  );
   ctx.restore();
 }
 
@@ -2516,41 +2632,36 @@ function renderStarChartPass(
     );
   }
 
-  // 2. Milky Way (Galactic Plane band + layered star-cloud contours)
+  // 2. Milky Way (Soft Gaussian-gradated Galactic Plane + feathered star-cloud layers)
   const mwBortleAlpha = (bortleActive ? bortleInfo.milkyWayAlpha : 1.0) * twilightMilkyWayAlpha;
   if (layers.showMilkyWay && mwBortleAlpha > 0.01) {
-    ctx.save();
-    ctx.globalAlpha = mwBortleAlpha;
-    ctx.strokeStyle = palette.milkyWayFill;
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    for (const bOffset of [-6, 0, 6]) {
-      ctx.lineWidth = Math.max(16, Math.min(260, pxPerDeg * (bOffset === 0 ? 16 : 10)));
-      const pts: { raDeg: number; decDeg: number }[] = [];
-      for (let l = 0; l <= 360; l += 4) {
-        pts.push(galacticToEquatorial(l, bOffset));
-      }
-      drawProjectedCurve(ctx, pts, proj, true);
-    }
+    drawMilkyWaySoft(
+      ctx,
+      catalogs.milkyWay,
+      proj,
+      theme,
+      pxPerDeg,
+      view.fsz,
+      mwBortleAlpha
+    );
 
     // Subtle Galactic Equator (b = 0°) guide line
+    ctx.save();
+    ctx.globalAlpha = mwBortleAlpha;
     ctx.setLineDash([5, 5]);
     ctx.lineWidth = 1.0;
     ctx.strokeStyle =
       theme === 'white'
-        ? 'rgba(71, 85, 105, 0.36)'
+        ? 'rgba(71, 85, 105, 0.30)'
         : theme === 'red'
-        ? 'rgba(220, 38, 38, 0.35)'
-        : 'rgba(148, 197, 255, 0.28)';
-    const eqPts: { raDeg: number; decDeg: number }[] = [];
-    for (let l = 0; l <= 360; l += 4) {
-      eqPts.push(galacticToEquatorial(l, 0));
-    }
-    drawProjectedCurve(ctx, eqPts, proj, true);
-
-    if (catalogs.milkyWay.length > 0 && view.fsz >= 12) {
-      drawMilkyWayContours(ctx, catalogs.milkyWay, proj, palette.milkyWayFill);
-    }
+          ? 'rgba(220, 38, 38, 0.30)'
+          : 'rgba(148, 197, 255, 0.22)';
+    drawProjectedCurve(
+      ctx,
+      GALACTIC_EQUATOR_PTS as { raDeg: number; decDeg: number }[],
+      proj,
+      true
+    );
     ctx.restore();
   }
 

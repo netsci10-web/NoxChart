@@ -1605,93 +1605,6 @@ export function ControlSidebar({
               );
             })()}
 
-            {/* 투영법 (Map Projection) */}
-            {(() => {
-              const activeProjection = view.projection ?? 'hybrid';
-              const activeProjInfo = getProjectionModeInfo(activeProjection);
-              const isOpen = isSectionOpen('settings_projection');
-              return (
-                <div
-                  id="layers-projection-section"
-                  className={`pt-2 border-t ${ui.divider} space-y-2`}
-                >
-                  <button
-                    type="button"
-                    onClick={() => toggleSection('settings_projection')}
-                    aria-expanded={isOpen}
-                    className={`w-full font-semibold text-[11px] flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-md border whitespace-nowrap tracking-[-0.04em] text-left transition-colors cursor-pointer ${ui.textPrimary} ${sectionHeaderCls(
-                      isOpen
-                    )}`}
-                  >
-                    <span className="flex items-center gap-1.5 min-w-0">
-                      <ChevronDown
-                        className={`w-3.5 h-3.5 shrink-0 transition-transform duration-150 ${sectionChevronCls(
-                          isOpen
-                        )} ${isOpen ? '' : '-rotate-90'}`}
-                      />
-                      <Globe2 className="w-3.5 h-3.5 shrink-0" />
-                      <span className="truncate">투영법</span>
-                    </span>
-                    <span className={`text-[9.5px] font-normal shrink-0 tracking-[-0.04em] ${ui.textMuted}`}>
-                      {activeProjInfo.shortLabel}
-                    </span>
-                  </button>
-
-                  {isOpen && (
-                    <div
-                      role="radiogroup"
-                      aria-label="천구 투영법 선택"
-                      className={`space-y-1 ${sectionBodyCls}`}
-                    >
-                      {PROJECTION_MODES.map((mode) => {
-                        const isSelected = activeProjection === mode.id;
-                        return (
-                          <button
-                            key={mode.id}
-                            type="button"
-                            role="radio"
-                            aria-checked={isSelected}
-                            title={mode.description}
-                            onClick={() =>
-                              onChangeView((p) => ({
-                                ...p,
-                                projection: mode.id,
-                              }))
-                            }
-                            className={`w-full flex items-start gap-2 px-2 py-1.5 rounded border text-left transition-colors cursor-pointer ${
-                              isSelected ? ui.buttonActive : ui.buttonIdle
-                            }`}
-                          >
-                            <span
-                              aria-hidden="true"
-                              className={`mt-1 w-2 h-2 rounded-full shrink-0 border transition-colors ${
-                                isSelected
-                                  ? 'bg-current border-current'
-                                  : 'bg-transparent border-current opacity-35'
-                              }`}
-                            />
-                            <span className="min-w-0 flex-1">
-                              <span className="flex items-center justify-between gap-1.5">
-                                <span className="text-[10.5px] font-semibold leading-tight tracking-[-0.03em] truncate">
-                                  {mode.label}
-                                </span>
-                                <span className="font-mono text-[9px] opacity-75 shrink-0">
-                                  {mode.code}
-                                </span>
-                              </span>
-                              <span className="block text-[9px] leading-snug opacity-75 mt-0.5 tracking-[-0.02em]">
-                                {mode.description}
-                              </span>
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              );
-            })()}
-
             {/* 1. 별자리 (Constellations) */}
             <div className={`pt-2 border-t ${ui.divider} space-y-1.5`}>
               <button
@@ -8098,6 +8011,66 @@ export function ControlSidebar({
                 )}
               </div>
 
+              {/* Left & Right Sidebar Pin Lock Toggle */}
+              <div className="space-y-1.5">
+                <div
+                  className={`flex items-center justify-between gap-2 px-2 py-1.5 rounded-md border transition-colors ${sectionHeaderCls(
+                    isSectionOpen('settings_sidebar_pin')
+                  )}`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => toggleSection('settings_sidebar_pin')}
+                    aria-expanded={isSectionOpen('settings_sidebar_pin')}
+                    className={`flex-1 font-semibold text-[11px] flex items-center gap-1.5 min-w-0 text-left whitespace-nowrap tracking-[-0.04em] cursor-pointer ${ui.textPrimary}`}
+                  >
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 shrink-0 transition-transform duration-150 ${sectionChevronCls(
+                        isSectionOpen('settings_sidebar_pin')
+                      )} ${isSectionOpen('settings_sidebar_pin') ? '' : '-rotate-90'}`}
+                    />
+                    <Pin className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">좌우 사이드바 고정</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={sidebarsPinned}
+                    aria-label="좌우 사이드바 고정 토글"
+                    onClick={() => onChangeSidebarsPinned(!sidebarsPinned)}
+                    className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors cursor-pointer ${
+                      sidebarsPinned
+                        ? theme === 'white'
+                          ? 'bg-blue-600 border-blue-700'
+                          : theme === 'red'
+                          ? 'bg-red-700 border-red-500'
+                          : 'bg-cyan-500 border-cyan-400'
+                        : theme === 'white'
+                        ? 'bg-slate-300 border-slate-400'
+                        : theme === 'red'
+                        ? 'bg-red-950/70 border-red-900'
+                        : 'bg-slate-800 border-slate-700'
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${
+                        sidebarsPinned ? 'translate-x-4' : 'translate-x-0.5'
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                {isSectionOpen('settings_sidebar_pin') && (
+                  <div className={sectionBodyCls}>
+                    <p className={`text-[10px] leading-relaxed break-keep ${ui.textMuted}`}>
+                      {sidebarsPinned
+                        ? '고정 활성화됨: 평소에는 탭이 숨겨져 있으며, 화면 좌우 가장자리에 마우스를 가까이 대면 나타나는 탭을 클릭해 메뉴를 여닫습니다.'
+                        : '비활성화됨: 화면 양끝에 마우스를 올리면 자동으로 열리고 벗어나면 닫힙니다.'}
+                    </p>
+                  </div>
+                )}
+              </div>
+
               {/* 1.5. Real-Time UI Translation (Default: Korean) */}
               {(() => {
                 const activeLangOpt =
@@ -8544,65 +8517,89 @@ export function ControlSidebar({
                 );
               })()}
 
-              {/* 5. Left & Right Sidebar Pin Lock Toggle */}
-              <div className="space-y-1.5">
-                <div
-                  className={`flex items-center justify-between gap-2 px-2 py-1.5 rounded-md border transition-colors ${sectionHeaderCls(
-                    isSectionOpen('settings_sidebar_pin')
-                  )}`}
-                >
-                  <button
-                    type="button"
-                    onClick={() => toggleSection('settings_sidebar_pin')}
-                    aria-expanded={isSectionOpen('settings_sidebar_pin')}
-                    className={`flex-1 font-semibold text-[11px] flex items-center gap-1.5 min-w-0 text-left whitespace-nowrap tracking-[-0.04em] cursor-pointer ${ui.textPrimary}`}
-                  >
-                    <ChevronDown
-                      className={`w-3.5 h-3.5 shrink-0 transition-transform duration-150 ${sectionChevronCls(
-                        isSectionOpen('settings_sidebar_pin')
-                      )} ${isSectionOpen('settings_sidebar_pin') ? '' : '-rotate-90'}`}
-                    />
-                    <Pin className="w-3.5 h-3.5 shrink-0" />
-                    <span className="truncate">좌우 사이드바 고정</span>
-                  </button>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={sidebarsPinned}
-                    aria-label="좌우 사이드바 고정 토글"
-                    onClick={() => onChangeSidebarsPinned(!sidebarsPinned)}
-                    className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors cursor-pointer ${
-                      sidebarsPinned
-                        ? theme === 'white'
-                          ? 'bg-blue-600 border-blue-700'
-                          : theme === 'red'
-                          ? 'bg-red-700 border-red-500'
-                          : 'bg-cyan-500 border-cyan-400'
-                        : theme === 'white'
-                        ? 'bg-slate-300 border-slate-400'
-                        : theme === 'red'
-                        ? 'bg-red-950/70 border-red-900'
-                        : 'bg-slate-800 border-slate-700'
-                    }`}
-                  >
-                    <span
-                      className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${
-                        sidebarsPinned ? 'translate-x-4' : 'translate-x-0.5'
-                      }`}
-                    />
-                  </button>
-                </div>
+              {/* 5. Map Projection (투영법) */}
+              {(() => {
+                const activeProjection = view.projection ?? 'hybrid';
+                const activeProjInfo = getProjectionModeInfo(activeProjection);
+                const isOpen = isSectionOpen('settings_projection');
+                return (
+                  <div id="settings-projection-section" className="space-y-1.5">
+                    <button
+                      type="button"
+                      onClick={() => toggleSection('settings_projection')}
+                      aria-expanded={isOpen}
+                      className={`w-full font-semibold text-[11px] flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-md border whitespace-nowrap tracking-[-0.04em] text-left transition-colors cursor-pointer ${ui.textPrimary} ${sectionHeaderCls(
+                        isOpen
+                      )}`}
+                    >
+                      <span className="flex items-center gap-1.5 min-w-0">
+                        <ChevronDown
+                          className={`w-3.5 h-3.5 shrink-0 transition-transform duration-150 ${sectionChevronCls(
+                            isOpen
+                          )} ${isOpen ? '' : '-rotate-90'}`}
+                        />
+                        <Globe2 className="w-3.5 h-3.5 shrink-0" />
+                        <span className="truncate">투영법</span>
+                      </span>
+                      <span className={`text-[9.5px] font-normal shrink-0 tracking-[-0.04em] ${ui.textMuted}`}>
+                        {activeProjInfo.shortLabel}
+                      </span>
+                    </button>
 
-                {isSectionOpen('settings_sidebar_pin') && (
-                  <div className={sectionBodyCls}>
-                    <p className={`text-[10px] leading-relaxed break-keep ${ui.textMuted}`}>
-                      {sidebarsPinned
-                        ? '고정 활성화됨: 평소에는 탭이 숨겨져 있으며, 화면 좌우 가장자리에 마우스를 가까이 대면 나타나는 탭을 클릭해 메뉴를 여닫습니다.'
-                        : '비활성화됨: 화면 양끝에 마우스를 올리면 자동으로 열리고 벗어나면 닫힙니다.'}
-                    </p>
+                    {isOpen && (
+                      <div
+                        role="radiogroup"
+                        aria-label="천구 투영법 선택"
+                        className={`space-y-1 ${sectionBodyCls}`}
+                      >
+                        {PROJECTION_MODES.map((mode) => {
+                          const isSelected = activeProjection === mode.id;
+                          return (
+                            <button
+                              key={mode.id}
+                              type="button"
+                              role="radio"
+                              aria-checked={isSelected}
+                              title={mode.description}
+                              onClick={() =>
+                                onChangeView((p) => ({
+                                  ...p,
+                                  projection: mode.id,
+                                }))
+                              }
+                              className={`w-full flex items-start gap-2 px-2 py-1.5 rounded border text-left transition-colors cursor-pointer ${
+                                isSelected ? ui.buttonActive : ui.buttonIdle
+                              }`}
+                            >
+                              <span
+                                aria-hidden="true"
+                                className={`mt-1 w-2 h-2 rounded-full shrink-0 border transition-colors ${
+                                  isSelected
+                                    ? 'bg-current border-current'
+                                    : 'bg-transparent border-current opacity-35'
+                                }`}
+                              />
+                              <span className="min-w-0 flex-1">
+                                <span className="flex items-center justify-between gap-1.5">
+                                  <span className="text-[10.5px] font-semibold leading-tight tracking-[-0.03em] truncate">
+                                    {mode.label}
+                                  </span>
+                                  <span className="font-mono text-[9px] opacity-75 shrink-0">
+                                    {mode.code}
+                                  </span>
+                                </span>
+                                <span className="block text-[9px] leading-snug opacity-75 mt-0.5 tracking-[-0.02em]">
+                                  {mode.description}
+                                </span>
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
-                )}
-              </div>
+                );
+              })()}
 
               {/* 5.2. Top Menu Bar Item Customization */}
               {(() => {
