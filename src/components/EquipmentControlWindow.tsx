@@ -981,10 +981,10 @@ export function EquipmentControlWindow({
         <div className="grid grid-cols-4 gap-1" role="tablist" aria-label="연결 방식">
           {(
             [
-              ['dwarf', <Telescope key="d" className="w-4 h-4" />, 'DWARF', 'DWARF 스마트 망원경 (내장 제어 또는 dwarfAlp)'],
-              ['alpaca', <Network key="a" className="w-4 h-4" />, 'Alpaca', 'ASCOM Alpaca (네트워크, 모든 OS)'],
               ['ascom', <Plug key="c" className="w-4 h-4" />, 'ASCOM', '클래식 ASCOM 드라이버 (Windows)'],
+              ['alpaca', <Network key="a" className="w-4 h-4" />, 'Alpaca', 'ASCOM Alpaca (네트워크, 모든 OS)'],
               ['indi', <Server key="i" className="w-4 h-4" />, 'INDI', 'INDI 서버 (indiserver, 기본 7624)'],
+              ['dwarf', <Telescope key="d" className="w-4 h-4" />, 'DWARF', 'DWARF 스마트 망원경 (내장 제어 또는 dwarfAlp)'],
             ] as const
           ).map(([id, icon, label, title]) => (
             <IconTile
