@@ -5142,8 +5142,10 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
 
   // Generic equipment (ASCOM Alpaca / ASCOM COM / INDI) — saves FITS under <photo folder>/Equipment
   const equipment = registerEquipmentRoutes(app, { getSaveDir: getConfiguredPhotoSaveDir });
+  // 'exit' handlers cannot await: only kill the ASCOM PowerShell processes there. The
+  // clean disconnect (mount stopped, Connected=false) runs from shutdown() below.
   process.once('exit', () => {
-    void equipment.shutdown();
+    equipment.killBridges();
   });
 
   const listSavedPhotosInDir = (dirPath: string) => {
@@ -6320,9 +6322,13 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
     /** Stop FFmpeg RTSP decoders and release the DWARF control socket, then close HTTP. */
     shutdown: async (): Promise<void> => {
       stopBackgroundDwarfWork();
-      await Promise.race([
-        dwarfScopeManager.disconnect(false, true).catch(() => undefined),
-        new Promise((resolve) => setTimeout(resolve, 1500)),
+      // In parallel: Electron gives the whole shutdown about 3 s.
+      await Promise.all([
+        equipment.shutdown().catch(() => undefined),
+        Promise.race([
+          dwarfScopeManager.disconnect(false, true).catch(() => undefined),
+          new Promise((resolve) => setTimeout(resolve, 1500)),
+        ]),
       ]);
       // SSE (/api/dwarf/events) and MJPEG streams never end on their own; drop them so
       // close() can finish.

@@ -35,15 +35,44 @@ export interface AscomTransport {
   close(): Promise<void>;
 }
 
+/** Errors that mean "the device/server is gone", not "this property is not implemented". */
+const LINK_ERRORS = new Set(['ascom_bridge', 'unreachable', 'timeout']);
+
 async function tryGet<T = any>(t: AscomTransport, name: string, params?: Array<[string, AscomParamValue]>): Promise<T | null> {
   try {
     return (await t.get(name, params)) as T;
-  } catch {
+  } catch (err) {
+    // Optional properties may be missing, but a dead link must surface as an error
+    // instead of a status full of blanks.
+    if (err instanceof EquipmentError && LINK_ERRORS.has(err.code)) throw err;
     return null;
   }
 }
 
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+
+/**
+ * MoveAxis only accepts rates inside one of the driver's AxisRates ranges (many mounts
+ * offer a few fixed rates, e.g. 0.5x / 1x / 8x sidereal): pick the allowed rate closest
+ * to the wanted one.
+ */
+export function snapAxisRate(wanted: number, ranges: Array<{ min: number; max: number }>): number {
+  const usable = ranges.filter((r) => r.max > 0 && r.max >= r.min);
+  if (!usable.length) return wanted;
+  let best = wanted;
+  let bestErr = Infinity;
+  for (const r of usable) {
+    const lo = Math.max(r.min, 0);
+    const v = Math.min(r.max, Math.max(lo, wanted));
+    const candidate = v > 0 ? v : r.max;
+    const err = Math.abs(Math.log(candidate / wanted));
+    if (err < bestErr) {
+      bestErr = err;
+      best = candidate;
+    }
+  }
+  return best;
+}
 const bool = (v: unknown): boolean | null => (typeof v === 'boolean' ? v : null);
 
 // ── Telescope ──────────────────────────────────────────────────────────────
@@ -61,6 +90,7 @@ export class AscomTelescope implements MountDriver {
     /** ASCOM EquatorialCoordinateType: 1 topocentric (JNow), 2 J2000 */
     eqSystem: 1,
     maxRate: null as number | null,
+    rates: [[], []] as Array<Array<{ min: number; max: number }>>,
   };
   private movingAxes = new Set<number>();
 
@@ -96,15 +126,16 @@ export class AscomTelescope implements MountDriver {
     this.caps.canMoveAxis = !!m0;
     this.caps.canMoveAxis2 = !!m1;
     this.caps.eqSystem = eq === 2 ? 2 : 1;
-    if (this.caps.canMoveAxis) {
+    for (const axis of [0, 1]) {
+      if (!(axis === 0 ? this.caps.canMoveAxis : this.caps.canMoveAxis2)) continue;
       try {
-        const rates = await this.t.axisRates(0);
-        const max = rates.reduce((m, r) => Math.max(m, r.max), 0);
-        this.caps.maxRate = max > 0 ? max : null;
+        this.caps.rates[axis] = await this.t.axisRates(axis);
       } catch {
-        this.caps.maxRate = null;
+        this.caps.rates[axis] = [];
       }
     }
+    const max = this.caps.rates[0].reduce((m, r) => Math.max(m, r.max), 0);
+    this.caps.maxRate = max > 0 ? max : null;
   }
 
   async disconnect() {
@@ -209,8 +240,10 @@ export class AscomTelescope implements MountDriver {
     if (!this.caps.canMoveAxis) throw new EquipmentError('이 마운트는 방향키 이동(MoveAxis)을 지원하지 않습니다.');
     const axis = dir === 'N' || dir === 'S' ? 1 : 0;
     if (axis === 1 && !this.caps.canMoveAxis2) throw new EquipmentError('이 마운트는 적위축 이동을 지원하지 않습니다.');
-    const maxRate = this.caps.maxRate ?? 2;
-    const rate = Math.max(0.0005, Math.min(maxRate, maxRate * Math.max(0.01, Math.min(1, speed))));
+    const ranges = this.caps.rates[axis].length ? this.caps.rates[axis] : this.caps.rates[0];
+    const axisMax = ranges.reduce((m, r) => Math.max(m, r.max), 0) || this.caps.maxRate || 2;
+    const wanted = Math.max(0.0005, Math.min(axisMax, axisMax * Math.max(0.01, Math.min(1, speed))));
+    const rate = snapAxisRate(wanted, ranges);
     const signed = dir === 'N' || dir === 'E' ? rate : -rate;
     this.movingAxes.add(axis);
     await this.t.call('MoveAxis', [['Axis', axis], ['Rate', Number(signed.toFixed(5))]]);
@@ -318,10 +351,22 @@ export class AscomCamera implements CameraDriver {
       await this.t.setProp('NumY', Math.floor(this.info.height / bin)).catch(() => undefined);
     }
     if (typeof req.gain === 'number' && Number.isFinite(req.gain)) {
-      await this.t.setProp('Gain', Math.round(req.gain));
+      const { gainMin, gainMax, gainNames } = this.info;
+      if (gainNames) {
+        // Gains-list mode: Gain is an index into Gains.
+        await this.t.setProp('Gain', Math.max(0, Math.min(gainNames.length - 1, Math.round(req.gain))));
+      } else if (gainMin !== null && gainMax !== null) {
+        await this.t.setProp('Gain', Math.max(gainMin, Math.min(gainMax, Math.round(req.gain))));
+      }
+      // No gain range or list: the camera has no settable gain (e.g. a DSLR) — skip it.
+    }
+    let duration = req.durationSec;
+    if (this.info.expMin !== null && duration < this.info.expMin) duration = this.info.expMin;
+    if (this.info.expMax !== null && this.info.expMax > 0 && duration > this.info.expMax) {
+      throw new EquipmentError(`이 카메라의 최대 노출 시간은 ${this.info.expMax}초입니다.`);
     }
     await this.t.call('StartExposure', [
-      ['Duration', req.durationSec],
+      ['Duration', duration],
       ['Light', req.light],
     ]);
   }
@@ -416,6 +461,10 @@ export class AscomFilterWheel implements FilterWheelDriver {
   }
 
   async setPosition(index: number) {
-    await this.t.setProp('Position', Math.max(0, Math.round(index)));
+    const names = await tryGet<string[]>(this.t, 'Names');
+    const count = Array.isArray(names) ? names.length : 0;
+    const i = Math.round(index);
+    if (i < 0 || (count > 0 && i >= count)) throw new EquipmentError('필터 번호가 범위를 벗어났습니다.');
+    await this.t.setProp('Position', i);
   }
 }

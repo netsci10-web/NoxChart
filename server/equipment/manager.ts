@@ -99,6 +99,11 @@ async function createDriver(ref: DeviceRef): Promise<AnyDriver> {
   }
 }
 
+/** Resolves when p settles or after ms, whichever comes first (never rejects). */
+function within(p: Promise<unknown>, ms: number): Promise<void> {
+  return Promise.race([p.then(() => undefined, () => undefined), new Promise<void>((r) => setTimeout(r, ms))]);
+}
+
 function safeName(s: string): string {
   return s.replace(/[^\p{L}\p{N}._-]+/gu, '_').replace(/_+/g, '_').slice(0, 60) || 'frame';
 }
@@ -106,6 +111,15 @@ function safeName(s: string): string {
 export class EquipmentManager {
   private slots = new Map<EquipmentRole, RoleSlot>();
   private jobSeq = 1;
+  /** Connect / disconnect of one role run one at a time (a double click must not leak a driver). */
+  private roleLocks = new Map<EquipmentRole, Promise<unknown>>();
+
+  private withRoleLock<T>(role: EquipmentRole, fn: () => Promise<T>): Promise<T> {
+    const prev = this.roleLocks.get(role) ?? Promise.resolve();
+    const next = prev.catch(() => undefined).then(fn);
+    this.roleLocks.set(role, next);
+    return next;
+  }
 
   constructor(private getSaveDir: () => string) {}
 
@@ -115,15 +129,19 @@ export class EquipmentManager {
     return s;
   }
 
-  async connect(role: EquipmentRole, ref: DeviceRef, site?: SiteInfo) {
-    if (!EQUIPMENT_ROLES.includes(role)) throw new EquipmentError('알 수 없는 장비 역할입니다.');
+  connect(role: EquipmentRole, ref: DeviceRef, site?: SiteInfo) {
+    if (!EQUIPMENT_ROLES.includes(role)) return Promise.reject(new EquipmentError('알 수 없는 장비 역할입니다.'));
+    return this.withRoleLock(role, () => this.connectLocked(role, ref, site));
+  }
+
+  private async connectLocked(role: EquipmentRole, ref: DeviceRef, site?: SiteInfo) {
     if (ROLE_KIND[role] !== ref.kind) throw new EquipmentError('선택한 장치 종류가 이 역할과 맞지 않습니다.');
     for (const other of this.slots.values()) {
       if (other.role !== role && other.ref.id && other.ref.id === ref.id) {
         throw new EquipmentError(`이 장치는 이미 다른 역할(${other.role})로 연결되어 있습니다.`, 'in_use', 409);
       }
     }
-    await this.disconnect(role).catch(() => undefined);
+    await this.disconnectLocked(role).catch(() => undefined);
     serverLog.info('equipment', 'equipment.connect.start', `장비 연결 시작: [${role}] ${ref.name} (${ref.protocol})`, {
       role,
       ref,
@@ -163,20 +181,31 @@ export class EquipmentManager {
     });
   }
 
-  async disconnect(role: EquipmentRole) {
+  disconnect(role: EquipmentRole) {
+    return this.withRoleLock(role, () => this.disconnectLocked(role));
+  }
+
+  private async disconnectLocked(role: EquipmentRole) {
     const s = this.slots.get(role);
     if (!s) return;
     serverLog.info('equipment', 'equipment.disconnect', `장비 연결 해제: [${role}] ${s.ref.name}`, {
       role,
       ref: s.ref,
     });
-    if (s.job) s.job.cancelled = true;
     this.slots.delete(role);
-    await s.driver.disconnect().catch(() => undefined);
+    const d = s.driver;
+    // Leave the hardware in a safe state: no axis left moving, no exposure left running.
+    if (d.kind === 'telescope') await within(d.move(null, 0), 5000);
+    if (s.job && ['exposing', 'downloading'].includes(s.job.state) && d.kind === 'camera') {
+      s.job.cancelled = true;
+      await within(d.abortExposure(), 5000);
+    }
+    if (s.job) s.job.cancelled = true;
+    await within(d.disconnect(), 15000);
   }
 
   async disconnectAll() {
-    for (const role of [...this.slots.keys()]) await this.disconnect(role);
+    await Promise.all([...this.slots.keys()].map((role) => this.disconnect(role)));
   }
 
   private refresh(slot: RoleSlot): Promise<void> {

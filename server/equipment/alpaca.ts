@@ -22,21 +22,39 @@ function fmt(v: AscomParamValue): string {
   return typeof v === 'boolean' ? (v ? 'true' : 'false') : String(v);
 }
 
-async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs: number): Promise<Response> {
+interface AlpacaResponse {
+  ok: boolean;
+  status: number;
+  statusText: string;
+  contentType: string;
+  body: Buffer;
+}
+
+/**
+ * The timeout covers the whole exchange, body included: a server that stalls in the
+ * middle of an image or JSON body must not hang the request forever.
+ */
+async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs: number): Promise<AlpacaResponse> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  const shortUrl = url.split('?')[0];
   try {
-    return await fetch(url, { ...init, signal: ctrl.signal });
+    const res = await fetch(url, { ...init, signal: ctrl.signal });
+    const body = Buffer.from(await res.arrayBuffer());
+    return { ok: res.ok, status: res.status, statusText: res.statusText, contentType: res.headers.get('content-type') || '', body };
   } catch (err) {
-    if ((err as Error)?.name === 'AbortError') throw new EquipmentError(`Alpaca 응답 시간 초과 (${url})`, 'timeout', 504);
+    if ((err as Error)?.name === 'AbortError') throw new EquipmentError(`Alpaca 응답 시간 초과 (${shortUrl})`, 'timeout', 504);
     throw new EquipmentError(`Alpaca 서버에 연결하지 못했습니다: ${(err as Error)?.message ?? err}`, 'unreachable', 502);
   } finally {
     clearTimeout(timer);
   }
 }
 
-async function parseAlpacaJson(res: Response, what: string): Promise<any> {
-  const text = await res.text();
+/** Methods that may legitimately block for a long time on ASCOM V3 drivers. */
+const LONG_METHODS = new Set(['park', 'unpark', 'findhome', 'slewtocoordinates', 'slewtotarget', 'slewtoaltaz']);
+
+async function parseAlpacaJson(res: AlpacaResponse, what: string): Promise<any> {
+  const text = res.body.toString('utf8');
   let body: any = null;
   try {
     body = text ? JSON.parse(text) : null;
@@ -88,7 +106,7 @@ export class AlpacaTransport implements AscomTransport {
   }
 
   call(name: string, args: Array<[string, AscomParamValue]>) {
-    return this.put(name, args, 30000);
+    return this.put(name, args, LONG_METHODS.has(name.toLowerCase()) ? 5 * 60 * 1000 : 30000);
   }
 
   async axisRates(axis: number) {
@@ -105,9 +123,8 @@ export class AlpacaTransport implements AscomTransport {
       { method: 'GET', headers: { Accept: 'application/imagebytes, application/json' } },
       180000
     );
-    const ctype = res.headers.get('content-type') || '';
-    if (res.ok && ctype.includes('application/imagebytes')) {
-      return decodeImageBytes(Buffer.from(await res.arrayBuffer()));
+    if (res.ok && res.contentType.includes('application/imagebytes')) {
+      return decodeImageBytes(res.body);
     }
     const body = await parseAlpacaJson(res, 'ImageArray');
     return jsonImageToFrame(body?.Value, Number(body?.Rank) || 2);
@@ -133,7 +150,8 @@ export function decodeImageBytes(buf: Buffer): RawFrame {
   const d3 = rank === 3 ? buf.readInt32LE(40) : 1;
   const count = d1 * d2 * d3;
   const bytes = buf.subarray(dataStart);
-  const sizes: Record<number, number> = { 1: 2, 2: 4, 3: 8, 4: 4, 6: 1, 8: 2, 9: 4 };
+  // Alpaca ImageArrayElementTypes: 1 Int16, 2 Int32, 3 Double, 4 Single, 5 UInt64, 6 Byte, 7 Int64, 8 UInt16, 9 UInt32
+  const sizes: Record<number, number> = { 1: 2, 2: 4, 3: 8, 4: 4, 5: 8, 6: 1, 7: 8, 8: 2, 9: 4 };
   const size = sizes[transType];
   if (!size) throw new EquipmentError(`지원하지 않는 ImageBytes 형식 (${transType})`);
   if (bytes.length < count * size) throw new EquipmentError('ImageBytes 데이터가 잘렸습니다.');
@@ -147,6 +165,8 @@ export function decodeImageBytes(buf: Buffer): RawFrame {
     case 4: data = new Float32Array(aligned); break;
     case 6: data = new Uint8Array(aligned); break;
     case 8: data = new Uint16Array(aligned); break;
+    case 5: data = Float64Array.from(new BigUint64Array(aligned), Number); break;
+    case 7: data = Float64Array.from(new BigInt64Array(aligned), Number); break;
     default: data = Float64Array.from(new Uint32Array(aligned)); break;
   }
   return { width: d1, height: d2, data, planes: d3 };

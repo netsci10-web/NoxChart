@@ -3,6 +3,7 @@
  * drivers built on the standard INDI property names.
  */
 import net from 'node:net';
+import zlib from 'node:zlib';
 import { j2000ToJNow, jNowToJ2000, normalizeHours } from './astro.js';
 import {
   CameraDriver,
@@ -149,6 +150,9 @@ export class IndiClient {
     if (this.sock && !this.sock.destroyed) return Promise.resolve();
     if (this.connecting) return this.connecting;
     this.connecting = new Promise<void>((resolve, reject) => {
+      // A fresh connection must not inherit half-parsed XML from a dropped one.
+      this.stream = new IndiXmlStream((el) => this.handle(el));
+      this.props.clear();
       const sock = net.createConnection({ host: this.host, port: this.port });
       const timer = setTimeout(() => {
         sock.destroy();
@@ -161,12 +165,16 @@ export class IndiClient {
         this.send('<getProperties version="1.7"/>');
         resolve();
       });
-      sock.on('data', (d: string) => this.stream.push(d));
+      sock.on('data', (d: string) => {
+        if (this.sock === sock || !this.sock) this.stream.push(d);
+      });
       sock.on('error', (err) => {
         clearTimeout(timer);
         reject(new EquipmentError(`INDI 연결 오류: ${err.message}`, 'unreachable', 502));
       });
       sock.on('close', () => {
+        clearTimeout(timer);
+        if (this.sock !== sock) return; // an older socket
         this.sock = null;
         this.props.clear();
       });
@@ -316,7 +324,13 @@ export function getIndiClient(host: string, port: number): IndiClient {
 export async function discoverIndiDevices(host: string, port: number, waitMs = 2000): Promise<DeviceRef[]> {
   const client = getIndiClient(host, port);
   await client.connect();
-  await new Promise((r) => setTimeout(r, waitMs));
+  // Hold a reference while browsing so a device connecting meanwhile keeps the socket.
+  client.refs++;
+  try {
+    await new Promise((r) => setTimeout(r, waitMs));
+  } finally {
+    client.refs = Math.max(0, client.refs - 1);
+  }
   // Don't keep an idle socket open just for browsing; connecting re-opens it.
   const closeIfIdle = () => {
     if (client.refs === 0) client.close();
@@ -515,6 +529,7 @@ export class IndiMount extends IndiBase implements MountDriver {
 export class IndiCamera extends IndiBase implements CameraDriver {
   readonly kind = 'camera' as const;
   private pendingFits: Buffer | null = null;
+  private blobError: string | null = null;
   private waitingBlob = false;
   private unsub: (() => void) | null = null;
   private exposureStart = 0;
@@ -523,6 +538,13 @@ export class IndiCamera extends IndiBase implements CameraDriver {
   async connect() {
     await this.connectDevice();
     this.c.enableBlob(this.dev);
+    // Compressed uploads (.fits.fz / .fits.z) need extra decoding: ask for plain FITS.
+    const comp = this.c.prop(this.dev, 'CCD_COMPRESSION');
+    if (comp) {
+      const vals: Record<string, boolean> = {};
+      for (const k of comp.elements.keys()) vals[k] = /DISABLED|RAW/i.test(k);
+      if (Object.values(vals).some(Boolean)) this.c.setSwitch(this.dev, 'CCD_COMPRESSION', vals);
+    }
     if (this.c.prop(this.dev, 'UPLOAD_MODE')) {
       this.c.setSwitch(this.dev, 'UPLOAD_MODE', { UPLOAD_CLIENT: true, UPLOAD_LOCAL: false, UPLOAD_BOTH: false });
     }
@@ -534,10 +556,20 @@ export class IndiCamera extends IndiBase implements CameraDriver {
         this.c.setSwitch(this.dev, 'CCD_TRANSFER_FORMAT', vals);
       }
     }
-    this.unsub = this.c.onBlob((device, _prop, data, format) => {
-      if (device !== this.dev || !this.waitingBlob) return;
-      if (format && !/fits|fit/i.test(format)) return;
-      this.pendingFits = data;
+    this.unsub = this.c.onBlob((device, prop, data, format) => {
+      // CCD1 is the primary chip; CCD2 (guide head) and video streams are other BLOBs.
+      if (device !== this.dev || prop !== 'CCD1' || !this.waitingBlob) return;
+      const f = format.toLowerCase();
+      if (f && !/\.?fits?(\.z)?$/.test(f)) {
+        this.blobError = `지원하지 않는 이미지 형식입니다 (${format}). 드라이버의 전송 형식을 FITS(압축 없음)로 바꾸세요.`;
+        this.waitingBlob = false;
+        return;
+      }
+      try {
+        this.pendingFits = f.endsWith('.z') ? zlib.inflateSync(data) : data;
+      } catch (err) {
+        this.blobError = `압축된 이미지를 풀지 못했습니다: ${(err as Error).message}`;
+      }
       this.waitingBlob = false;
     });
   }
@@ -601,10 +633,14 @@ export class IndiCamera extends IndiBase implements CameraDriver {
       this.c.setSwitch(this.dev, 'CCD_FRAME_TYPE', vals);
     }
     this.pendingFits = null;
+    this.blobError = null;
     this.waitingBlob = true;
     this.exposureStart = Date.now();
     this.exposureSec = req.durationSec;
     this.c.setNumber(this.dev, 'CCD_EXPOSURE', { CCD_EXPOSURE_VALUE: req.durationSec });
+    // Until the driver answers, don't let a previous exposure's Alert state count as a failure.
+    const exp = this.c.prop(this.dev, 'CCD_EXPOSURE');
+    if (exp) exp.state = 'Busy';
   }
 
   async abortExposure() {
@@ -614,6 +650,11 @@ export class IndiCamera extends IndiBase implements CameraDriver {
 
   async imageReady() {
     if (this.pendingFits) return true;
+    if (this.blobError) {
+      const msg = this.blobError;
+      this.blobError = null;
+      throw new EquipmentError(msg);
+    }
     this.alive();
     if (this.c.prop(this.dev, 'CCD_EXPOSURE')?.state === 'Alert') {
       this.waitingBlob = false;

@@ -599,6 +599,12 @@ export function EquipmentControlWindow({
                     pressingRef.current = false;
                     void ctl.mountMove(null, 0);
                   }}
+                  onLostPointerCapture={() => {
+                    // e.g. the button became disabled or was re-rendered mid-press
+                    if (!cell.d || !pressingRef.current) return;
+                    pressingRef.current = false;
+                    void ctl.mountMove(null, 0);
+                  }}
                   onClick={() => {
                     if (cell.d) return;
                     pressingRef.current = false;

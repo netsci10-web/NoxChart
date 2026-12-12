@@ -196,6 +196,7 @@ export function registerEquipmentRoutes(app: Express, opts: { getSaveDir: () => 
   }));
 
   app.post('/api/equipment/disconnect', json, wrap(async (req) => {
+    if (req.body?.role === 'all' || req.body?.role === 'mount') clearMoveWatchdog();
     if (req.body?.role === 'all') await manager.disconnectAll();
     else await manager.disconnect(parseRole(req.body?.role));
     return manager.snapshot();
@@ -312,9 +313,13 @@ export function registerEquipmentRoutes(app: Express, opts: { getSaveDir: () => 
   }));
 
   return {
+    /** Stops motion, disconnects every device (bounded time), then ends the ASCOM processes. */
     shutdown: async () => {
-      await manager.disconnectAll().catch(() => undefined);
+      clearMoveWatchdog();
+      await Promise.race([manager.disconnectAll().catch(() => undefined), new Promise((r) => setTimeout(r, 2500))]);
       stopAscomBridges();
     },
+    /** Synchronous last resort for process exit: kill the PowerShell bridges. */
+    killBridges: () => stopAscomBridges(),
   };
 }
