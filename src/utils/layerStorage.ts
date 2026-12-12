@@ -187,6 +187,17 @@ export function sanitizeLayerSettings(
       obj.showSolarSystemLabels,
       fallback.showSolarSystemLabels
     ),
+    solarSystemLabelColor: readHexColor(
+      obj.solarSystemLabelColor,
+      fallback.solarSystemLabelColor ?? '',
+      true
+    ),
+    solarSystemLabelOpacity: clampNum(
+      obj.solarSystemLabelOpacity,
+      fallback.solarSystemLabelOpacity ?? 1.0,
+      0.05,
+      1.0
+    ),
     showStarOutlines: readBool(obj.showStarOutlines, fallback.showStarOutlines),
     starOutlineColor: readHexColor(
       obj.starOutlineColor,

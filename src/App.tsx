@@ -420,6 +420,8 @@ const DEFAULT_LAYERS: LayerSettings = {
   showPlanetSurface: true,
   showSolarSystemOrbits: false,
   showSolarSystemLabels: true,
+  solarSystemLabelColor: '',
+  solarSystemLabelOpacity: 1.0,
   showStarOutlines: false,
   starOutlineColor: '',
   starOutlineOpacity: 1.0,
@@ -9375,6 +9377,7 @@ export default function App() {
                   label: '심우주',
                   configuredOn:
                     layers.showDso ||
+                    layers.showDsoLabels ||
                     layers.showMessierCatalog ||
                     layers.showCaldwellCatalog ||
                     layers.showNebulaContours ||

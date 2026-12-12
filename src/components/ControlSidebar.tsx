@@ -2158,25 +2158,75 @@ export function ControlSidebar({
                 />
               </label>
 
-              <label
-                className={`flex items-center justify-between gap-1.5 py-0.5 ${
-                  layers.showSolarSystem ? 'cursor-pointer' : 'opacity-45 cursor-not-allowed'
-                }`}
-              >
-                <span className={`flex items-center gap-1.5 whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
-                  <span aria-hidden="true" className="text-[13px] leading-none opacity-80 shrink-0">•</span>
-                  <span>태양계 라벨</span>
-                </span>
-                <input
-                  type="checkbox"
-                  checked={layers.showSolarSystemLabels}
-                  disabled={!layers.showSolarSystem}
-                  onChange={(e) =>
-                    onChangeLayers((p) => ({ ...p, showSolarSystemLabels: e.target.checked }))
-                  }
-                  className="w-3.5 h-3.5 shrink-0 accent-cyan-500"
-                />
-              </label>
+              {(() => {
+                const solarLabelsActive = layers.showSolarSystem && layers.showSolarSystemLabels;
+                const solarLabelOp = layers.solarSystemLabelOpacity ?? 1.0;
+                return (
+                  <div
+                    className={`flex items-center justify-between gap-1.5 py-0.5 ${
+                      layers.showSolarSystem ? '' : 'opacity-45 cursor-not-allowed'
+                    }`}
+                  >
+                    <label
+                      htmlFor="layers-chk-solar-labels"
+                      className={`shrink-0 ${layers.showSolarSystem ? 'cursor-pointer' : 'cursor-not-allowed'}`}
+                    >
+                      <span className={`flex items-center gap-1.5 whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
+                        <span aria-hidden="true" className="text-[13px] leading-none opacity-80 shrink-0">•</span>
+                        <span>태양계 라벨</span>
+                      </span>
+                    </label>
+                    <input
+                      type="range"
+                      min={0.05}
+                      max={1}
+                      step={0.05}
+                      disabled={!solarLabelsActive}
+                      value={solarLabelOp}
+                      onChange={(e) =>
+                        onChangeLayers((p) => ({
+                          ...p,
+                          solarSystemLabelOpacity: Number(e.target.value),
+                        }))
+                      }
+                      title={`태양계 라벨 진하기: ${Math.round(solarLabelOp * 100)}%`}
+                      aria-label="태양계 라벨 진하기"
+                      className={`flex-1 min-w-[36px] max-w-[82px] h-1 accent-cyan-500 ${
+                        solarLabelsActive ? 'cursor-pointer' : 'opacity-45 cursor-not-allowed'
+                      }`}
+                    />
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <ColorCirclePopover
+                        theme={theme}
+                        targetName="태양계 라벨"
+                        currentHex={layers.solarSystemLabelColor || ''}
+                        defaultHex={
+                          theme === 'white' ? '#0F172A' : theme === 'red' ? '#EF4444' : '#FDE68A'
+                        }
+                        onPick={(hex) =>
+                          onChangeLayers((p) => ({
+                            ...p,
+                            solarSystemLabelColor: hex,
+                            ...(hex ? { showSolarSystem: true, showSolarSystemLabels: true } : {}),
+                          }))
+                        }
+                      />
+                      <input
+                        id="layers-chk-solar-labels"
+                        type="checkbox"
+                        checked={layers.showSolarSystemLabels}
+                        disabled={!layers.showSolarSystem}
+                        onChange={(e) =>
+                          onChangeLayers((p) => ({ ...p, showSolarSystemLabels: e.target.checked }))
+                        }
+                        className={`w-3.5 h-3.5 shrink-0 accent-cyan-500 ${
+                          layers.showSolarSystem ? 'cursor-pointer' : 'cursor-not-allowed'
+                        }`}
+                      />
+                    </div>
+                  </div>
+                );
+              })()}
 
               {(() => {
                 const cometsActive = layers.showSolarSystem && (layers.showSolarComets ?? true);
@@ -2505,6 +2555,86 @@ export function ControlSidebar({
                 </div>
               </div>
 
+              {(() => {
+                const starLabelActive = layers.showStarLabels || layers.showProperStarNames;
+                return (
+                  <div className="pl-3 pt-0.5 pb-1 grid grid-cols-2 gap-2">
+                    <div
+                      className={`min-w-0 space-y-0.5 transition-opacity ${
+                        starLabelActive ? '' : 'opacity-45 cursor-not-allowed'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1 text-[9.5px]">
+                        <span
+                          className={`whitespace-nowrap tracking-[-0.05em] truncate ${ui.textMuted}`}
+                          title="항성 표시 밀도"
+                        >
+                          표시 밀도
+                        </span>
+                        <span className={`font-mono tabular-nums shrink-0 ${ui.textSecondary}`}>
+                          {layers.starLabelDensityPct}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        step={1}
+                        disabled={!starLabelActive}
+                        value={layers.starLabelDensityPct}
+                        onChange={(e) =>
+                          onChangeLayers((p) => ({
+                            ...p,
+                            starLabelDensityPct: Number(e.target.value),
+                          }))
+                        }
+                        title={`항성 표시 밀도: ${layers.starLabelDensityPct}%`}
+                        aria-label="항성표시밀도"
+                        className={`w-full h-1 accent-cyan-500 ${
+                          starLabelActive ? 'cursor-pointer' : 'cursor-not-allowed'
+                        }`}
+                      />
+                    </div>
+                    <div
+                      className={`min-w-0 space-y-0.5 transition-opacity ${
+                        starLabelActive ? '' : 'opacity-45 cursor-not-allowed'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1 text-[9.5px]">
+                        <span
+                          className={`whitespace-nowrap tracking-[-0.05em] truncate ${ui.textMuted}`}
+                          title="항성 이름 표시 진하기"
+                        >
+                          진하기
+                        </span>
+                        <span className={`font-mono tabular-nums shrink-0 ${ui.textSecondary}`}>
+                          {Math.round((layers.starLabelOpacity ?? 1) * 100)}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0.05}
+                        max={1}
+                        step={0.05}
+                        disabled={!starLabelActive}
+                        value={layers.starLabelOpacity ?? 1}
+                        onChange={(e) =>
+                          onChangeLayers((p) => ({
+                            ...p,
+                            starLabelOpacity: Number(e.target.value),
+                          }))
+                        }
+                        title={`항성 이름 표시 진하기: ${Math.round((layers.starLabelOpacity ?? 1) * 100)}%`}
+                        aria-label="항성 이름 표시 진하기"
+                        className={`w-full h-1 accent-cyan-500 ${
+                          starLabelActive ? 'cursor-pointer' : 'cursor-not-allowed'
+                        }`}
+                      />
+                    </div>
+                  </div>
+                );
+              })()}
+
               <label className="flex items-center justify-between gap-1.5 py-0.5 cursor-pointer">
                 <span className={`flex items-center gap-1.5 whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
                   <span aria-hidden="true" className="text-[13px] leading-none opacity-80 shrink-0">•</span>
@@ -2519,69 +2649,6 @@ export function ControlSidebar({
                   className="w-3.5 h-3.5 shrink-0 accent-cyan-500"
                 />
               </label>
-
-              {(layers.showStarLabels || layers.showProperStarNames) && (
-                <div className="pl-3 pb-0.5 grid grid-cols-2 gap-2">
-                  <div className="min-w-0 space-y-0.5">
-                    <div className="flex items-center justify-between gap-1 text-[9.5px]">
-                      <span
-                        className={`whitespace-nowrap tracking-[-0.05em] truncate ${ui.textMuted}`}
-                        title="항성 표시 밀도"
-                      >
-                        표시 밀도
-                      </span>
-                      <span className={`font-mono tabular-nums shrink-0 ${ui.textSecondary}`}>
-                        {layers.starLabelDensityPct}%
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0}
-                      max={100}
-                      step={1}
-                      value={layers.starLabelDensityPct}
-                      onChange={(e) =>
-                        onChangeLayers((p) => ({
-                          ...p,
-                          starLabelDensityPct: Number(e.target.value),
-                        }))
-                      }
-                      title={`항성 표시 밀도: ${layers.starLabelDensityPct}%`}
-                      aria-label="항성표시밀도"
-                      className="w-full h-1 accent-cyan-500 cursor-pointer"
-                    />
-                  </div>
-                  <div className="min-w-0 space-y-0.5">
-                    <div className="flex items-center justify-between gap-1 text-[9.5px]">
-                      <span
-                        className={`whitespace-nowrap tracking-[-0.05em] truncate ${ui.textMuted}`}
-                        title="항성 이름 표시 진하기"
-                      >
-                        진하기
-                      </span>
-                      <span className={`font-mono tabular-nums shrink-0 ${ui.textSecondary}`}>
-                        {Math.round((layers.starLabelOpacity ?? 1) * 100)}%
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0.05}
-                      max={1}
-                      step={0.05}
-                      value={layers.starLabelOpacity ?? 1}
-                      onChange={(e) =>
-                        onChangeLayers((p) => ({
-                          ...p,
-                          starLabelOpacity: Number(e.target.value),
-                        }))
-                      }
-                      title={`항성 이름 표시 진하기: ${Math.round((layers.starLabelOpacity ?? 1) * 100)}%`}
-                      aria-label="항성 이름 표시 진하기"
-                      className="w-full h-1 accent-cyan-500 cursor-pointer"
-                    />
-                  </div>
-                </div>
-              )}
 
               <label className="flex items-center justify-between gap-1.5 py-0.5 cursor-pointer">
                 <span className={`flex items-center gap-1.5 whitespace-nowrap tracking-[-0.06em] ${ui.textSecondary}`}>
@@ -3100,202 +3167,172 @@ export function ControlSidebar({
                   </div>
                 </div>
 
-                {(() => {
-                  const anyDsoActive =
-                    layers.showDso ||
-                    layers.showMessierCatalog ||
-                    layers.showCaldwellCatalog ||
-                    (layers.showSupernovae ?? true);
-                  return (
-                    <div className="pl-2 pt-0.5 pb-1 grid grid-cols-2 gap-2">
-                      <div
-                        className={`min-w-0 space-y-0.5 transition-opacity ${
-                          layers.showDso ? '' : 'opacity-45 cursor-not-allowed'
-                        }`}
+                <div className="pl-2 pt-0.5 pb-1 grid grid-cols-2 gap-2">
+                  <div
+                    className={`min-w-0 space-y-0.5 transition-opacity ${
+                      layers.showDso ? '' : 'opacity-45 cursor-not-allowed'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1 text-[9.5px]">
+                      <span
+                        className={`whitespace-nowrap tracking-[-0.05em] truncate ${ui.textMuted}`}
+                        title="DSO 심볼 표시 밀도 (화면 밝기 상위)"
                       >
-                        <div className="flex items-center justify-between gap-1 text-[9.5px]">
-                          <span
-                            className={`whitespace-nowrap tracking-[-0.05em] truncate ${ui.textMuted}`}
-                            title="DSO 심볼 표시 밀도 (화면 밝기 상위)"
-                          >
-                            표시 밀도
-                          </span>
-                          <span className={`font-mono tabular-nums shrink-0 ${ui.textSecondary}`}>
-                            {layers.dsoSymbolDensityPct}%
-                          </span>
-                        </div>
-                        <input
-                          type="range"
-                          min={0}
-                          max={100}
-                          step={1}
-                          disabled={!layers.showDso}
-                          value={layers.dsoSymbolDensityPct}
-                          onChange={(e) =>
-                            onChangeLayers((p) => ({
-                              ...p,
-                              dsoSymbolDensityPct: Number(e.target.value),
-                            }))
-                          }
-                          title={`DSO 심볼 표시 밀도: ${layers.dsoSymbolDensityPct}% (화면 밝기 상위)`}
-                          aria-label="심우주 천체 심볼 시각화 비율"
-                          className={`w-full h-1 accent-cyan-500 ${
-                            layers.showDso ? 'cursor-pointer' : 'cursor-not-allowed'
-                          }`}
-                        />
-                      </div>
-
-                      <div
-                        className={`min-w-0 space-y-0.5 transition-opacity ${
-                          anyDsoActive ? '' : 'opacity-45 cursor-not-allowed'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-1 text-[9.5px]">
-                          <span
-                            className={`whitespace-nowrap tracking-[-0.05em] truncate ${ui.textMuted}`}
-                            title="DSO 심볼 진하기"
-                          >
-                            진하기
-                          </span>
-                          <span className={`font-mono tabular-nums shrink-0 ${ui.textSecondary}`}>
-                            {Math.round(layers.dsoSymbolOpacity * 100)}%
-                          </span>
-                        </div>
-                        <input
-                          type="range"
-                          min={0.05}
-                          max={1}
-                          step={0.05}
-                          disabled={!anyDsoActive}
-                          value={layers.dsoSymbolOpacity}
-                          onChange={(e) =>
-                            onChangeLayers((p) => ({
-                              ...p,
-                              dsoSymbolOpacity: Number(e.target.value),
-                            }))
-                          }
-                          title={`DSO 심볼 진하기: ${Math.round(layers.dsoSymbolOpacity * 100)}%`}
-                          aria-label="심우주 천체 심볼 진하기"
-                          className={`w-full h-1 accent-cyan-500 ${
-                            anyDsoActive ? 'cursor-pointer' : 'cursor-not-allowed'
-                          }`}
-                        />
-                      </div>
-                    </div>
-                  );
-                })()}
-
-                {(() => {
-                  const canToggleDsoLabels =
-                    layers.showDso || (layers.showSupernovae ?? true);
-                  return (
-                    <label
-                      className={`flex items-center justify-between gap-1.5 py-0.5 ${
-                        canToggleDsoLabels ? 'cursor-pointer' : 'opacity-45 cursor-not-allowed'
-                      }`}
-                    >
-                      <span className={`flex items-center gap-1.5 whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
-                        <span aria-hidden="true" className="text-[13px] leading-none opacity-80 shrink-0">•</span>
-                        <span>DSO 이름 라벨</span>
+                        표시 밀도
                       </span>
-                      <input
-                        type="checkbox"
-                        checked={layers.showDsoLabels}
-                        disabled={!canToggleDsoLabels}
-                        onChange={(e) =>
-                          onChangeLayers((p) => ({ ...p, showDsoLabels: e.target.checked }))
-                        }
-                        className="w-3.5 h-3.5 shrink-0 accent-cyan-500"
-                      />
-                    </label>
-                  );
-                })()}
-
-                {(() => {
-                  const dsoLabelDensityActive = layers.showDso && layers.showDsoLabels;
-                  const anyDsoLabelActive =
-                    dsoLabelDensityActive ||
-                    layers.showMessierCatalog ||
-                    layers.showCaldwellCatalog ||
-                    ((layers.showSupernovae ?? true) && layers.showDsoLabels);
-                  return (
-                    <div className="pl-2 pt-0.5 pb-1 grid grid-cols-2 gap-2">
-                      <div
-                        className={`min-w-0 space-y-0.5 transition-opacity ${
-                          dsoLabelDensityActive ? '' : 'opacity-45 cursor-not-allowed'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-1 text-[9.5px]">
-                          <span
-                            className={`whitespace-nowrap tracking-[-0.05em] truncate ${ui.textMuted}`}
-                            title="DSO 이름 라벨 표시 밀도 (화면 밝기 상위)"
-                          >
-                            표시 밀도
-                          </span>
-                          <span className={`font-mono tabular-nums shrink-0 ${ui.textSecondary}`}>
-                            {layers.dsoLabelDensityPct}%
-                          </span>
-                        </div>
-                        <input
-                          type="range"
-                          min={0}
-                          max={100}
-                          step={1}
-                          disabled={!dsoLabelDensityActive}
-                          value={layers.dsoLabelDensityPct}
-                          onChange={(e) =>
-                            onChangeLayers((p) => ({
-                              ...p,
-                              dsoLabelDensityPct: Number(e.target.value),
-                            }))
-                          }
-                          title={`DSO 이름 라벨 표시 밀도: ${layers.dsoLabelDensityPct}% (화면 밝기 상위)`}
-                          aria-label="심우주 천체 이름 라벨 화면 밝기 상위 표시 비율"
-                          className={`w-full h-1 accent-cyan-500 ${
-                            dsoLabelDensityActive ? 'cursor-pointer' : 'cursor-not-allowed'
-                          }`}
-                        />
-                      </div>
-
-                      <div
-                        className={`min-w-0 space-y-0.5 transition-opacity ${
-                          anyDsoLabelActive ? '' : 'opacity-45 cursor-not-allowed'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-1 text-[9.5px]">
-                          <span
-                            className={`whitespace-nowrap tracking-[-0.05em] truncate ${ui.textMuted}`}
-                            title="DSO 이름 라벨 진하기"
-                          >
-                            진하기
-                          </span>
-                          <span className={`font-mono tabular-nums shrink-0 ${ui.textSecondary}`}>
-                            {Math.round(layers.dsoLabelOpacity * 100)}%
-                          </span>
-                        </div>
-                        <input
-                          type="range"
-                          min={0.05}
-                          max={1}
-                          step={0.05}
-                          disabled={!anyDsoLabelActive}
-                          value={layers.dsoLabelOpacity}
-                          onChange={(e) =>
-                            onChangeLayers((p) => ({
-                              ...p,
-                              dsoLabelOpacity: Number(e.target.value),
-                            }))
-                          }
-                          title={`DSO 이름 라벨 진하기: ${Math.round(layers.dsoLabelOpacity * 100)}%`}
-                          aria-label="심우주 천체 이름 라벨 진하기"
-                          className={`w-full h-1 accent-cyan-500 ${
-                            anyDsoLabelActive ? 'cursor-pointer' : 'cursor-not-allowed'
-                          }`}
-                        />
-                      </div>
+                      <span className={`font-mono tabular-nums shrink-0 ${ui.textSecondary}`}>
+                        {layers.dsoSymbolDensityPct}%
+                      </span>
                     </div>
-                  );
-                })()}
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      step={1}
+                      disabled={!layers.showDso}
+                      value={layers.dsoSymbolDensityPct}
+                      onChange={(e) =>
+                        onChangeLayers((p) => ({
+                          ...p,
+                          dsoSymbolDensityPct: Number(e.target.value),
+                        }))
+                      }
+                      title={`DSO 심볼 표시 밀도: ${layers.dsoSymbolDensityPct}% (화면 밝기 상위)`}
+                      aria-label="심우주 천체 심볼 시각화 비율"
+                      className={`w-full h-1 accent-cyan-500 ${
+                        layers.showDso ? 'cursor-pointer' : 'cursor-not-allowed'
+                      }`}
+                    />
+                  </div>
+
+                  <div
+                    className={`min-w-0 space-y-0.5 transition-opacity ${
+                      layers.showDso ? '' : 'opacity-45 cursor-not-allowed'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1 text-[9.5px]">
+                      <span
+                        className={`whitespace-nowrap tracking-[-0.05em] truncate ${ui.textMuted}`}
+                        title="DSO 심볼 진하기"
+                      >
+                        진하기
+                      </span>
+                      <span className={`font-mono tabular-nums shrink-0 ${ui.textSecondary}`}>
+                        {Math.round(layers.dsoSymbolOpacity * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.05}
+                      max={1}
+                      step={0.05}
+                      disabled={!layers.showDso}
+                      value={layers.dsoSymbolOpacity}
+                      onChange={(e) =>
+                        onChangeLayers((p) => ({
+                          ...p,
+                          dsoSymbolOpacity: Number(e.target.value),
+                        }))
+                      }
+                      title={`DSO 심볼 진하기: ${Math.round(layers.dsoSymbolOpacity * 100)}%`}
+                      aria-label="심우주 천체 심볼 진하기"
+                      className={`w-full h-1 accent-cyan-500 ${
+                        layers.showDso ? 'cursor-pointer' : 'cursor-not-allowed'
+                      }`}
+                    />
+                  </div>
+                </div>
+
+                <label className="flex items-center justify-between gap-1.5 py-0.5 cursor-pointer">
+                  <span className={`flex items-center gap-1.5 whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
+                    <span aria-hidden="true" className="text-[13px] leading-none opacity-80 shrink-0">•</span>
+                    <span>DSO 이름 라벨</span>
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={layers.showDsoLabels}
+                    onChange={(e) =>
+                      onChangeLayers((p) => ({ ...p, showDsoLabels: e.target.checked }))
+                    }
+                    className="w-3.5 h-3.5 shrink-0 accent-cyan-500 cursor-pointer"
+                  />
+                </label>
+
+                <div className="pl-2 pt-0.5 pb-1 grid grid-cols-2 gap-2">
+                  <div
+                    className={`min-w-0 space-y-0.5 transition-opacity ${
+                      layers.showDsoLabels ? '' : 'opacity-45 cursor-not-allowed'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1 text-[9.5px]">
+                      <span
+                        className={`whitespace-nowrap tracking-[-0.05em] truncate ${ui.textMuted}`}
+                        title="DSO 이름 라벨 표시 밀도 (화면 밝기 상위)"
+                      >
+                        표시 밀도
+                      </span>
+                      <span className={`font-mono tabular-nums shrink-0 ${ui.textSecondary}`}>
+                        {layers.dsoLabelDensityPct}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      step={1}
+                      disabled={!layers.showDsoLabels}
+                      value={layers.dsoLabelDensityPct}
+                      onChange={(e) =>
+                        onChangeLayers((p) => ({
+                          ...p,
+                          dsoLabelDensityPct: Number(e.target.value),
+                        }))
+                      }
+                      title={`DSO 이름 라벨 표시 밀도: ${layers.dsoLabelDensityPct}% (화면 밝기 상위)`}
+                      aria-label="심우주 천체 이름 라벨 화면 밝기 상위 표시 비율"
+                      className={`w-full h-1 accent-cyan-500 ${
+                        layers.showDsoLabels ? 'cursor-pointer' : 'cursor-not-allowed'
+                      }`}
+                    />
+                  </div>
+
+                  <div
+                    className={`min-w-0 space-y-0.5 transition-opacity ${
+                      layers.showDsoLabels ? '' : 'opacity-45 cursor-not-allowed'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1 text-[9.5px]">
+                      <span
+                        className={`whitespace-nowrap tracking-[-0.05em] truncate ${ui.textMuted}`}
+                        title="DSO 이름 라벨 진하기"
+                      >
+                        진하기
+                      </span>
+                      <span className={`font-mono tabular-nums shrink-0 ${ui.textSecondary}`}>
+                        {Math.round(layers.dsoLabelOpacity * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.05}
+                      max={1}
+                      step={0.05}
+                      disabled={!layers.showDsoLabels}
+                      value={layers.dsoLabelOpacity}
+                      onChange={(e) =>
+                        onChangeLayers((p) => ({
+                          ...p,
+                          dsoLabelOpacity: Number(e.target.value),
+                        }))
+                      }
+                      title={`DSO 이름 라벨 진하기: ${Math.round(layers.dsoLabelOpacity * 100)}%`}
+                      aria-label="심우주 천체 이름 라벨 진하기"
+                      className={`w-full h-1 accent-cyan-500 ${
+                        layers.showDsoLabels ? 'cursor-pointer' : 'cursor-not-allowed'
+                      }`}
+                    />
+                  </div>
+                </div>
 
                 {/* 알려진 심우주 천체 (심우주 천체 비활성화 시에도 독립 표시) */}
                 <div

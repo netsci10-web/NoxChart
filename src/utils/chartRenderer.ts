@@ -3383,7 +3383,7 @@ function renderStarChartPass(
   const dsoMagCutoff = getDsoLimitingMagnitude(view.fsz, layers.dsoMagOffset);
   const showKnownMessier = Boolean(layers.showMessierCatalog);
   const showKnownCaldwell = Boolean(layers.showCaldwellCatalog);
-  const renderAnyDso = layers.showDso || showKnownMessier || showKnownCaldwell;
+  const renderAnyDso = layers.showDso || layers.showDsoLabels || showKnownMessier || showKnownCaldwell;
   const isMessierId = isMessierIdCached;
   let visibleDsoCount = 0;
   if (renderAnyDso) {
@@ -3493,8 +3493,8 @@ function renderStarChartPass(
       }
     };
 
-    // 7a. Standard Deep Sky Objects when general DSO layer is enabled
-    if (layers.showDso) {
+    // 7a. Standard Deep Sky Objects when DSO symbols or DSO labels are enabled
+    if (layers.showDso || layers.showDsoLabels) {
       const dsoLists: DeepSkyObject[][] = [catalogs.dsosBright];
       if ((view.fsz <= 45 || dsoMagCutoff > 10.5) && catalogs.dsosDeep.length > 0) {
         dsoLists.push(catalogs.dsosDeep);
@@ -3577,20 +3577,27 @@ function renderStarChartPass(
     }
 
     const symPct = Math.max(0, Math.min(100, layers.dsoSymbolDensityPct ?? 100));
-    const allowedDsoSet = new Set<PendingDso>();
-    if (symPct >= 100) {
-      for (const entry of pendingDsos) allowedDsoSet.add(entry);
-    } else {
-      if (onScreenGeneral.length > 0) {
-        onScreenGeneral.sort((a, b) => a.dso.mag - b.dso.mag);
-        const symQuota = symPct <= 0 ? 0 : Math.ceil((onScreenGeneral.length * symPct) / 100);
-        for (let i = 0; i < symQuota && i < onScreenGeneral.length; i++) {
-          allowedDsoSet.add(onScreenGeneral[i]);
+    const allowedSymbolSet = new Set<PendingDso>();
+    if (layers.showDso) {
+      if (symPct >= 100) {
+        for (const entry of pendingDsos) allowedSymbolSet.add(entry);
+      } else {
+        if (onScreenGeneral.length > 0) {
+          onScreenGeneral.sort((a, b) => a.dso.mag - b.dso.mag);
+          const symQuota = symPct <= 0 ? 0 : Math.ceil((onScreenGeneral.length * symPct) / 100);
+          for (let i = 0; i < symQuota && i < onScreenGeneral.length; i++) {
+            allowedSymbolSet.add(onScreenGeneral[i]);
+          }
+        }
+        // Known catalogs (Messier / Caldwell) and selected DSOs always display all symbols regardless of general DSO density
+        for (const entry of pendingDsos) {
+          if (entry.isKnownForced || entry.isSelected) allowedSymbolSet.add(entry);
         }
       }
-      // Known catalogs (Messier / Caldwell) and selected DSOs always display all symbols regardless of general DSO density
+    } else {
+      // General DSO symbols are OFF: only known catalogs (Messier / Caldwell) and selected DSO draw symbols
       for (const entry of pendingDsos) {
-        if (entry.isKnownForced || entry.isSelected) allowedDsoSet.add(entry);
+        if (entry.isKnownForced || entry.isSelected) allowedSymbolSet.add(entry);
       }
     }
 
@@ -3620,9 +3627,14 @@ function renderStarChartPass(
       theme !== 'red' && layers.caldwellColor && hexColorRe.test(layers.caldwellColor) ? layers.caldwellColor : '';
 
     for (const entry of pendingDsos) {
-      if (!allowedDsoSet.has(entry)) continue;
       const { dso, pt, belowMinAlt, isSelected, isOnScreen, isKnownForced, labelPrefix, extMag } =
         entry;
+      const inSymbolSet = allowedSymbolSet.has(entry);
+      const canShowLabel =
+        (layers.showDsoLabels && (!layers.showDso || inSymbolSet)) ||
+        isKnownForced ||
+        isSelected;
+      if (!inSymbolSet && !canShowLabel) continue;
       const isDsoMessier = isMessierId(dso.id);
       const isDsoCaldwell = Boolean(labelPrefix?.toUpperCase().startsWith('C'));
       const knownColorOverride =
@@ -3652,7 +3664,7 @@ function renderStarChartPass(
       );
 
       if (isOnScreen) visibleDsoCount++;
-      const hideDsoSymbol = Boolean(layers.hideDsoSymbols) || isSensorPhoto;
+      const hideDsoSymbol = Boolean(layers.hideDsoSymbols) || isSensorPhoto || !inSymbolSet;
       let symR = hideDsoSymbol ? 6 : 10;
 
       if (!hideDsoSymbol) {
@@ -3689,11 +3701,7 @@ function renderStarChartPass(
         item: { kind: 'dso', data: dso },
       });
 
-      if (
-        (layers.showDsoLabels || isKnownForced || isSelected) &&
-        !belowMinAlt &&
-        isOnScreen
-      ) {
+      if (canShowLabel && !belowMinAlt && isOnScreen) {
         const dsoNameStyle = layers.dsoNameStyle ?? 'code_name';
         const showCommon =
           dsoNameStyle === 'name' ||
@@ -5423,6 +5431,13 @@ function renderStarChartPass(
         const jupWestY = -skyEastY * jupCosP + skyNorthY * jupSinP;
 
         if (body.id === 'Jupiter' && layers.showSolarSystemLabels && !dimmed && baseR >= 18) {
+          const solarCustomCol =
+            theme !== 'red' &&
+            layers.solarSystemLabelColor &&
+            /^#[0-9A-Fa-f]{6}$/.test(layers.solarSystemLabelColor)
+              ? layers.solarSystemLabelColor
+              : '';
+          const solarLabelAlpha = Math.max(0.05, Math.min(1, layers.solarSystemLabelOpacity ?? 1));
           for (const gm of jupSysState.moons) {
             if (!gm.isShadowTransiting || gm.shadowX === null || gm.shadowY === null) continue;
             const sx = pt.x + (gm.shadowX * jupWestX + gm.shadowY * jupNorthX) * baseR;
@@ -5436,7 +5451,10 @@ function renderStarChartPass(
                 x: sx,
                 y: sy,
                 radius: Math.max(3, baseR * Math.max(gm.radiusRj, 0.032) + 2),
-                color: theme === 'red' ? '#FCA5A5' : theme === 'white' ? '#0F172A' : '#FDE68A',
+                color:
+                  solarCustomCol ||
+                  (theme === 'red' ? '#FCA5A5' : theme === 'white' ? '#0F172A' : '#FDE68A'),
+                alpha: isSensorPhoto ? 1 : solarLabelAlpha,
                 font: '600 9.5px "Pretendard", "IBM Plex Sans", sans-serif',
                 kind: 'solar',
                 isImportant: true,
@@ -5755,8 +5773,16 @@ function renderStarChartPass(
       const isOnScreenSolar = pt.x >= 0 && pt.x <= width && pt.y >= 0 && pt.y <= height;
       if (isOnScreenSolar) visibleSolarCount++;
       if (layers.showSolarSystemLabels && !dimmed && isOnScreenSolar) {
+        const solarCustomColor =
+          theme !== 'red' &&
+          layers.solarSystemLabelColor &&
+          /^#[0-9A-Fa-f]{6}$/.test(layers.solarSystemLabelColor)
+            ? layers.solarSystemLabelColor
+            : '';
+        const solarLabelAlpha = Math.max(0.05, Math.min(1, layers.solarSystemLabelOpacity ?? 1));
         const labelColor =
-          theme === 'red'
+          solarCustomColor ||
+          (theme === 'red'
             ? '#EF4444'
             : theme === 'white'
             ? body.group === 'comet'
@@ -5770,7 +5796,7 @@ function renderStarChartPass(
             ? '#67E8F9'
             : isPlanetaryMoon
             ? '#E2E8F0'
-            : '#FDE68A';
+            : '#FDE68A');
         const baseDisplayName = formatObjectDisplayName(body.koName, body.name, body.id, nameLang);
         const phenomSuffix =
           moonPhenomState && view.fsz <= 3
@@ -5800,6 +5826,7 @@ function renderStarChartPass(
           y: pt.y,
           radius: baseR + 3,
           color: labelColor,
+          alpha: isSensorPhoto ? 1 : solarLabelAlpha,
           font:
             isMinorBody || isComet || isPlanetaryMoon
               ? '500 10px "Pretendard", "IBM Plex Sans", sans-serif'

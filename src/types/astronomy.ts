@@ -201,6 +201,8 @@ export interface LayerSettings {
   showPlanetSurface: boolean;
   showSolarSystemOrbits: boolean;
   showSolarSystemLabels: boolean;
+  solarSystemLabelColor?: string; // '' (기본색) 또는 #RRGGBB 태양계 라벨 표시색
+  solarSystemLabelOpacity?: number; // 0.05..1.0 태양계 라벨 진하기
   showStarOutlines: boolean;
   starOutlineColor?: string; // '' (기본색) 또는 #RRGGBB 항성표시 원형 테두리 색
   starOutlineOpacity: number; // 0.05..1.0 항성표시 원형 테두리 진하기

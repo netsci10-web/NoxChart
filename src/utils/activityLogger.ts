@@ -496,11 +496,14 @@ export const activityLog = new ClientActivityLogger();
 
 export function formatLogTimestampLocal(ts: number): string {
   const d = new Date(ts);
+  const yyyy = d.getFullYear();
+  const mo = String(d.getMonth() + 1).padStart(2, '0');
+  const da = String(d.getDate()).padStart(2, '0');
   const hh = String(d.getHours()).padStart(2, '0');
   const mm = String(d.getMinutes()).padStart(2, '0');
   const ss = String(d.getSeconds()).padStart(2, '0');
   const ms = String(d.getMilliseconds()).padStart(3, '0');
-  return `${hh}:${mm}:${ss}.${ms}`;
+  return `${yyyy}-${mo}-${da} ${hh}:${mm}:${ss}.${ms}`;
 }
 
 export function buildLogExportBundle(
@@ -518,6 +521,7 @@ export function buildLogExportBundle(
   return {
     format: 'noxchart-activity-log-v1',
     exportedAt: new Date().toISOString(),
+    exportedAtLocal: formatLogTimestampLocal(Date.now()),
     clientEnv:
       typeof window !== 'undefined'
         ? {
@@ -538,7 +542,10 @@ export function buildLogExportBundle(
       byLevel,
       byCategory,
     },
-    entries,
+    entries: entries.map((e) => ({
+      ...e,
+      localTime: formatLogTimestampLocal(e.ts),
+    })),
   };
 }
 
@@ -548,7 +555,7 @@ export function formatEntriesAsPlainLog(
 ): string {
   const lines: string[] = [];
   lines.push('# NoxChart Internal Activity & Diagnostic Log');
-  lines.push(`# Exported: ${new Date().toISOString()}`);
+  lines.push(`# Exported: ${formatLogTimestampLocal(Date.now())} (${new Date().toISOString()})`);
   const meta = activityLog.getServerMeta();
   if (meta) {
     lines.push(
@@ -568,18 +575,19 @@ export function formatEntriesAsPlainLog(
     const lvl = e.level.toUpperCase().padEnd(5, ' ');
     const cat = e.category.toUpperCase().padEnd(9, ' ');
     const dataPart = e.data ? ` | ${JSON.stringify(e.data)}` : '';
-    lines.push(`[${e.iso}] [${src}] [${lvl}] [${cat}] (${e.event}) ${e.message}${dataPart}`);
+    lines.push(`[${formatLogTimestampLocal(e.ts)}] [${src}] [${lvl}] [${cat}] (${e.event}) ${e.message}${dataPart}`);
   }
   return lines.join('\n');
 }
 
 export function formatEntriesAsCsv(entries: ActivityLogEntry[]): string {
   const esc = (s: string) => `"${s.replace(/"/g, '""')}"`;
-  const header = ['iso', 'timestamp_ms', 'source', 'level', 'category', 'event', 'message', 'data_json'];
+  const header = ['local_time', 'iso', 'timestamp_ms', 'source', 'level', 'category', 'event', 'message', 'data_json'];
   const rows = [header.join(',')];
   for (const e of entries) {
     rows.push(
       [
+        esc(formatLogTimestampLocal(e.ts)),
         esc(e.iso),
         String(e.ts),
         esc(e.source),
