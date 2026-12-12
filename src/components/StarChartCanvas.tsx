@@ -125,6 +125,9 @@ export interface StarChartCanvasHandle {
     mode?: 'as-is' | 'inverted';
     sensorFovOnly?: boolean;
     sensorEquipmentLabel?: string;
+    /** Inverted mode only: keep the HiPS photo as a negative (dark sky features on white). */
+    negativeHips?: boolean;
+    negativeHipsOpacity?: number;
   }) => string | null;
   cancelSmoothCenter: () => void;
   smoothCenterOn: (
@@ -984,6 +987,8 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
         mode?: 'as-is' | 'inverted';
         sensorFovOnly?: boolean;
         sensorEquipmentLabel?: string;
+        negativeHips?: boolean;
+        negativeHipsOpacity?: number;
       }) => {
         const mode: 'as-is' | 'inverted' = options?.mode ?? 'inverted';
         const outW = 2200;
@@ -1001,7 +1006,11 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
           mode === 'as-is' ? theme : theme === 'white' ? 'dark' : 'white';
         const isDarkPrint = renderTheme === 'dark';
         const isRedPrint = renderTheme === 'red';
-        const useHips = mode === 'as-is' && hips.enabled && hips.opacity > 0.02;
+        // Inverted print can optionally keep the HiPS photo as a paper-friendly negative
+        // (shader's white-atlas mode: bright sky → dark ink, empty sky → white).
+        const useNegativeHips =
+          mode === 'inverted' && Boolean(options?.negativeHips) && hips.enabled && hips.opacity > 0.02;
+        const useHips = (mode === 'as-is' && hips.enabled && hips.opacity > 0.02) || useNegativeHips;
 
         const bgFill = isRedPrint ? '#060000' : isDarkPrint ? '#020306' : '#FFFFFF';
         outCtx.fillStyle = bgFill;
@@ -1112,7 +1121,16 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
             chartDrawW,
             chartDrawH,
             effectiveView,
-            effectiveRotDeg ?? 0
+            effectiveRotDeg ?? 0,
+            useNegativeHips
+              ? {
+                  theme: renderTheme,
+                  opacity: Math.max(
+                    0.05,
+                    Math.min(1, options?.negativeHipsOpacity ?? Math.min(hips.opacity, 0.6))
+                  ),
+                }
+              : undefined
           );
           outCtx.restore();
         }
