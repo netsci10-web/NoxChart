@@ -1493,6 +1493,7 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
           showHorizon: false,
           showTerrain: false,
           showEcliptic: false,
+          showLunarOrbit: false,
           showCelestialPoles: false,
           showMilkyWay: false,
           showNebulaContours: false,
@@ -1921,7 +1922,13 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
       const finderFlipV = optics.showFinder7x50 && Boolean(optics.finderFlipV);
       const finderTransformActive = finderFlipH || finderFlipV;
       const finderR = optics.showFinder7x50
-        ? getStereographicRadiusPx(finderFov, baseView.fsz, size.width, size.height)
+        ? getStereographicRadiusPx(
+            finderFov,
+            baseView.fsz,
+            size.width,
+            size.height,
+            baseView.projection
+          )
         : 0;
 
       const epFlipH = optics.showEyepiece && Boolean(optics.eyepieceFlipH);
@@ -1932,7 +1939,13 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
       const rotActive = normRot > 0.05 && normRot < 359.95;
       const epTransformActive = epFlipH || epFlipV || rotActive;
       const epR = optics.showEyepiece
-        ? getStereographicRadiusPx(optics.eyepieceFovDeg, baseView.fsz, size.width, size.height)
+        ? getStereographicRadiusPx(
+            optics.eyepieceFovDeg,
+            baseView.fsz,
+            size.width,
+            size.height,
+            baseView.projection
+          )
         : 0;
 
       const zones: { r: number; view: ChartViewState; rot: number }[] = [];
@@ -4164,10 +4177,10 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
             ref={challengePickDrag.panelRef}
             {...challengePickDrag.handleProps}
             title={challengePickDrag.handleTitle}
-            className={`no-print absolute z-20 bottom-3 border px-2.5 py-1.5 text-[11px] backdrop-blur-sm transition-[right] duration-200 ease-out flex items-center gap-2 shadow-lg ${ui.hudOverlay}`}
+            className={`no-print absolute z-20 bottom-[92px] border px-2.5 py-1.5 text-[11px] backdrop-blur-sm transition-[right] duration-200 ease-out flex items-center gap-2 shadow-lg ${ui.hudOverlay}`}
             style={{
               borderRadius: '6px',
-              right: rightDrawerOpen ? '282px' : '12px',
+              right: rightDrawerOpen ? '304px' : '12px',
               ...challengePickDrag.handleProps.style,
               ...challengePickDrag.transformStyle,
             }}
@@ -4202,10 +4215,10 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
             ref={rulerDrag.panelRef}
             {...rulerDrag.handleProps}
             title={rulerDrag.handleTitle}
-            className={`no-print absolute z-20 bottom-3 border px-2.5 py-1.5 text-[11px] backdrop-blur-sm transition-[right] duration-200 ease-out flex items-center gap-2 shadow-lg ${ui.hudOverlay}`}
+            className={`no-print absolute z-20 bottom-[92px] border px-2.5 py-1.5 text-[11px] backdrop-blur-sm transition-[right] duration-200 ease-out flex items-center gap-2 shadow-lg ${ui.hudOverlay}`}
             style={{
               borderRadius: '6px',
-              right: rightDrawerOpen ? '282px' : '12px',
+              right: rightDrawerOpen ? '304px' : '12px',
               ...rulerDrag.handleProps.style,
               ...rulerDrag.transformStyle,
             }}
@@ -4305,10 +4318,10 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
         {(starHopMode || starHopRoute) && !challengePickMode && !rulerMode && (
           <div
             ref={starHopDrag.panelRef}
-            className={`no-print absolute z-20 bottom-3 border px-2.5 py-2 text-[11px] backdrop-blur-sm transition-[right] duration-200 ease-out shadow-lg max-w-[340px] w-[min(340px,calc(100vw-24px))] ${ui.hudOverlay}`}
+            className={`no-print absolute z-20 bottom-[92px] border px-2.5 py-2 text-[11px] backdrop-blur-sm transition-[right] duration-200 ease-out shadow-lg max-w-[340px] w-[min(340px,calc(100vw-24px))] ${ui.hudOverlay}`}
             style={{
               borderRadius: '6px',
-              right: rightDrawerOpen ? '282px' : '12px',
+              right: rightDrawerOpen ? '304px' : '12px',
               ...starHopDrag.transformStyle,
             }}
           >

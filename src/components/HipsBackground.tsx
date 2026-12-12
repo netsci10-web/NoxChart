@@ -132,6 +132,7 @@ uniform sampler2D uAllsky;
 uniform vec2 uResolution;
 uniform float uScale;
 uniform float uProjD;
+uniform float uProjMode; // 0=hybrid, 1=lambert-aea, 2=azimuthal-equidistant, 3=orthographic, 4=equirectangular, 5=stereographic, 6=gnomonic
 uniform float uRa0;
 uniform float uDec0;
 uniform float uAlt0;
@@ -208,57 +209,123 @@ void main() {
 
   float px = unrot.x / (uScale * dirX);
   float py = unrot.y / (uScale * dirY);
-  float rho = length(vec2(px, py));
-  float aProj = 1.0 + uProjD;
-  float c = atan(rho, aProj) + asin(clamp((rho * uProjD) / length(vec2(aProj, rho)), -1.0, 1.0));
 
   vec3 bgCol = (uThemeMode > 1.5)
     ? vec3(0.024, 0.0, 0.0)
     : (uThemeMode > 0.5 ? vec3(1.0) : vec3(0.027, 0.039, 0.071));
 
-  if (c > PI * 0.92) {
-    gl_FragColor = vec4(bgCol, 1.0);
-    return;
-  }
-
   float raRad;
   float decRad;
 
-  if (uIsHorizontal > 0.5) {
-    float altRad;
-    float azRad;
-    if (rho < 1e-6) {
-      altRad = uAlt0;
-      azRad = uAz0;
-    } else {
-      float sinC = sin(c);
-      float cosC = cos(c);
-      float sinA0 = sin(uAlt0);
-      float cosA0 = cos(uAlt0);
-      float sinAlt = clamp(cosC * sinA0 + (py * sinC * cosA0) / rho, -1.0, 1.0);
-      altRad = asin(sinAlt);
-      azRad = uAz0 + atan(px * sinC, rho * cosA0 * cosC - py * sinA0 * sinC);
+  if (uProjMode > 3.5 && uProjMode < 4.5) {
+    // 4: Equirectangular (Plate Carree)
+    if (abs(px) > PI) {
+      gl_FragColor = vec4(bgCol, 1.0);
+      return;
     }
-    float sinAlt = sin(altRad);
-    float cosAlt = cos(altRad);
-    float sinLat = sin(uLat);
-    float cosLat = cos(uLat);
-    float sinDec = clamp(sinAlt * sinLat + cosAlt * cosLat * cos(azRad), -1.0, 1.0);
-    decRad = asin(sinDec);
-    float haRad = atan(-sin(azRad) * cosAlt, sinAlt * cosLat - cosAlt * sinLat * cos(azRad));
-    raRad = mod(uLst - haRad + TWO_PI * 2.0, TWO_PI);
-  } else {
-    if (rho < 1e-6) {
-      raRad = uRa0;
-      decRad = uDec0;
+    if (uIsHorizontal > 0.5) {
+      float altRad = uAlt0 + py;
+      if (abs(altRad) > HALF_PI) {
+        gl_FragColor = vec4(bgCol, 1.0);
+        return;
+      }
+      float azRad = uAz0 + px;
+      float sinAlt = sin(altRad);
+      float cosAlt = cos(altRad);
+      float sinLat = sin(uLat);
+      float cosLat = cos(uLat);
+      float sinDec = clamp(sinAlt * sinLat + cosAlt * cosLat * cos(azRad), -1.0, 1.0);
+      decRad = asin(sinDec);
+      float haRad = atan(-sin(azRad) * cosAlt, sinAlt * cosLat - cosAlt * sinLat * cos(azRad));
+      raRad = mod(uLst - haRad + TWO_PI * 2.0, TWO_PI);
     } else {
-      float sinC = sin(c);
-      float cosC = cos(c);
-      float sinD0 = sin(uDec0);
-      float cosD0 = cos(uDec0);
-      float sinD = clamp(cosC * sinD0 + (py * sinC * cosD0) / rho, -1.0, 1.0);
-      decRad = asin(sinD);
-      raRad = mod(uRa0 + atan(px * sinC, rho * cosD0 * cosC - py * sinD0 * sinC) + TWO_PI * 2.0, TWO_PI);
+      decRad = uDec0 + py;
+      if (abs(decRad) > HALF_PI) {
+        gl_FragColor = vec4(bgCol, 1.0);
+        return;
+      }
+      raRad = mod(uRa0 + px + TWO_PI * 2.0, TWO_PI);
+    }
+  } else {
+    float rho = length(vec2(px, py));
+    float c;
+    if (uProjMode > 0.5 && uProjMode < 1.5) {
+      // 1: Lambert Azimuthal Equal-Area
+      if (rho > 2.0) {
+        gl_FragColor = vec4(bgCol, 1.0);
+        return;
+      }
+      c = 2.0 * asin(clamp(rho * 0.5, 0.0, 1.0));
+    } else if (uProjMode > 1.5 && uProjMode < 2.5) {
+      // 2: Azimuthal Equidistant
+      if (rho > PI) {
+        gl_FragColor = vec4(bgCol, 1.0);
+        return;
+      }
+      c = rho;
+    } else if (uProjMode > 2.5 && uProjMode < 3.5) {
+      // 3: Orthographic
+      if (rho > 1.0) {
+        gl_FragColor = vec4(bgCol, 1.0);
+        return;
+      }
+      c = asin(clamp(rho, 0.0, 1.0));
+    } else if (uProjMode > 4.5 && uProjMode < 5.5) {
+      // 5: Stereographic
+      c = 2.0 * atan(rho * 0.5);
+      if (c > PI * 0.92) {
+        gl_FragColor = vec4(bgCol, 1.0);
+        return;
+      }
+    } else if (uProjMode > 5.5) {
+      // 6: Gnomonic
+      c = atan(rho);
+    } else {
+      // 0: Hybrid Gnomonic <-> Stereographic
+      float aProj = 1.0 + uProjD;
+      c = atan(rho, aProj) + asin(clamp((rho * uProjD) / length(vec2(aProj, rho)), -1.0, 1.0));
+      if (c > PI * 0.92) {
+        gl_FragColor = vec4(bgCol, 1.0);
+        return;
+      }
+    }
+
+    if (uIsHorizontal > 0.5) {
+      float altRad;
+      float azRad;
+      if (rho < 1e-6) {
+        altRad = uAlt0;
+        azRad = uAz0;
+      } else {
+        float sinC = sin(c);
+        float cosC = cos(c);
+        float sinA0 = sin(uAlt0);
+        float cosA0 = cos(uAlt0);
+        float sinAlt = clamp(cosC * sinA0 + (py * sinC * cosA0) / rho, -1.0, 1.0);
+        altRad = asin(sinAlt);
+        azRad = uAz0 + atan(px * sinC, rho * cosA0 * cosC - py * sinA0 * sinC);
+      }
+      float sinAlt = sin(altRad);
+      float cosAlt = cos(altRad);
+      float sinLat = sin(uLat);
+      float cosLat = cos(uLat);
+      float sinDec = clamp(sinAlt * sinLat + cosAlt * cosLat * cos(azRad), -1.0, 1.0);
+      decRad = asin(sinDec);
+      float haRad = atan(-sin(azRad) * cosAlt, sinAlt * cosLat - cosAlt * sinLat * cos(azRad));
+      raRad = mod(uLst - haRad + TWO_PI * 2.0, TWO_PI);
+    } else {
+      if (rho < 1e-6) {
+        raRad = uRa0;
+        decRad = uDec0;
+      } else {
+        float sinC = sin(c);
+        float cosC = cos(c);
+        float sinD0 = sin(uDec0);
+        float cosD0 = cos(uDec0);
+        float sinD = clamp(cosC * sinD0 + (py * sinC * cosD0) / rho, -1.0, 1.0);
+        decRad = asin(sinD);
+        raRad = mod(uRa0 + atan(px * sinC, rho * cosD0 * cosC - py * sinD0 * sinC) + TWO_PI * 2.0, TWO_PI);
+      }
     }
   }
 
@@ -898,7 +965,7 @@ export const HipsBackground = forwardRef<HipsBackgroundHandle, HipsBackgroundPro
       const finderTransformActive = finderFlipH || finderFlipV;
       const finderRadiusCss =
         allowOpticalSplit && optics.showFinder7x50
-          ? getStereographicRadiusPx(finderFov, rView.fsz, rWidth, rHeight)
+          ? getStereographicRadiusPx(finderFov, rView.fsz, rWidth, rHeight, rView.projection)
           : 0;
 
       const epFlipH = allowOpticalSplit && optics.showEyepiece && Boolean(optics.eyepieceFlipH);
@@ -911,7 +978,13 @@ export const HipsBackground = forwardRef<HipsBackgroundHandle, HipsBackgroundPro
       const epTransformActive = epFlipH || epFlipV || epRotActive;
       const epRadiusCss =
         allowOpticalSplit && optics.showEyepiece
-          ? getStereographicRadiusPx(optics.eyepieceFovDeg, rView.fsz, rWidth, rHeight)
+          ? getStereographicRadiusPx(
+              optics.eyepieceFovDeg,
+              rView.fsz,
+              rWidth,
+              rHeight,
+              rView.projection
+            )
           : 0;
 
       let baseView: ChartViewState = rView;
@@ -996,6 +1069,7 @@ export const HipsBackground = forwardRef<HipsBackgroundHandle, HipsBackgroundPro
         gl.uniform2f(gl.getUniformLocation(allskyProg, 'uResolution'), targetW, targetH);
         gl.uniform1f(gl.getUniformLocation(allskyProg, 'uScale'), baseProj.scale * rDpr);
         gl.uniform1f(gl.getUniformLocation(allskyProg, 'uProjD'), baseProj.projD);
+        gl.uniform1f(gl.getUniformLocation(allskyProg, 'uProjMode'), baseProj.projModeId);
         gl.uniform1f(gl.getUniformLocation(allskyProg, 'uRa0'), baseProj.ra0Deg * DEG2RAD);
         gl.uniform1f(gl.getUniformLocation(allskyProg, 'uDec0'), baseProj.dec0Deg * DEG2RAD);
         gl.uniform1f(gl.getUniformLocation(allskyProg, 'uAlt0'), baseProj.alt0Deg * DEG2RAD);

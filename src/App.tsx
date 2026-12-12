@@ -9,7 +9,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  ChevronUp,
+  Clock3,
   Compass,
   Crosshair,
   Download,
@@ -133,6 +133,7 @@ import {
   ObservingSessionEntry,
   OpticsLabelDirection,
   OpticsSettings,
+  ProjectionMode,
   RulerMeasurement,
   RulerPoint,
   SavedObservingSite,
@@ -167,6 +168,7 @@ import {
   getLimitingMagnitude,
   getLSTDeg,
   horizontalToEquatorial,
+  isValidProjectionMode,
   parseUrlState,
   RAD2DEG,
   syncUrlState,
@@ -303,6 +305,7 @@ interface SavedAppPrefs {
   uiFontSizeStep?: number;
   sidebarsPinned?: boolean;
   coordSystem?: CoordSystem;
+  projection?: ProjectionMode;
   fsz?: number;
   flipH?: boolean;
   flipV?: boolean;
@@ -364,6 +367,7 @@ const DEFAULT_VIEW: ChartViewState = {
   flipH: false,
   flipV: false,
   coordSystem: 'horizontal',
+  projection: 'hybrid',
 };
 
 const DEFAULT_THEME: ThemeMode = 'dark';
@@ -381,6 +385,7 @@ const DEFAULT_LAYERS: LayerSettings = {
   showHorizon: true,
   showTerrain: true,
   showEcliptic: false,
+  showLunarOrbit: false,
   showCelestialPoles: false,
   showMilkyWay: false,
   showNebulaContours: false,
@@ -582,6 +587,9 @@ function loadSavedAppPrefs(): SavedAppPrefs {
         }
         if (parsed.coordSystem === 'horizontal' || parsed.coordSystem === 'equatorial') {
           res.coordSystem = parsed.coordSystem;
+        }
+        if (isValidProjectionMode(parsed.projection)) {
+          res.projection = parsed.projection;
         }
         if (typeof parsed.fsz === 'number' && Number.isFinite(parsed.fsz)) {
           res.fsz = Math.max(0.008, Math.min(180, parsed.fsz));
@@ -849,12 +857,15 @@ export default function App() {
     const flipV = params.has('flipV')
       ? initialUrl.view.flipV
       : initialAppPrefs.flipV ?? initialUrl.view.flipV;
+    const projection: ProjectionMode =
+      initialAppPrefs.projection ?? initialUrl.view.projection ?? 'hybrid';
 
     if (coordSystem === 'horizontal' && !initialUrl.hasExplicitCoords) {
       const center = getDefaultHorizontalCenter(initialObserver);
       return {
         ...initialUrl.view,
         coordSystem,
+        projection,
         fsz,
         flipH,
         flipV,
@@ -865,6 +876,7 @@ export default function App() {
     return {
       ...initialUrl.view,
       coordSystem,
+      projection,
       fsz,
       flipH,
       flipV,
@@ -1139,6 +1151,7 @@ export default function App() {
             showHorizon: false,
             showTerrain: false,
             showEcliptic: false,
+            showLunarOrbit: false,
             showCelestialPoles: false,
           }
         : {}),
@@ -1197,7 +1210,20 @@ export default function App() {
   const [solarTrails, setSolarTrails] = useState<Record<string, number>>({});
   const [leftOpen, setLeftOpen] = useState(false);
   const [rightOpen, setRightOpen] = useState(false);
-  const [timeBarOpen, setTimeBarOpen] = useState(false);
+  const [timeControlOpen, setTimeControlOpen] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('noxchart_time_control_open_v1') !== '0';
+    } catch {
+      return true;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem('noxchart_time_control_open_v1', timeControlOpen ? '1' : '0');
+    } catch {
+      // ignore storage errors
+    }
+  }, [timeControlOpen]);
   const [inspectorTab, setInspectorTab] = useState<
     'session' | 'challenge' | 'asterism' | 'log'
   >('session');
@@ -1283,18 +1309,12 @@ export default function App() {
   leftOpenRef.current = leftOpen;
   const rightOpenRef = useRef(rightOpen);
   rightOpenRef.current = rightOpen;
-  const timeBarOpenRef = useRef(timeBarOpen);
-  timeBarOpenRef.current = timeBarOpen;
   const [pinnedLeftTabVisible, setPinnedLeftTabVisible] = useState(false);
   const [pinnedRightTabVisible, setPinnedRightTabVisible] = useState(false);
-  const [bottomTabVisible, setBottomTabVisible] = useState(false);
   const pointerOnPinnedLeftTabRef = useRef(false);
   const pointerOnPinnedRightTabRef = useRef(false);
-  const pointerOnBottomTabRef = useRef(false);
   const pinnedLeftTabHideTimerRef = useRef<number | null>(null);
   const pinnedRightTabHideTimerRef = useRef<number | null>(null);
-  const bottomTabHideTimerRef = useRef<number | null>(null);
-  const bottomCollapseCooldownUntilRef = useRef<number>(0);
 
   const clearPinnedLeftTabHideTimer = useCallback(() => {
     if (pinnedLeftTabHideTimerRef.current !== null) {
@@ -1307,13 +1327,6 @@ export default function App() {
     if (pinnedRightTabHideTimerRef.current !== null) {
       window.clearTimeout(pinnedRightTabHideTimerRef.current);
       pinnedRightTabHideTimerRef.current = null;
-    }
-  }, []);
-
-  const clearBottomTabHideTimer = useCallback(() => {
-    if (bottomTabHideTimerRef.current !== null) {
-      window.clearTimeout(bottomTabHideTimerRef.current);
-      bottomTabHideTimerRef.current = null;
     }
   }, []);
 
@@ -1341,26 +1354,12 @@ export default function App() {
     [clearPinnedRightTabHideTimer]
   );
 
-  const scheduleBottomTabHide = useCallback(
-    (delayMs = 180) => {
-      clearBottomTabHideTimer();
-      bottomTabHideTimerRef.current = window.setTimeout(() => {
-        bottomTabHideTimerRef.current = null;
-        if (pointerOnBottomTabRef.current) return;
-        setBottomTabVisible(false);
-      }, delayMs);
-    },
-    [clearBottomTabHideTimer]
-  );
-
   const handleMainMouseMove = useCallback(
     (e: React.MouseEvent<HTMLElement>) => {
       const el = mainWorkspaceRef.current;
       if (!el) return;
       const rect = el.getBoundingClientRect();
       const x = e.clientX - rect.left;
-      const y = e.clientY - rect.top;
-      const distFromBottom = rect.height - y;
 
       if (sidebarsPinnedRef.current) {
         const nearLeft = !leftOpenRef.current && x >= 0 && x <= 72;
@@ -1381,38 +1380,22 @@ export default function App() {
           schedulePinnedRightTabHide(160);
         }
       }
-
-      if (!timeBarOpenRef.current) {
-        const inCollapseCooldown = Date.now() < bottomCollapseCooldownUntilRef.current;
-        const nearBottom =
-          !inCollapseCooldown && distFromBottom >= 0 && distFromBottom <= 72;
-        if (nearBottom || pointerOnBottomTabRef.current) {
-          clearBottomTabHideTimer();
-          setBottomTabVisible(true);
-        } else {
-          scheduleBottomTabHide(160);
-        }
-      }
     },
     [
       clearPinnedLeftTabHideTimer,
       clearPinnedRightTabHideTimer,
-      clearBottomTabHideTimer,
       schedulePinnedLeftTabHide,
       schedulePinnedRightTabHide,
-      scheduleBottomTabHide,
     ]
   );
 
   const handleMainMouseLeave = useCallback(() => {
-    pointerOnBottomTabRef.current = false;
-    scheduleBottomTabHide(140);
     if (!sidebarsPinnedRef.current) return;
     pointerOnPinnedLeftTabRef.current = false;
     pointerOnPinnedRightTabRef.current = false;
     schedulePinnedLeftTabHide(140);
     schedulePinnedRightTabHide(140);
-  }, [scheduleBottomTabHide, schedulePinnedLeftTabHide, schedulePinnedRightTabHide]);
+  }, [schedulePinnedLeftTabHide, schedulePinnedRightTabHide]);
 
   useEffect(() => {
     if (sidebarsPinned) {
@@ -3275,6 +3258,7 @@ export default function App() {
         uiFontSizeStep,
         sidebarsPinned,
         coordSystem: view.coordSystem,
+        projection: view.projection ?? 'hybrid',
         fsz: view.fsz,
         flipH: view.flipH,
         flipV: view.flipV,
@@ -3291,6 +3275,7 @@ export default function App() {
     uiFontSizeStep,
     sidebarsPinned,
     view.coordSystem,
+    view.projection,
     view.fsz,
     view.flipH,
     view.flipV,
@@ -7267,6 +7252,7 @@ export default function App() {
       showHorizon: false,
       showTerrain: false,
       showEcliptic: false,
+      showLunarOrbit: false,
       showCelestialPoles: false,
       showFieldStars: false,
       highlightSessionPlan: false,
@@ -9034,6 +9020,28 @@ export default function App() {
           </div>
           )}
 
+          {/* Time Control Panel Toggle (Clock icon right of Limiting Magnitude) */}
+          {headerToolbarVisibility.timeControl && (
+          <button
+            type="button"
+            onClick={() => setTimeControlOpen((prev) => !prev)}
+            title={
+              timeControlOpen
+                ? '시간 제어판 숨기기'
+                : '시간 제어판 표시'
+            }
+            aria-label="시간 제어판"
+            aria-pressed={timeControlOpen}
+            className={`h-8 w-8 rounded-lg border flex items-center justify-center transition-colors shrink-0 cursor-pointer ${
+              timeControlOpen
+                ? 'bg-[var(--ui-accent)] border-[var(--ui-accent)] text-[var(--ui-accent-contrast)] shadow-xs'
+                : 'bg-[var(--ui-bg-surface)] border-[var(--ui-border)] text-[var(--ui-text-muted)] hover:text-[var(--ui-text-primary)] hover:bg-[var(--ui-bg-hover)]'
+            }`}
+          >
+            <Clock3 className="w-4 h-4 shrink-0" />
+          </button>
+          )}
+
           {/* Temporary Hide Sky Layers — 7 Individual Category Icons */}
           {headerToolbarVisibility.layerQuickHide && (
           <div
@@ -9198,6 +9206,7 @@ export default function App() {
                     layers.showHorizon ||
                     layers.showTerrain ||
                     layers.showEcliptic ||
+                    layers.showLunarOrbit ||
                     layers.showCelestialPoles,
                   icon: <Grid3x3 className="w-3.5 h-3.5 shrink-0" />,
                 },
@@ -10889,76 +10898,15 @@ export default function App() {
               onPickNativeDirectory={dwarf.pickPhotoSaveDir}
             />
 
-            {/* Bottom Edge Pull-Handle Tab (hidden until cursor approaches bottom center; clicking opens TimeControlBar) */}
-            {!timeBarOpen && (
-              <button
-                type="button"
-                onClick={() => {
-                  clearBottomTabHideTimer();
-                  pointerOnBottomTabRef.current = false;
-                  setBottomTabVisible(false);
-                  setTimeBarOpen(true);
-                }}
-                onMouseEnter={() => {
-                  pointerOnBottomTabRef.current = true;
-                  clearBottomTabHideTimer();
-                  setBottomTabVisible(true);
-                }}
-                onMouseLeave={() => {
-                  pointerOnBottomTabRef.current = false;
-                  scheduleBottomTabHide(180);
-                }}
-                onFocus={() => {
-                  clearBottomTabHideTimer();
-                  setBottomTabVisible(true);
-                }}
-                onBlur={() => {
-                  if (!pointerOnBottomTabRef.current) {
-                    scheduleBottomTabHide(140);
-                  }
-                }}
-                title="시간 조절바 펼치기"
-                aria-label="시간 조절바 펼치기"
-                aria-expanded={false}
-                className={`no-print absolute z-30 bottom-0 left-1/2 -translate-x-1/2 h-5 w-16 border border-b-0 flex items-center justify-center transition-[translate,transform,opacity,background-color,box-shadow] duration-200 ease-out cursor-pointer bg-[var(--ui-accent)] text-[var(--ui-accent-contrast)] border-[var(--ui-border)] shadow-md ${
-                  bottomTabVisible
-                    ? 'opacity-100 hover:opacity-90 pointer-events-auto translate-y-0'
-                    : 'opacity-0 pointer-events-none translate-y-2 focus-visible:opacity-100 focus-visible:pointer-events-auto focus-visible:translate-y-0'
-                }`}
-                style={{
-                  borderTopLeftRadius: '6px',
-                  borderTopRightRadius: '6px',
-                }}
-              >
-                <ChevronUp className="w-3.5 h-3.5 stroke-[2.5]" />
-              </button>
+            {/* Bottom-Right Draggable Time Control Panel */}
+            {timeControlOpen && (
+              <TimeControlBar
+                theme={theme}
+                observer={observer}
+                onChangeObserver={handleChangeObserver}
+                rightDrawerOpen={rightOpen}
+              />
             )}
-          </div>
-          <div
-            className={`no-print shrink-0 grid transition-[grid-template-rows] duration-200 ease-out ${
-              timeBarOpen ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]'
-            }`}
-          >
-            <div className="overflow-hidden">
-              <div
-                className={`transition-transform duration-200 ease-out ${
-                  timeBarOpen ? 'translate-y-0' : 'translate-y-full pointer-events-none'
-                }`}
-              >
-                <TimeControlBar
-                  theme={theme}
-                  observer={observer}
-                  onChangeObserver={handleChangeObserver}
-                  onCollapse={() => {
-                    clearBottomTabHideTimer();
-                    bottomCollapseCooldownUntilRef.current = Date.now() + 450;
-                    pointerOnBottomTabRef.current = false;
-                    setBottomTabVisible(false);
-                    setTimeBarOpen(false);
-                  }}
-                />
-              </div>
-            </div>
           </div>
         </div>
 

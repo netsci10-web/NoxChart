@@ -16,6 +16,7 @@ import {
   FlipVertical2,
   Focus,
   FolderOpen,
+  Globe2,
   HardDrive,
   Image,
   Languages,
@@ -93,6 +94,8 @@ import {
   getDsoLimitingMagnitude,
   getLimitingMagnitude,
   getLSTDeg,
+  getProjectionModeInfo,
+  PROJECTION_MODES,
   RAD2DEG,
 } from '../utils/astronomy';
 import {
@@ -1596,6 +1599,93 @@ export function ControlSidebar({
                           {previewCon} · {previewStar} · {previewDso} · {previewDir}
                         </div>
                       </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
+            {/* 투영법 (Map Projection) */}
+            {(() => {
+              const activeProjection = view.projection ?? 'hybrid';
+              const activeProjInfo = getProjectionModeInfo(activeProjection);
+              const isOpen = isSectionOpen('settings_projection');
+              return (
+                <div
+                  id="layers-projection-section"
+                  className={`pt-2 border-t ${ui.divider} space-y-2`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => toggleSection('settings_projection')}
+                    aria-expanded={isOpen}
+                    className={`w-full font-semibold text-[11px] flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-md border whitespace-nowrap tracking-[-0.04em] text-left transition-colors cursor-pointer ${ui.textPrimary} ${sectionHeaderCls(
+                      isOpen
+                    )}`}
+                  >
+                    <span className="flex items-center gap-1.5 min-w-0">
+                      <ChevronDown
+                        className={`w-3.5 h-3.5 shrink-0 transition-transform duration-150 ${sectionChevronCls(
+                          isOpen
+                        )} ${isOpen ? '' : '-rotate-90'}`}
+                      />
+                      <Globe2 className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate">투영법</span>
+                    </span>
+                    <span className={`text-[9.5px] font-normal shrink-0 tracking-[-0.04em] ${ui.textMuted}`}>
+                      {activeProjInfo.shortLabel}
+                    </span>
+                  </button>
+
+                  {isOpen && (
+                    <div
+                      role="radiogroup"
+                      aria-label="천구 투영법 선택"
+                      className={`space-y-1 ${sectionBodyCls}`}
+                    >
+                      {PROJECTION_MODES.map((mode) => {
+                        const isSelected = activeProjection === mode.id;
+                        return (
+                          <button
+                            key={mode.id}
+                            type="button"
+                            role="radio"
+                            aria-checked={isSelected}
+                            title={mode.description}
+                            onClick={() =>
+                              onChangeView((p) => ({
+                                ...p,
+                                projection: mode.id,
+                              }))
+                            }
+                            className={`w-full flex items-start gap-2 px-2 py-1.5 rounded border text-left transition-colors cursor-pointer ${
+                              isSelected ? ui.buttonActive : ui.buttonIdle
+                            }`}
+                          >
+                            <span
+                              aria-hidden="true"
+                              className={`mt-1 w-2 h-2 rounded-full shrink-0 border transition-colors ${
+                                isSelected
+                                  ? 'bg-current border-current'
+                                  : 'bg-transparent border-current opacity-35'
+                              }`}
+                            />
+                            <span className="min-w-0 flex-1">
+                              <span className="flex items-center justify-between gap-1.5">
+                                <span className="text-[10.5px] font-semibold leading-tight tracking-[-0.03em] truncate">
+                                  {mode.label}
+                                </span>
+                                <span className="font-mono text-[9px] opacity-75 shrink-0">
+                                  {mode.code}
+                                </span>
+                              </span>
+                              <span className="block text-[9px] leading-snug opacity-75 mt-0.5 tracking-[-0.02em]">
+                                {mode.description}
+                              </span>
+                            </span>
+                          </button>
+                        );
+                      })}
                     </div>
                   )}
                 </div>
@@ -3669,62 +3759,70 @@ export function ControlSidebar({
                         </span>
                       </div>
 
-                      <div className="space-y-0.5">
-                        <div className="flex items-center justify-between text-[10px]">
-                          <span className={`whitespace-nowrap tracking-[-0.05em] ${ui.textMuted}`}>
-                            가로 줄 위치 (적경·방위 / 위에서)
-                          </span>
-                          <span className={`font-mono tabular-nums ${ui.textSecondary}`}>
-                            {labelYPct}%
-                          </span>
+                      <div className="grid grid-cols-2 gap-2">
+                        <div className="space-y-0.5 min-w-0">
+                          <div className="flex items-center justify-between gap-1 text-[10px]">
+                            <span
+                              title="가로 줄 위치 (적경·방위 / 위에서)"
+                              className={`whitespace-nowrap tracking-[-0.05em] truncate ${ui.textMuted}`}
+                            >
+                              가로줄 위치
+                            </span>
+                            <span className={`font-mono tabular-nums shrink-0 ${ui.textSecondary}`}>
+                              {labelYPct}%
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            min={5}
+                            max={95}
+                            step={1}
+                            disabled={!gridLabelsActive}
+                            value={labelYPct}
+                            onChange={(e) =>
+                              onChangeLayers((p) => ({
+                                ...p,
+                                gridLabelYPercent: Number(e.target.value),
+                              }))
+                            }
+                            aria-label="그리드 가로 숫자 줄 위치 (위에서 %)"
+                            className={`w-full h-1.5 [accent-color:var(--ui-accent)] ${
+                              gridLabelsActive ? 'cursor-pointer' : 'cursor-not-allowed'
+                            }`}
+                          />
                         </div>
-                        <input
-                          type="range"
-                          min={5}
-                          max={95}
-                          step={1}
-                          disabled={!gridLabelsActive}
-                          value={labelYPct}
-                          onChange={(e) =>
-                            onChangeLayers((p) => ({
-                              ...p,
-                              gridLabelYPercent: Number(e.target.value),
-                            }))
-                          }
-                          aria-label="그리드 가로 숫자 줄 위치 (위에서 %)"
-                          className={`w-full h-1.5 [accent-color:var(--ui-accent)] ${
-                            gridLabelsActive ? 'cursor-pointer' : 'cursor-not-allowed'
-                          }`}
-                        />
-                      </div>
 
-                      <div className="space-y-0.5">
-                        <div className="flex items-center justify-between text-[10px]">
-                          <span className={`whitespace-nowrap tracking-[-0.05em] ${ui.textMuted}`}>
-                            세로 줄 위치 (적위·고도 / 왼쪽에서)
-                          </span>
-                          <span className={`font-mono tabular-nums ${ui.textSecondary}`}>
-                            {labelXPct}%
-                          </span>
+                        <div className="space-y-0.5 min-w-0">
+                          <div className="flex items-center justify-between gap-1 text-[10px]">
+                            <span
+                              title="세로 줄 위치 (적위·고도 / 왼쪽에서)"
+                              className={`whitespace-nowrap tracking-[-0.05em] truncate ${ui.textMuted}`}
+                            >
+                              세로줄 위치
+                            </span>
+                            <span className={`font-mono tabular-nums shrink-0 ${ui.textSecondary}`}>
+                              {labelXPct}%
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            min={5}
+                            max={95}
+                            step={1}
+                            disabled={!gridLabelsActive}
+                            value={labelXPct}
+                            onChange={(e) =>
+                              onChangeLayers((p) => ({
+                                ...p,
+                                gridLabelXPercent: Number(e.target.value),
+                              }))
+                            }
+                            aria-label="그리드 세로 숫자 줄 위치 (왼쪽에서 %)"
+                            className={`w-full h-1.5 [accent-color:var(--ui-accent)] ${
+                              gridLabelsActive ? 'cursor-pointer' : 'cursor-not-allowed'
+                            }`}
+                          />
                         </div>
-                        <input
-                          type="range"
-                          min={5}
-                          max={95}
-                          step={1}
-                          disabled={!gridLabelsActive}
-                          value={labelXPct}
-                          onChange={(e) =>
-                            onChangeLayers((p) => ({
-                              ...p,
-                              gridLabelXPercent: Number(e.target.value),
-                            }))
-                          }
-                          aria-label="그리드 세로 숫자 줄 위치 (왼쪽에서 %)"
-                          className={`w-full h-1.5 [accent-color:var(--ui-accent)] ${
-                            gridLabelsActive ? 'cursor-pointer' : 'cursor-not-allowed'
-                          }`}
-                        />
                       </div>
                     </div>
 
@@ -3793,6 +3891,7 @@ export function ControlSidebar({
                 [
                   ['showHorizon', '관측지 지평선 및 방위'],
                   ['showEcliptic', '황도선 (Ecliptic)'],
+                  ['showLunarOrbit', '백도선 (Lunar Orbit)'],
                   ['showCelestialPoles', '천구의 북극·남극 십자 (NCP/SCP)'],
                 ] as [keyof LayerSettings, string][]
               ).map(([key, label]) => (

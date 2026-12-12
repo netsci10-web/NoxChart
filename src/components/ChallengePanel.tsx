@@ -853,69 +853,69 @@ export function ChallengePanel({
       </button>
 
       {settingsOpen && (
-        <div className={`pt-1.5 border-t space-y-2 ${settingsDividerTone}`}>
-          {/* 1. 챌린지 선 굵기 */}
-          <div className="space-y-1">
-            <div className="flex items-center justify-between gap-1 text-[10px]">
-              <span className={`font-medium whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
-                챌린지 선 굵기
-              </span>
-              <span className={`font-mono tabular-nums font-semibold ${ui.textPrimary}`}>
-                {challengeLineWidth.toFixed(1)}px
-              </span>
+        <div className={`pt-1.5 border-t ${settingsDividerTone}`}>
+          {/* 1·2·3. 챌린지 선 굵기 · 투명도 · 표시색 (한 줄 배치) */}
+          <div className="grid grid-cols-[1fr_1fr_auto] items-center gap-2">
+            <div className="min-w-0 space-y-1">
+              <div className="flex items-center justify-between gap-1 text-[10px]">
+                <span className={`font-medium whitespace-nowrap tracking-[-0.05em] truncate ${ui.textSecondary}`}>
+                  선 굵기
+                </span>
+                <span className={`font-mono tabular-nums font-semibold shrink-0 ${ui.textPrimary}`}>
+                  {challengeLineWidth.toFixed(1)}px
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0.3}
+                max={3.0}
+                step={0.1}
+                value={challengeLineWidth}
+                onChange={(e) => onChangeChallengeLineWidth(Number(e.target.value))}
+                aria-label="챌린지 노선 선 굵기"
+                className={`w-full h-1.5 cursor-pointer ${
+                  theme === 'red' ? 'accent-red-600' : 'accent-amber-500'
+                }`}
+              />
             </div>
-            <input
-              type="range"
-              min={0.3}
-              max={3.0}
-              step={0.1}
-              value={challengeLineWidth}
-              onChange={(e) => onChangeChallengeLineWidth(Number(e.target.value))}
-              aria-label="챌린지 노선 선 굵기"
-              className={`w-full h-1.5 cursor-pointer ${
-                theme === 'red' ? 'accent-red-600' : 'accent-amber-500'
-              }`}
-            />
-          </div>
 
-          {/* 2. 챌린지 투명도 */}
-          <div className="space-y-1">
-            <div className="flex items-center justify-between gap-1 text-[10px]">
-              <span className={`font-medium whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
-                챌린지 투명도
-              </span>
-              <span className={`font-mono tabular-nums font-semibold ${ui.textPrimary}`}>
-                {Math.round(challengeOpacity * 100)}%
-              </span>
+            <div className="min-w-0 space-y-1">
+              <div className="flex items-center justify-between gap-1 text-[10px]">
+                <span className={`font-medium whitespace-nowrap tracking-[-0.05em] truncate ${ui.textSecondary}`}>
+                  투명도
+                </span>
+                <span className={`font-mono tabular-nums font-semibold shrink-0 ${ui.textPrimary}`}>
+                  {Math.round(challengeOpacity * 100)}%
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0.05}
+                max={1}
+                step={0.05}
+                value={challengeOpacity}
+                onChange={(e) => onChangeChallengeOpacity(Number(e.target.value))}
+                aria-label="챌린지 성도 표시 투명도"
+                className={`w-full h-1.5 cursor-pointer ${
+                  theme === 'red' ? 'accent-red-600' : 'accent-amber-500'
+                }`}
+              />
             </div>
-            <input
-              type="range"
-              min={0.05}
-              max={1}
-              step={0.05}
-              value={challengeOpacity}
-              onChange={(e) => onChangeChallengeOpacity(Number(e.target.value))}
-              aria-label="챌린지 성도 표시 투명도"
-              className={`w-full h-1.5 cursor-pointer ${
-                theme === 'red' ? 'accent-red-600' : 'accent-amber-500'
-              }`}
-            />
-          </div>
 
-          {/* 3. 챌린지 성도 표시색 */}
-          <div className="flex items-center justify-between gap-1.5 pt-0.5">
-            <span className={`text-[10px] font-medium whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
-              표시색
-            </span>
-            <ColorCirclePopover
-              theme={theme}
-              targetName="챌린지 표시"
-              currentHex={challengeColor || ''}
-              defaultHex="#38BDF8"
-              resetLabel="코스별"
-              resetValue=""
-              onPick={onChangeChallengeColor}
-            />
+            <div className="shrink-0 flex flex-col items-center justify-between gap-1 pl-0.5">
+              <span className={`text-[10px] leading-tight font-medium whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
+                표시색
+              </span>
+              <ColorCirclePopover
+                theme={theme}
+                targetName="챌린지 표시"
+                currentHex={challengeColor || ''}
+                defaultHex="#38BDF8"
+                resetLabel="코스별"
+                resetValue=""
+                onPick={onChangeChallengeColor}
+              />
+            </div>
           </div>
         </div>
       )}

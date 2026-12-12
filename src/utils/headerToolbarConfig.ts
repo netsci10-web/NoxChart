@@ -5,6 +5,7 @@ export type HeaderToolbarItemId =
   | 'twilight'
   | 'cardinal'
   | 'magLimit'
+  | 'timeControl'
   | 'layerQuickHide'
   | 'fovRings'
   | 'infoWindowToggle'
@@ -35,6 +36,7 @@ export const HEADER_TOOLBAR_ITEMS: HeaderToolbarItemMeta[] = [
   { id: 'twilight', label: '박명·대기 소광', group: 'sky' },
   { id: 'cardinal', label: '방위 바로가기 (동서남북)', group: 'sky' },
   { id: 'magLimit', label: '한계등급 슬라이더', group: 'sky' },
+  { id: 'timeControl', label: '시간 제어판 토글', group: 'sky' },
   { id: 'layerQuickHide', label: '레이어 일시 숨김 (7종)', group: 'sky' },
   { id: 'fovRings', label: '광학계 시야링', group: 'sky' },
   { id: 'infoWindowToggle', label: '천체정보 창 토글', group: 'tools' },
@@ -58,6 +60,7 @@ export const DEFAULT_HEADER_TOOLBAR_VISIBILITY: HeaderToolbarVisibility = {
   twilight: true,
   cardinal: true,
   magLimit: true,
+  timeControl: true,
   layerQuickHide: true,
   fovRings: true,
   infoWindowToggle: true,

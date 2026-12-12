@@ -401,7 +401,8 @@ export function renderClassicalConstellationArtLayer(
       proj.scale *
         projectRadialFactor(
           Math.min(Math.PI * 0.48, art.boundRadiusRad * Math.max(1, align.scale)),
-          proj.projD
+          proj.projD,
+          proj.projection
         ) +
       110;
     if (

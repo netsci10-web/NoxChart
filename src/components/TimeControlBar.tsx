@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
 import {
-  ChevronDown,
   ChevronsLeft,
   ChevronsRight,
+  GripVertical,
   Minus,
   Pause,
   Play,
@@ -10,6 +10,8 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import { ObserverConfig, ThemeMode } from '../types/astronomy';
+import { useDraggablePanel } from '../hooks/useDraggablePanel';
+import { getUiTheme } from '../utils/themeClasses';
 
 type TimeUnit = 'year' | 'month' | 'day' | 'hour' | 'minute' | 'second';
 
@@ -82,16 +84,18 @@ interface TimeControlBarProps {
   theme: ThemeMode;
   observer: ObserverConfig;
   onChangeObserver: (updater: (prev: ObserverConfig) => ObserverConfig) => void;
-  onCollapse?: () => void;
+  rightDrawerOpen?: boolean;
 }
 
 export function TimeControlBar({
   theme,
   observer,
   onChangeObserver,
-  onCollapse,
+  rightDrawerOpen = false,
 }: TimeControlBarProps) {
   const [selectedUnit, setSelectedUnit] = useState<TimeUnit>('hour');
+  const drag = useDraggablePanel('time-control-panel');
+  const ui = getUiTheme(theme);
 
   const displayMs = observer.timestampMs;
 
@@ -171,9 +175,6 @@ export function TimeControlBar({
     });
   };
 
-  const barCls =
-    'bg-[var(--ui-bg-main)] border-[var(--ui-border)] text-[var(--ui-text-primary)]';
-
   const clockSegmentIdleCls =
     'text-[var(--ui-accent-text)] border-transparent hover:bg-[var(--ui-bg-hover)] hover:border-[var(--ui-border)]';
 
@@ -212,28 +213,23 @@ export function TimeControlBar({
 
   const activeUnitLabel = TIME_UNIT_LABELS[selectedUnit];
 
-  const collapseBtnCls =
-    'bg-[var(--ui-accent)] hover:opacity-90 text-[var(--ui-accent-contrast)] border-[var(--ui-border)] shadow-xs';
-
   return (
     <div
-      className={`no-print shrink-0 border-t px-3 pt-1.5 flex flex-col items-center justify-center gap-1.5 select-none ${barCls}`}
-      style={{ paddingBottom: 'max(6px, env(safe-area-inset-bottom, 0px))' }}
+      ref={drag.panelRef}
+      {...drag.handleProps}
+      onWheel={(e) => e.stopPropagation()}
+      title={drag.handleTitle}
+      role="region"
+      aria-label="시간 제어판"
+      className={`no-print absolute z-20 bottom-3 border px-2.5 py-2 rounded-lg shadow-xl backdrop-blur-md transition-[right] duration-200 ease-out flex flex-col items-center justify-center gap-1.5 select-none max-w-[calc(100%-24px)] ${ui.hudOverlay}`}
+      style={{
+        right: rightDrawerOpen ? '304px' : '12px',
+        ...drag.handleProps.style,
+        ...drag.transformStyle,
+      }}
     >
-      {/* Row 1 (Top): [v] [-] [YYYY년 MM월 DD일  HH시 MM분 SS초] [+] */}
+      {/* Row 1 (Top): [-] [YYYY년 MM월 DD일  HH시 MM분 SS초] [+] */}
       <div className="flex items-center justify-center gap-1.5 max-w-full shrink-0">
-        {onCollapse && (
-          <button
-            type="button"
-            onClick={onCollapse}
-            title="시간 조절바 아래로 숨기기"
-            aria-label="시간 조절바 숨기기"
-            aria-expanded={true}
-            className={`h-7 w-7 mr-2.5 rounded-md border flex items-center justify-center transition-colors shrink-0 cursor-pointer ${collapseBtnCls}`}
-          >
-            <ChevronDown className="w-4 h-4 stroke-[2.5]" />
-          </button>
-        )}
         <button
           type="button"
           onClick={() => stepSelectedUnit(-1)}
@@ -305,8 +301,12 @@ export function TimeControlBar({
         </button>
       </div>
 
-      {/* Row 2 (Bottom): Compact Fixed Max-Width Speed Readout + Playback/Acceleration Capsule [<<] [▶/⏸] [↺] [>>] */}
+      {/* Row 2 (Bottom): Drag grip + Compact Fixed Max-Width Speed Readout + Playback/Acceleration Capsule [<<] [▶/⏸] [↺] [>>] */}
       <div className="flex items-center justify-center gap-1.5 max-w-full shrink-0">
+        <GripVertical
+          className="w-3.5 h-3.5 shrink-0 opacity-45"
+          aria-hidden="true"
+        />
         {/* Fixed max-width box sized for widest value (-x2592000(30일)) so layout never shifts */}
         <div
           title="현재 시간 가감속 배율 (<< / >> 버튼으로 조절)"

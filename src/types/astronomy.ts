@@ -13,6 +13,15 @@ export type UiThemePresetId =
 
 export type CoordSystem = 'equatorial' | 'horizontal';
 
+export type ProjectionMode =
+  | 'hybrid'
+  | 'lambert-aea'
+  | 'azimuthal-equidistant'
+  | 'orthographic'
+  | 'equirectangular'
+  | 'stereographic'
+  | 'gnomonic';
+
 export type ConstellationLineStyle = 'modern' | 'traditional';
 
 export type DsoType = 'GX' | 'OC' | 'GC' | 'DN' | 'DARK' | 'PN' | 'SNR' | 'AST';
@@ -106,6 +115,7 @@ export interface ChartViewState {
   flipH: boolean; // Mirror left-right (star diagonal)
   flipV: boolean; // Flip top-bottom (Newtonian reflector)
   coordSystem: CoordSystem; // 'equatorial' (RA/Dec North-up) | 'horizontal' (Alt/Az Zenith-up)
+  projection?: ProjectionMode; // Map projection (defaults to 'hybrid')
 }
 
 export interface DoubleStarPair {
@@ -158,6 +168,7 @@ export interface LayerSettings {
   showHorizon: boolean;
   showTerrain: boolean;
   showEcliptic: boolean;
+  showLunarOrbit: boolean;
   showCelestialPoles: boolean;
   showMilkyWay: boolean;
   showNebulaContours: boolean;

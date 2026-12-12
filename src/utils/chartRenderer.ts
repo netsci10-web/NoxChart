@@ -65,12 +65,15 @@ import {
   findStarHopGuides,
   formatAngularDistanceDMS,
   formatCardinalLabel,
+  getAzimuthalScaleFactor,
+  getCachedUnitVectors,
   getCompassDirection,
   getDsoLimitingMagnitude,
   getHorizonSensorScreenAngleDeg,
   getLimitingMagnitude,
   getLSTDeg,
   getPixelsPerDeg,
+  getProjectionMaxRho,
   getStarRadiusPogson,
   getStereographicRadiusPx,
   horizontalToEquatorial,
@@ -79,10 +82,10 @@ import {
   projectRadialFactor,
   projectStereographic,
   projectUnitVector,
-  getCachedUnitVectors,
   projectStereographicRaw,
   ProjectionParams,
   RAD2DEG,
+  unprojectNormalizedToBasis,
   unprojectRadialAngle,
 } from './astronomy';
 import {
@@ -152,6 +155,7 @@ export interface ThemePalette {
   horizonStroke: string;
   horizonText: string;
   eclipticStroke: string;
+  lunarOrbitStroke: string;
   constellationLine: string;
   constellationBoundary: string;
   constellationName: string;
@@ -200,6 +204,7 @@ export function getThemePalette(theme: ThemeMode): ThemePalette {
       horizonStroke: '#DC2626',
       horizonText: '#B91C1C',
       eclipticStroke: 'rgba(180, 83, 9, 0.85)',
+      lunarOrbitStroke: 'rgba(71, 85, 105, 0.82)',
       constellationLine: 'rgb(30, 58, 138)',
       constellationBoundary: 'rgb(71, 85, 105)',
       constellationName: 'rgb(15, 23, 42)',
@@ -254,6 +259,7 @@ export function getThemePalette(theme: ThemeMode): ThemePalette {
       horizonStroke: 'rgba(239, 68, 68, 0.72)',
       horizonText: '#F87171',
       eclipticStroke: 'rgba(248, 113, 113, 0.78)',
+      lunarOrbitStroke: 'rgba(220, 38, 38, 0.72)',
       constellationLine: 'rgb(220, 38, 38)',
       constellationBoundary: 'rgb(185, 28, 28)',
       constellationName: 'rgb(255, 107, 107)',
@@ -308,6 +314,7 @@ export function getThemePalette(theme: ThemeMode): ThemePalette {
     horizonStroke: 'rgba(245, 158, 11, 0.65)',
     horizonText: '#F59E0B',
     eclipticStroke: 'rgba(251, 191, 36, 0.78)',
+    lunarOrbitStroke: 'rgba(226, 232, 240, 0.82)',
     constellationLine: 'rgb(100, 149, 237)',
     constellationBoundary: 'rgb(148, 163, 184)',
     constellationName: 'rgb(226, 232, 240)',
@@ -443,7 +450,14 @@ function drawMilkyWayContours(
   const cx = Math.cos(dec0Rad) * Math.cos(ra0Rad);
   const cy = Math.cos(dec0Rad) * Math.sin(ra0Rad);
   const cz = Math.sin(dec0Rad);
-  const minDot = -0.12;
+  const minDot =
+    proj.projection === 'orthographic'
+      ? 0.02
+      : proj.projection === 'gnomonic'
+        ? 0.08
+        : proj.projection === 'equirectangular'
+          ? -1.01
+          : Math.max(-0.12, -proj.projD + 0.08);
 
   for (const layer of layers) {
     for (const poly of layer.polys) {
@@ -795,25 +809,100 @@ function drawTerrainSilhouette(
   const dirX = isHoriz ? (proj.flipH ? -1 : 1) : proj.flipH ? 1 : -1;
   const dirY = proj.flipV ? 1 : -1;
   const projD = proj.projD;
+  const projMode = proj.projection;
 
-  // Clip disk strictly encloses the entire viewport with generous margin
-  const rClip = Math.hypot(width, height) * 1.5 + 120;
+  // Cylindrical Equirectangular ground mask
+  if (projMode === 'equirectangular') {
+    if (isHoriz) {
+      // Exact horizontal half-plane below Alt = 0° (clipped to valid cylindrical bounds)
+      const alt0Rad = proj.alt0Deg * DEG2RAD;
+      const vHor = -alt0Rad * proj.scale * dirY;
+      const vSouthPole = (-Math.PI * 0.5 - alt0Rad) * proj.scale * dirY;
+      const vTop = Math.min(vHor, vSouthPole);
+      const vBot = Math.max(vHor, vSouthPole);
+      const halfSpanU = Math.PI * proj.scale;
+      ctx.save();
+      ctx.translate(halfW, halfH);
+      if (hasRot) ctx.rotate(proj.rotationDeg * DEG2RAD);
+      ctx.fillStyle = grad;
+      ctx.fillRect(-halfSpanU, vTop, halfSpanU * 2, vBot - vTop);
+      ctx.strokeStyle = horizonEdgeStroke;
+      ctx.lineWidth = 1.25;
+      ctx.beginPath();
+      ctx.moveTo(-halfSpanU, vHor);
+      ctx.lineTo(halfSpanU, vHor);
+      ctx.stroke();
+      ctx.restore();
+      return;
+    }
+
+    // Equatorial Equirectangular: sample exact horizon curve across Az = 0..360° and fill Alt < 0°
+    const gw = Math.max(80, Math.min(180, Math.round(width / 6)));
+    const gh = Math.max(54, Math.min(130, Math.round(height / 6)));
+    const buf = getAltGradientBuffer(gw, gh);
+    if (buf) {
+      const stepX = width / gw;
+      const stepY = height / gh;
+      const data = buf.imageData.data;
+      const fillRgb =
+        theme === 'white' ? [216, 224, 232, 232] : theme === 'red' ? [20, 3, 3, 238] : [13, 21, 36, 236];
+      let idx = 0;
+      for (let iy = 0; iy < gh; iy++) {
+        const dy = (iy + 0.5) * stepY - halfH;
+        for (let ix = 0; ix < gw; ix++) {
+          const dx = (ix + 0.5) * stepX - halfW;
+          const u = hasRot ? dx * cosRot + dy * sinRot : dx;
+          const v = hasRot ? -dx * sinRot + dy * cosRot : dy;
+          const basis = unprojectNormalizedToBasis(u * invScaleX, v * invScaleY, proj);
+          const sinAlt = basis ? basis.vz * zF + basis.vx * zE + basis.vy * zN : 1;
+          if (sinAlt < 0) {
+            data[idx++] = fillRgb[0];
+            data[idx++] = fillRgb[1];
+            data[idx++] = fillRgb[2];
+            data[idx++] = fillRgb[3];
+          } else {
+            data[idx++] = 0;
+            data[idx++] = 0;
+            data[idx++] = 0;
+            data[idx++] = 0;
+          }
+        }
+      }
+      buf.gctx.putImageData(buf.imageData, 0, 0);
+      ctx.save();
+      ctx.imageSmoothingEnabled = true;
+      ctx.drawImage(buf.canvas, 0, 0, width, height);
+      ctx.restore();
+    }
+    return;
+  }
+
+  // Clip disk encloses the viewport (bounded by finite projection disk when applicable)
+  const maxRho = getProjectionMaxRho(projMode);
+  const rawClip = Math.hypot(width, height) * 1.5 + 120;
+  const rClip = Number.isFinite(maxRho) ? Math.min(rawClip, maxRho * proj.scale * 0.999) : rawClip;
   const rhoClip = rClip / proj.scale;
-  const cClip = unprojectRadialAngle(rhoClip, projD);
+  const cClip = unprojectRadialAngle(rhoClip, projD, projMode);
 
   // Case A: Horizon (Alt = 0°) does not enter the clip disk at all
   if (cClip <= absAlt0 + 1e-6) {
     if (zF < 0) {
       ctx.save();
       ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, width, height);
+      if (Number.isFinite(maxRho)) {
+        ctx.beginPath();
+        ctx.arc(halfW, halfH, rClip, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.fillRect(0, 0, width, height);
+      }
       ctx.restore();
     }
     return;
   }
 
   const projectBasisPoint = (xS: number, yS: number, zS: number) => {
-    const k = (1 + projD) / (projD + zS);
+    const k = getAzimuthalScaleFactor(zS, projMode, projD, -1.0) ?? 1;
     const u = k * xS * proj.scale * dirX;
     const v = k * yS * proj.scale * dirY;
     return {
@@ -829,10 +918,14 @@ function drawTerrainSilhouette(
 
     if (hLen < 1e-7) {
       // Looking directly at Zenith or Nadir: horizon is an exact circle centered on screen
-      const rPx = proj.scale * projectRadialFactor(Math.PI * 0.5, projD);
+      const rPx = proj.scale * projectRadialFactor(Math.PI * 0.5, projD, projMode);
       ctx.beginPath();
       if (zF > 0) {
-        ctx.rect(-10, -10, width + 20, height + 20);
+        if (Number.isFinite(maxRho)) {
+          ctx.arc(halfW, halfH, rClip, 0, Math.PI * 2);
+        } else {
+          ctx.rect(-10, -10, width + 20, height + 20);
+        }
         ctx.moveTo(halfW + rPx, halfH);
         ctx.arc(halfW, halfH, rPx, 0, Math.PI * 2);
         ctx.fill('evenodd');
@@ -875,7 +968,11 @@ function drawTerrainSilhouette(
     ctx.beginPath();
     if (zF > 0) {
       // Sky is inside the closed horizon loop; ground is outside
-      ctx.rect(-10, -10, width + 20, height + 20);
+      if (Number.isFinite(maxRho)) {
+        ctx.arc(halfW, halfH, rClip, 0, Math.PI * 2);
+      } else {
+        ctx.rect(-10, -10, width + 20, height + 20);
+      }
       ctx.moveTo(pts[0].x, pts[0].y);
       for (let i = 1; i < pts.length; i++) {
         ctx.lineTo(pts[i].x, pts[i].y);
@@ -941,24 +1038,17 @@ function drawTerrainSilhouette(
   const twoPi = Math.PI * 2;
   const deltaCW = (((phiStart - phiEnd) % twoPi) + twoPi) % twoPi;
   const phiMidCW = phiEnd + deltaCW * 0.5;
-  const midX = halfW + rClip * Math.cos(phiMidCW);
-  const midY = halfH + rClip * Math.sin(phiMidCW);
+  const midX = halfW + rClip * 0.98 * Math.cos(phiMidCW);
+  const midY = halfH + rClip * 0.98 * Math.sin(phiMidCW);
 
-  const aProj = 1 + projD;
-  const invAProj2 = 1 / (aProj * aProj);
-  const oneMinusD2 = 1 - projD * projD;
   const dx = midX - halfW;
   const dy = midY - halfH;
   const u = hasRot ? dx * cosRot + dy * sinRot : dx;
   const v = hasRot ? -dx * sinRot + dy * cosRot : dy;
-  const px = u * invScaleX;
-  const py = v * invScaleY;
-  const s = (px * px + py * py) * invAProj2;
-  const root = Math.sqrt(1 + s * oneMinusD2);
-  const invOnePlusS = 1 / (1 + s);
-  const vz = (root - s * projD) * invOnePlusS;
-  const kxy = ((projD + root) * invOnePlusS) / aProj;
-  const sinAltMidCW = vz * zF + px * kxy * zE + py * kxy * zN;
+  const midBasis = unprojectNormalizedToBasis(u * invScaleX, v * invScaleY, proj);
+  const sinAltMidCW = midBasis
+    ? midBasis.vz * zF + midBasis.vx * zE + midBasis.vy * zN
+    : 0;
   const anticlockwise = sinAltMidCW >= 0;
 
   ctx.save();
@@ -1111,10 +1201,6 @@ function drawAtmosphericExtinctionBand(
   const data = buf.imageData.data;
   const isWhite = theme === 'white';
   const isRed = theme === 'red';
-  const projD = proj.projD;
-  const aProj = 1 + projD;
-  const invAProj2 = 1 / (aProj * aProj);
-  const oneMinusD2 = 1 - projD * projD;
   let idx = 0;
 
   for (let iy = 0; iy < gh; iy++) {
@@ -1124,14 +1210,15 @@ function drawAtmosphericExtinctionBand(
       const dx = (ix + 0.5) * stepX - halfW;
       const u = hasRot ? dx * cosRot + dy * sinRot : dx;
       const v = hasRot ? -dx * sinRot + dy * cosRot : dy;
-      const px = u * invScaleX;
-      const py = v * invScaleY;
-      const s = (px * px + py * py) * invAProj2;
-      const root = Math.sqrt(1 + s * oneMinusD2);
-      const invOnePlusS = 1 / (1 + s);
-      const vz = (root - s * projD) * invOnePlusS;
-      const kxy = ((projD + root) * invOnePlusS) / aProj;
-      const sinAlt = vz * zF + px * kxy * zE + py * kxy * zN;
+      const basis = unprojectNormalizedToBasis(u * invScaleX, v * invScaleY, proj);
+      if (!basis) {
+        data[idx++] = 0;
+        data[idx++] = 0;
+        data[idx++] = 0;
+        data[idx++] = 0;
+        continue;
+      }
+      const sinAlt = basis.vz * zF + basis.vx * zE + basis.vy * zN;
 
       if (sinAlt <= -0.09) {
         data[idx++] = 0;
@@ -1237,10 +1324,6 @@ function drawBortleLightDome(
   const warmB = isRed ? 14 : 84 + 4 * bNorm;
 
   const data = buf.imageData.data;
-  const projD = proj.projD;
-  const aProj = 1 + projD;
-  const invAProj2 = 1 / (aProj * aProj);
-  const oneMinusD2 = 1 - projD * projD;
   let idx = 0;
 
   for (let iy = 0; iy < gh; iy++) {
@@ -1250,14 +1333,15 @@ function drawBortleLightDome(
       const dx = (ix + 0.5) * stepX - halfW;
       const u = hasRot ? dx * cosRot + dy * sinRot : dx;
       const v = hasRot ? -dx * sinRot + dy * cosRot : dy;
-      const px = u * invScaleX;
-      const py = v * invScaleY;
-      const s = (px * px + py * py) * invAProj2;
-      const root = Math.sqrt(1 + s * oneMinusD2);
-      const invOnePlusS = 1 / (1 + s);
-      const vz = (root - s * projD) * invOnePlusS;
-      const kxy = ((projD + root) * invOnePlusS) / aProj;
-      const sinAlt = vz * zF + px * kxy * zE + py * kxy * zN;
+      const basis = unprojectNormalizedToBasis(u * invScaleX, v * invScaleY, proj);
+      if (!basis) {
+        data[idx++] = 0;
+        data[idx++] = 0;
+        data[idx++] = 0;
+        data[idx++] = 0;
+        continue;
+      }
+      const sinAlt = basis.vz * zF + basis.vx * zE + basis.vy * zN;
 
       // Gentle Gaussian roll-off below Alt = 0° so there is no hard cut when ground mask is off
       const horizonMask =
@@ -1479,10 +1563,6 @@ function drawDayNightTwilightSky(
   const globalAlphaScale = maxThemeAlpha * Math.max(0.25, Math.min(1.0, hipsOpacityScale));
 
   const data = buf.imageData.data;
-  const projD = proj.projD;
-  const aProj = 1 + projD;
-  const invAProj2 = 1 / (aProj * aProj);
-  const oneMinusD2 = 1 - projD * projD;
   let idx = 0;
 
   for (let iy = 0; iy < gh; iy++) {
@@ -1492,15 +1572,15 @@ function drawDayNightTwilightSky(
       const dx = (ix + 0.5) * stepX - halfW;
       const u = hasRot ? dx * cosRot + dy * sinRot : dx;
       const v = hasRot ? -dx * sinRot + dy * cosRot : dy;
-      const px = u * invScaleX;
-      const py = v * invScaleY;
-      const s = (px * px + py * py) * invAProj2;
-      const root = Math.sqrt(1 + s * oneMinusD2);
-      const invOnePlusS = 1 / (1 + s);
-      const vz = (root - s * projD) * invOnePlusS;
-      const kxy = ((projD + root) * invOnePlusS) / aProj;
-      const vx = px * kxy;
-      const vy = py * kxy;
+      const basis = unprojectNormalizedToBasis(u * invScaleX, v * invScaleY, proj);
+      if (!basis) {
+        data[idx++] = 0;
+        data[idx++] = 0;
+        data[idx++] = 0;
+        data[idx++] = 0;
+        continue;
+      }
+      const { vx, vy, vz } = basis;
 
       const sinAlt = vz * zF + vx * zE + vy * zN;
       if (sinAlt <= -0.14) {
@@ -1706,7 +1786,7 @@ function drawOpticalReticles(
   }
 
   const stereoRadiusPx = (diameterDeg: number) =>
-    proj.scale * projectRadialFactor((diameterDeg * DEG2RAD) / 2, proj.projD);
+    proj.scale * projectRadialFactor((diameterDeg * DEG2RAD) / 2, proj.projD, proj.projection);
 
   const reticleLineWidth = Math.max(0.5, Math.min(6.0, optics.reticleLineWidth ?? 1.4));
   const reticleOpacity = Math.max(0.1, Math.min(1.0, optics.reticleOpacity ?? 0.85));
@@ -2329,7 +2409,7 @@ function renderStarChartPass(
   const isInnerClip = Boolean(passOptions?.isInnerClip);
   const isSensorPhoto = Boolean(passOptions?.sensorPhotoMode);
 
-  const pxPerDeg = getPixelsPerDeg(view.fsz, width, height);
+  const pxPerDeg = getPixelsPerDeg(view.fsz, width, height, proj.projection);
   const bortleActive = Boolean(observer.bortleEnabled) && !isSensorPhoto;
   const bortleClass = clampBortleClass(observer.bortleClass ?? 4);
   const bortleInfo = getBortleInfo(bortleClass);
@@ -2366,8 +2446,17 @@ function renderStarChartPass(
   const cosObsLat = Math.cos(observer.lat * DEG2RAD);
 
   // 1. Background Fill (Transparent when HiPS survey is active behind canvas)
-  const halfSkyRadius = (Math.min(width, height) / 2) / Math.tan((view.fsz / 4) * DEG2RAD);
-  const applySkyCircleClip = !isInnerClip && view.fsz >= 145;
+  const finiteMaxRho = getProjectionMaxRho(proj.projection);
+  const halfSkyRadius = Number.isFinite(finiteMaxRho)
+    ? finiteMaxRho * proj.scale
+    : proj.scale * projectRadialFactor(Math.PI * 0.5, proj.projD, proj.projection);
+  const applySkyCircleClip =
+    !isInnerClip &&
+    proj.projection !== 'equirectangular' &&
+    proj.projection !== 'gnomonic' &&
+    (Number.isFinite(finiteMaxRho)
+      ? halfSkyRadius < Math.hypot(width, height) * 0.62
+      : view.fsz >= 145);
   if (hipsVisible) {
     ctx.clearRect(0, 0, width, height);
     if (applySkyCircleClip) {
@@ -2776,6 +2865,53 @@ function renderStarChartPass(
       const decDeg = Math.asin(sinDec) * RAD2DEG;
       const raDeg =
         ((Math.atan2(Math.cos(eps) * Math.sin(lRad), Math.cos(lRad)) * RAD2DEG) + 360) % 360;
+      pts.push({ raDeg, decDeg });
+    }
+    drawProjectedCurve(ctx, pts, proj, true);
+    ctx.restore();
+  }
+
+  // 4b. Lunar Orbit Curve (백도선: epoch-accurate ascending node Ω & inclination 5.1454°)
+  if (layers.showLunarOrbit) {
+    ctx.save();
+    ctx.strokeStyle = palette.lunarOrbitStroke;
+    ctx.lineWidth = 1.4;
+    ctx.setLineDash([4, 4]);
+    const jd = observer.timestampMs / 86400000 + 2440587.5;
+    const T = (jd - 2451545.0) / 36525.0;
+    const eps = (23.4392911 - 0.0130042 * T) * DEG2RAD;
+    const cosEps = Math.cos(eps);
+    const sinEps = Math.sin(eps);
+    const omegaDeg =
+      ((125.0445479 -
+        1934.1362891 * T +
+        0.0020754 * T * T +
+        (T * T * T) / 467441 -
+        (T * T * T * T) / 60616000) %
+        360 +
+        360) %
+      360;
+    const omegaRad = omegaDeg * DEG2RAD;
+    const cosOm = Math.cos(omegaRad);
+    const sinOm = Math.sin(omegaRad);
+    const incRad = 5.1453964 * DEG2RAD;
+    const cosInc = Math.cos(incRad);
+    const sinInc = Math.sin(incRad);
+
+    const pts: { raDeg: number; decDeg: number }[] = [];
+    for (let u = 0; u <= 360; u += 2) {
+      const uRad = u * DEG2RAD;
+      const cosU = Math.cos(uRad);
+      const sinU = Math.sin(uRad);
+      const xEc = cosOm * cosU - sinOm * sinU * cosInc;
+      const yEc = sinOm * cosU + cosOm * sinU * cosInc;
+      const zEc = sinU * sinInc;
+
+      const xEq = xEc;
+      const yEq = yEc * cosEps - zEc * sinEps;
+      const zEq = yEc * sinEps + zEc * cosEps;
+      const decDeg = Math.asin(Math.max(-1, Math.min(1, zEq))) * RAD2DEG;
+      const raDeg = ((Math.atan2(yEq, xEq) * RAD2DEG) + 360) % 360;
       pts.push({ raDeg, decDeg });
     }
     drawProjectedCurve(ctx, pts, proj, true);
@@ -4989,7 +5125,7 @@ function renderStarChartPass(
         kmRad > 0 ? Math.asin(Math.min(0.99, kmRad / distKm)) * RAD2DEG : 0;
       const trueRadiusPx =
         trueRadiusDeg > 0
-          ? proj.scale * projectRadialFactor(trueRadiusDeg * DEG2RAD, proj.projD)
+          ? proj.scale * projectRadialFactor(trueRadiusDeg * DEG2RAD, proj.projD, proj.projection)
           : 0;
 
       const minIconR =
@@ -5987,11 +6123,11 @@ function renderStarChartPass(
         const wPx =
           2 *
           proj.scale *
-          projectRadialFactor((optics.sensorWidthDeg * scaleW * DEG2RAD) / 2, proj.projD);
+          projectRadialFactor((optics.sensorWidthDeg * scaleW * DEG2RAD) / 2, proj.projD, proj.projection);
         const hPx =
           2 *
           proj.scale *
-          projectRadialFactor((optics.sensorHeightDeg * scaleH * DEG2RAD) / 2, proj.projD);
+          projectRadialFactor((optics.sensorHeightDeg * scaleH * DEG2RAD) / 2, proj.projD, proj.projection);
         if (wPx >= 20 && hPx >= 20) {
           const left = width / 2 - wPx / 2;
           const top = height / 2 - hPx / 2;
@@ -7670,6 +7806,21 @@ function renderStarChartPass(
     ctx.arc(width / 2, height / 2, halfSkyRadius, 0, Math.PI * 2);
     ctx.stroke();
     ctx.restore();
+  } else if (!isInnerClip && proj.projection === 'equirectangular') {
+    const lat0Rad = (view.coordSystem === 'horizontal' ? proj.alt0Deg : proj.dec0Deg) * DEG2RAD;
+    const dirY = proj.flipV ? 1 : -1;
+    const halfSpanU = Math.PI * proj.scale;
+    const vNorth = (Math.PI * 0.5 - lat0Rad) * proj.scale * dirY;
+    const vSouth = (-Math.PI * 0.5 - lat0Rad) * proj.scale * dirY;
+    const rTop = Math.min(vNorth, vSouth);
+    const rH = Math.abs(vNorth - vSouth);
+    ctx.save();
+    ctx.translate(width / 2, height / 2);
+    if (proj.rotationDeg !== 0) ctx.rotate(proj.rotationDeg * DEG2RAD);
+    ctx.strokeStyle = palette.gridEq;
+    ctx.lineWidth = 1.25;
+    ctx.strokeRect(-halfSpanU, rTop, halfSpanU * 2, rH);
+    ctx.restore();
   }
 
   return {
@@ -8972,7 +9123,7 @@ export function renderStarChart(
   const finderTransformActive = finderFlipH || finderFlipV;
   const finderRadiusPx =
     allowOpticalSplit && optics.showFinder7x50
-      ? getStereographicRadiusPx(finderFov, view.fsz, width, height)
+      ? getStereographicRadiusPx(finderFov, view.fsz, width, height, view.projection)
       : 0;
 
   const epFlipH = allowOpticalSplit && optics.showEyepiece && Boolean(optics.eyepieceFlipH);
@@ -8985,7 +9136,7 @@ export function renderStarChart(
   const epTransformActive = epFlipH || epFlipV || epRotActive;
   const epRadiusPx =
     allowOpticalSplit && optics.showEyepiece
-      ? getStereographicRadiusPx(optics.eyepieceFovDeg, view.fsz, width, height)
+      ? getStereographicRadiusPx(optics.eyepieceFovDeg, view.fsz, width, height, view.projection)
       : 0;
 
   // Full-chart view (view.flipH, view.flipV) ALWAYS governs the entire star chart.
@@ -9140,11 +9291,21 @@ export function renderStarChart(
 
   const cx = width / 2;
   const cy = height / 2;
-  const halfSkyRadius = (Math.min(width, height) / 2) / Math.tan((view.fsz / 4) * DEG2RAD);
+  const lstDeg = getLSTDeg(observer.timestampMs, observer.lon);
+  const outerProjForClip = createProjectionParams(view, width, height, lstDeg, observer.lat, 0);
+  const clipMaxRho = getProjectionMaxRho(outerProjForClip.projection);
+  const halfSkyRadius = Number.isFinite(clipMaxRho)
+    ? clipMaxRho * outerProjForClip.scale
+    : outerProjForClip.scale *
+      projectRadialFactor(Math.PI * 0.5, outerProjForClip.projD, outerProjForClip.projection);
+  const hasCircleRim =
+    outerProjForClip.projection !== 'equirectangular' &&
+    outerProjForClip.projection !== 'gnomonic' &&
+    (Number.isFinite(clipMaxRho) || view.fsz >= 145);
   const renderedZones: { clipR: number; view: ChartViewState; rotDeg: number; res: RenderResult }[] = [];
 
   for (const zone of splitZones) {
-    const clipR = view.fsz >= 145 ? Math.min(zone.radiusPx, halfSkyRadius) : zone.radiusPx;
+    const clipR = hasCircleRim ? Math.min(zone.radiusPx, halfSkyRadius) : zone.radiusPx;
     ctx.save();
     ctx.beginPath();
     ctx.arc(cx, cy, clipR, 0, Math.PI * 2);
@@ -9175,7 +9336,6 @@ export function renderStarChart(
   }
 
   // Draw optical reticles cleanly on top
-  const lstDeg = getLSTDeg(observer.timestampMs, observer.lon);
   const outerProj = createProjectionParams(
     baseView,
     width,

@@ -5,6 +5,7 @@ import {
   CoordSystem,
   DsoType,
   ObjectNameLanguage,
+  ProjectionMode,
   Star,
   StarHopGuide,
   ThemeMode,
@@ -101,11 +102,110 @@ export function setApparentEpochMs(timestampMs: number): void {
   apparentPrecession = precessionMatrixJ2000ToDate(jd);
 }
 
+export interface ProjectionModeInfo {
+  id: ProjectionMode;
+  modeIndex: number;
+  label: string;
+  shortLabel: string;
+  code: string;
+  description: string;
+}
+
+export const PROJECTION_MODES: readonly ProjectionModeInfo[] = [
+  {
+    id: 'hybrid',
+    modeIndex: 0,
+    label: '하이브리드 방위 투영법',
+    shortLabel: '하이브리드',
+    code: 'AUTO',
+    description: '시야각에 따라 심사(≤70°) ↔ 평사(≥115°) 자동 전환',
+  },
+  {
+    id: 'lambert-aea',
+    modeIndex: 1,
+    label: '램베르트 정적방위도법',
+    shortLabel: '램베르트 정적',
+    code: 'ZEA',
+    description: '천구의 면적 비율을 정확히 보존하는 방위 투영',
+  },
+  {
+    id: 'azimuthal-equidistant',
+    modeIndex: 2,
+    label: '정거리방위도법',
+    shortLabel: '정거리방위',
+    code: 'ARC',
+    description: '중심으로부터의 각거리와 방위를 비례 보존',
+  },
+  {
+    id: 'orthographic',
+    modeIndex: 3,
+    label: '정사도법',
+    shortLabel: '정사도법',
+    code: 'SIN',
+    description: '무한 원거리에서 천구를 바라보는 정투영 (반구)',
+  },
+  {
+    id: 'equirectangular',
+    modeIndex: 4,
+    label: '등거리원통투영',
+    shortLabel: '등거리원통',
+    code: 'CAR',
+    description: '적경·적위(방위·고도)를 직교 격자로 원통 전개',
+  },
+  {
+    id: 'stereographic',
+    modeIndex: 5,
+    label: '극평사도법',
+    shortLabel: '극평사도법',
+    code: 'STG',
+    description: '국소 각도와 원형 형태를 보존하는 광시야 투영',
+  },
+  {
+    id: 'gnomonic',
+    modeIndex: 6,
+    label: '심사도법',
+    shortLabel: '심사도법',
+    code: 'TAN',
+    description: '모든 대원을 직선으로 표시하는 접평면 투영',
+  },
+] as const;
+
+export function isValidProjectionMode(v: unknown): v is ProjectionMode {
+  return (
+    v === 'hybrid' ||
+    v === 'lambert-aea' ||
+    v === 'azimuthal-equidistant' ||
+    v === 'orthographic' ||
+    v === 'equirectangular' ||
+    v === 'stereographic' ||
+    v === 'gnomonic'
+  );
+}
+
+export function getProjectionModeInfo(mode: ProjectionMode = 'hybrid'): ProjectionModeInfo {
+  return PROJECTION_MODES.find((m) => m.id === mode) ?? PROJECTION_MODES[0];
+}
+
+export function getProjectionMaxRho(mode: ProjectionMode = 'hybrid'): number {
+  switch (mode) {
+    case 'orthographic':
+      return 1.0;
+    case 'lambert-aea':
+      return 2.0;
+    case 'azimuthal-equidistant':
+      return Math.PI;
+    default:
+      return Infinity;
+  }
+}
+
 export interface ProjectionParams {
   ra0Deg: number;
   dec0Deg: number;
   fovDeg: number;
-  projD: number; // Perspective parameter d in [0, 1]: 0 = Gnomonic (straight great circles), 1 = Stereographic
+  projection: ProjectionMode;
+  projModeId: number; // 0..6 matching GLSL shader uniform uProjMode
+  projD: number; // Perspective parameter d in [0, 1]: 0 = Gnomonic, 1 = Stereographic
   width: number;
   height: number;
   flipH: boolean;
@@ -136,7 +236,12 @@ export interface ProjectedPoint {
  * - 70° < fovDeg < 115° : C1 smoothstep blend
  * - fovDeg >= 115° : d = 1 (Pure Stereographic — distortion-safe ultra-wide sky view)
  */
-export function getProjectionPerspectiveD(fovDeg: number): number {
+export function getProjectionPerspectiveD(
+  fovDeg: number,
+  projection: ProjectionMode = 'hybrid'
+): number {
+  if (projection === 'gnomonic') return 0;
+  if (projection === 'stereographic') return 1;
   if (fovDeg <= 70) return 0;
   if (fovDeg >= 115) return 1;
   const t = (fovDeg - 70) / 45;
@@ -144,43 +249,184 @@ export function getProjectionPerspectiveD(fovDeg: number): number {
 }
 
 /**
- * Forward radial projection factor r(c, d) = (1 + d) * sin(c) / (d + cos(c)).
- * Reduces to tan(c) at d=0 (Gnomonic) and 2*tan(c/2) at d=1 (Stereographic),
- * with exact unit differential scale dr/dc|_{c=0} = 1 for every d in [0, 1].
+ * Forward radial projection factor r(c) with exact unit differential scale dr/dc|_{c=0} = 1.
  */
-export function projectRadialFactor(angleRad: number, projD: number): number {
-  const clamped = Math.max(0, Math.min(Math.PI * 0.96, angleRad));
-  const denom = projD + Math.cos(clamped);
-  if (denom <= 1e-4) return 1e4;
-  return ((1 + projD) * Math.sin(clamped)) / denom;
+export function projectRadialFactor(
+  angleRad: number,
+  projD: number,
+  projection: ProjectionMode = 'hybrid'
+): number {
+  const c = Math.max(0, angleRad);
+  switch (projection) {
+    case 'lambert-aea':
+      return 2 * Math.sin(Math.min(c, Math.PI) * 0.5);
+    case 'azimuthal-equidistant':
+    case 'equirectangular':
+      return Math.min(c, Math.PI);
+    case 'orthographic':
+      return Math.sin(Math.min(c, Math.PI * 0.5));
+    case 'stereographic':
+      return 2 * Math.tan(Math.min(c, 174 * DEG2RAD) * 0.5);
+    case 'gnomonic':
+      return Math.tan(Math.min(c, 84 * DEG2RAD));
+    case 'hybrid':
+    default: {
+      const clamped = Math.min(Math.PI * 0.96, c);
+      const denom = projD + Math.cos(clamped);
+      if (denom <= 1e-4) return 1e4;
+      return ((1 + projD) * Math.sin(clamped)) / denom;
+    }
+  }
 }
 
 /**
  * Exact closed-form inverse of projectRadialFactor: returns angular radius c (rad) from rho.
  */
-export function unprojectRadialAngle(rho: number, projD: number): number {
+export function unprojectRadialAngle(
+  rho: number,
+  projD: number,
+  projection: ProjectionMode = 'hybrid'
+): number {
   if (rho <= 0) return 0;
-  if (projD <= 1e-6) return Math.atan(rho);
-  if (projD >= 1 - 1e-6) return 2 * Math.atan(rho * 0.5);
-  const a = 1 + projD;
-  const sinArg = Math.max(-1, Math.min(1, (rho * projD) / Math.hypot(a, rho)));
-  return Math.atan2(rho, a) + Math.asin(sinArg);
+  switch (projection) {
+    case 'lambert-aea':
+      return rho >= 2 ? Math.PI : 2 * Math.asin(rho * 0.5);
+    case 'azimuthal-equidistant':
+    case 'equirectangular':
+      return Math.min(Math.PI, rho);
+    case 'orthographic':
+      return rho >= 1 ? Math.PI * 0.5 : Math.asin(rho);
+    case 'stereographic':
+      return 2 * Math.atan(rho * 0.5);
+    case 'gnomonic':
+      return Math.atan(rho);
+    case 'hybrid':
+    default: {
+      if (projD <= 1e-6) return Math.atan(rho);
+      if (projD >= 1 - 1e-6) return 2 * Math.atan(rho * 0.5);
+      const a = 1 + projD;
+      const sinArg = Math.max(-1, Math.min(1, (rho * projD) / Math.hypot(a, rho)));
+      return Math.atan2(rho, a) + Math.asin(sinArg);
+    }
+  }
+}
+
+/**
+ * Radial scale multiplier k(cosC) = r(c) / sin(c) for azimuthal projections.
+ * Returns null when cosC falls behind the projection's visibility cutoff.
+ */
+export function getAzimuthalScaleFactor(
+  cosC: number,
+  projection: ProjectionMode,
+  projD: number,
+  minCosC: number
+): number | null {
+  switch (projection) {
+    case 'orthographic': {
+      const cutoff = Math.max(minCosC, 0);
+      if (cosC < cutoff) return null;
+      return 1;
+    }
+    case 'lambert-aea': {
+      const cutoff = Math.max(minCosC, -0.985);
+      if (cosC < cutoff) return null;
+      return Math.sqrt(2 / Math.max(1e-6, 1 + cosC));
+    }
+    case 'azimuthal-equidistant': {
+      const cutoff = Math.max(minCosC, -0.985);
+      if (cosC < cutoff) return null;
+      const clamped = Math.max(-1, Math.min(1, cosC));
+      const c = Math.acos(clamped);
+      const s = Math.sin(c);
+      return s < 1e-6 ? 1 : c / s;
+    }
+    case 'gnomonic': {
+      const cutoff = Math.max(minCosC, 0.04);
+      if (cosC < cutoff) return null;
+      return 1 / cosC;
+    }
+    case 'stereographic': {
+      const cutoff = Math.max(minCosC, -0.96);
+      if (cosC < cutoff) return null;
+      return 2 / (1 + cosC);
+    }
+    case 'hybrid':
+    default: {
+      const cutoff = Math.max(minCosC, -projD + 0.04);
+      if (cosC < cutoff) return null;
+      return (1 + projD) / (projD + cosC);
+    }
+  }
+}
+
+/**
+ * Unprojects normalized screen plane coords (px, py) into view-local unit basis (vx, vy, vz),
+ * where +vx is view-East/Right, +vy is view-North/Up, +vz is Forward.
+ * Returns null if (px, py) lies outside the projection's valid celestial domain.
+ */
+export function unprojectNormalizedToBasis(
+  px: number,
+  py: number,
+  p: ProjectionParams
+): { vx: number; vy: number; vz: number } | null {
+  const mode = p.projection;
+  if (mode === 'equirectangular') {
+    if (Math.abs(px) > Math.PI) return null;
+    const lat0 = (p.coordSystem === 'horizontal' ? p.alt0Deg : p.dec0Deg) * DEG2RAD;
+    const lat = lat0 + py;
+    if (Math.abs(lat) > Math.PI * 0.5) return null;
+    const cosLat = Math.cos(lat);
+    const sinLat = Math.sin(lat);
+    const cosLat0 = Math.cos(lat0);
+    const sinLat0 = Math.sin(lat0);
+    const cosDLon = Math.cos(px);
+    const sinDLon = Math.sin(px);
+    return {
+      vx: cosLat * sinDLon,
+      vy: cosLat0 * sinLat - sinLat0 * cosLat * cosDLon,
+      vz: sinLat0 * sinLat + cosLat0 * cosLat * cosDLon,
+    };
+  }
+
+  const rho = Math.hypot(px, py);
+  const maxRho = getProjectionMaxRho(mode);
+  if (rho > maxRho) return null;
+  if (rho < 1e-9) {
+    return { vx: 0, vy: 0, vz: 1 };
+  }
+  const c = unprojectRadialAngle(rho, p.projD, mode);
+  if (c > Math.PI * 0.96) return null;
+  const kxy = Math.sin(c) / rho;
+  return {
+    vx: px * kxy,
+    vy: py * kxy,
+    vz: Math.cos(c),
+  };
+}
+
+function getEffectiveViewRadiusRad(fovDeg: number, projection: ProjectionMode): number {
+  const raw = (fovDeg / 2) * DEG2RAD;
+  if (projection === 'gnomonic') return Math.min(raw, 82 * DEG2RAD);
+  if (projection === 'orthographic') return Math.min(raw, 89.5 * DEG2RAD);
+  return Math.min(raw, 176 * DEG2RAD);
 }
 
 /**
  * Create precomputed ProjectionParams supporting both Equatorial (North-up)
- * and Horizontal (Alt-Az, Zenith-up) hybrid Gnomonic-Stereographic projections.
+ * and Horizontal (Alt-Az, Zenith-up) across all 7 celestial map projections.
  */
 export function getStereographicRadiusPx(
   diameterDeg: number,
   fovDeg: number,
   width: number,
-  height: number
+  height: number,
+  projection: ProjectionMode = 'hybrid'
 ): number {
-  const projD = getProjectionPerspectiveD(fovDeg);
-  const viewRadiusRad = (fovDeg / 2) * DEG2RAD;
-  const scale = (Math.min(width, height) / 2) / projectRadialFactor(viewRadiusRad, projD);
-  return scale * projectRadialFactor((diameterDeg * DEG2RAD) / 2, projD);
+  const projD = getProjectionPerspectiveD(fovDeg, projection);
+  const viewRadiusRad = getEffectiveViewRadiusRad(fovDeg, projection);
+  const scale =
+    (Math.min(width, height) / 2) / projectRadialFactor(viewRadiusRad, projD, projection);
+  return scale * projectRadialFactor((diameterDeg * DEG2RAD) / 2, projD, projection);
 }
 
 export function createProjectionParams(
@@ -193,9 +439,12 @@ export function createProjectionParams(
 ): ProjectionParams {
   const ra0Deg = view.ra * 15;
   const dec0Deg = view.dec;
-  const projD = getProjectionPerspectiveD(view.fsz);
-  const viewRadiusRad = (view.fsz / 2) * DEG2RAD;
-  const scale = (Math.min(width, height) / 2) / projectRadialFactor(viewRadiusRad, projD);
+  const projection: ProjectionMode = view.projection ?? 'hybrid';
+  const projModeId = getProjectionModeInfo(projection).modeIndex;
+  const projD = getProjectionPerspectiveD(view.fsz, projection);
+  const viewRadiusRad = getEffectiveViewRadiusRad(view.fsz, projection);
+  const scale =
+    (Math.min(width, height) / 2) / projectRadialFactor(viewRadiusRad, projD, projection);
   const hz0 = equatorialToHorizontal(ra0Deg, dec0Deg, lstDeg, latDeg);
   const normRot = ((rotationDeg % 360) + 360) % 360;
   const rotRad = normRot * DEG2RAD;
@@ -204,6 +453,8 @@ export function createProjectionParams(
     ra0Deg,
     dec0Deg,
     fovDeg: view.fsz,
+    projection,
+    projModeId,
     projD,
     width,
     height,
@@ -293,11 +544,12 @@ export function projectStereographicRaw(
  */
 interface ViewMatrixEntry {
   m: Float64Array;
+  h: Float64Array | null; // J2000 -> local horizontal (north, east, up) for equirectangular
   prec: Mat3 | null;
 }
 const viewMatrixCache = new WeakMap<ProjectionParams, ViewMatrixEntry>();
 
-function buildViewMatrix(p: ProjectionParams): Float64Array {
+function buildViewMatrices(p: ProjectionParams): { m: Float64Array; h: Float64Array | null } {
   const out = new Float64Array(9);
   if (p.coordSystem === 'horizontal') {
     const az0 = p.az0Deg * DEG2RAD;
@@ -327,7 +579,12 @@ function buildViewMatrix(p: ProjectionParams): Float64Array {
       [cP * cL, cP * sL, sP],
     ];
     const P = apparentPrecession;
+    const hMat = new Float64Array(9);
     for (let r = 0; r < 3; r++) {
+      hMat[r * 3] = L[r][0] * P[0] + L[r][1] * P[3] + L[r][2] * P[6];
+      hMat[r * 3 + 1] = L[r][0] * P[1] + L[r][1] * P[4] + L[r][2] * P[7];
+      hMat[r * 3 + 2] = L[r][0] * P[2] + L[r][1] * P[5] + L[r][2] * P[8];
+
       // row_h · L
       const t0 = rows[r][0] * L[0][0] + rows[r][1] * L[1][0] + rows[r][2] * L[2][0];
       const t1 = rows[r][0] * L[0][1] + rows[r][1] * L[1][1] + rows[r][2] * L[2][1];
@@ -337,7 +594,7 @@ function buildViewMatrix(p: ProjectionParams): Float64Array {
       out[r * 3 + 1] = t0 * P[1] + t1 * P[4] + t2 * P[7];
       out[r * 3 + 2] = t0 * P[2] + t1 * P[5] + t2 * P[8];
     }
-    return out;
+    return { m: out, h: hMat };
   }
   const a0 = p.ra0Deg * DEG2RAD;
   const d0 = p.dec0Deg * DEG2RAD;
@@ -356,29 +613,44 @@ function buildViewMatrix(p: ProjectionParams): Float64Array {
   out[6] = cD * cA;
   out[7] = cD * sA;
   out[8] = sD;
-  return out;
+  return { m: out, h: null };
 }
 
 let lastViewParams: ProjectionParams | null = null;
 let lastViewPrec: Mat3 | null = null;
 let lastViewMatrix: Float64Array = new Float64Array(9);
+let lastHorizMatrix: Float64Array | null = null;
 
-function getViewMatrix(p: ProjectionParams): Float64Array {
+function getViewMatrices(p: ProjectionParams): { m: Float64Array; h: Float64Array | null } {
   const prec = p.coordSystem === 'horizontal' ? apparentPrecession : null;
   // Hot path: consecutive calls almost always use the same params object.
-  if (p === lastViewParams && prec === lastViewPrec) return lastViewMatrix;
+  if (p === lastViewParams && prec === lastViewPrec) {
+    return { m: lastViewMatrix, h: lastHorizMatrix };
+  }
   const hit = viewMatrixCache.get(p);
   let m: Float64Array;
+  let h: Float64Array | null;
   if (hit && hit.prec === prec) {
     m = hit.m;
+    h = hit.h;
   } else {
-    m = buildViewMatrix(p);
-    viewMatrixCache.set(p, { m, prec });
+    const built = buildViewMatrices(p);
+    m = built.m;
+    h = built.h;
+    viewMatrixCache.set(p, { m, h, prec });
   }
   lastViewParams = p;
   lastViewPrec = prec;
   lastViewMatrix = m;
-  return m;
+  lastHorizMatrix = h;
+  return { m, h };
+}
+
+const TWO_PI = Math.PI * 2;
+function wrapSignedPi(rad: number): number {
+  let r = (rad + Math.PI) % TWO_PI;
+  if (r < 0) r += TWO_PI;
+  return r - Math.PI;
 }
 
 /**
@@ -392,11 +664,45 @@ export function projectUnitVectorRaw(
   p: ProjectionParams,
   minCosC = -0.35
 ): ProjectedPoint | null {
-  const m = getViewMatrix(p);
+  const { m, h } = getViewMatrices(p);
   const cosC = m[6] * x + m[7] * y + m[8] * z;
-  const effMinCosC = Math.max(minCosC, -p.projD + 0.04);
-  if (cosC < effMinCosC) return null;
-  const ks = ((1 + p.projD) / (p.projD + cosC)) * p.scale;
+
+  if (p.projection === 'equirectangular') {
+    let dLon: number;
+    let dLat: number;
+    let dirX: number;
+    const dirY = p.flipV ? 1 : -1;
+    if (p.coordSystem === 'horizontal' && h) {
+      const hx = h[0] * x + h[1] * y + h[2] * z;
+      const hy = h[3] * x + h[4] * y + h[5] * z;
+      const hz = h[6] * x + h[7] * y + h[8] * z;
+      const alt = Math.asin(Math.max(-1, Math.min(1, hz)));
+      const az = Math.atan2(hy, hx);
+      dLon = wrapSignedPi(az - p.az0Deg * DEG2RAD);
+      dLat = alt - p.alt0Deg * DEG2RAD;
+      dirX = p.flipH ? -1 : 1;
+    } else {
+      const dec = Math.asin(Math.max(-1, Math.min(1, z)));
+      const ra = Math.atan2(y, x);
+      dLon = wrapSignedPi(ra - p.ra0Deg * DEG2RAD);
+      dLat = dec - p.dec0Deg * DEG2RAD;
+      dirX = p.flipH ? 1 : -1;
+    }
+    const u = dLon * p.scale * dirX;
+    const v = dLat * p.scale * dirY;
+    const rx = p.rotationDeg !== 0 ? u * p.cosRot - v * p.sinRot : u;
+    const ry = p.rotationDeg !== 0 ? u * p.sinRot + v * p.cosRot : v;
+    return {
+      x: p.width / 2 + rx,
+      y: p.height / 2 + ry,
+      cosC,
+      scale: p.scale,
+    };
+  }
+
+  const k = getAzimuthalScaleFactor(cosC, p.projection, p.projD, minCosC);
+  if (k === null) return null;
+  const ks = k * p.scale;
   const u = ks * (m[0] * x + m[1] * y + m[2] * z);
   const v = ks * (m[3] * x + m[4] * y + m[5] * z);
   const rx = p.rotationDeg !== 0 ? u * p.cosRot - v * p.sinRot : u;
@@ -469,16 +775,31 @@ export function projectHorizontalRaw(
   const cosDAz = Math.cos(dAz);
 
   const cosC = sinAlt0 * sinAlt + cosAlt0 * cosAlt * cosDAz;
-  const effMinCosC = Math.max(minCosC, -p.projD + 0.04);
-  if (cosC < effMinCosC) return null;
+  const dirX = p.flipH ? -1 : 1;
+  const dirY = p.flipV ? 1 : -1;
 
-  const k = (1 + p.projD) / (p.projD + cosC);
+  if (p.projection === 'equirectangular') {
+    const dLon = wrapSignedPi(dAz);
+    const dLat = alt - alt0;
+    const u = dLon * p.scale * dirX;
+    const v = dLat * p.scale * dirY;
+    const rx = p.rotationDeg !== 0 ? u * p.cosRot - v * p.sinRot : u;
+    const ry = p.rotationDeg !== 0 ? u * p.sinRot + v * p.cosRot : v;
+    return {
+      x: p.width / 2 + rx,
+      y: p.height / 2 + ry,
+      cosC,
+      scale: p.scale,
+    };
+  }
+
+  const k = getAzimuthalScaleFactor(cosC, p.projection, p.projD, minCosC);
+  if (k === null) return null;
+
   const projX = k * cosAlt * Math.sin(dAz);
   const projY = k * (cosAlt0 * sinAlt - sinAlt0 * cosAlt * cosDAz);
 
   // Facing sky: increasing Azimuth is to the RIGHT (+X) by default; Zenith is UP (-Y)
-  const dirX = p.flipH ? -1 : 1;
-  const dirY = p.flipV ? 1 : -1;
   const u = projX * p.scale * dirX;
   const v = projY * p.scale * dirY;
   const rx = p.rotationDeg !== 0 ? u * p.cosRot - v * p.sinRot : u;
@@ -493,8 +814,8 @@ export function projectHorizontalRaw(
 }
 
 /**
- * Inverse Hybrid Azimuthal Projection: 2D screen pixel (x, y) -> J2000 (RA deg, Dec deg).
- * Works seamlessly in both Equatorial and Horizontal coordinate systems.
+ * Inverse Projection: 2D screen pixel (x, y) -> J2000 (RA deg, Dec deg).
+ * Works seamlessly across all 7 map projections in both Equatorial and Horizontal frames.
  */
 export function unprojectStereographic(
   x: number,
@@ -505,6 +826,37 @@ export function unprojectStereographic(
   const dy = y - p.height / 2;
   const u = p.rotationDeg !== 0 ? dx * p.cosRot + dy * p.sinRot : dx;
   const v = p.rotationDeg !== 0 ? -dx * p.sinRot + dy * p.cosRot : dy;
+
+  if (p.projection === 'equirectangular') {
+    if (p.coordSystem === 'horizontal') {
+      const dirX = p.flipH ? -1 : 1;
+      const dirY = p.flipV ? 1 : -1;
+      const px = u / (p.scale * dirX);
+      const py = v / (p.scale * dirY);
+      if (Math.abs(px) > Math.PI) return null;
+      const altRad = p.alt0Deg * DEG2RAD + py;
+      if (Math.abs(altRad) > Math.PI * 0.5) return null;
+      const azDeg = (((p.az0Deg + px * RAD2DEG) % 360) + 360) % 360;
+      return horizontalToEquatorial(altRad * RAD2DEG, azDeg, p.lstDeg, p.latDeg);
+    }
+    const dirX = p.flipH ? 1 : -1;
+    const dirY = p.flipV ? 1 : -1;
+    const px = u / (p.scale * dirX);
+    const py = v / (p.scale * dirY);
+    if (Math.abs(px) > Math.PI) return null;
+    const decRad = p.dec0Deg * DEG2RAD + py;
+    if (Math.abs(decRad) > Math.PI * 0.5) return null;
+    const raDeg = (((p.ra0Deg + px * RAD2DEG) % 360) + 360) % 360;
+    return { raDeg, decDeg: decRad * RAD2DEG };
+  }
+
+  const maxRho = getProjectionMaxRho(p.projection);
+  const maxC =
+    p.projection === 'orthographic'
+      ? Math.PI * 0.5
+      : p.projection === 'lambert-aea' || p.projection === 'azimuthal-equidistant'
+        ? Math.PI
+        : Math.PI * 0.92;
 
   if (p.coordSystem === 'horizontal') {
     const dirX = p.flipH ? -1 : 1;
@@ -517,9 +869,10 @@ export function unprojectStereographic(
     if (rho === 0) {
       return { raDeg: ((p.ra0Deg % 360) + 360) % 360, decDeg: p.dec0Deg };
     }
+    if (rho > maxRho) return null;
 
-    const c = unprojectRadialAngle(rho, p.projD);
-    if (c > Math.PI * 0.85) return null;
+    const c = unprojectRadialAngle(rho, p.projD, p.projection);
+    if (c > maxC) return null;
 
     const sinC = Math.sin(c);
     const cosC = Math.cos(c);
@@ -547,9 +900,10 @@ export function unprojectStereographic(
   if (rho === 0) {
     return { raDeg: ((p.ra0Deg % 360) + 360) % 360, decDeg: p.dec0Deg };
   }
+  if (rho > maxRho) return null;
 
-  const c = unprojectRadialAngle(rho, p.projD);
-  if (c > Math.PI * 0.85) return null;
+  const c = unprojectRadialAngle(rho, p.projD, p.projection);
+  if (c > maxC) return null;
 
   const sinC = Math.sin(c);
   const cosC = Math.cos(c);
@@ -572,13 +926,6 @@ export function unprojectStereographic(
 
 /**
  * Parallel-preserving spherical pan from a pointer drag offset `(dx, dy)` in screen pixels.
- * - Horizontal mode (`Alt/Az`): left/right dragging sweeps Azimuth along a constant-altitude
- *   parallel while up/down dragging adjusts Altitude clamped to [-89.5°, +89.5°], keeping
- *   the horizon steady and upright across full 360° drags without dipping underground or
- *   flipping across Zenith/Nadir.
- * - Equatorial mode (`RA/Dec`): left/right dragging sweeps RA along a constant-declination
- *   parallel while up/down dragging adjusts Declination clamped to [-89.5°, +89.5°],
- *   preventing great-circle drift across the celestial poles at wide FOV.
  */
 export function panProjectionCenter(
   p: ProjectionParams,
@@ -607,7 +954,8 @@ export function panProjectionCenter(
     const py = v / (p.scale * dirY);
 
     const nextAlt = Math.max(-89.5, Math.min(89.5, p.alt0Deg + py * RAD2DEG));
-    const cosAltScale = Math.max(0.22, Math.cos(p.alt0Deg * DEG2RAD));
+    const cosAltScale =
+      p.projection === 'equirectangular' ? 1 : Math.max(0.22, Math.cos(p.alt0Deg * DEG2RAD));
     const nextAz = ((p.az0Deg + (px * RAD2DEG) / cosAltScale) % 360 + 360) % 360;
     const eq = horizontalToEquatorial(nextAlt, nextAz, p.lstDeg, p.latDeg);
     return {
@@ -622,7 +970,8 @@ export function panProjectionCenter(
   const py = v / (p.scale * dirY);
 
   const nextDec = Math.max(-89.5, Math.min(89.5, p.dec0Deg + py * RAD2DEG));
-  const cosDecScale = Math.max(0.22, Math.cos(p.dec0Deg * DEG2RAD));
+  const cosDecScale =
+    p.projection === 'equirectangular' ? 1 : Math.max(0.22, Math.cos(p.dec0Deg * DEG2RAD));
   const nextRa = ((p.ra0Deg + (px * RAD2DEG) / cosDecScale) % 360 + 360) % 360;
   return {
     raDeg: nextRa,
@@ -631,22 +980,36 @@ export function panProjectionCenter(
 }
 
 /**
- * Exact horizontal FOV (degrees) matching our hybrid projection scale.
+ * Exact horizontal FOV (degrees) matching the active projection scale.
  */
-export function getHorizontalFovDeg(fovMinDimDeg: number, width: number, height: number): number {
+export function getHorizontalFovDeg(
+  fovMinDimDeg: number,
+  width: number,
+  height: number,
+  projection: ProjectionMode = 'hybrid'
+): number {
   const minDim = Math.min(width, height);
   if (minDim <= 0) return fovMinDimDeg;
-  const projD = getProjectionPerspectiveD(fovMinDimDeg);
-  const halfRad = (fovMinDimDeg / 2) * DEG2RAD;
-  const rhoH = (width / minDim) * projectRadialFactor(halfRad, projD);
-  return Math.min(179.5, 2 * unprojectRadialAngle(rhoH, projD) * RAD2DEG);
+  const projD = getProjectionPerspectiveD(fovMinDimDeg, projection);
+  const halfRad = getEffectiveViewRadiusRad(fovMinDimDeg, projection);
+  const rhoH = (width / minDim) * projectRadialFactor(halfRad, projD, projection);
+  return Math.min(
+    projection === 'equirectangular' ? 360 : 179.5,
+    2 * unprojectRadialAngle(rhoH, projD, projection) * RAD2DEG
+  );
 }
 
-export function getPixelsPerDeg(fovDeg: number, width: number, height: number): number {
-  const projD = getProjectionPerspectiveD(fovDeg);
-  const viewRadiusRad = (fovDeg / 2) * DEG2RAD;
-  const scale = (Math.min(width, height) / 2) / projectRadialFactor(viewRadiusRad, projD);
-  // Exact differential scale at center: dr/dc |_{c=0} = 1 for all d in [0, 1] -> scale (px/rad)
+export function getPixelsPerDeg(
+  fovDeg: number,
+  width: number,
+  height: number,
+  projection: ProjectionMode = 'hybrid'
+): number {
+  const projD = getProjectionPerspectiveD(fovDeg, projection);
+  const viewRadiusRad = getEffectiveViewRadiusRad(fovDeg, projection);
+  const scale =
+    (Math.min(width, height) / 2) / projectRadialFactor(viewRadiusRad, projD, projection);
+  // Exact differential scale at center: dr/dc |_{c=0} = 1 for all projections -> scale (px/rad)
   return scale * DEG2RAD;
 }
 

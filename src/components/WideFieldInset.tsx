@@ -155,12 +155,15 @@ export const WideFieldInset: React.FC<WideFieldInsetProps> = ({
     const mw = Math.max(1, mainSize.width);
     const mh = Math.max(1, mainSize.height);
     const minDim = Math.min(mw, mh);
-    const projD = getProjectionPerspectiveD(view.fsz);
-    const halfShortRho = projectRadialFactor((view.fsz * DEG2RAD) / 2, projD);
-    const vertFovDeg = 2 * unprojectRadialAngle(halfShortRho * (mh / minDim), projD) * RAD2DEG;
-    const horizFovDeg = 2 * unprojectRadialAngle(halfShortRho * (mw / minDim), projD) * RAD2DEG;
+    const projection = view.projection ?? 'hybrid';
+    const projD = getProjectionPerspectiveD(view.fsz, projection);
+    const halfShortRho = projectRadialFactor((view.fsz * DEG2RAD) / 2, projD, projection);
+    const vertFovDeg =
+      2 * unprojectRadialAngle(halfShortRho * (mh / minDim), projD, projection) * RAD2DEG;
+    const horizFovDeg =
+      2 * unprojectRadialAngle(halfShortRho * (mw / minDim), projD, projection) * RAD2DEG;
     return { vertFovDeg, horizFovDeg };
-  }, [mainSize.width, mainSize.height, view.fsz]);
+  }, [mainSize.width, mainSize.height, view.fsz, view.projection]);
 
   // Compute constellation-centered wide-field inset FOV (short-axis FOV, exact match to hybrid projection)
   const effectiveInsetFov = useMemo(() => {
