@@ -74,6 +74,7 @@ import {
   ConstellationProjectionMode,
   DEFAULT_SENSOR_EXPORT_CAPTION,
   DsoNameStyle,
+  DsoType,
   EquipmentCategory,
   EquipmentItem,
   EquipmentLockerState,
@@ -210,7 +211,7 @@ import type { DwarfControllerHandle, DwarfModelKey } from '../hooks/useDwarfCont
 import { getNightActiveClass, getUiTheme, UI_THEME_PRESETS } from '../utils/themeClasses';
 import { DATA_SOURCE_GROUP_LABELS, DataSourceGroup, getDataSources } from '../data/dataSources';
 import { ColorCirclePopover } from './ColorCirclePopover';
-import { EquipmentLockerPanel } from './EquipmentLockerPanel';
+import { ActiveEquipmentRigSummary, EquipmentLockerPanel } from './EquipmentLockerPanel';
 import { ExplorePanel } from './ExplorePanel';
 import { SolarExploreToolId } from './SolarExplorerModal';
 import {
@@ -1820,17 +1821,32 @@ export function ControlSidebar({
               </div>
 
               <div className="flex items-center justify-between gap-1 py-0.5">
-                <label
-                  htmlFor="layers-chk-constellation-names"
-                  className="shrink-0 cursor-pointer"
-                >
-                  <span className={`flex items-center gap-1 whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
-                    <span aria-hidden="true" className="text-[13px] leading-none opacity-80 shrink-0">•</span>
-                    <span>별자리 이름 라벨</span>
-                  </span>
-                </label>
+                <div className="flex items-center gap-1 shrink-0">
+                  <label
+                    htmlFor="layers-chk-constellation-names"
+                    className="shrink-0 cursor-pointer"
+                  >
+                    <span className={`flex items-center gap-1 whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
+                      <span aria-hidden="true" className="text-[13px] leading-none opacity-80 shrink-0">•</span>
+                      <span>별자리 이름</span>
+                    </span>
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      openSection('settings_notation');
+                      document
+                        .getElementById('layers-notation-section')
+                        ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    }}
+                    title="표시 탭 상단의 성도 표기 설정에서 표기법(전통·약어·이름) 변경"
+                    className={`px-1 py-0.5 border rounded text-[9px] tracking-[-0.05em] whitespace-nowrap cursor-pointer ${ui.buttonIdle}`}
+                  >
+                    표기
+                  </button>
+                </div>
                 <div
-                  className={`flex-1 min-w-[38px] flex items-center gap-1 transition-opacity ${
+                  className={`flex-1 min-w-[30px] flex items-center gap-1 transition-opacity ${
                     layers.showConstellationNames ? '' : 'opacity-45 cursor-not-allowed'
                   }`}
                 >
@@ -1867,19 +1883,21 @@ export function ControlSidebar({
                   </span>
                 </div>
                 <div className="flex items-center gap-1 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      openSection('settings_notation');
-                      document
-                        .getElementById('layers-notation-section')
-                        ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                    }}
-                    title="표시 탭 상단의 성도 표기 설정에서 표기법(전통·약어·이름) 변경"
-                    className={`px-1 py-0.5 border rounded text-[9px] tracking-[-0.05em] whitespace-nowrap cursor-pointer ${ui.buttonIdle}`}
-                  >
-                    표기
-                  </button>
+                  <ColorCirclePopover
+                    theme={theme}
+                    targetName="별자리 이름"
+                    currentHex={layers.constellationNameColor || ''}
+                    defaultHex={
+                      theme === 'white' ? '#0F172A' : theme === 'red' ? '#FF6B6B' : '#E2E8F0'
+                    }
+                    onPick={(hex) =>
+                      onChangeLayers((p) => ({
+                        ...p,
+                        constellationNameColor: hex,
+                        ...(hex ? { showConstellationNames: true } : {}),
+                      }))
+                    }
+                  />
                   <input
                     id="layers-chk-constellation-names"
                     type="checkbox"
@@ -2526,11 +2544,16 @@ export function ControlSidebar({
               </label>
 
               <div className="flex items-center justify-between gap-1.5 py-0.5">
-                <span className={`flex items-center gap-1.5 whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
-                  <span aria-hidden="true" className="text-[13px] leading-none opacity-80 shrink-0">•</span>
-                  <span>항성 이름 표시</span>
-                </span>
-                <div className="flex items-center gap-1.5 shrink-0">
+                <div className="flex items-center gap-1 shrink-0">
+                  <label
+                    htmlFor="layers-chk-star-labels"
+                    className="shrink-0 cursor-pointer"
+                  >
+                    <span className={`flex items-center gap-1.5 whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
+                      <span aria-hidden="true" className="text-[13px] leading-none opacity-80 shrink-0">•</span>
+                      <span>항성 이름</span>
+                    </span>
+                  </label>
                   <button
                     type="button"
                     onClick={() => {
@@ -2540,11 +2563,29 @@ export function ControlSidebar({
                         ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
                     }}
                     title="표시 탭 상단의 성도 표기 설정에서 항성 표기법 변경"
-                    className={`px-1.5 py-0.5 border rounded text-[9.5px] tracking-[-0.04em] cursor-pointer ${ui.buttonIdle}`}
+                    className={`px-1 py-0.5 border rounded text-[9px] tracking-[-0.05em] whitespace-nowrap cursor-pointer ${ui.buttonIdle}`}
                   >
-                    표기 설정
+                    표기
                   </button>
+                </div>
+                <div className="flex items-center gap-1 shrink-0">
+                  <ColorCirclePopover
+                    theme={theme}
+                    targetName="항성 이름"
+                    currentHex={layers.starLabelColor || ''}
+                    defaultHex={
+                      theme === 'white' ? '#0F172A' : theme === 'red' ? '#FF5A5A' : '#F8FAFC'
+                    }
+                    onPick={(hex) =>
+                      onChangeLayers((p) => ({
+                        ...p,
+                        starLabelColor: hex,
+                        ...(hex ? { showStarLabels: true } : {}),
+                      }))
+                    }
+                  />
                   <input
+                    id="layers-chk-star-labels"
                     type="checkbox"
                     checked={layers.showStarLabels}
                     onChange={(e) =>
@@ -3129,7 +3170,24 @@ export function ControlSidebar({
                 </span>
               </button>
 
-              {isSectionOpen('layers_dso') && (
+              {isSectionOpen('layers_dso') && (() => {
+                const dsoSubs: { key: DsoType; label: string }[] = [
+                  { key: 'GX', label: '은하' },
+                  { key: 'OC', label: '산개성단' },
+                  { key: 'GC', label: '구상성단' },
+                  { key: 'DN', label: '발광·반사성운' },
+                  { key: 'DARK', label: '암흑성운' },
+                  { key: 'PN', label: '행성상성운' },
+                  { key: 'SNR', label: '초신성 잔해' },
+                  { key: 'AST', label: '성협·성군' },
+                ];
+                const enabledDsoCount = layers.showDso
+                  ? dsoSubs.filter((s) => layers.dsoCategories?.[s.key] ?? true).length
+                  : 0;
+                const allDsoSelected = enabledDsoCount === dsoSubs.length;
+                const partialDsoSelected = enabledDsoCount > 0 && enabledDsoCount < dsoSubs.length;
+
+                return (
               <div className={`space-y-1 ${sectionBodyCls}`}>
                 <div className="flex items-center justify-between gap-1.5 py-0.5">
                   <label
@@ -3138,35 +3196,122 @@ export function ControlSidebar({
                   >
                     <span className={`flex items-center gap-1.5 whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
                       <span aria-hidden="true" className="text-[13px] leading-none opacity-80 shrink-0">•</span>
-                      <span>심우주 천체 (DSO 심볼)</span>
+                      <span>심우주 천체 (DSO)</span>
+                      {partialDsoSelected && (
+                        <span className={`font-mono text-[9px] tabular-nums ${ui.accentText}`}>
+                          ({enabledDsoCount}/{dsoSubs.length})
+                        </span>
+                      )}
                     </span>
                   </label>
                   <div className="flex items-center gap-1.5 shrink-0">
                     <ColorCirclePopover
                       theme={theme}
-                      targetName="심우주 천체"
+                      targetName="심우주 천체 (DSO)"
                       currentHex={layers.dsoColor || ''}
                       defaultHex={
                         theme === 'white' ? '#B91C1C' : theme === 'red' ? '#EF4444' : '#FB7185'
                       }
                       onPick={(hex) =>
-                        onChangeLayers((p) => ({
-                          ...p,
-                          dsoColor: hex,
-                          ...(hex ? { showDso: true } : {}),
-                        }))
+                        onChangeLayers((p) => {
+                          if (!hex) return { ...p, dsoColor: hex };
+                          const anyCatOn = dsoSubs.some((s) => p.dsoCategories?.[s.key] ?? true);
+                          return {
+                            ...p,
+                            dsoColor: hex,
+                            showDso: true,
+                            showDsoLabels: true,
+                            ...(anyCatOn
+                              ? {}
+                              : {
+                                  dsoCategories: {
+                                    GX: true,
+                                    OC: true,
+                                    GC: true,
+                                    DN: true,
+                                    DARK: true,
+                                    PN: true,
+                                    SNR: true,
+                                    AST: true,
+                                  },
+                                }),
+                          };
+                        })
                       }
                     />
                     <input
                       id="layers-chk-dso"
+                      ref={(el) => {
+                        if (el) el.indeterminate = partialDsoSelected;
+                      }}
                       type="checkbox"
-                      checked={layers.showDso}
-                      onChange={(e) =>
-                        onChangeLayers((p) => ({ ...p, showDso: e.target.checked }))
-                      }
+                      checked={allDsoSelected}
+                      onChange={() => {
+                        const nextAll = !allDsoSelected;
+                        onChangeLayers((p) => ({
+                          ...p,
+                          showDso: nextAll,
+                          showDsoLabels: nextAll,
+                          dsoCategories: {
+                            GX: nextAll,
+                            OC: nextAll,
+                            GC: nextAll,
+                            DN: nextAll,
+                            DARK: nextAll,
+                            PN: nextAll,
+                            SNR: nextAll,
+                            AST: nextAll,
+                          },
+                        }));
+                      }}
                       className="w-3.5 h-3.5 shrink-0 accent-cyan-500 cursor-pointer"
                     />
                   </div>
+                </div>
+
+                <div className={`ml-1.5 pl-2.5 border-l ${ui.divider} grid grid-cols-2 gap-x-2.5 gap-y-1 py-0.5`}>
+                  {dsoSubs.map((sub) => {
+                    const subChecked = layers.showDso && (layers.dsoCategories?.[sub.key] ?? true);
+                    return (
+                      <label
+                        key={sub.key}
+                        className="flex items-center justify-between gap-1 cursor-pointer text-[10.5px]"
+                      >
+                        <span className={`whitespace-nowrap tracking-[-0.05em] ${ui.textMuted}`}>
+                          {sub.label}
+                        </span>
+                        <input
+                          type="checkbox"
+                          checked={subChecked}
+                          onChange={(e) => {
+                            const checked = e.target.checked;
+                            onChangeLayers((p) => {
+                              const baseOn = p.showDso;
+                              const nextCats: Record<DsoType, boolean> = {
+                                GX: baseOn ? (p.dsoCategories?.GX ?? true) : false,
+                                OC: baseOn ? (p.dsoCategories?.OC ?? true) : false,
+                                GC: baseOn ? (p.dsoCategories?.GC ?? true) : false,
+                                DN: baseOn ? (p.dsoCategories?.DN ?? true) : false,
+                                DARK: baseOn ? (p.dsoCategories?.DARK ?? true) : false,
+                                PN: baseOn ? (p.dsoCategories?.PN ?? true) : false,
+                                SNR: baseOn ? (p.dsoCategories?.SNR ?? true) : false,
+                                AST: baseOn ? (p.dsoCategories?.AST ?? true) : false,
+                                [sub.key]: checked,
+                              };
+                              const anyOn = Object.values(nextCats).some(Boolean);
+                              return {
+                                ...p,
+                                dsoCategories: nextCats,
+                                showDso: anyOn,
+                                showDsoLabels: anyOn,
+                              };
+                            });
+                          }}
+                          className="w-3 h-3 shrink-0 accent-cyan-500 cursor-pointer"
+                        />
+                      </label>
+                    );
+                  })}
                 </div>
 
                 <div className="pl-2 pt-0.5 pb-1 grid grid-cols-2 gap-2">
@@ -3178,7 +3323,7 @@ export function ControlSidebar({
                     <div className="flex items-center justify-between gap-1 text-[9.5px]">
                       <span
                         className={`whitespace-nowrap tracking-[-0.05em] truncate ${ui.textMuted}`}
-                        title="DSO 심볼 표시 밀도 (화면 밝기 상위)"
+                        title="DSO 심볼 및 이름 표시 밀도 (화면 밝기 상위)"
                       >
                         표시 밀도
                       </span>
@@ -3193,14 +3338,16 @@ export function ControlSidebar({
                       step={1}
                       disabled={!layers.showDso}
                       value={layers.dsoSymbolDensityPct}
-                      onChange={(e) =>
+                      onChange={(e) => {
+                        const val = Number(e.target.value);
                         onChangeLayers((p) => ({
                           ...p,
-                          dsoSymbolDensityPct: Number(e.target.value),
-                        }))
-                      }
-                      title={`DSO 심볼 표시 밀도: ${layers.dsoSymbolDensityPct}% (화면 밝기 상위)`}
-                      aria-label="심우주 천체 심볼 시각화 비율"
+                          dsoSymbolDensityPct: val,
+                          dsoLabelDensityPct: val,
+                        }));
+                      }}
+                      title={`DSO 심볼 및 이름 표시 밀도: ${layers.dsoSymbolDensityPct}% (화면 밝기 상위)`}
+                      aria-label="심우주 천체 심볼 및 이름 시각화 비율"
                       className={`w-full h-1 accent-cyan-500 ${
                         layers.showDso ? 'cursor-pointer' : 'cursor-not-allowed'
                       }`}
@@ -3215,7 +3362,7 @@ export function ControlSidebar({
                     <div className="flex items-center justify-between gap-1 text-[9.5px]">
                       <span
                         className={`whitespace-nowrap tracking-[-0.05em] truncate ${ui.textMuted}`}
-                        title="DSO 심볼 진하기"
+                        title="DSO 심볼 및 이름 진하기"
                       >
                         진하기
                       </span>
@@ -3230,107 +3377,18 @@ export function ControlSidebar({
                       step={0.05}
                       disabled={!layers.showDso}
                       value={layers.dsoSymbolOpacity}
-                      onChange={(e) =>
+                      onChange={(e) => {
+                        const val = Number(e.target.value);
                         onChangeLayers((p) => ({
                           ...p,
-                          dsoSymbolOpacity: Number(e.target.value),
-                        }))
-                      }
-                      title={`DSO 심볼 진하기: ${Math.round(layers.dsoSymbolOpacity * 100)}%`}
-                      aria-label="심우주 천체 심볼 진하기"
+                          dsoSymbolOpacity: val,
+                          dsoLabelOpacity: val,
+                        }));
+                      }}
+                      title={`DSO 심볼 및 이름 진하기: ${Math.round(layers.dsoSymbolOpacity * 100)}%`}
+                      aria-label="심우주 천체 심볼 및 이름 진하기"
                       className={`w-full h-1 accent-cyan-500 ${
                         layers.showDso ? 'cursor-pointer' : 'cursor-not-allowed'
-                      }`}
-                    />
-                  </div>
-                </div>
-
-                <label className="flex items-center justify-between gap-1.5 py-0.5 cursor-pointer">
-                  <span className={`flex items-center gap-1.5 whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
-                    <span aria-hidden="true" className="text-[13px] leading-none opacity-80 shrink-0">•</span>
-                    <span>DSO 이름 라벨</span>
-                  </span>
-                  <input
-                    type="checkbox"
-                    checked={layers.showDsoLabels}
-                    onChange={(e) =>
-                      onChangeLayers((p) => ({ ...p, showDsoLabels: e.target.checked }))
-                    }
-                    className="w-3.5 h-3.5 shrink-0 accent-cyan-500 cursor-pointer"
-                  />
-                </label>
-
-                <div className="pl-2 pt-0.5 pb-1 grid grid-cols-2 gap-2">
-                  <div
-                    className={`min-w-0 space-y-0.5 transition-opacity ${
-                      layers.showDsoLabels ? '' : 'opacity-45 cursor-not-allowed'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-1 text-[9.5px]">
-                      <span
-                        className={`whitespace-nowrap tracking-[-0.05em] truncate ${ui.textMuted}`}
-                        title="DSO 이름 라벨 표시 밀도 (화면 밝기 상위)"
-                      >
-                        표시 밀도
-                      </span>
-                      <span className={`font-mono tabular-nums shrink-0 ${ui.textSecondary}`}>
-                        {layers.dsoLabelDensityPct}%
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0}
-                      max={100}
-                      step={1}
-                      disabled={!layers.showDsoLabels}
-                      value={layers.dsoLabelDensityPct}
-                      onChange={(e) =>
-                        onChangeLayers((p) => ({
-                          ...p,
-                          dsoLabelDensityPct: Number(e.target.value),
-                        }))
-                      }
-                      title={`DSO 이름 라벨 표시 밀도: ${layers.dsoLabelDensityPct}% (화면 밝기 상위)`}
-                      aria-label="심우주 천체 이름 라벨 화면 밝기 상위 표시 비율"
-                      className={`w-full h-1 accent-cyan-500 ${
-                        layers.showDsoLabels ? 'cursor-pointer' : 'cursor-not-allowed'
-                      }`}
-                    />
-                  </div>
-
-                  <div
-                    className={`min-w-0 space-y-0.5 transition-opacity ${
-                      layers.showDsoLabels ? '' : 'opacity-45 cursor-not-allowed'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-1 text-[9.5px]">
-                      <span
-                        className={`whitespace-nowrap tracking-[-0.05em] truncate ${ui.textMuted}`}
-                        title="DSO 이름 라벨 진하기"
-                      >
-                        진하기
-                      </span>
-                      <span className={`font-mono tabular-nums shrink-0 ${ui.textSecondary}`}>
-                        {Math.round(layers.dsoLabelOpacity * 100)}%
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0.05}
-                      max={1}
-                      step={0.05}
-                      disabled={!layers.showDsoLabels}
-                      value={layers.dsoLabelOpacity}
-                      onChange={(e) =>
-                        onChangeLayers((p) => ({
-                          ...p,
-                          dsoLabelOpacity: Number(e.target.value),
-                        }))
-                      }
-                      title={`DSO 이름 라벨 진하기: ${Math.round(layers.dsoLabelOpacity * 100)}%`}
-                      aria-label="심우주 천체 이름 라벨 진하기"
-                      className={`w-full h-1 accent-cyan-500 ${
-                        layers.showDsoLabels ? 'cursor-pointer' : 'cursor-not-allowed'
                       }`}
                     />
                   </div>
@@ -3530,7 +3588,8 @@ export function ControlSidebar({
                   />
                 </label>
               </div>
-              )}
+                );
+              })()}
             </div>
 
             {/* 4. 좌표 그리드 & 기준선 (Grids & Reference Lines) */}
@@ -5578,6 +5637,9 @@ export function ControlSidebar({
               </div>
               )}
             </div>
+
+            {/* 장착 조합 요약 (아이피스 시야각 설정 아래) */}
+            <ActiveEquipmentRigSummary theme={theme} locker={equipmentLocker} />
 
             {/* Astrophotography Sensor Frame (내 장비 조합 + 스마트망원경 바로 적용 + 모자이크 화각 + 회전) */}
             <div className={`pt-2 border-t ${ui.divider} space-y-1.5`}>

@@ -762,95 +762,129 @@ function drawDsoSymbol(
 
   const majPx = Math.max(5.0, (dso.majAx / 60) * pxPerDeg * 0.5);
   const minPx = Math.max(3.0, (dso.minAx / 60) * pxPerDeg * 0.5);
+  // Distance from symbol center to the farthest viewport corner: any perimeter strictly
+  // beyond this distance lies completely off-screen and can skip rasterizing huge dash paths.
+  const dxMax = Math.max(Math.abs(x), Math.abs(proj.width - x));
+  const dyMax = Math.max(Math.abs(y), Math.abs(proj.height - y));
+  const maxCornerDist = Math.hypot(dxMax, dyMax);
 
   if (dso.type === 'GX') {
-    ctx.translate(x, y);
-    const flipSign = (proj.flipH ? -1 : 1) * (proj.flipV ? -1 : 1);
-    const rotDeg = (90 - dso.pa) * flipSign + proj.northAngleDeg + proj.rotationDeg;
-    ctx.rotate(rotDeg * DEG2RAD);
-    ctx.beginPath();
-    ctx.ellipse(0, 0, majPx, Math.min(majPx, Math.max(2.4, minPx)), 0, 0, Math.PI * 2);
-    ctx.stroke();
+    const rx = majPx;
+    const ry = Math.min(rx, Math.max(2.4, minPx));
+    if (ry <= maxCornerDist + 20) {
+      ctx.translate(x, y);
+      const flipSign = (proj.flipH ? -1 : 1) * (proj.flipV ? -1 : 1);
+      const rotDeg = (90 - dso.pa) * flipSign + proj.northAngleDeg + proj.rotationDeg;
+      ctx.rotate(rotDeg * DEG2RAD);
+      ctx.beginPath();
+      ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
     ctx.restore();
-    return majPx;
+    return rx;
   }
 
   if (dso.type === 'DARK') {
-    const rx = Math.max(5.5, Math.min(80, majPx));
-    const ry = Math.max(4.0, Math.min(80, Math.min(rx, minPx)));
-    ctx.translate(x, y);
-    const flipSign = (proj.flipH ? -1 : 1) * (proj.flipV ? -1 : 1);
-    ctx.rotate(((90 - dso.pa) * flipSign + proj.northAngleDeg + proj.rotationDeg) * DEG2RAD);
+    const rx = Math.max(5.5, majPx);
+    const ry = Math.max(4.0, Math.min(rx, minPx));
     ctx.fillStyle = palette.darkNebulaFill;
     ctx.strokeStyle = color || palette.darkNebulaStroke;
     ctx.lineWidth = 1.1;
-    ctx.setLineDash([2.5, 2.5]);
-    ctx.beginPath();
-    ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
+    if (ry > maxCornerDist + 20) {
+      ctx.fillRect(0, 0, proj.width, proj.height);
+    } else {
+      ctx.translate(x, y);
+      const flipSign = (proj.flipH ? -1 : 1) * (proj.flipV ? -1 : 1);
+      ctx.rotate(((90 - dso.pa) * flipSign + proj.northAngleDeg + proj.rotationDeg) * DEG2RAD);
+      const dash = Math.min(7, 2.5 + rx * 0.012);
+      ctx.setLineDash([dash, dash]);
+      ctx.beginPath();
+      ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
     ctx.restore();
     return rx;
   }
 
   if (dso.type === 'OC') {
-    const r = Math.max(5.0, Math.min(48, majPx));
-    ctx.setLineDash([3, 2.5]);
-    ctx.beginPath();
-    ctx.arc(x, y, r, 0, Math.PI * 2);
-    ctx.stroke();
+    const r = Math.max(5.0, majPx);
+    if (r <= maxCornerDist + 20) {
+      const dash = Math.min(8, 3 + r * 0.012);
+      ctx.setLineDash([dash, dash * 0.8]);
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
     ctx.restore();
     return r;
   }
 
   if (dso.type === 'GC') {
-    const r = Math.max(5.0, Math.min(36, majPx));
+    const r = Math.max(5.0, majPx);
+    const arm = Math.min(r, maxCornerDist + 20);
     ctx.beginPath();
-    ctx.arc(x, y, r, 0, Math.PI * 2);
-    ctx.moveTo(x - r, y);
-    ctx.lineTo(x + r, y);
-    ctx.moveTo(x, y - r);
-    ctx.lineTo(x, y + r);
+    if (r <= maxCornerDist + 20) {
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+    }
+    if (y >= -20 && y <= proj.height + 20) {
+      ctx.moveTo(x - arm, y);
+      ctx.lineTo(x + arm, y);
+    }
+    if (x >= -20 && x <= proj.width + 20) {
+      ctx.moveTo(x, y - arm);
+      ctx.lineTo(x, y + arm);
+    }
     ctx.stroke();
     ctx.restore();
     return r;
   }
 
   if (dso.type === 'DN' || dso.type === 'SNR') {
-    const r = Math.max(5.5, Math.min(54, majPx));
-    if (dso.type === 'SNR') ctx.setLineDash([3, 2]);
-    ctx.strokeRect(x - r, y - r, r * 2, r * 2);
+    const r = Math.max(5.5, majPx);
+    if (r <= maxCornerDist + 20) {
+      if (dso.type === 'SNR') {
+        const dash = Math.min(8, 3 + r * 0.012);
+        ctx.setLineDash([dash, dash * 0.7]);
+      }
+      ctx.strokeRect(x - r, y - r, r * 2, r * 2);
+    }
     ctx.restore();
     return r;
   }
 
   if (dso.type === 'PN') {
-    const r = Math.max(4.5, Math.min(20, majPx));
-    ctx.beginPath();
-    ctx.arc(x, y, r, 0, Math.PI * 2);
-    const tick = Math.max(3.5, r * 0.65);
-    ctx.moveTo(x - r - tick, y);
-    ctx.lineTo(x - r, y);
-    ctx.moveTo(x + r, y);
-    ctx.lineTo(x + r + tick, y);
-    ctx.moveTo(x, y - r - tick);
-    ctx.lineTo(x, y - r);
-    ctx.moveTo(x, y + r);
-    ctx.lineTo(x, y + r + tick);
-    ctx.stroke();
+    const r = Math.max(4.5, majPx);
+    const tick = Math.max(3.5, Math.min(18, r * 0.65));
+    if (r <= maxCornerDist + 20) {
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.moveTo(x - r - tick, y);
+      ctx.lineTo(x - r, y);
+      ctx.moveTo(x + r, y);
+      ctx.lineTo(x + r + tick, y);
+      ctx.moveTo(x, y - r - tick);
+      ctx.lineTo(x, y - r);
+      ctx.moveTo(x, y + r);
+      ctx.lineTo(x, y + r + tick);
+      ctx.stroke();
+    }
     ctx.restore();
     return r + 3;
   }
 
-  const r = Math.max(5.5, Math.min(40, majPx));
-  ctx.setLineDash([2, 3]);
-  ctx.beginPath();
-  ctx.moveTo(x, y - r);
-  ctx.lineTo(x + r, y);
-  ctx.lineTo(x, y + r);
-  ctx.lineTo(x - r, y);
-  ctx.closePath();
-  ctx.stroke();
+  const r = Math.max(5.5, majPx);
+  if (r * Math.SQRT1_2 <= maxCornerDist + 20) {
+    const dash = Math.min(7, 2 + r * 0.012);
+    ctx.setLineDash([dash, dash * 1.2]);
+    ctx.beginPath();
+    ctx.moveTo(x, y - r);
+    ctx.lineTo(x + r, y);
+    ctx.lineTo(x, y + r);
+    ctx.lineTo(x - r, y);
+    ctx.closePath();
+    ctx.stroke();
+  }
   ctx.restore();
   return r;
 }
@@ -3328,7 +3362,13 @@ function renderStarChartPass(
       0.05,
       Math.min(1, layers.constellationNameOpacity ?? layers.constellationLineOpacity ?? 0.35)
     );
-    ctx.fillStyle = palette.constellationName;
+    const customConstellationNameColor =
+      theme !== 'red' &&
+      layers.constellationNameColor &&
+      /^#[0-9A-Fa-f]{6}$/.test(layers.constellationNameColor.trim())
+        ? layers.constellationNameColor.trim()
+        : '';
+    ctx.fillStyle = customConstellationNameColor || palette.constellationName;
     ctx.font =
       view.fsz > 90
         ? '600 10px "IBM Plex Sans", "Noto Sans KR", sans-serif'
@@ -3353,7 +3393,7 @@ function renderStarChartPass(
     width,
     height,
     starDensityPct: layers.starLabelDensityPct ?? 10,
-    dsoDensityPct: layers.dsoLabelDensityPct ?? 10,
+    dsoDensityPct: layers.dsoSymbolDensityPct ?? layers.dsoLabelDensityPct ?? 30,
     selectedKind:
       selected?.kind === 'star' ||
       selected?.kind === 'dso' ||
@@ -3388,7 +3428,7 @@ function renderStarChartPass(
   const dsoMagCutoff = getDsoLimitingMagnitude(view.fsz, layers.dsoMagOffset);
   const showKnownMessier = Boolean(layers.showMessierCatalog);
   const showKnownCaldwell = Boolean(layers.showCaldwellCatalog);
-  const renderAnyDso = layers.showDso || layers.showDsoLabels || showKnownMessier || showKnownCaldwell;
+  const renderAnyDso = layers.showDso || showKnownMessier || showKnownCaldwell;
   const isMessierId = isMessierIdCached;
   let visibleDsoCount = 0;
   if (renderAnyDso) {
@@ -3453,7 +3493,7 @@ function renderStarChartPass(
     ) => {
       // A large object (M31, M42, Veil…) reaches into the view while its centre is outside:
       // keep it (and let it take part in the density ranking) while its outline can show.
-      const reachPx = Math.min(Math.max(width, height), Math.max(6, (dso.majAx / 60) * pxPerDeg * 0.5));
+      const reachPx = Math.min(Math.max(width, height) * 1.5, Math.max(6, (dso.majAx / 60) * pxPerDeg * 0.5));
       const pt = projectStereographic(dso.ra, dso.dec, proj, Math.max(40, reachPx));
       if (!pt) return;
 
@@ -3504,8 +3544,8 @@ function renderStarChartPass(
       }
     };
 
-    // 7a. Standard Deep Sky Objects when DSO symbols or DSO labels are enabled
-    if (layers.showDso || layers.showDsoLabels) {
+    // 7a. Standard Deep Sky Objects (unified symbol + name label)
+    if (layers.showDso) {
       const dsoLists: DeepSkyObject[][] = [catalogs.dsosBright];
       if ((view.fsz <= 45 || dsoMagCutoff > 10.5) && catalogs.dsosDeep.length > 0) {
         dsoLists.push(catalogs.dsosDeep);
@@ -3649,7 +3689,7 @@ function renderStarChartPass(
     }[] = [];
 
     const dsoSymbolOpacity = Math.max(0.05, Math.min(1, layers.dsoSymbolOpacity ?? 1));
-    const dsoLabelOpacity = Math.max(0.05, Math.min(1, layers.dsoLabelOpacity ?? 1));
+    const dsoLabelOpacity = dsoSymbolOpacity;
     const messierLabelOpacity = Math.max(
       0.05,
       Math.min(1, layers.messierLabelOpacity ?? dsoLabelOpacity)
@@ -3671,7 +3711,7 @@ function renderStarChartPass(
         entry;
       const inSymbolSet = allowedSymbolSet.has(entry);
       const canShowLabel =
-        (layers.showDsoLabels && (!layers.showDso || inSymbolSet)) ||
+        (layers.showDso && inSymbolSet) ||
         isKnownForced ||
         isSelected;
       if (!inSymbolSet && !canShowLabel) continue;
@@ -3818,22 +3858,20 @@ function renderStarChartPass(
     }
 
     if (onScreenDsoItems.length > 0) {
-      const dsoPct = Math.max(0, Math.min(100, layers.dsoLabelDensityPct ?? 10));
       const generalItems = onScreenDsoItems.filter((it) => !it.isKnownForced);
       const knownItems = onScreenDsoItems.filter((it) => it.isKnownForced);
 
-      if (layers.showDsoLabels && generalItems.length > 0) {
+      if (layers.showDso && generalItems.length > 0) {
         generalItems.sort((a, b) => a.mag - b.mag);
-        const dsoQuota = dsoPct <= 0 ? 0 : Math.ceil((generalItems.length * dsoPct) / 100);
-        const maxDsoCandidates = Math.min(dsoQuota, 650);
+        const maxDsoCandidates = Math.min(generalItems.length, 650);
         for (let i = 0; i < generalItems.length; i++) {
           const item = generalItems[i];
           if (i < maxDsoCandidates || item.isSelected) {
             labelCandidates.push(item.candidate);
           }
         }
-      } else if (!layers.showDsoLabels) {
-        // Labels off: the selected DSO still gets its name.
+      } else if (!layers.showDso) {
+        // DSO off: the selected DSO still gets its name.
         for (const item of generalItems) {
           if (item.isSelected) labelCandidates.push(item.candidate);
         }
@@ -4181,6 +4219,13 @@ function renderStarChartPass(
       onScreenStars.sort((a, b) => a.star.mag - b.star.mag);
       const starPct = Math.max(0, Math.min(100, layers.starLabelDensityPct ?? 10));
       const starLabelOpacity = Math.max(0.05, Math.min(1, layers.starLabelOpacity ?? 1));
+      const customStarLabelColor =
+        theme !== 'red' &&
+        layers.starLabelColor &&
+        /^#[0-9A-Fa-f]{6}$/.test(layers.starLabelColor.trim())
+          ? layers.starLabelColor.trim()
+          : '';
+      const resolvedStarLabelColor = customStarLabelColor || palette.starLabel;
       const starNameStyle = layers.starNameStyle ?? 'traditional';
       const labeledStarIds = new Set<string>();
 
@@ -4228,7 +4273,7 @@ function renderStarChartPass(
             y,
             radius,
             text: properText,
-            color: palette.starLabel,
+            color: resolvedStarLabelColor,
             font:
               star.mag < 1.5
                 ? '600 11.5px "IBM Plex Sans", "Noto Sans KR", sans-serif'
@@ -4287,7 +4332,7 @@ function renderStarChartPass(
             y,
             radius,
             text,
-            color: palette.starLabel,
+            color: resolvedStarLabelColor,
             font:
               star.mag < 1.5
                 ? '600 11.5px "IBM Plex Sans", "Noto Sans KR", sans-serif'
@@ -6039,7 +6084,7 @@ function renderStarChartPass(
     const maxSnMag = layers.supernovaMaxMag ?? 17.5;
     const hideStaleSn = Boolean(layers.supernovaHideStale);
     const snSymbolOpacity = Math.max(0.05, Math.min(1, layers.dsoSymbolOpacity ?? 1));
-    const snLabelOpacity = Math.max(0.05, Math.min(1, layers.dsoLabelOpacity ?? 1));
+    const snLabelOpacity = snSymbolOpacity;
     const snAccent =
       theme === 'white' ? '#C026D3' : theme === 'red' ? '#FF7B7B' : '#F472B6';
     const snCore =
@@ -6109,8 +6154,8 @@ function renderStarChartPass(
       ctx.fill();
       ctx.restore();
 
-      // Label linked to DSO name label toggle & opacity (always shown when selected)
-      if (isSelectedSn || (layers.showDsoLabels && (sn.mag <= 15.5 || view.fsz <= 95))) {
+      // Label linked to unified DSO toggle & opacity (always shown when selected)
+      if (isSelectedSn || (layers.showDso && (sn.mag <= 15.5 || view.fsz <= 95))) {
         const hostTag =
           meta.hostGalaxy &&
           meta.hostGalaxy.toLowerCase() !== 'none' &&

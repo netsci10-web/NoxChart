@@ -402,6 +402,7 @@ const DEFAULT_LAYERS: LayerSettings = {
   showConstellationBoundaries: false,
   constellationBoundaryOpacity: 0.35,
   showConstellationNames: true,
+  constellationNameColor: '',
   constellationNameOpacity: 0.35,
   showSolarSystem: true,
   showSolarSun: true,
@@ -446,7 +447,7 @@ const DEFAULT_LAYERS: LayerSettings = {
   caldwellLabelOpacity: 1.0,
   dsoSymbolDensityPct: 30,
   showDsoLabels: true,
-  dsoLabelDensityPct: 7,
+  dsoLabelDensityPct: 30,
   dsoSymbolOpacity: 1.0,
   dsoLabelOpacity: 1.0,
   showStarLabels: true,
@@ -456,6 +457,7 @@ const DEFAULT_LAYERS: LayerSettings = {
   dsoNameStyle: 'code_name',
   showProperStarNames: false,
   starLabelDensityPct: 7,
+  starLabelColor: '',
   starLabelOpacity: 1.0,
   showFieldStars: true,
   enableGaiaLive: true,
@@ -4164,6 +4166,9 @@ export default function App() {
         setSyncError(null);
         setLastSyncedAt(null);
       }
+    }, (err) => {
+      console.warn('Firebase Auth state listener error:', err);
+      setAuthReady(true);
     });
 
     return () => {

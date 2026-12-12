@@ -53,6 +53,29 @@ function readHexColor(val: unknown, fallback: string, allowEmpty = false): strin
   return fallback;
 }
 
+function sanitizeDsoCategories(
+  val: unknown,
+  fallback: Record<DsoType, boolean>
+): Record<DsoType, boolean> {
+  if (!val || typeof val !== 'object' || Array.isArray(val)) {
+    return {
+      ...ALL_DSO_CATEGORIES_ENABLED,
+      ...fallback,
+    };
+  }
+  const rec = val as Record<string, unknown>;
+  return {
+    GX: readBool(rec.GX, fallback.GX ?? true),
+    OC: readBool(rec.OC, fallback.OC ?? true),
+    GC: readBool(rec.GC, fallback.GC ?? true),
+    DN: readBool(rec.DN, fallback.DN ?? true),
+    DARK: readBool(rec.DARK, fallback.DARK ?? true),
+    PN: readBool(rec.PN, fallback.PN ?? true),
+    SNR: readBool(rec.SNR, fallback.SNR ?? true),
+    AST: readBool(rec.AST, fallback.AST ?? true),
+  };
+}
+
 export function sanitizeLayerSettings(
   raw: unknown,
   fallback: LayerSettings
@@ -139,6 +162,11 @@ export function sanitizeLayerSettings(
     showConstellationNames: readBool(
       obj.showConstellationNames,
       fallback.showConstellationNames
+    ),
+    constellationNameColor: readHexColor(
+      obj.constellationNameColor,
+      fallback.constellationNameColor ?? '',
+      true
     ),
     constellationNameOpacity: clampNum(
       obj.constellationNameOpacity ?? obj.constellationLineOpacity,
@@ -277,10 +305,10 @@ export function sanitizeLayerSettings(
       0,
       100
     ),
-    showDsoLabels: readBool(obj.showDsoLabels, fallback.showDsoLabels),
+    showDsoLabels: readBool(obj.showDso, fallback.showDso),
     dsoLabelDensityPct: clampNum(
-      obj.dsoLabelDensityPct,
-      fallback.dsoLabelDensityPct,
+      obj.dsoSymbolDensityPct,
+      fallback.dsoSymbolDensityPct,
       0,
       100
     ),
@@ -291,8 +319,8 @@ export function sanitizeLayerSettings(
       1.0
     ),
     dsoLabelOpacity: clampNum(
-      obj.dsoLabelOpacity ?? obj.dsoOpacity,
-      fallback.dsoLabelOpacity,
+      obj.dsoSymbolOpacity ?? obj.dsoOpacity,
+      fallback.dsoSymbolOpacity,
       0.05,
       1.0
     ),
@@ -334,6 +362,11 @@ export function sanitizeLayerSettings(
       0,
       100
     ),
+    starLabelColor: readHexColor(
+      obj.starLabelColor,
+      fallback.starLabelColor ?? '',
+      true
+    ),
     starLabelOpacity: clampNum(
       obj.starLabelOpacity,
       fallback.starLabelOpacity,
@@ -344,9 +377,8 @@ export function sanitizeLayerSettings(
     enableGaiaLive: readBool(obj.enableGaiaLive, fallback.enableGaiaLive),
     magOffset: clampNum(obj.magOffset, fallback.magOffset, -3.0, 4.0),
     dsoMagOffset: clampNum(obj.dsoMagOffset, fallback.dsoMagOffset, -4.0, 4.0),
-    // DSO catalog/type filter UI is removed: always normalize to show all DSOs
     catalogFilter: 'all',
-    dsoCategories: { ...ALL_DSO_CATEGORIES_ENABLED },
+    dsoCategories: sanitizeDsoCategories(obj.dsoCategories, fallback.dsoCategories),
     highlightSessionPlan: readBool(
       obj.highlightSessionPlan,
       fallback.highlightSessionPlan
@@ -452,7 +484,7 @@ export function saveLayerSettingsToLocal(
       layers: {
         ...layers,
         catalogFilter: 'all',
-        dsoCategories: { ...ALL_DSO_CATEGORIES_ENABLED },
+        dsoCategories: sanitizeDsoCategories(layers.dsoCategories, ALL_DSO_CATEGORIES_ENABLED),
       },
       hips: { ...hips },
     };
@@ -473,7 +505,7 @@ export function exportLayerSettingsToJson(
     layers: {
       ...layers,
       catalogFilter: 'all',
-      dsoCategories: { ...ALL_DSO_CATEGORIES_ENABLED },
+      dsoCategories: sanitizeDsoCategories(layers.dsoCategories, ALL_DSO_CATEGORIES_ENABLED),
     },
     hips: { ...hips },
   };
@@ -525,6 +557,7 @@ const RECOGNIZED_LAYER_KEYS: readonly string[] = [
   'showConstellationBoundaries',
   'constellationBoundaryOpacity',
   'showConstellationNames',
+  'constellationNameColor',
   'constellationNameOpacity',
   'showSolarSystem',
   'showSolarSun',
@@ -540,6 +573,9 @@ const RECOGNIZED_LAYER_KEYS: readonly string[] = [
   'showSupernovae',
   'supernovaMaxMag',
   'supernovaHideStale',
+  'showSolarSystemLabels',
+  'solarSystemLabelColor',
+  'solarSystemLabelOpacity',
   'showStarOutlines',
   'starOutlineColor',
   'showDoubleStars',
@@ -549,6 +585,7 @@ const RECOGNIZED_LAYER_KEYS: readonly string[] = [
   'doubleStarOpacity',
   'showDso',
   'dsoColor',
+  'dsoCategories',
   'dsoSymbolOpacity',
   'dsoLabelOpacity',
   'dsoOpacity',
@@ -557,6 +594,7 @@ const RECOGNIZED_LAYER_KEYS: readonly string[] = [
   'constellationNameStyle',
   'starNameStyle',
   'dsoNameStyle',
+  'starLabelColor',
   'starLabelOpacity',
   'showFieldStars',
   'magOffset',

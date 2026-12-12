@@ -1,12 +1,16 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
+  Camera,
   Check,
   ChevronDown,
+  Crosshair,
+  Disc3,
   Download,
   Package,
   Pencil,
   Plus,
   Search,
+  Telescope,
   Trash2,
   Upload,
   X,
@@ -30,7 +34,7 @@ import {
   exportEquipmentToSkylist,
   parseEquipmentFromSkylist,
 } from '../utils/skylist';
-import { getUiTheme } from '../utils/themeClasses';
+import { getNightActiveClass, getUiTheme } from '../utils/themeClasses';
 
 interface EquipmentLockerPanelProps {
   theme: ThemeMode;
@@ -43,13 +47,49 @@ interface EquipmentLockerPanelProps {
   onImportLocker: (imported: EquipmentLockerState) => void;
 }
 
-const CATEGORY_TABS: { id: EquipmentCategory; label: string }[] = [
-  { id: 'telescope', label: '경통' },
-  { id: 'eyepiece', label: '아이피스' },
-  { id: 'finder', label: '파인더' },
-  { id: 'barlow', label: '바로우' },
-  { id: 'filter', label: '필터' },
-  { id: 'camera', label: '카메라' },
+const EYEPIECE_ICON = (
+  <svg
+    viewBox="0 0 24 24"
+    className="w-4 h-4"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.9"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+  >
+    <rect x="5" y="4" width="14" height="7" rx="2" />
+    <path d="M8 11v8a1.5 1.5 0 0 0 1.5 1.5h5A1.5 1.5 0 0 0 16 19v-8" />
+    <line x1="8" y1="15.5" x2="16" y2="15.5" />
+  </svg>
+);
+
+const BARLOW_ICON = (
+  <svg
+    viewBox="0 0 24 24"
+    className="w-4 h-4"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.9"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+  >
+    <path d="M12 3.5C9.2 7.5 9.2 16.5 12 20.5C14.8 16.5 14.8 7.5 12 3.5Z" />
+    <path d="M3.5 8.5L7.5 10.5" />
+    <path d="M3.5 15.5L7.5 13.5" />
+    <path d="M20.5 7.5L16.5 10.5" />
+    <path d="M20.5 16.5L16.5 13.5" />
+  </svg>
+);
+
+const CATEGORY_TABS: { id: EquipmentCategory; label: string; icon: React.ReactNode }[] = [
+  { id: 'telescope', label: '경통', icon: <Telescope className="w-4 h-4" /> },
+  { id: 'eyepiece', label: '아이피스', icon: EYEPIECE_ICON },
+  { id: 'finder', label: '파인더', icon: <Crosshair className="w-4 h-4" /> },
+  { id: 'barlow', label: '바로우', icon: BARLOW_ICON },
+  { id: 'filter', label: '필터', icon: <Disc3 className="w-4 h-4" /> },
+  { id: 'camera', label: '카메라', icon: <Camera className="w-4 h-4" /> },
 ];
 
 interface FormDraft {
@@ -270,6 +310,142 @@ function formatItemSpec(item: EquipmentItem): string {
   }
 }
 
+function computeActiveRig(locker: EquipmentLockerState) {
+  const byId = new Map(locker.items.map((it) => [it.id, it]));
+  const telescope = locker.activeIds.telescope ? byId.get(locker.activeIds.telescope) : undefined;
+  const eyepiece = locker.activeIds.eyepiece ? byId.get(locker.activeIds.eyepiece) : undefined;
+  const finder = locker.activeIds.finder ? byId.get(locker.activeIds.finder) : undefined;
+  const barlow = locker.activeIds.barlow ? byId.get(locker.activeIds.barlow) : undefined;
+  const filter = locker.activeIds.filter ? byId.get(locker.activeIds.filter) : undefined;
+  const camera = locker.activeIds.camera ? byId.get(locker.activeIds.camera) : undefined;
+
+  const sensorScopeId =
+    locker.sensorActiveIds !== undefined
+      ? locker.sensorActiveIds.telescope
+      : locker.activeIds.telescope;
+  const sensorBarlowId =
+    locker.sensorActiveIds !== undefined
+      ? locker.sensorActiveIds.barlow
+      : locker.activeIds.barlow;
+  const sensorTelescope = sensorScopeId ? byId.get(sensorScopeId) : undefined;
+  const sensorBarlow = sensorBarlowId ? byId.get(sensorBarlowId) : undefined;
+
+  const factor = barlow?.factor && barlow.factor > 0 ? barlow.factor : 1;
+  const effFl = telescope?.focalLengthMm ? telescope.focalLengthMm * factor : null;
+  const mag =
+    effFl && eyepiece?.focalLengthMm && eyepiece.focalLengthMm > 0
+      ? effFl / eyepiece.focalLengthMm
+      : null;
+  const tfov = mag && eyepiece?.afovDeg ? eyepiece.afovDeg / mag : null;
+  const sensorFactor =
+    sensorBarlow?.factor && sensorBarlow.factor > 0 ? sensorBarlow.factor : 1;
+  const sensorScopeEffFl = sensorTelescope?.focalLengthMm
+    ? sensorTelescope.focalLengthMm * sensorFactor
+    : null;
+  const camEffFl =
+    camera?.isSmartTelescope && camera.focalLengthMm
+      ? camera.focalLengthMm
+      : sensorScopeEffFl;
+  const camW =
+    camEffFl && camera?.sensorWidthMm
+      ? 2 * Math.atan(camera.sensorWidthMm / (2 * camEffFl)) * RAD2DEG
+      : null;
+  const camH =
+    camEffFl && camera?.sensorHeightMm
+      ? 2 * Math.atan(camera.sensorHeightMm / (2 * camEffFl)) * RAD2DEG
+      : null;
+
+  return {
+    telescope,
+    eyepiece,
+    finder,
+    barlow,
+    filter,
+    camera,
+    factor,
+    effFl,
+    mag,
+    tfov,
+    camW,
+    camH,
+  };
+}
+
+export function ActiveEquipmentRigSummary({
+  theme,
+  locker,
+}: {
+  theme: ThemeMode;
+  locker: EquipmentLockerState;
+}) {
+  const ui = getUiTheme(theme);
+  const activeRig = useMemo(() => computeActiveRig(locker), [locker]);
+  const hasAnyActive = Boolean(
+    activeRig.telescope ||
+      activeRig.eyepiece ||
+      activeRig.finder ||
+      activeRig.barlow ||
+      activeRig.filter ||
+      activeRig.camera
+  );
+
+  if (!hasAnyActive) return null;
+
+  const summaryBoxCls =
+    theme === 'white'
+      ? 'bg-slate-50 border-slate-200'
+      : theme === 'red'
+      ? 'bg-[#180303] border-[#4A1010]'
+      : 'bg-[#0C1728] border-[#223452]';
+
+  return (
+    <div
+      className={`px-2 py-1.5 border rounded space-y-0.5 text-[9.5px] tracking-[-0.04em] ${summaryBoxCls}`}
+    >
+      <div className="flex items-center justify-between gap-1">
+        <span className={ui.textMuted}>장착 조합</span>
+        {activeRig.effFl && (
+          <span className={`font-mono tabular-nums font-semibold ${ui.accentText}`}>
+            유효 FL {Math.round(activeRig.effFl)}mm
+            {activeRig.factor !== 1 ? ` (${activeRig.factor}×)` : ''}
+          </span>
+        )}
+      </div>
+      <div className={`truncate ${ui.textSecondary}`}>
+        {[
+          activeRig.telescope?.name,
+          activeRig.barlow?.name,
+          activeRig.eyepiece?.name,
+          activeRig.finder?.name,
+          activeRig.camera?.name,
+          activeRig.filter?.name,
+        ]
+          .filter(Boolean)
+          .join(' + ')}
+      </div>
+      {(activeRig.mag || activeRig.camW || activeRig.finder?.fovDeg) && (
+        <div
+          className={`flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono tabular-nums ${ui.textMuted}`}
+        >
+          {activeRig.mag && activeRig.tfov && (
+            <span>
+              안시 {activeRig.mag.toFixed(0)}× · {activeRig.tfov.toFixed(2)}°
+            </span>
+          )}
+          {activeRig.finder?.fovDeg && (
+            <span>파인더 {activeRig.finder.fovDeg.toFixed(1)}°</span>
+          )}
+          {activeRig.camW && activeRig.camH && (
+            <span>
+              센서 {activeRig.camW.toFixed(2)}°×{activeRig.camH.toFixed(2)}°
+            </span>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function EquipmentLockerPanel({
   theme,
   locker,
@@ -346,66 +522,7 @@ export function EquipmentLockerPanel({
     [categoryItems]
   );
 
-  const activeRig = useMemo(() => {
-    const byId = new Map(locker.items.map((it) => [it.id, it]));
-    const telescope = locker.activeIds.telescope ? byId.get(locker.activeIds.telescope) : undefined;
-    const eyepiece = locker.activeIds.eyepiece ? byId.get(locker.activeIds.eyepiece) : undefined;
-    const finder = locker.activeIds.finder ? byId.get(locker.activeIds.finder) : undefined;
-    const barlow = locker.activeIds.barlow ? byId.get(locker.activeIds.barlow) : undefined;
-    const filter = locker.activeIds.filter ? byId.get(locker.activeIds.filter) : undefined;
-    const camera = locker.activeIds.camera ? byId.get(locker.activeIds.camera) : undefined;
-
-    const sensorScopeId =
-      locker.sensorActiveIds !== undefined
-        ? locker.sensorActiveIds.telescope
-        : locker.activeIds.telescope;
-    const sensorBarlowId =
-      locker.sensorActiveIds !== undefined
-        ? locker.sensorActiveIds.barlow
-        : locker.activeIds.barlow;
-    const sensorTelescope = sensorScopeId ? byId.get(sensorScopeId) : undefined;
-    const sensorBarlow = sensorBarlowId ? byId.get(sensorBarlowId) : undefined;
-
-    const factor = barlow?.factor && barlow.factor > 0 ? barlow.factor : 1;
-    const effFl = telescope?.focalLengthMm ? telescope.focalLengthMm * factor : null;
-    const mag =
-      effFl && eyepiece?.focalLengthMm && eyepiece.focalLengthMm > 0
-        ? effFl / eyepiece.focalLengthMm
-        : null;
-    const tfov = mag && eyepiece?.afovDeg ? eyepiece.afovDeg / mag : null;
-    const sensorFactor =
-      sensorBarlow?.factor && sensorBarlow.factor > 0 ? sensorBarlow.factor : 1;
-    const sensorScopeEffFl = sensorTelescope?.focalLengthMm
-      ? sensorTelescope.focalLengthMm * sensorFactor
-      : null;
-    const camEffFl =
-      camera?.isSmartTelescope && camera.focalLengthMm
-        ? camera.focalLengthMm
-        : sensorScopeEffFl;
-    const camW =
-      camEffFl && camera?.sensorWidthMm
-        ? 2 * Math.atan(camera.sensorWidthMm / (2 * camEffFl)) * RAD2DEG
-        : null;
-    const camH =
-      camEffFl && camera?.sensorHeightMm
-        ? 2 * Math.atan(camera.sensorHeightMm / (2 * camEffFl)) * RAD2DEG
-        : null;
-
-    return {
-      telescope,
-      eyepiece,
-      finder,
-      barlow,
-      filter,
-      camera,
-      factor,
-      effFl,
-      mag,
-      tfov,
-      camW,
-      camH,
-    };
-  }, [locker]);
+  const activeRig = useMemo(() => computeActiveRig(locker), [locker]);
 
   const handleTabSwitch = (nextTab: EquipmentCategory) => {
     setActiveTab(nextTab);
@@ -567,15 +684,6 @@ export function EquipmentLockerPanel({
       ? 'bg-[#180303] border-[#4A1010]'
       : 'bg-[#0C1728] border-[#223452]';
 
-  const hasAnyActive = Boolean(
-    activeRig.telescope ||
-      activeRig.eyepiece ||
-      activeRig.finder ||
-      activeRig.barlow ||
-      activeRig.filter ||
-      activeRig.camera
-  );
-
   const sectionHeaderCls = panelOpen
     ? theme === 'white'
       ? 'bg-sky-100/95 border-sky-300 border-l-2 border-l-blue-600 hover:bg-sky-200/85 hover:border-blue-400'
@@ -682,85 +790,49 @@ export function EquipmentLockerPanel({
         </div>
       )}
 
-      {/* 6 Equipment Category Tabs */}
-      <div className="grid grid-cols-3 gap-1">
+      {/* 6 Equipment Category Icon Tabs (Single Row) */}
+      <div className="grid grid-cols-6 gap-1" role="tablist" aria-label="내 장비함 분류">
         {CATEGORY_TABS.map((cat) => {
           const isCurrent = activeTab === cat.id;
+          const activeItem = activeRig[cat.id];
           const hasSelected = Boolean(locker.activeIds[cat.id]);
+          const activeCls = getNightActiveClass(theme);
           return (
-            <button
-              key={cat.id}
-              type="button"
-              onClick={() => handleTabSwitch(cat.id)}
-              className={`relative py-1 px-1 border text-[9.5px] tracking-[-0.06em] font-medium whitespace-nowrap transition-colors ${
-                isCurrent ? ui.buttonActive : ui.buttonIdle
-              }`}
-              style={{ borderRadius: '4px' }}
-            >
-              <span>{cat.label}</span>
-              {hasSelected && (
-                <span
-                  className={`absolute top-0.5 right-0.5 w-1 h-1 rounded-full ${
-                    theme === 'red'
+            <div key={cat.id} className="relative grid">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={isCurrent}
+                title={activeItem ? `${cat.label}: ${activeItem.name}` : cat.label}
+                aria-label={activeItem ? `${cat.label}: ${activeItem.name}` : cat.label}
+                onClick={() => handleTabSwitch(cat.id)}
+                className={`min-w-0 border flex flex-col items-center justify-center gap-0.5 pt-1.5 pb-1 px-0.5 cursor-pointer transition-colors ${
+                  isCurrent ? activeCls : ui.buttonIdle
+                }`}
+                style={{ borderRadius: '7px' }}
+              >
+                <span className="shrink-0 flex items-center justify-center">{cat.icon}</span>
+                <span className="max-w-full truncate leading-none text-[8.5px] font-medium tracking-[-0.07em]">
+                  {cat.label}
+                </span>
+              </button>
+              <span
+                className={`absolute top-1 right-1 w-1.5 h-1.5 rounded-full pointer-events-none ${
+                  hasSelected
+                    ? theme === 'red'
                       ? 'bg-[#FF4D4D]'
-                      : isCurrent
+                      : theme === 'white' && isCurrent
                       ? 'bg-white'
                       : 'bg-cyan-400'
-                  }`}
-                />
-              )}
-            </button>
+                    : theme === 'white'
+                    ? 'bg-slate-400/35'
+                    : 'bg-slate-500/35'
+                }`}
+              />
+            </div>
           );
         })}
       </div>
-
-      {/* Active Rig Summary Strip */}
-      {hasAnyActive && (
-        <div
-          className={`px-2 py-1.5 border rounded space-y-0.5 text-[9.5px] tracking-[-0.04em] ${summaryBoxCls}`}
-        >
-          <div className="flex items-center justify-between gap-1">
-            <span className={ui.textMuted}>장착 조합</span>
-            {activeRig.effFl && (
-              <span className={`font-mono tabular-nums font-semibold ${ui.accentText}`}>
-                유효 FL {Math.round(activeRig.effFl)}mm
-                {activeRig.factor !== 1 ? ` (${activeRig.factor}×)` : ''}
-              </span>
-            )}
-          </div>
-          <div className={`truncate ${ui.textSecondary}`}>
-            {[
-              activeRig.telescope?.name,
-              activeRig.barlow?.name,
-              activeRig.eyepiece?.name,
-              activeRig.finder?.name,
-              activeRig.camera?.name,
-              activeRig.filter?.name,
-            ]
-              .filter(Boolean)
-              .join(' + ')}
-          </div>
-          {(activeRig.mag || activeRig.camW || activeRig.finder?.fovDeg) && (
-            <div className={`flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono tabular-nums ${ui.textMuted}`}>
-              {activeRig.mag && activeRig.tfov && (
-                <span>
-                  안시 {activeRig.mag.toFixed(0)}× · {activeRig.tfov.toFixed(2)}°
-                </span>
-              )}
-              {activeRig.finder?.fovDeg && (
-                <span>
-                  파인더 {activeRig.finder.fovDeg.toFixed(1)}°
-                </span>
-              )}
-              {activeRig.camW && activeRig.camH && (
-                <span>
-                  센서 {activeRig.camW.toFixed(2)}°×{activeRig.camH.toFixed(2)}°
-                </span>
-              )}
-            </div>
-          )}
-        </div>
-      )}
 
       {/* Items List in Current Tab */}
       <div className="space-y-1">

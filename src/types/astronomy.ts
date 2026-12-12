@@ -184,6 +184,7 @@ export interface LayerSettings {
   showConstellationBoundaries: boolean;
   constellationBoundaryOpacity?: number; // 0.05..1.0 별자리 경계선 진하기
   showConstellationNames: boolean;
+  constellationNameColor?: string; // '' (기본색) 또는 #RRGGBB 별자리 이름 표시색
   constellationNameOpacity?: number; // 0.05..1.0 별자리 이름 진하기
   showSolarSystem: boolean;
   showSolarSun: boolean;
@@ -239,6 +240,7 @@ export interface LayerSettings {
   dsoNameStyle?: DsoNameStyle; // 성운·심우주 표기법 (이름 / 약어 / 번호 / 번호+이름)
   showProperStarNames: boolean; // 알려진 항성 고유 이름 표시 (항성 이름 표시 OFF 시에도 표시)
   starLabelDensityPct: number; // 0..100 (% of currently visible on-screen stars to label)
+  starLabelColor?: string; // '' (기본색) 또는 #RRGGBB 항성 이름 표시색
   starLabelOpacity: number; // 0.05..1.0 항성 이름 표시 진하기
   showFieldStars: boolean;
   enableGaiaLive: boolean;
