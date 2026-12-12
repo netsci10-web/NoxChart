@@ -12,6 +12,7 @@ export type HeaderToolbarItemId =
   | 'ruler'
   | 'starHop'
   | 'dwarfControl'
+  | 'equipmentControl'
   | 'rightTools'
   | 'shareUrl'
   | 'exportPng'
@@ -42,6 +43,7 @@ export const HEADER_TOOLBAR_ITEMS: HeaderToolbarItemMeta[] = [
   { id: 'ruler', label: '척도 (각거리 측정)', group: 'tools' },
   { id: 'starHop', label: '스타 호핑', group: 'tools' },
   { id: 'dwarfControl', label: 'DWARF 스마트 망원경 제어', group: 'tools' },
+  { id: 'equipmentControl', label: '장비 제어 (ASCOM·Alpaca·INDI)', group: 'tools' },
   { id: 'rightTools', label: '관측목록·챌린지·그리기·기록', group: 'tools' },
   { id: 'shareUrl', label: '좌표 공유 (URL 복사)', group: 'export' },
   { id: 'exportPng', label: '성도 PNG 저장', group: 'export' },
@@ -65,6 +67,7 @@ export const DEFAULT_HEADER_TOOLBAR_VISIBILITY: HeaderToolbarVisibility = {
   ruler: true,
   starHop: true,
   dwarfControl: true,
+  equipmentControl: true,
   rightTools: true,
   shareUrl: true,
   exportPng: true,

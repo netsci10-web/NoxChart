@@ -343,6 +343,15 @@ export interface DwarfChartOverlayState {
   gotoProgress?: number | null;
 }
 
+/** Pointing of a generic (ASCOM / Alpaca / INDI) mount, drawn as a reticle on the chart. */
+export interface EquipmentPointingOverlay {
+  raDeg: number;
+  decDeg: number;
+  label: string;
+  slewing: boolean;
+  tracking: boolean | null;
+}
+
 export interface ObserverConfig {
   name: string;
   lat: number; // Latitude in degrees (-90..90)

@@ -36,7 +36,10 @@ import {
   Frame as FrameIcon,
   MonitorSmartphone,
   Image as ImageIcon,
+  Cable,
 } from 'lucide-react';
+import { EquipmentControlWindow } from './components/EquipmentControlWindow';
+import { EquipmentMountStatus, useEquipmentController } from './hooks/useEquipmentController';
 import { resetAllPanelPositions } from './hooks/useDraggablePanel';
 import { IconTile } from './components/DwarfIconTile';
 import { AuthSyncControls } from './components/AuthSyncControls';
@@ -110,6 +113,7 @@ import {
   DEFAULT_SENSOR_EXPORT_CAPTION,
   DeepSkyObject,
   DwarfChartOverlayState,
+  EquipmentPointingOverlay,
   EquipmentCategory,
   EquipmentItem,
   EquipmentLockerState,
@@ -1639,6 +1643,20 @@ export default function App() {
   const [solarSimModal, setSolarSimModal] = useState<PlanetSimulatorToolId | null>(null);
   const [dwarfModalOpen, setDwarfModalOpen] = useState(false);
   const [dwarfHudOpen, setDwarfHudOpen] = useState(false);
+  const [equipmentOpen, setEquipmentOpen] = useState(false);
+  const equipment = useEquipmentController(equipmentOpen);
+  const equipmentPointing = useMemo<EquipmentPointingOverlay | null>(() => {
+    const m = equipment.snapshot.roles.mount;
+    const st = m.connected ? (m.status as EquipmentMountStatus | undefined) : undefined;
+    if (!st || st.raHours === null || st.decDeg === null) return null;
+    return {
+      raDeg: st.raHours * 15,
+      decDeg: st.decDeg,
+      label: m.device?.name || '마운트',
+      slewing: st.slewing,
+      tracking: st.tracking,
+    };
+  }, [equipment.snapshot]);
   const dwarf = useDwarfController(dwarfModalOpen || dwarfHudOpen || leftOpen, {
     lat: observer.lat,
     lon: observer.lon,
@@ -9779,6 +9797,29 @@ export default function App() {
           </button>
           )}
 
+          {headerToolbarVisibility.equipmentControl && (
+          <button
+            type="button"
+            onClick={() => setEquipmentOpen((o) => !o)}
+            title={
+              equipmentPointing
+                ? `장비 제어 — 마운트 연결됨 (${equipmentPointing.label})`
+                : '장비 제어: 마운트·카메라·파인더·포커서·필터 (DWARF · ASCOM · Alpaca · INDI)'
+            }
+            aria-label="장비 제어"
+            aria-pressed={equipmentOpen}
+            className={`h-7 px-1.5 sm:px-2 border flex items-center justify-center gap-1 text-[10.5px] font-semibold transition-colors shrink-0 cursor-pointer ${
+              equipmentOpen || Object.values(equipment.snapshot.roles).some((r) => r.connected)
+                ? ui.buttonActive
+                : ui.buttonIdle
+            }`}
+            style={{ borderRadius: '4px' }}
+          >
+            <Cable className="w-3.5 h-3.5 shrink-0" />
+            <span className="hidden md:inline tracking-tight">장비</span>
+          </button>
+          )}
+
           {/* Grouped Rectangular Box: 관측목록 · 챌린지 · 그리기 */}
           {headerToolbarVisibility.rightTools && (
           <div
@@ -10299,6 +10340,7 @@ export default function App() {
               onToggleSessionItem={handleToggleSessionItem}
               onJumpCardinal={handleJumpCardinal}
               dwarfOverlay={dwarfOverlay}
+              equipmentPointing={equipmentPointing}
               dwarfConnected={dwarf.status.connectionState === 'connected'}
               dwarfCalibrating={
                 dwarf.status.calibrationState === 1 || dwarf.status.calibrationState === 4
@@ -10558,6 +10600,17 @@ export default function App() {
                 onOpenDwarfModal={handleOpenDwarfModal}
               />
             )}
+            <EquipmentControlWindow
+              theme={theme}
+              open={equipmentOpen}
+              onClose={() => setEquipmentOpen(false)}
+              ctl={equipment}
+              observer={observer}
+              selected={selected}
+              dwarfConnected={dwarf.status.connectionState === 'connected'}
+              onOpenDwarf={handleOpenDwarfControl}
+              onCenterChart={(raDeg, decDeg) => canvasHandleRef.current?.smoothCenterOn(raDeg, decDeg)}
+            />
             <DwarfFloatingWindow
               open={dwarfHudOpen && !dwarfModalOpen}
               onClose={() => setDwarfHudOpen(false)}

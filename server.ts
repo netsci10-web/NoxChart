@@ -12,6 +12,7 @@ import {
 } from './server/dwarfClient.js';
 import type { DwarfModelKey } from './server/dwarfProtocol.js';
 import { dwarfRtspHub, probeTcpPort } from './server/dwarfRtspBridge.js';
+import { registerEquipmentRoutes } from './server/equipment/routes.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -5075,6 +5076,12 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
     }
     return DEFAULT_DWARF_PHOTOS_DIR;
   };
+
+  // Generic equipment (ASCOM Alpaca / ASCOM COM / INDI) — saves FITS under <photo folder>/Equipment
+  const equipment = registerEquipmentRoutes(app, { getSaveDir: getConfiguredPhotoSaveDir });
+  process.once('exit', () => {
+    void equipment.shutdown();
+  });
 
   const listSavedPhotosInDir = (dirPath: string) => {
     try {
