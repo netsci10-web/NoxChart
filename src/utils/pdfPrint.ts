@@ -40,10 +40,28 @@ function encodePdfUtf16HexTitle(title: string): string {
   return `<${hex}>`;
 }
 
-export async function createA4LandscapePdfBlob(
+export interface PrintPdfOptions {
+  title?: string;
+  /** Sheet width in millimeters (defaults to A4 landscape: 297 mm) */
+  widthMm?: number;
+  /** Sheet height in millimeters (defaults to A4 landscape: 210 mm) */
+  heightMm?: number;
+  /** Uniform page margin in millimeters (defaults to 8 mm) */
+  marginMm?: number;
+}
+
+const MM_TO_PT = 72 / 25.4;
+
+export async function createPrintPdfBlob(
   dataUrl: string,
-  title = 'NoxChart Star Chart'
+  options: PrintPdfOptions = {}
 ): Promise<Blob> {
+  const {
+    title = 'NoxChart Star Chart',
+    widthMm = 297,
+    heightMm = 210,
+    marginMm = 8,
+  } = options;
   const img = await loadImageElement(dataUrl);
   const imgW = Math.max(1, img.naturalWidth || img.width);
   const imgH = Math.max(1, img.naturalHeight || img.height);
@@ -67,10 +85,10 @@ export async function createA4LandscapePdfBlob(
   }
   const jpegBytes = base64ToUint8Array(jpegDataUrl.slice(commaIdx + 1));
 
-  // A4 Landscape in PDF points (72 pt = 25.4 mm): 297 mm x 210 mm
-  const pageW = 841.89;
-  const pageH = 595.28;
-  const margin = 22.68; // 8 mm
+  // Page size in PDF points (72 pt = 25.4 mm)
+  const pageW = Math.max(72, widthMm * MM_TO_PT);
+  const pageH = Math.max(72, heightMm * MM_TO_PT);
+  const margin = Math.max(0, Math.min(marginMm * MM_TO_PT, Math.min(pageW, pageH) * 0.2));
   const availW = pageW - margin * 2;
   const availH = pageH - margin * 2;
 
@@ -155,6 +173,13 @@ export async function createA4LandscapePdfBlob(
   }
 
   return new Blob([out], { type: 'application/pdf' });
+}
+
+export function createA4LandscapePdfBlob(
+  dataUrl: string,
+  title = 'NoxChart Star Chart'
+): Promise<Blob> {
+  return createPrintPdfBlob(dataUrl, { title, widthMm: 297, heightMm: 210, marginMm: 8 });
 }
 
 /**

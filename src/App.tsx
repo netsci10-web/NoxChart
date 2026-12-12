@@ -13,6 +13,8 @@ import {
   Compass,
   Crosshair,
   Download,
+  ExternalLink,
+  FileText,
   Globe2,
   Grid3x3,
   Languages,
@@ -45,6 +47,7 @@ import { EquipmentMountStatus, useEquipmentController } from './hooks/useEquipme
 import { resetAllPanelPositions } from './hooks/useDraggablePanel';
 import { IconTile } from './components/DwarfIconTile';
 import { composePrintPage, PRINT_PAPER_MM, PrintLayout, PrintPaper, printSheetMm } from './utils/printPageLayout';
+import { createPrintPdfBlob, tryBrowserWindowPrint } from './utils/pdfPrint';
 import { AuthSyncControls } from './components/AuthSyncControls';
 import {
   ConfirmDialogContext,
@@ -2240,6 +2243,8 @@ export default function App() {
   const [printNotes, setPrintNotes] = useState('');
   const [printPageUrl, setPrintPageUrl] = useState<string | null>(null);
   const [printNotice, setPrintNotice] = useState<string | null>(null);
+  const [printBlockedInPreview, setPrintBlockedInPreview] = useState(false);
+  const [printPdfUrl, setPrintPdfUrl] = useState<string | null>(null);
   const printNegativeHipsRef = useRef(printNegativeHips);
   printNegativeHipsRef.current = printNegativeHips;
 
@@ -6913,10 +6918,66 @@ export default function App() {
     });
   };
 
+  const buildPrintFilename = (ext: 'png' | 'pdf') => {
+    if (!printPreview) return `noxchart-print.${ext}`;
+    const modeTag = printPreview.mode === 'as-is' ? 'asis' : 'inverted';
+    const fovTag = printPreview.sensorFovOnly ? '-sensor-fov' : '';
+    let name = printPreview.filenameBase
+      ? `${printPreview.filenameBase}-${modeTag}.${ext}`
+      : `noxchart-print-${modeTag}${fovTag}-${view.coordSystem}-ra${view.ra.toFixed(2)}-dec${view.dec.toFixed(1)}.${ext}`;
+    if (printLayout !== 'landscape' || printPaper !== 'A4') {
+      const suffix = `-${printPaper}-${printLayout === 'landscape' ? 'landscape' : 'notes'}.${ext}`;
+      name = name.slice(0, -(ext.length + 1)) + suffix;
+    }
+    return name;
+  };
+
+  const handleDownloadPrintablePdf = async () => {
+    if (!printPreview || printBusy) return;
+    setPrintNotice(null);
+    const downloadName = buildPrintFilename('pdf');
+    if (printPdfUrl) {
+      const link = document.createElement('a');
+      link.href = printPdfUrl;
+      link.download = downloadName;
+      link.click();
+      return;
+    }
+    setPrintBusy(true);
+    try {
+      const pageUrl =
+        printPageUrl ??
+        (await composePrintPage(printPreview.dataUrl, {
+          paper: printPaper,
+          layout: printLayout,
+          notes: printNotes,
+          title: printPreview.title,
+        }));
+      const sheet = printSheetMm(printPaper, printLayout);
+      const pdfBlob = await createPrintPdfBlob(pageUrl, {
+        title: printPreview.title,
+        widthMm: sheet.w,
+        heightMm: sheet.h,
+      });
+      const blobUrl = URL.createObjectURL(pdfBlob);
+      const link = document.createElement('a');
+      link.href = blobUrl;
+      link.download = downloadName;
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(blobUrl), 10_000);
+    } catch (err) {
+      setPrintNotice(
+        `PDF를 생성하지 못했습니다 (${err instanceof Error ? err.message : String(err)}). “PNG 저장” 후 인쇄해 주세요.`
+      );
+    } finally {
+      setPrintBusy(false);
+    }
+  };
+
   const handlePrintPreviewNow = async () => {
     if (!printPreview || printBusy) return;
     setPrintNotice(null);
-    const pageUrl = printPageUrl ?? printPreview.dataUrl;
+    setPrintBlockedInPreview(false);
     const sheet = printSheetMm(printPaper, printLayout);
     const desktopPrint = window.noxchartDesktop?.printImage;
     if (!desktopPrint) {
@@ -6931,11 +6992,38 @@ export default function App() {
         window.removeEventListener('afterprint', cleanup);
       };
       window.addEventListener('afterprint', cleanup);
-      window.print();
+
+      const printed = tryBrowserWindowPrint();
+      if (printed) return;
+
+      // Sandboxed preview iframes silently ignore window.print(); open/download a sheet-sized PDF instead.
+      cleanup();
+      setPrintBlockedInPreview(true);
+      setPrintNotice(
+        '현재 프리뷰 창은 브라우저 보안 제한으로 시스템 인쇄 창을 직접 열 수 없습니다. 인쇄용 PDF를 새 탭으로 열거나 저장해서 인쇄해 주세요.'
+      );
+      if (printPdfUrl) {
+        const link = document.createElement('a');
+        link.href = printPdfUrl;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        link.click();
+      } else {
+        void handleDownloadPrintablePdf();
+      }
       return;
     }
+
     setPrintBusy(true);
     try {
+      const pageUrl =
+        printPageUrl ??
+        (await composePrintPage(printPreview.dataUrl, {
+          paper: printPaper,
+          layout: printLayout,
+          notes: printNotes,
+          title: printPreview.title,
+        }));
       const res = await desktopPrint({
         dataUrl: pageUrl,
         title: printPreview.title,
@@ -6947,13 +7035,13 @@ export default function App() {
         if (reason === 'cancelled' || reason === 'canceled') return;
         setPrintNotice(
           reason.includes('no valid printers')
-            ? '사용 가능한 프린터가 없습니다. 프린터를 연결하거나 “PNG 저장” 후 인쇄해 주세요.'
-            : `인쇄하지 못했습니다${res.reason ? ` (${res.reason})` : ''}. “PNG 저장” 후 인쇄해 주세요.`
+            ? '사용 가능한 프린터가 없습니다. 프린터를 연결하거나 “PDF 저장” 또는 “PNG 저장” 후 인쇄해 주세요.'
+            : `인쇄하지 못했습니다${res.reason ? ` (${res.reason})` : ''}. “PDF 저장” 또는 “PNG 저장” 후 인쇄해 주세요.`
         );
       }
     } catch (err) {
       setPrintNotice(
-        `인쇄 창을 열지 못했습니다 (${err instanceof Error ? err.message : String(err)}). “PNG 저장” 후 인쇄해 주세요.`
+        `인쇄 창을 열지 못했습니다 (${err instanceof Error ? err.message : String(err)}). “PDF 저장” 또는 “PNG 저장” 후 인쇄해 주세요.`
       );
     } finally {
       setPrintBusy(false);
@@ -6963,14 +7051,7 @@ export default function App() {
   const handleDownloadPrintablePng = () => {
     if (!printPreview) return;
     const link = document.createElement('a');
-    const modeTag = printPreview.mode === 'as-is' ? 'asis' : 'inverted';
-    const fovTag = printPreview.sensorFovOnly ? '-sensor-fov' : '';
-    link.download = printPreview.filenameBase
-      ? `${printPreview.filenameBase}-${modeTag}.png`
-      : `noxchart-print-${modeTag}${fovTag}-${view.coordSystem}-ra${view.ra.toFixed(2)}-dec${view.dec.toFixed(1)}.png`;
-    if (printLayout !== 'landscape' || printPaper !== 'A4') {
-      link.download = link.download.replace(/\.png$/, `-${printPaper}-${printLayout === 'landscape' ? 'landscape' : 'notes'}.png`);
-    }
+    link.download = buildPrintFilename('png');
     link.href = printPageUrl ?? printPreview.dataUrl;
     link.click();
   };
@@ -6979,6 +7060,10 @@ export default function App() {
   useEffect(() => {
     if (!printPreview) {
       setPrintPageUrl(null);
+      return;
+    }
+    if (printLayout === 'landscape') {
+      setPrintPageUrl(printPreview.dataUrl);
       return;
     }
     let cancelled = false;
@@ -7001,6 +7086,52 @@ export default function App() {
       window.clearTimeout(t);
     };
   }, [printPreview, printPaper, printLayout, printNotes]);
+
+  // Pre-build a sheet-sized PDF blob URL so clicking Print inside a sandboxed preview iframe
+  // can immediately open or download the PDF inside the same user gesture.
+  useEffect(() => {
+    if (!printPreview) {
+      setPrintPdfUrl((prev) => {
+        if (prev) URL.revokeObjectURL(prev);
+        return null;
+      });
+      return;
+    }
+    const sourceUrl = printPageUrl ?? printPreview.dataUrl;
+    const sheet = printSheetMm(printPaper, printLayout);
+    let cancelled = false;
+    setPrintPdfUrl((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return null;
+    });
+    void createPrintPdfBlob(sourceUrl, {
+      title: printPreview.title,
+      widthMm: sheet.w,
+      heightMm: sheet.h,
+    })
+      .then((blob) => {
+        const nextUrl = URL.createObjectURL(blob);
+        if (cancelled) {
+          URL.revokeObjectURL(nextUrl);
+          return;
+        }
+        setPrintPdfUrl((prev) => {
+          if (prev && prev !== nextUrl) URL.revokeObjectURL(prev);
+          return nextUrl;
+        });
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setPrintPdfUrl((prev) => {
+            if (prev) URL.revokeObjectURL(prev);
+            return null;
+          });
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [printPreview, printPageUrl, printPaper, printLayout]);
 
   useEffect(() => {
     try {
@@ -11323,6 +11454,7 @@ export default function App() {
           aria-label="성도 인쇄 미리보기"
           onClick={() => {
             setPrintNotice(null);
+            setPrintBlockedInPreview(false);
             setPrintPreview(null);
           }}
         >
@@ -11347,10 +11479,52 @@ export default function App() {
               {printNotice && (
                 <div
                   role="alert"
-                  className="w-full order-last text-[11px] px-2 py-1 border border-rose-500/40 text-rose-300 bg-rose-500/10"
+                  className={`w-full order-last text-[11px] px-2.5 py-1.5 border flex flex-wrap items-center justify-between gap-2 ${
+                    theme === 'white'
+                      ? 'border-amber-400/70 text-amber-950 bg-amber-50'
+                      : theme === 'red'
+                        ? 'border-red-500/45 text-red-200 bg-red-950/50'
+                        : 'border-amber-400/40 text-amber-200 bg-amber-500/10'
+                  }`}
                   style={{ borderRadius: '5px' }}
                 >
-                  {printNotice}
+                  <span>{printNotice}</span>
+                  {printBlockedInPreview && (
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => void handleDownloadPrintablePdf()}
+                        disabled={printBusy}
+                        className={`h-6 px-2 border text-[11px] font-medium inline-flex items-center gap-1 transition-colors ${ui.buttonIdle}`}
+                        style={{ borderRadius: '4px' }}
+                      >
+                        <FileText className="w-3 h-3" />
+                        PDF 저장
+                      </button>
+                      {printPdfUrl && (
+                        <a
+                          href={printPdfUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className={`h-6 px-2 border text-[11px] font-medium inline-flex items-center gap-1 transition-colors ${ui.buttonIdle}`}
+                          style={{ borderRadius: '4px' }}
+                        >
+                          <ExternalLink className="w-3 h-3" />
+                          새 탭 PDF
+                        </a>
+                      )}
+                      <a
+                        href={window.location.href}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className={`h-6 px-2 border text-[11px] font-medium inline-flex items-center gap-1 transition-colors ${ui.buttonIdle}`}
+                        style={{ borderRadius: '4px' }}
+                      >
+                        <ExternalLink className="w-3 h-3" />
+                        새 탭에서 앱 열기
+                      </a>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -11429,6 +11603,17 @@ export default function App() {
                         <IconTile
                           ui={ui}
                           act={printAct}
+                          disabled={printBusy}
+                          icon={<FileText className="w-4 h-4" />}
+                          label="PDF 저장"
+                          title={`선택한 용지(${printPaper}) 규격의 인쇄용 PDF로 저장`}
+                          onClick={() => void handleDownloadPrintablePdf()}
+                        />
+                      </div>
+                      <div className="w-[64px] grid">
+                        <IconTile
+                          ui={ui}
+                          act={printAct}
                           active
                           disabled={printBusy}
                           icon={
@@ -11439,13 +11624,17 @@ export default function App() {
                             )
                           }
                           label={printBusy ? '준비 중' : '인쇄'}
-                          title="프린터 선택 창을 열어 인쇄하기"
+                          title="프린터 선택 창을 열어 인쇄하기 (프리뷰 창에서는 인쇄용 PDF 열기)"
                           onClick={() => void handlePrintPreviewNow()}
                         />
                       </div>
                       <button
                         type="button"
-                        onClick={() => setPrintPreview(null)}
+                        onClick={() => {
+                          setPrintNotice(null);
+                          setPrintBlockedInPreview(false);
+                          setPrintPreview(null);
+                        }}
                         aria-label="인쇄 미리보기 닫기"
                         title="닫기"
                         className={`w-8 border flex items-center justify-center transition-colors ${ui.buttonIdle}`}
