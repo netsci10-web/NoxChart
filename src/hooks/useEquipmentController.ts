@@ -172,8 +172,12 @@ export function useEquipmentController(active: boolean) {
   const anyConnected = Object.values(snapshot.roles).some((r) => r.connected);
   const timerRef = useRef<number | null>(null);
   const prevStateSigRef = useRef<string>('');
+  const refreshingRef = useRef(false);
 
   const refresh = useCallback(async () => {
+    // A slow driver can make one poll take longer than the interval: never stack polls.
+    if (refreshingRef.current) return;
+    refreshingRef.current = true;
     try {
       const s = await api<EquipmentSnapshot & { ok: boolean }>('/api/equipment/state');
       setSnapshot({ roles: s.roles, platform: s.platform, saveDir: s.saveDir });
@@ -212,6 +216,8 @@ export function useEquipmentController(active: boolean) {
       });
     } catch {
       // server not ready yet; keep last snapshot
+    } finally {
+      refreshingRef.current = false;
     }
   }, []);
 
@@ -337,7 +343,24 @@ export function useEquipmentController(active: boolean) {
       });
       return moveChainRef.current;
     };
-    if (dir) heartbeatRef.current = window.setInterval(() => void send(), 3000);
+    if (dir) {
+      // Safety cap: a key can't be "held" for more than 3 minutes (e.g. a lost pointer-up).
+      const heldSince = Date.now();
+      heartbeatRef.current = window.setInterval(() => {
+        if (Date.now() - heldSince > 3 * 60 * 1000) {
+          if (heartbeatRef.current !== null) window.clearInterval(heartbeatRef.current);
+          heartbeatRef.current = null;
+          moveChainRef.current = moveChainRef.current.then(() =>
+            api('/api/equipment/mount/move', { dir: null, speed: 0 }).then(
+              () => undefined,
+              () => undefined
+            )
+          );
+          return;
+        }
+        void send();
+      }, 3000);
+    }
     return send();
   }, []);
 
