@@ -35,6 +35,7 @@ import {
   Contrast as ContrastIcon,
   Frame as FrameIcon,
   MonitorSmartphone,
+  Image as ImageIcon,
 } from 'lucide-react';
 import { resetAllPanelPositions } from './hooks/useDraggablePanel';
 import { IconTile } from './components/DwarfIconTile';
@@ -2190,6 +2191,16 @@ export default function App() {
     sensorFovAvailable?: boolean;
     sensorFovOnly?: boolean;
   } | null>(null);
+  // Inverted (white-paper) print: keep the HiPS photo as a negative background
+  const [printNegativeHips, setPrintNegativeHips] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('noxchart_print_negative_hips_v1') !== '0';
+    } catch {
+      return true;
+    }
+  });
+  const printNegativeHipsRef = useRef(printNegativeHips);
+  printNegativeHipsRef.current = printNegativeHips;
 
   const updateCardinalMenuPos = useCallback(() => {
     const btn = cardinalMenuRef.current;
@@ -6253,6 +6264,7 @@ export default function App() {
       window.setTimeout(() => {
         const customTitle = `${track.title} 관측 투어 성도`;
         const dataUrl = canvasHandleRef.current?.renderPrintableChart({
+          negativeHips: printNegativeHipsRef.current,
           title: customTitle,
           mode: 'inverted',
         });
@@ -6733,6 +6745,7 @@ export default function App() {
       optics.showSensorBox && optics.sensorWidthDeg > 0 && optics.sensorHeightDeg > 0
     );
     const dataUrl = canvasHandleRef.current?.renderPrintableChart({
+          negativeHips: printNegativeHipsRef.current,
       mode: initialMode,
       sensorFovOnly: false,
       sensorEquipmentLabel: activeSensorEquipmentName,
@@ -6749,6 +6762,28 @@ export default function App() {
     } else {
       window.print();
     }
+  };
+
+  const handleTogglePrintNegativeHips = () => {
+    const next = !printNegativeHipsRef.current;
+    printNegativeHipsRef.current = next;
+    setPrintNegativeHips(next);
+    try {
+      localStorage.setItem('noxchart_print_negative_hips_v1', next ? '1' : '0');
+    } catch {
+      // ignore storage errors
+    }
+    setPrintPreview((prev) => {
+      if (!prev || prev.source === 'lunar' || prev.mode !== 'inverted') return prev;
+      const dataUrl = canvasHandleRef.current?.renderPrintableChart({
+        negativeHips: next,
+        title: prev.customTitle,
+        mode: prev.mode,
+        sensorFovOnly: Boolean(prev.sensorFovOnly),
+        sensorEquipmentLabel: activeSensorEquipmentName,
+      });
+      return dataUrl ? { ...prev, dataUrl } : prev;
+    });
   };
 
   const handleChangePrintMode = (nextMode: 'as-is' | 'inverted') => {
@@ -6778,6 +6813,7 @@ export default function App() {
     setPrintPreview((prev) => {
       if (!prev || prev.mode === nextMode) return prev;
       const dataUrl = canvasHandleRef.current?.renderPrintableChart({
+          negativeHips: printNegativeHipsRef.current,
         title: prev.customTitle,
         mode: nextMode,
         sensorFovOnly: Boolean(prev.sensorFovOnly),
@@ -6818,6 +6854,7 @@ export default function App() {
     setPrintPreview((prev) => {
       if (!prev) return prev;
       const dataUrl = canvasHandleRef.current?.renderPrintableChart({
+          negativeHips: printNegativeHipsRef.current,
         title: prev.customTitle,
         mode: prev.mode,
         sensorFovOnly: checked,
@@ -11205,6 +11242,26 @@ export default function App() {
                           onClick={() => handleChangePrintMode('inverted')}
                         />
                       </div>
+                      {printPreview.source !== 'lunar' &&
+                        printPreview.mode === 'inverted' &&
+                        hips.enabled &&
+                        hips.opacity > 0.02 && (
+                          <div className="w-[64px] grid">
+                            <IconTile
+                              ui={ui}
+                              act={printAct}
+                              active={printNegativeHips}
+                              icon={<ImageIcon className="w-4 h-4" />}
+                              label="실사 배경"
+                              title={
+                                printNegativeHips
+                                  ? '흰 바탕 인쇄에 실사 배경(네거티브)을 넣는 중 — 누르면 빼기'
+                                  : '흰 바탕 인쇄에 실사 배경을 네거티브(밝은 천체는 어둡게)로 넣기'
+                              }
+                              onClick={handleTogglePrintNegativeHips}
+                            />
+                          </div>
+                        )}
                       <span className={`w-px mx-0.5 self-stretch ${ui.divider} border-l`} aria-hidden="true" />
                       <div className="w-[64px] grid">
                         <IconTile

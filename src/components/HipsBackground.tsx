@@ -473,8 +473,15 @@ export interface HipsBackgroundHandle {
     outWidth: number,
     outHeight: number,
     customView: ChartViewState,
-    customRotationDeg?: number
+    customRotationDeg?: number,
+    /** Render with another theme/opacity than the screen (e.g. negative photo for white paper). */
+    look?: HipsSnapshotLook
   ) => boolean;
+}
+
+export interface HipsSnapshotLook {
+  theme?: ThemeMode;
+  opacity?: number;
 }
 
 const MAX_CACHED_TILES = 96;
@@ -540,7 +547,8 @@ export const HipsBackground = forwardRef<HipsBackgroundHandle, HipsBackgroundPro
         renderWidth: number,
         renderHeight: number,
         renderDpr: number,
-        overrideRotationDeg?: number
+        overrideRotationDeg?: number,
+        look?: HipsSnapshotLook
       ) => boolean
     >(() => false);
 
@@ -743,7 +751,8 @@ export const HipsBackground = forwardRef<HipsBackgroundHandle, HipsBackgroundPro
         outWidth,
         outHeight,
         customView,
-        customRotationDeg = 0
+        customRotationDeg = 0,
+        look
       ) => {
         const { hips: curHips } = latestPropsRef.current;
         if (!curHips.enabled || curHips.opacity <= 0.02) return false;
@@ -755,7 +764,8 @@ export const HipsBackground = forwardRef<HipsBackgroundHandle, HipsBackgroundPro
           outWidth,
           outHeight,
           1,
-          customRotationDeg
+          customRotationDeg,
+          look
         );
         if (!rendered) return false;
         st.gl.finish();
@@ -842,8 +852,11 @@ export const HipsBackground = forwardRef<HipsBackgroundHandle, HipsBackgroundPro
       rWidth: number,
       rHeight: number,
       rDpr: number,
-      overrideRotationDeg?: number
+      overrideRotationDeg?: number,
+      look?: HipsSnapshotLook
     ): boolean => {
+      const lookTheme: ThemeMode = look?.theme ?? theme;
+      const lookOpacity = Math.max(0, Math.min(1, look?.opacity ?? hips.opacity));
       const canvas = canvasRef.current;
       const st = glStateRef.current;
       if (!canvas || !st) return false;
@@ -858,22 +871,22 @@ export const HipsBackground = forwardRef<HipsBackgroundHandle, HipsBackgroundPro
       const { gl, allskyProg, tileProg, quadBuf, meshBuf } = st;
       gl.viewport(0, 0, targetW, targetH);
 
-      if (theme === 'white') {
+      if (lookTheme === 'white') {
         gl.clearColor(1, 1, 1, 1);
-      } else if (theme === 'red') {
+      } else if (lookTheme === 'red') {
         gl.clearColor(0.024, 0, 0, 1);
       } else {
         gl.clearColor(0.027, 0.039, 0.071, 1);
       }
       gl.clear(gl.COLOR_BUFFER_BIT);
 
-      if (hips.opacity <= 0.01) {
+      if (lookOpacity <= 0.01) {
         return true;
       }
 
       const allskyTex = st.allskyTextures[hips.survey];
       const lstDeg = getLSTDeg(observer.timestampMs, observer.lon);
-      const themeModeNum = theme === 'red' ? 2 : theme === 'white' ? 1 : 0;
+      const themeModeNum = lookTheme === 'red' ? 2 : lookTheme === 'white' ? 1 : 0;
 
       const isCustomSnapshot = overrideRotationDeg !== undefined;
       const allowOpticalSplit = !isCustomSnapshot;
@@ -1006,7 +1019,7 @@ export const HipsBackground = forwardRef<HipsBackgroundHandle, HipsBackgroundPro
         gl.uniform1f(gl.getUniformLocation(allskyProg, 'uZone2FlipH'), z2?.flipH ? 1.0 : 0.0);
         gl.uniform1f(gl.getUniformLocation(allskyProg, 'uZone2FlipV'), z2?.flipV ? 1.0 : 0.0);
         gl.uniform1f(gl.getUniformLocation(allskyProg, 'uZone2RotRad'), z2 ? z2.rotDeg * DEG2RAD : 0.0);
-        gl.uniform1f(gl.getUniformLocation(allskyProg, 'uOpacity'), hips.opacity);
+        gl.uniform1f(gl.getUniformLocation(allskyProg, 'uOpacity'), lookOpacity);
         gl.uniform1f(gl.getUniformLocation(allskyProg, 'uThemeMode'), themeModeNum);
 
         gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
@@ -1053,7 +1066,7 @@ export const HipsBackground = forwardRef<HipsBackgroundHandle, HipsBackgroundPro
             gl.uniform2f(gl.getUniformLocation(tileProg, 'uResolution'), targetW, targetH);
             gl.uniform1f(gl.getUniformLocation(tileProg, 'uOuterRadius'), outerRadiusDpr);
             gl.uniform1f(gl.getUniformLocation(tileProg, 'uInnerRadius'), innerRadiusDpr);
-            gl.uniform1f(gl.getUniformLocation(tileProg, 'uOpacity'), hips.opacity);
+            gl.uniform1f(gl.getUniformLocation(tileProg, 'uOpacity'), lookOpacity);
             gl.uniform1f(gl.getUniformLocation(tileProg, 'uThemeMode'), themeModeNum);
             gl.uniform1i(gl.getUniformLocation(tileProg, 'uTile'), 0);
 
