@@ -2597,12 +2597,12 @@ export function ControlSidebar({
               </div>
 
               {(() => {
-                const starLabelActive = layers.showStarLabels || layers.showProperStarNames;
+                const starOpacityActive = layers.showStarLabels || layers.showProperStarNames;
                 return (
                   <div className="pl-3 pt-0.5 pb-1 grid grid-cols-2 gap-2">
                     <div
                       className={`min-w-0 space-y-0.5 transition-opacity ${
-                        starLabelActive ? '' : 'opacity-45 cursor-not-allowed'
+                        layers.showStarLabels ? '' : 'opacity-45 cursor-not-allowed'
                       }`}
                     >
                       <div className="flex items-center justify-between gap-1 text-[9.5px]">
@@ -2621,7 +2621,7 @@ export function ControlSidebar({
                         min={0}
                         max={100}
                         step={1}
-                        disabled={!starLabelActive}
+                        disabled={!layers.showStarLabels}
                         value={layers.starLabelDensityPct}
                         onChange={(e) =>
                           onChangeLayers((p) => ({
@@ -2632,13 +2632,13 @@ export function ControlSidebar({
                         title={`항성 표시 밀도: ${layers.starLabelDensityPct}%`}
                         aria-label="항성표시밀도"
                         className={`w-full h-1 accent-cyan-500 ${
-                          starLabelActive ? 'cursor-pointer' : 'cursor-not-allowed'
+                          layers.showStarLabels ? 'cursor-pointer' : 'cursor-not-allowed'
                         }`}
                       />
                     </div>
                     <div
                       className={`min-w-0 space-y-0.5 transition-opacity ${
-                        starLabelActive ? '' : 'opacity-45 cursor-not-allowed'
+                        starOpacityActive ? '' : 'opacity-45 cursor-not-allowed'
                       }`}
                     >
                       <div className="flex items-center justify-between gap-1 text-[9.5px]">
@@ -2657,7 +2657,7 @@ export function ControlSidebar({
                         min={0.05}
                         max={1}
                         step={0.05}
-                        disabled={!starLabelActive}
+                        disabled={!starOpacityActive}
                         value={layers.starLabelOpacity ?? 1}
                         onChange={(e) =>
                           onChangeLayers((p) => ({
@@ -2668,7 +2668,7 @@ export function ControlSidebar({
                         title={`항성 이름 표시 진하기: ${Math.round((layers.starLabelOpacity ?? 1) * 100)}%`}
                         aria-label="항성 이름 표시 진하기"
                         className={`w-full h-1 accent-cyan-500 ${
-                          starLabelActive ? 'cursor-pointer' : 'cursor-not-allowed'
+                          starOpacityActive ? 'cursor-pointer' : 'cursor-not-allowed'
                         }`}
                       />
                     </div>
@@ -2676,20 +2676,57 @@ export function ControlSidebar({
                 );
               })()}
 
-              <label className="flex items-center justify-between gap-1.5 py-0.5 cursor-pointer">
-                <span className={`flex items-center gap-1.5 whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
-                  <span aria-hidden="true" className="text-[13px] leading-none opacity-80 shrink-0">•</span>
-                  <span>알려진 항성 이름 표시</span>
-                </span>
+              <div
+                className="flex items-center justify-between gap-1.5 py-0.5"
+                title="따로 별칭(고유 이름)을 가진 항성만 별칭으로 표시합니다 (예: 시리우스, 베텔게우스, 리겔)"
+              >
+                <label
+                  htmlFor="layers-chk-proper-star-names"
+                  className="shrink-0 cursor-pointer"
+                >
+                  <span className={`flex items-center gap-1.5 whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
+                    <span aria-hidden="true" className="text-[13px] leading-none opacity-80 shrink-0">•</span>
+                    <span>알려진 항성 이름</span>
+                  </span>
+                </label>
+                <div
+                  className={`flex-1 min-w-0 flex items-center gap-1 transition-opacity ${
+                    layers.showProperStarNames ? '' : 'opacity-45 cursor-not-allowed'
+                  }`}
+                >
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    step={1}
+                    disabled={!layers.showProperStarNames}
+                    value={layers.properStarNameDensityPct ?? 100}
+                    onChange={(e) =>
+                      onChangeLayers((p) => ({
+                        ...p,
+                        properStarNameDensityPct: Number(e.target.value),
+                      }))
+                    }
+                    title={`알려진 항성 이름 표시 밀도: ${layers.properStarNameDensityPct ?? 100}%`}
+                    aria-label="알려진 항성 이름 표시 밀도"
+                    className={`w-full min-w-[44px] h-1 accent-cyan-500 ${
+                      layers.showProperStarNames ? 'cursor-pointer' : 'cursor-not-allowed'
+                    }`}
+                  />
+                  <span className={`text-[9.5px] font-mono tabular-nums shrink-0 w-[26px] text-right ${ui.textSecondary}`}>
+                    {layers.properStarNameDensityPct ?? 100}%
+                  </span>
+                </div>
                 <input
+                  id="layers-chk-proper-star-names"
                   type="checkbox"
                   checked={layers.showProperStarNames}
                   onChange={(e) =>
                     onChangeLayers((p) => ({ ...p, showProperStarNames: e.target.checked }))
                   }
-                  className="w-3.5 h-3.5 shrink-0 accent-cyan-500"
+                  className="w-3.5 h-3.5 shrink-0 accent-cyan-500 cursor-pointer"
                 />
-              </label>
+              </div>
 
               <label className="flex items-center justify-between gap-1.5 py-0.5 cursor-pointer">
                 <span className={`flex items-center gap-1.5 whitespace-nowrap tracking-[-0.06em] ${ui.textSecondary}`}>

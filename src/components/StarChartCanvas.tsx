@@ -195,10 +195,12 @@ interface StarChartCanvasProps {
   starHopRoute?: StarHopRoute | null;
   starHopActiveLegIndex?: number | null;
   starHopShowFinderCircles?: boolean;
+  starHopCleanView?: boolean;
   onStarHopPickAnchor?: (anchor: StarHopAnchor) => void;
   onStarHopSelectLeg?: (legIndex: number | null) => void;
   onStarHopFitRoute?: () => void;
   onStarHopToggleFinderCircles?: () => void;
+  onStarHopToggleCleanView?: () => void;
   onClearStarHop?: () => void;
   onCloseStarHopMode?: () => void;
   onToggleStarHopMode?: () => void;
@@ -581,10 +583,12 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
       starHopRoute = null,
       starHopActiveLegIndex = null,
       starHopShowFinderCircles = false,
+      starHopCleanView = false,
       onStarHopPickAnchor,
       onStarHopSelectLeg,
       onStarHopFitRoute,
       onStarHopToggleFinderCircles,
+      onStarHopToggleCleanView,
       onClearStarHop,
       onCloseStarHopMode,
       onToggleStarHopMode,
@@ -4318,7 +4322,7 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
         {(starHopMode || starHopRoute) && !challengePickMode && !rulerMode && (
           <div
             ref={starHopDrag.panelRef}
-            className={`no-print absolute z-20 bottom-[92px] border px-2.5 py-2 text-[11px] backdrop-blur-sm transition-[right] duration-200 ease-out shadow-lg max-w-[340px] w-[min(340px,calc(100vw-24px))] ${ui.hudOverlay}`}
+            className={`no-print absolute z-20 bottom-[92px] border px-2.5 py-2 text-[11px] backdrop-blur-sm transition-[right] duration-200 ease-out shadow-lg max-w-[376px] w-[min(376px,calc(100vw-24px))] ${ui.hudOverlay}`}
             style={{
               borderRadius: '6px',
               right: rightDrawerOpen ? '304px' : '12px',
@@ -4335,12 +4339,26 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
                 <Route className={`w-3.5 h-3.5 shrink-0 ${ui.accentText}`} />
                 <span className={`font-semibold truncate ${ui.accentText}`}>스타 호핑</span>
                 {starHopRoute && (
-                  <span className={`text-[10px] font-mono ${ui.textMuted}`}>
+                  <span className={`text-[10px] font-mono shrink-0 ${ui.textMuted}`}>
                     {starHopRoute.legs.length}단계 · {starHopRoute.totalHopDeg.toFixed(1)}°
                   </span>
                 )}
               </div>
               <div className="flex items-center gap-1 shrink-0">
+                {onStarHopToggleCleanView && (
+                  <button
+                    type="button"
+                    onClick={onStarHopToggleCleanView}
+                    title="하이브리드 실사배경·관측챌린지·관측목록·그리기·관측기록·천체정보 별호핑을 잠시 숨깁니다 (창을 닫으면 원복)"
+                    aria-pressed={starHopCleanView}
+                    className={`px-1.5 py-0.5 border text-[10px] font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                      starHopCleanView ? ui.buttonActive : ui.buttonIdle
+                    }`}
+                    style={{ borderRadius: '4px' }}
+                  >
+                    집중
+                  </button>
+                )}
                 {starHopRoute && onStarHopToggleFinderCircles && (
                   <button
                     type="button"
@@ -4422,12 +4440,27 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
                     </span>
                   )}
                 </div>
-                <div className="max-h-40 overflow-y-auto space-y-0.5 pr-0.5">
+                <div className="max-h-60 overflow-y-auto space-y-1 pr-0.5">
                   {starHopRoute.legs.map((leg, idx) => {
                     const isActive = starHopActiveLegIndex === idx;
                     const pattern = starHopRoute.patterns.find(
                       (p) => p.waypointId === leg.to.id
                     );
+                    const isEpLeg = leg.recommendedOptic === 'eyepiece';
+                    const opticBadgeText = isEpLeg
+                      ? `아이피스 ${(leg.eyepieceSteps ?? leg.sepDeg / Math.max(0.15, starHopRoute.eyepieceFovDeg)).toFixed(1)}×`
+                      : `파인더 ${leg.finderSteps.toFixed(1)}×`;
+                    const stepBadgeCls = isActive
+                      ? theme === 'white'
+                        ? 'bg-sky-600 text-white'
+                        : theme === 'red'
+                        ? 'bg-red-300 text-black'
+                        : 'bg-sky-400 text-slate-950'
+                      : theme === 'white'
+                      ? 'bg-amber-600 text-white'
+                      : theme === 'red'
+                      ? 'bg-red-500 text-black'
+                      : 'bg-amber-400 text-slate-950';
                     return (
                       <button
                         key={`${leg.from.id}-${leg.to.id}-${idx}`}
@@ -4435,39 +4468,52 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
                         onClick={() =>
                           onStarHopSelectLeg?.(isActive ? null : idx)
                         }
-                        className={`w-full text-left px-1.5 py-1 border text-[10.5px] transition-colors flex items-center justify-between gap-1.5 cursor-pointer ${
+                        className={`w-full text-left px-1.5 py-1.5 border text-[10.5px] transition-colors space-y-0.5 cursor-pointer ${
                           isActive ? ui.buttonActive : ui.buttonIdle
                         }`}
                         style={{ borderRadius: '4px' }}
                       >
-                        <div className="flex items-center gap-1 min-w-0">
-                          <span className="font-mono font-bold text-[10px] opacity-80 shrink-0">
-                            {idx + 1}.
-                          </span>
-                          <span className="truncate">
-                            {leg.from.label} → {leg.to.label}
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-1 shrink-0 font-mono text-[10px]">
-                          {pattern && (
+                        <div className="flex items-center justify-between gap-1.5">
+                          <div className="flex items-center gap-1.5 min-w-0">
                             <span
-                              className="px-1 py-0.2 rounded text-[9px] opacity-85 border border-current/25"
-                              title={pattern.label}
+                              className={`w-4 h-4 rounded-full font-mono font-bold text-[9.5px] flex items-center justify-center shrink-0 ${stepBadgeCls}`}
                             >
-                              {pattern.kind === 'triangle' ? '△' : '⫶'}
+                              {idx + 1}
                             </span>
-                          )}
-                          <span>
-                            {leg.sepDeg >= 1 ? `${leg.sepDeg.toFixed(1)}°` : `${Math.round(leg.sepDeg * 60)}′`}
-                          </span>
-                          <span className="opacity-75">{leg.compass}</span>
+                            <span className="truncate font-medium">
+                              {leg.from.label} → {leg.to.label}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0 font-mono text-[9.5px]">
+                            <span className="px-1 py-0.2 rounded border border-current/20 opacity-85 text-[9px]">
+                              {opticBadgeText}
+                            </span>
+                            <span>
+                              {leg.sepDeg >= 1 ? `${leg.sepDeg.toFixed(1)}°` : `${Math.round(leg.sepDeg * 60)}′`}
+                            </span>
+                            <span className="opacity-75">{leg.compass}</span>
+                          </div>
                         </div>
+                        {leg.directionHint && (
+                          <div className={`pl-5 text-[9.5px] leading-snug flex items-start gap-1 ${isActive ? 'opacity-95' : ui.textMuted}`}>
+                            <Compass className="w-2.5 h-2.5 shrink-0 mt-0.5 opacity-80" aria-hidden="true" />
+                            <span>{leg.directionHint}</span>
+                          </div>
+                        )}
+                        {leg.arrivalHint && (
+                          <div className={`pl-5 text-[9.5px] leading-snug flex items-start gap-1 ${isActive ? 'opacity-90' : ui.textMuted}`}>
+                            <span className="shrink-0 opacity-80" aria-hidden="true">
+                              {pattern ? (pattern.kind === 'triangle' ? '△' : '⫶') : '◎'}
+                            </span>
+                            <span>{leg.arrivalHint}</span>
+                          </div>
+                        )}
                       </button>
                     );
                   })}
                 </div>
                 <div className={`text-[9.5px] flex items-center justify-between ${ui.textMuted}`}>
-                  <span>구간 클릭 시 해당 호핑 시야로 이동</span>
+                  <span>구간 클릭 시 해당 시야·길잡이 별 강조</span>
                   <span className="flex items-center gap-0.5">
                     <Target className="w-2.5 h-2.5" />
                     직선 {starHopRoute.directSepDeg.toFixed(1)}°

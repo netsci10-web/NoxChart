@@ -1904,36 +1904,16 @@ function drawOpticalReticles(
     const crossColor =
       customCrossColor ||
       (theme === 'white' ? '#0369A1' : theme === 'red' ? '#EF4444' : '#06B6D4');
-    const gap = 8;
-    const armOuter = Math.min(width, height) * 0.45;
-    const armInner = 34;
+    const arm = 16;
 
     ctx.strokeStyle = crossColor;
-    ctx.globalAlpha = 0.34;
-    ctx.lineWidth = 1;
+    ctx.globalAlpha = 0.42;
+    ctx.lineWidth = 0.8;
     ctx.beginPath();
-    ctx.moveTo(cx - armOuter, cy);
-    ctx.lineTo(cx - gap, cy);
-    ctx.moveTo(cx + gap, cy);
-    ctx.lineTo(cx + armOuter, cy);
-    ctx.moveTo(cx, cy - armOuter);
-    ctx.lineTo(cx, cy - gap);
-    ctx.moveTo(cx, cy + gap);
-    ctx.lineTo(cx, cy + armOuter);
-    ctx.stroke();
-
-    ctx.globalAlpha = 0.85;
-    ctx.lineWidth = 1.25;
-    ctx.beginPath();
-    ctx.arc(cx, cy, gap, 0, Math.PI * 2);
-    ctx.moveTo(cx - armInner, cy);
-    ctx.lineTo(cx - gap, cy);
-    ctx.moveTo(cx + gap, cy);
-    ctx.lineTo(cx + armInner, cy);
-    ctx.moveTo(cx, cy - armInner);
-    ctx.lineTo(cx, cy - gap);
-    ctx.moveTo(cx, cy + gap);
-    ctx.lineTo(cx, cy + armInner);
+    ctx.moveTo(cx - arm, cy);
+    ctx.lineTo(cx + arm, cy);
+    ctx.moveTo(cx, cy - arm);
+    ctx.lineTo(cx, cy + arm);
     ctx.stroke();
     ctx.restore();
   }
@@ -4229,13 +4209,15 @@ function renderStarChartPass(
       const starNameStyle = layers.starNameStyle ?? 'traditional';
       const labeledStarIds = new Set<string>();
 
-      // Known proper star names (works even when general showStarLabels is off, still respects top-N% brightness)
+      // Known proper star names: stars that carry a dedicated alias/proper name
+      // (works even when general showStarLabels is off, controlled by properStarNameDensityPct)
       if (layers.showProperStarNames) {
         const onScreenProperStars = onScreenStars.filter((item) =>
-          Boolean(item.star.koName || item.star.name)
+          Boolean(item.star.koName?.trim() || item.star.name?.trim())
         );
+        const properPct = Math.max(0, Math.min(100, layers.properStarNameDensityPct ?? 100));
         const properQuota =
-          starPct <= 0 ? 0 : Math.ceil((onScreenProperStars.length * starPct) / 100);
+          properPct <= 0 ? 0 : Math.ceil((onScreenProperStars.length * properPct) / 100);
         const maxProperCandidates = Math.min(properQuota, 450);
         for (let i = 0; i < onScreenProperStars.length; i++) {
           const item = onScreenProperStars[i];
@@ -4243,14 +4225,17 @@ function renderStarChartPass(
           const isStarHovered = hoveredId === star.id;
           const inStarSession = sessionIds.has(star.id);
           if (i >= maxProperCandidates && !isSelected && !isStarHovered && !inStarSession) continue;
+          const properAlias = formatStarChartLabel(star.koName, star.name, nameLang);
+          if (!properAlias) continue;
+          const bayerStr = star.bayer?.trim() ?? '';
           const properText =
-            starNameStyle === 'traditional'
-              ? formatStarChartLabel(star.koName, star.name, nameLang)
-              : formatStarLabelByStyle(star, nameLang, starNameStyle, view.fsz);
-          if (!properText) continue;
+            starNameStyle === 'full' &&
+            bayerStr &&
+            properAlias.toLowerCase() !== bayerStr.toLowerCase()
+              ? `${properAlias} (${bayerStr})`
+              : properAlias;
 
           labeledStarIds.add(star.id);
-          const bayerStr = star.bayer?.trim() ?? '';
           const hasBayer = Boolean(bayerStr) && !/^\d/.test(bayerStr);
           const hasFlamsteed = Boolean(bayerStr) && /^\d/.test(bayerStr);
           const starPriority = computeStarLabelPriority(

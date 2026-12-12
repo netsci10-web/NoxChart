@@ -8,6 +8,7 @@ import {
   Play,
   Plus,
   RotateCcw,
+  X,
 } from 'lucide-react';
 import { ObserverConfig, ThemeMode } from '../types/astronomy';
 import { useDraggablePanel } from '../hooks/useDraggablePanel';
@@ -85,6 +86,7 @@ interface TimeControlBarProps {
   observer: ObserverConfig;
   onChangeObserver: (updater: (prev: ObserverConfig) => ObserverConfig) => void;
   rightDrawerOpen?: boolean;
+  onClose?: () => void;
 }
 
 export function TimeControlBar({
@@ -92,6 +94,7 @@ export function TimeControlBar({
   observer,
   onChangeObserver,
   rightDrawerOpen = false,
+  onClose,
 }: TimeControlBarProps) {
   const [selectedUnit, setSelectedUnit] = useState<TimeUnit>('hour');
   const drag = useDraggablePanel('time-control-panel');
@@ -299,6 +302,19 @@ export function TimeControlBar({
         >
           <Plus className="w-4 h-4 stroke-[2.5]" />
         </button>
+
+        {onClose && (
+          <button
+            type="button"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={onClose}
+            title="시간 제어창 닫기"
+            aria-label="시간 제어창 닫기"
+            className={`h-7 w-7 rounded-md border flex items-center justify-center transition-colors shrink-0 cursor-pointer ${minusBtnCls}`}
+          >
+            <X className="w-3.5 h-3.5 stroke-[2.2]" />
+          </button>
+        )}
       </div>
 
       {/* Row 2 (Bottom): Drag grip + Compact Fixed Max-Width Speed Readout + Playback/Acceleration Capsule [<<] [▶/⏸] [↺] [>>] */}

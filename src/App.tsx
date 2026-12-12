@@ -456,6 +456,7 @@ const DEFAULT_LAYERS: LayerSettings = {
   starNameStyle: 'traditional',
   dsoNameStyle: 'code_name',
   showProperStarNames: false,
+  properStarNameDensityPct: 100,
   starLabelDensityPct: 7,
   starLabelColor: '',
   starLabelOpacity: 1.0,
@@ -2433,6 +2434,39 @@ export default function App() {
   const [starHopTarget, setStarHopTarget] = useState<StarHopAnchor | null>(null);
   const [starHopActiveLegIndex, setStarHopActiveLegIndex] = useState<number | null>(null);
   const [starHopShowFinderCircles, setStarHopShowFinderCircles] = useState(false);
+  const [starHopCleanView, setStarHopCleanView] = useState(false);
+  const starHopCleanPrevRightOpenRef = useRef<boolean | null>(null);
+
+  const restoreStarHopCleanView = useCallback(() => {
+    setStarHopCleanView(false);
+    if (starHopCleanPrevRightOpenRef.current !== null) {
+      const prevRight = starHopCleanPrevRightOpenRef.current;
+      starHopCleanPrevRightOpenRef.current = null;
+      if (prevRight) {
+        setRightOpen(true);
+      }
+    }
+  }, []);
+
+  const handleToggleStarHopCleanView = useCallback(() => {
+    setStarHopCleanView((prev) => {
+      if (!prev) {
+        starHopCleanPrevRightOpenRef.current = rightOpenRef.current;
+        if (rightOpenRef.current) {
+          setRightOpen(false);
+        }
+        return true;
+      }
+      if (starHopCleanPrevRightOpenRef.current !== null) {
+        const prevRight = starHopCleanPrevRightOpenRef.current;
+        starHopCleanPrevRightOpenRef.current = null;
+        if (prevRight) {
+          setRightOpen(true);
+        }
+      }
+      return false;
+    });
+  }, []);
 
   const handleToggleRulerMode = useCallback(() => {
     setRulerMode((prev) => {
@@ -2457,6 +2491,7 @@ export default function App() {
       setStarHopStart(null);
       setStarHopTarget(null);
       setStarHopActiveLegIndex(null);
+      restoreStarHopCleanView();
       return;
     }
     setRulerMode(false);
@@ -2468,7 +2503,7 @@ export default function App() {
     setStarHopFromGuide(false);
     void ensureDeepStars();
     setStarHopMode(true);
-  }, [starHopMode, starHopStart, starHopTarget]);
+  }, [starHopMode, starHopStart, starHopTarget, restoreStarHopCleanView]);
 
   const handleStarHopPickAnchor = useCallback((anchor: StarHopAnchor) => {
     setStarHopActiveLegIndex(null);
@@ -2509,7 +2544,8 @@ export default function App() {
     setStarHopStart(null);
     setStarHopTarget(null);
     setStarHopActiveLegIndex(null);
-  }, []);
+    restoreStarHopCleanView();
+  }, [restoreStarHopCleanView]);
 
   const handleRulerPickPoint = useCallback((point: RulerPoint) => {
     setRulerMeasurement((prev) => {
@@ -3008,6 +3044,15 @@ export default function App() {
     layers.starLabelLanguage,
   ]);
 
+  const starHopHudVisible = Boolean(starHopMode || starHopRoute);
+  const starHopCleanActive = starHopCleanView && starHopHudVisible;
+
+  useEffect(() => {
+    if (!starHopHudVisible && starHopCleanView) {
+      restoreStarHopCleanView();
+    }
+  }, [starHopHudVisible, starHopCleanView, restoreStarHopCleanView]);
+
   const handleStarHopSelectLeg = useCallback(
     (legIndex: number | null) => {
       setStarHopActiveLegIndex(legIndex);
@@ -3024,10 +3069,16 @@ export default function App() {
       const norm = Math.hypot(mx, my, mz) || 1;
       const midRaDeg = (((Math.atan2(my / norm, mx / norm) * RAD2DEG) % 360) + 360) % 360;
       const midDecDeg = Math.asin(Math.max(-1, Math.min(1, mz / norm))) * RAD2DEG;
-      const targetFsz = Math.max(
-        2.5,
-        Math.min(28, Math.max(leg.sepDeg * 2.2, (optics.finderFovDeg ?? 7.0) * 1.45))
-      );
+      const targetFsz =
+        leg.recommendedOptic === 'eyepiece'
+          ? Math.max(
+              1.0,
+              Math.min(12, Math.max(leg.sepDeg * 2.8, optics.eyepieceFovDeg * 2.4))
+            )
+          : Math.max(
+              2.2,
+              Math.min(28, Math.max(leg.sepDeg * 2.2, (optics.finderFovDeg ?? 7.0) * 1.45))
+            );
       setCenterLocked(false);
       setView((prev) => ({
         ...prev,
@@ -3036,7 +3087,7 @@ export default function App() {
         fsz: targetFsz,
       }));
     },
-    [starHopRoute, optics.finderFovDeg]
+    [starHopRoute, optics.finderFovDeg, optics.eyepieceFovDeg]
   );
 
   const handleStarHopFitRoute = useCallback(() => {
@@ -5306,7 +5357,8 @@ export default function App() {
     (
       nextLocker: EquipmentLockerState,
       triggeredCat?: EquipmentCategory,
-      scopeTarget: 'eyepiece' | 'sensor' | 'all' = 'all'
+      scopeTarget: 'eyepiece' | 'sensor' | 'all' = 'all',
+      autoShowOverlay: boolean = false
     ) => {
       const byId = new Map(nextLocker.items.map((it) => [it.id, it]));
       const sensorIds = resolveSensorActiveIds(nextLocker);
@@ -5362,12 +5414,13 @@ export default function App() {
           const mag = epEffFl / Math.max(1, epFl);
           const tfov = Math.max(0.05, Math.min(20, epAfov / mag));
 
-          const shouldShowEyepiece =
-            triggeredCat === 'eyepiece'
+          const shouldShowEyepiece = autoShowOverlay
+            ? triggeredCat === 'eyepiece'
               ? Boolean(eyepiece)
               : (triggeredCat === 'telescope' || triggeredCat === 'barlow') && Boolean(eyepiece)
               ? true
-              : prev.showEyepiece;
+              : prev.showEyepiece
+            : prev.showEyepiece;
 
           const labelParts = [
             eyepiece?.name || prev.eyepieceLabel,
@@ -5385,10 +5438,11 @@ export default function App() {
 
         // 2. Update Finder FOV only when finder/all is targeted
         if (updateFinder) {
-          const shouldShowFinder =
-            triggeredCat === 'finder'
+          const shouldShowFinder = autoShowOverlay
+            ? triggeredCat === 'finder'
               ? Boolean(nextLocker.activeIds.finder)
-              : prev.showFinder7x50;
+              : prev.showFinder7x50
+            : prev.showFinder7x50;
           next.finderFovDeg =
             activeFinder?.fovDeg && activeFinder.fovDeg > 0 ? activeFinder.fovDeg : 7.0;
           next.finderLabel = activeFinder?.name?.trim() || '7×50 파인더';
@@ -5424,12 +5478,13 @@ export default function App() {
             );
           }
 
-          const shouldShowSensor =
-            triggeredCat === 'camera'
+          const shouldShowSensor = autoShowOverlay
+            ? triggeredCat === 'camera'
               ? Boolean(camera)
               : (triggeredCat === 'telescope' || triggeredCat === 'barlow') && Boolean(camera)
               ? true
-              : prev.showSensorBox;
+              : prev.showSensorBox
+            : prev.showSensorBox;
 
           const canRotateSensor = camera ? isSmartTelescopeRotatable(camera) : true;
           const canMosaicSensor = camera ? isSmartTelescopeMosaicSupported(camera) : false;
@@ -5722,7 +5777,7 @@ export default function App() {
             ...prev,
             sensorActiveIds: currentSensorIds,
           };
-          applyEquipmentToOptics(next, category, 'sensor');
+          applyEquipmentToOptics(next, category, 'sensor', true);
           return next;
         }
 
@@ -5746,7 +5801,7 @@ export default function App() {
             : category === 'finder'
             ? 'all'
             : 'eyepiece');
-        applyEquipmentToOptics(next, category, resolvedScope);
+        applyEquipmentToOptics(next, category, resolvedScope, true);
         return next;
       });
     },
@@ -7439,19 +7494,24 @@ export default function App() {
   const isChallengePicking = Boolean(challengeDraft);
 
   const chartChallenges = useMemo(() => {
-    if (tourState.active) return [];
+    if (tourState.active || starHopCleanActive) return [];
     if (!challengeDraft) return challenges;
     const draftOverlay: ChallengeTrack = { ...challengeDraft, activeOnChart: true };
     const exists = challenges.some((t) => t.id === challengeDraft.id);
     return exists
       ? challenges.map((t) => (t.id === challengeDraft.id ? draftOverlay : t))
       : [draftOverlay, ...challenges];
-  }, [challenges, challengeDraft, tourState.active]);
+  }, [challenges, challengeDraft, tourState.active, starHopCleanActive]);
 
   // During active tour: display ONLY constellation lines, solar system, star labels,
   // DSO labels (no symbols), and hybrid real-sky background; hide all other clutter.
   const tourAwareLayers = useMemo<LayerSettings>(() => {
-    if (!tourState.active) return effectiveLayers;
+    if (!tourState.active) {
+      if (starHopCleanActive && effectiveLayers.highlightSessionPlan) {
+        return { ...effectiveLayers, highlightSessionPlan: false };
+      }
+      return effectiveLayers;
+    }
     return {
       ...effectiveLayers,
       showConstellationLines: true,
@@ -7490,7 +7550,7 @@ export default function App() {
       showFieldStars: false,
       highlightSessionPlan: false,
     };
-  }, [tourState.active, effectiveLayers]);
+  }, [tourState.active, starHopCleanActive, effectiveLayers]);
 
   const sunAltDeg = useMemo(() => {
     const sunBody = getSolarSystemBodies(observer.timestampMs).find((b) => b.id === 'Sun');
@@ -7511,6 +7571,12 @@ export default function App() {
         ...effectiveHips,
         enabled: true,
         opacity: Math.max(effectiveHips.opacity, 0.78),
+      };
+    }
+    if (starHopCleanActive) {
+      return {
+        ...effectiveHips,
+        enabled: false,
       };
     }
     if (effectiveHips.enabled && effectiveHips.linkToMagLimit) {
@@ -7534,6 +7600,7 @@ export default function App() {
     return effectiveHips;
   }, [
     tourState.active,
+    starHopCleanActive,
     effectiveHips,
     view.fsz,
     effectiveLayers.magOffset,
@@ -7554,6 +7621,13 @@ export default function App() {
         ? activeSensorEquipmentName
         : undefined;
     if (!tourState.active) {
+      if (starHopCleanActive && optics.showStarHop) {
+        return {
+          ...optics,
+          sensorEquipmentLabel: resolvedSensorLabel,
+          showStarHop: false,
+        };
+      }
       return resolvedSensorLabel === optics.sensorEquipmentLabel
         ? optics
         : { ...optics, sensorEquipmentLabel: resolvedSensorLabel };
@@ -7570,15 +7644,15 @@ export default function App() {
       showSelectionMark: false,
       showFinderInset: false,
     };
-  }, [tourState.active, optics, activeSensorEquipmentName]);
+  }, [tourState.active, starHopCleanActive, optics, activeSensorEquipmentName]);
 
   const tourAwareAsterismStore = useMemo<AsterismStoreState>(() => {
-    if (!tourState.active) return asterismStore;
+    if (!tourState.active && !starHopCleanActive) return asterismStore;
     return {
       ...asterismStore,
       objects: [],
     };
-  }, [tourState.active, asterismStore]);
+  }, [tourState.active, starHopCleanActive, asterismStore]);
 
   // ---------------------------------------------------------------------------
   // Custom Asterism & Star Chain Drawing Handlers (Group > Asterism > Shape)
@@ -10686,7 +10760,7 @@ export default function App() {
               solarTrails={
                 tourState.active || tempHiddenLayers.solar ? emptySolarTrails : solarTrails
               }
-              sessionIds={tourState.active ? emptySessionIds : sessionIds}
+              sessionIds={tourState.active || starHopCleanActive ? emptySessionIds : sessionIds}
               sessionPlan={sessionPlan}
               challenges={chartChallenges}
               hoverPreview={chartHoverPreview}
@@ -10712,10 +10786,12 @@ export default function App() {
               starHopRoute={starHopRoute}
               starHopActiveLegIndex={starHopActiveLegIndex}
               starHopShowFinderCircles={starHopShowFinderCircles}
+              starHopCleanView={starHopCleanView}
               onStarHopPickAnchor={handleStarHopPickAnchor}
               onStarHopSelectLeg={handleStarHopSelectLeg}
               onStarHopFitRoute={handleStarHopFitRoute}
               onStarHopToggleFinderCircles={handleStarHopToggleFinderCircles}
+              onStarHopToggleCleanView={handleToggleStarHopCleanView}
               onClearStarHop={handleClearStarHop}
               onCloseStarHopMode={handleCloseStarHopMode}
               onToggleStarHopMode={handleToggleStarHopMode}
@@ -11116,6 +11192,7 @@ export default function App() {
                 observer={observer}
                 onChangeObserver={handleChangeObserver}
                 rightDrawerOpen={rightOpen}
+                onClose={() => setTimeControlOpen(false)}
               />
             )}
           </div>

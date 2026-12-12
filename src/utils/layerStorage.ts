@@ -356,6 +356,12 @@ export function sanitizeLayerSettings(
       obj.showProperStarNames,
       fallback.showProperStarNames
     ),
+    properStarNameDensityPct: clampNum(
+      obj.properStarNameDensityPct,
+      fallback.properStarNameDensityPct ?? 100,
+      0,
+      100
+    ),
     starLabelDensityPct: clampNum(
       obj.starLabelDensityPct,
       fallback.starLabelDensityPct,

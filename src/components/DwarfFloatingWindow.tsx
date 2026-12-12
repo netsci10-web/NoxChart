@@ -24,7 +24,6 @@ import {
   Power,
   RefreshCw,
   RotateCcw,
-  ScanSearch,
   SlidersHorizontal,
   Sparkles,
   Square,
@@ -44,7 +43,6 @@ import { usePanelLayoutReset } from '../hooks/useDraggablePanel';
 import { ObserverConfig, SelectedItem, ThemeMode } from '../types/astronomy';
 import { equatorialToHorizontal, formatDec, formatRA, getLSTDeg } from '../utils/astronomy';
 import { formatObjectDisplayName } from '../utils/catalogNames';
-import { fetchDwarfSnapshotDataUrl, openInAstroPlate } from '../utils/astroplateLink';
 import { resolveSelectedCenterCoords } from '../utils/solarSystem';
 import { getNightActiveClass, getUiTheme } from '../utils/themeClasses';
 import type {
@@ -799,28 +797,6 @@ export function DwarfFloatingWindow({
                     }
                   />
                 )}
-                <IconTile
-                  ui={ui}
-                  act={act}
-                  icon={<ScanSearch className="w-4 h-4" />}
-                  label="위치확인"
-                  title={
-                    status.pointingRaHours !== null && status.pointingDecDeg !== null
-                      ? '현재 화면을 AstroPlate 로 보내 플레이트 솔빙 (DWARF 지향 좌표를 힌트로 사용)'
-                      : '현재 화면을 AstroPlate 로 보내 플레이트 솔빙'
-                  }
-                  onClick={() => {
-                    const raDeg =
-                      status.pointingRaHours !== null ? status.pointingRaHours * 15 : selectedSummary?.raDeg ?? null;
-                    const decDeg = status.pointingDecDeg ?? selectedSummary?.decDeg ?? null;
-                    openInAstroPlate({
-                      raDeg,
-                      decDeg,
-                      target: status.activeTargetName || selectedSummary?.label || null,
-                      imageDataUrl: fetchDwarfSnapshotDataUrl('tele'),
-                    });
-                  }}
-                />
                 <IconTile
                   ui={ui}
                   act={act}

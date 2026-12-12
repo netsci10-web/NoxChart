@@ -239,6 +239,7 @@ export interface LayerSettings {
   starNameStyle?: StarNameStyle; // 항성 이름 표기법 (전통 / 바이어 약어 / 번호 / 이름+약어)
   dsoNameStyle?: DsoNameStyle; // 성운·심우주 표기법 (이름 / 약어 / 번호 / 번호+이름)
   showProperStarNames: boolean; // 알려진 항성 고유 이름 표시 (항성 이름 표시 OFF 시에도 표시)
+  properStarNameDensityPct: number; // 0..100 (% of currently visible on-screen proper-named stars to label)
   starLabelDensityPct: number; // 0..100 (% of currently visible on-screen stars to label)
   starLabelColor?: string; // '' (기본색) 또는 #RRGGBB 항성 이름 표시색
   starLabelOpacity: number; // 0.05..1.0 항성 이름 표시 진하기
@@ -882,6 +883,14 @@ export interface StarHopNode {
   patternHint?: string;
 }
 
+export interface StarHopGuideStarRef {
+  raDeg: number;
+  decDeg: number;
+  label: string;
+  mag: number;
+  role: 'beacon' | 'gate' | 'enroute' | 'pattern';
+}
+
 export interface StarHopLeg {
   from: StarHopNode;
   to: StarHopNode;
@@ -889,6 +898,11 @@ export interface StarHopLeg {
   paDeg: number;
   compass: string;
   finderSteps: number;
+  eyepieceSteps?: number;
+  recommendedOptic?: 'finder' | 'eyepiece' | 'both';
+  directionHint?: string;
+  arrivalHint?: string;
+  guideStars?: StarHopGuideStarRef[];
 }
 
 export interface StarHopPattern {

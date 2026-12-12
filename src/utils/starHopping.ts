@@ -2,6 +2,7 @@ import {
   ObjectNameLanguage,
   Star,
   StarHopAnchor,
+  StarHopGuideStarRef,
   StarHopLeg,
   StarHopNode,
   StarHopPattern,
@@ -44,6 +45,67 @@ function formatHopStarLabel(star: Star, lang: ObjectNameLanguage): string {
   if (star.bayer) return star.bayer;
   if (star.flamsteed) return star.flamsteed;
   return star.hip ? `HIP ${star.hip}` : star.id;
+}
+
+function formatHintStarName(star: Star, lang: ObjectNameLanguage): string {
+  const proper = formatObjectDisplayName(star.koName, star.name, '', lang);
+  const magStr = `${star.mag.toFixed(1)}m`;
+  if (proper) return `${proper}(${magStr})`;
+  if (star.bayer) return `${star.bayer}(${magStr})`;
+  if (star.flamsteed) return `${star.flamsteed}(${magStr})`;
+  return lang === 'en' ? `${magStr} star` : `${magStr} 별`;
+}
+
+function formatShortNodeName(node: StarHopNode): string {
+  return node.label.replace(/\s*\([^)]*\)\s*$/, '').trim() || node.label;
+}
+
+function signedAngleDiffDeg(targetPa: number, refPa: number): number {
+  let d = ((refPa - targetPa + 540) % 360) - 180;
+  if (d <= -180) d += 360;
+  return d;
+}
+
+function formatFractionHint(ratio: number, lang: ObjectNameLanguage): string {
+  if (lang === 'en') {
+    if (ratio >= 0.2 && ratio <= 0.29) return '1/4 way';
+    if (ratio >= 0.3 && ratio <= 0.39) return '1/3 way';
+    if (ratio >= 0.43 && ratio <= 0.57) return 'halfway';
+    if (ratio >= 0.61 && ratio <= 0.72) return '2/3 way';
+    if (ratio >= 0.73 && ratio <= 0.82) return '3/4 way';
+    return `${Math.round(ratio * 100)}% way`;
+  }
+  if (ratio >= 0.2 && ratio <= 0.29) return '약 1/4 지점';
+  if (ratio >= 0.3 && ratio <= 0.39) return '약 1/3 지점';
+  if (ratio >= 0.43 && ratio <= 0.57) return '절반(1/2) 지점';
+  if (ratio >= 0.61 && ratio <= 0.72) return '약 2/3 지점';
+  if (ratio >= 0.73 && ratio <= 0.82) return '약 3/4 지점';
+  return `약 ${Math.round(ratio * 100)}% 지점`;
+}
+
+function classifyTriangleShape(
+  d1: number,
+  d2: number,
+  d3: number,
+  lang: ObjectNameLanguage
+): string {
+  const sides = [d1, d2, d3].sort((a, b) => a - b);
+  const [s0, s1, s2] = sides;
+  const cosMax = Math.max(
+    -1,
+    Math.min(1, (s0 * s0 + s1 * s1 - s2 * s2) / Math.max(1e-6, 2 * s0 * s1))
+  );
+  const maxAng = Math.acos(cosMax) * RAD2DEG;
+  if (maxAng >= 79 && maxAng <= 102) {
+    return lang === 'en' ? 'right triangle' : '직각삼각';
+  }
+  if (s2 / Math.max(1e-5, s0) <= 1.24) {
+    return lang === 'en' ? 'equilateral triangle' : '정삼각';
+  }
+  if (Math.abs(s1 - s0) / Math.max(1e-5, s1) <= 0.14 || Math.abs(s2 - s1) / Math.max(1e-5, s2) <= 0.14) {
+    return lang === 'en' ? 'isosceles triangle' : '이등변삼각';
+  }
+  return lang === 'en' ? 'triangle' : '삼각';
 }
 
 function formatShortHopDeg(deg: number): string {
@@ -101,6 +163,8 @@ export function computeStarHopRoute(
 
   if (directSepDeg <= 0.15) {
     const paDeg = positionAngleDeg(start.raDeg, start.decDeg, target.raDeg, target.decDeg);
+    const compass = getCompassDirection(paDeg, nameLang);
+    const epSteps = directSepDeg / safeEyepieceFov;
     return {
       start,
       target,
@@ -111,8 +175,14 @@ export function computeStarHopRoute(
           to: targetNode,
           sepDeg: directSepDeg,
           paDeg,
-          compass: getCompassDirection(paDeg, nameLang),
+          compass,
           finderSteps: directSepDeg / safeFinderFov,
+          eyepieceSteps: epSteps,
+          recommendedOptic: 'eyepiece',
+          directionHint:
+            nameLang === 'en'
+              ? `Same eyepiece field — nudge ${formatShortHopDeg(directSepDeg)} ${compass}`
+              : `같은 아이피스 시야 내 · ${compass} 방향으로 ${formatShortHopDeg(directSepDeg)} 미세 이동`,
         },
       ],
       patterns: [],
@@ -285,6 +355,14 @@ export function computeStarHopRoute(
     const to = chosenNodes[i + 1];
     const sepDeg = angularDistanceDeg(from.raDeg, from.decDeg, to.raDeg, to.decDeg);
     const paDeg = positionAngleDeg(from.raDeg, from.decDeg, to.raDeg, to.decDeg);
+    const finderSteps = sepDeg / safeFinderFov;
+    const eyepieceSteps = sepDeg / safeEyepieceFov;
+    const recommendedOptic: 'finder' | 'eyepiece' | 'both' =
+      sepDeg <= safeEyepieceFov * 1.15
+        ? 'eyepiece'
+        : sepDeg <= safeEyepieceFov * 2.4 && sepDeg <= safeFinderFov * 0.55
+        ? 'both'
+        : 'finder';
     totalHopDeg += sepDeg;
     legs.push({
       from,
@@ -292,42 +370,77 @@ export function computeStarHopRoute(
       sepDeg,
       paDeg,
       compass: getCompassDirection(paDeg, nameLang),
-      finderSteps: sepDeg / safeFinderFov,
+      finderSteps,
+      eyepieceSteps,
+      recommendedOptic,
     });
   }
 
-  // Detect recognizable local star patterns (triangles or guide pairs) around intermediate waypoints
+  // Deduplicated local star pool for pattern detection & visual direction hints
+  const hintPool: Star[] = [];
+  const seenHintHip = new Set<number>();
+  const seenHintId = new Set<string>();
+  const addHintStars = (list: Star[], maxMag: number) => {
+    for (let i = 0; i < list.length; i++) {
+      const s = list[i];
+      if (s.mag > maxMag) break;
+      if (s.hip) {
+        if (seenHintHip.has(s.hip)) continue;
+        seenHintHip.add(s.hip);
+      } else {
+        if (seenHintId.has(s.id)) continue;
+        seenHintId.add(s.id);
+      }
+      hintPool.push(s);
+    }
+  };
+  addHintStars(brightStars, 6.5);
+  addHintStars(deepStars, 8.8);
+
+  const brightBeaconPool = brightStars.filter((s) => s.mag <= 4.1);
+
+  // Detect recognizable local star patterns (triangles or guide pairs) around intermediate waypoints & target DSO
   const patterns: StarHopPattern[] = [];
+  const patternMetaByNodeId = new Map<
+    string,
+    {
+      kind: 'triangle' | 'pair';
+      shapeLabel: string;
+      starLabels: string[];
+      pairDistDeg?: number;
+    }
+  >();
   const chosenNodeHips = new Set<number>(
     chosenNodes.map((n) => n.hip).filter((h): h is number => h !== undefined)
   );
-  const patternPool = [
-    ...brightStars.filter((s) => s.mag <= 6.0),
-    ...(directSepDeg < 10 ? deepStars.filter((s) => s.mag <= 7.5) : []),
-  ];
 
-  const waypointIndices = chosenNodes
+  const patternTargets = chosenNodes
     .map((n, idx) => ({ n, idx }))
-    .filter(({ n }) => n.kind === 'waypoint')
-    .slice(0, 4);
+    .filter(({ n }) => n.kind === 'waypoint' || n.kind === 'target')
+    .slice(0, 5);
 
-  for (const { n: wp, idx } of waypointIndices) {
+  for (const { n: wp, idx } of patternTargets) {
     const wpVec = toUnitVec(wp.raDeg, wp.decDeg);
     const prevLegSep = legs[idx - 1]?.sepDeg ?? 2.0;
-    const nextLegSep = legs[idx]?.sepDeg ?? 2.0;
-    const localRadius = Math.max(0.75, Math.min(2.6, Math.min(prevLegSep, nextLegSep) * 0.72));
-    const minRadius = Math.min(0.18, localRadius * 0.2);
+    const nextLegSep = legs[idx]?.sepDeg ?? prevLegSep;
+    const isTargetNode = wp.kind === 'target';
+    const localRadius = isTargetNode
+      ? Math.max(0.35, Math.min(1.65, Math.max(safeEyepieceFov * 0.95, prevLegSep * 0.55)))
+      : Math.max(0.75, Math.min(2.6, Math.min(prevLegSep, nextLegSep) * 0.72));
+    const minRadius = Math.min(isTargetNode ? 0.06 : 0.18, localRadius * 0.18);
+    const patMaxMag = isTargetNode ? (localRadius <= 1.0 ? 8.6 : 7.6) : directSepDeg < 10 ? 7.5 : 6.2;
 
     const nearby: { star: Star; vec: [number, number, number]; d: number }[] = [];
-    for (let i = 0; i < patternPool.length; i++) {
-      const s = patternPool[i];
+    for (let i = 0; i < hintPool.length; i++) {
+      const s = hintPool[i];
+      if (s.mag > patMaxMag) continue;
       if (s.hip && chosenNodeHips.has(s.hip)) continue;
       if (Math.abs(s.dec - wp.decDeg) > localRadius + 0.2) continue;
       const sv = toUnitVec(s.ra, s.dec);
       const d = angleDegFromVec(wpVec, sv);
       if (d < minRadius || d > localRadius) continue;
       nearby.push({ star: s, vec: sv, d });
-      if (nearby.length >= 18) break;
+      if (nearby.length >= 20) break;
     }
 
     if (nearby.length === 0) continue;
@@ -338,6 +451,7 @@ export function computeStarHopRoute(
     let bestTri: {
       a: (typeof topNear)[number];
       b: (typeof topNear)[number];
+      ab: number;
       score: number;
     } | null = null;
     for (let i = 0; i < topNear.length; i++) {
@@ -355,14 +469,23 @@ export function computeStarHopRoute(
         if (angleDeg < 26 || angleDeg > 138) continue;
         const score = a.star.mag + b.star.mag + (a.d + b.d + ab) * 0.45;
         if (!bestTri || score < bestTri.score) {
-          bestTri = { a, b, score };
+          bestTri = { a, b, ab, score };
         }
       }
     }
 
     if (bestTri) {
-      const patLabel = nameLang === 'en' ? 'Triangle Pattern' : '삼각 패턴';
+      const shape = classifyTriangleShape(bestTri.a.d, bestTri.b.d, bestTri.ab, nameLang);
+      const patLabel = nameLang === 'en' ? `${shape} pattern` : `${shape} 패턴`;
       wp.patternHint = patLabel;
+      patternMetaByNodeId.set(wp.id, {
+        kind: 'triangle',
+        shapeLabel: shape,
+        starLabels: [
+          formatHintStarName(bestTri.a.star, nameLang),
+          formatHintStarName(bestTri.b.star, nameLang),
+        ],
+      });
       patterns.push({
         kind: 'triangle',
         waypointId: wp.id,
@@ -383,9 +506,15 @@ export function computeStarHopRoute(
           },
         ],
       });
-    } else if (topNear[0] && topNear[0].d <= localRadius * 0.78) {
+    } else if (topNear[0] && topNear[0].d <= localRadius * 0.8) {
       const patLabel = nameLang === 'en' ? 'Guide Pair' : '길잡이 쌍성';
       wp.patternHint = patLabel;
+      patternMetaByNodeId.set(wp.id, {
+        kind: 'pair',
+        shapeLabel: patLabel,
+        starLabels: [formatHintStarName(topNear[0].star, nameLang)],
+        pairDistDeg: topNear[0].d,
+      });
       patterns.push({
         kind: 'pair',
         waypointId: wp.id,
@@ -401,6 +530,342 @@ export function computeStarHopRoute(
         ],
       });
     }
+  }
+
+  // Generate finder / eyepiece directional & arrival hints for every leg
+  for (let i = 0; i < legs.length; i++) {
+    const leg = legs[i];
+    const fromVec = toUnitVec(leg.from.raDeg, leg.from.decDeg);
+    const toVec = toUnitVec(leg.to.raDeg, leg.to.decDeg);
+    const isEp = leg.recommendedOptic === 'eyepiece';
+    const opticWord =
+      nameLang === 'en'
+        ? isEp
+          ? 'Eyepiece'
+          : 'Finder'
+        : isEp
+        ? '아이피스'
+        : '파인더';
+    const fovRadius = isEp
+      ? Math.max(0.4, safeEyepieceFov * 0.56)
+      : Math.max(1.2, safeFinderFov * 0.55);
+    const fovMagCap = isEp ? 8.6 : 7.0;
+    const fromShort = formatShortNodeName(leg.from);
+
+    interface FieldStarCandidate {
+      star: Star;
+      dFrom: number;
+      dTo: number;
+      paFrom: number;
+      dPa: number;
+      absDPa: number;
+    }
+
+    const fovStars: FieldStarCandidate[] = [];
+    const searchR = Math.max(fovRadius, Math.min(safeFinderFov * 0.85, leg.sepDeg * 0.95));
+    for (let k = 0; k < hintPool.length; k++) {
+      const s = hintPool[k];
+      if (s.mag > fovMagCap) continue;
+      if (Math.abs(s.dec - leg.from.decDeg) > searchR + 0.3) continue;
+      const sv = toUnitVec(s.ra, s.dec);
+      const dFrom = angleDegFromVec(fromVec, sv);
+      if (dFrom < 0.05 || dFrom > searchR) continue;
+      const dTo = angleDegFromVec(toVec, sv);
+      if (dTo < 0.05) continue;
+      if (leg.from.hip && s.hip === leg.from.hip) continue;
+      if (leg.to.hip && s.hip === leg.to.hip) continue;
+      const paFrom = positionAngleDeg(leg.from.raDeg, leg.from.decDeg, s.ra, s.dec);
+      const dPa = signedAngleDiffDeg(leg.paDeg, paFrom);
+      fovStars.push({ star: s, dFrom, dTo, paFrom, dPa, absDPa: Math.abs(dPa) });
+    }
+
+    // Also search bright wide-sky beacons (<= 4.1m) within 24° for naked-eye / finder line-up
+    const beaconsAhead: FieldStarCandidate[] = [];
+    const beaconsBehind: FieldStarCandidate[] = [];
+    for (let k = 0; k < brightBeaconPool.length; k++) {
+      const s = brightBeaconPool[k];
+      if (leg.from.hip && s.hip === leg.from.hip) continue;
+      if (leg.to.hip && s.hip === leg.to.hip) continue;
+      if (Math.abs(s.dec - leg.from.decDeg) > 25) continue;
+      const sv = toUnitVec(s.ra, s.dec);
+      const dFrom = angleDegFromVec(fromVec, sv);
+      if (dFrom < Math.max(0.4, leg.sepDeg * 0.45) || dFrom > 24) continue;
+      const dTo = angleDegFromVec(toVec, sv);
+      if (dTo < 0.12) continue;
+      const paFrom = positionAngleDeg(leg.from.raDeg, leg.from.decDeg, s.ra, s.dec);
+      const dPa = signedAngleDiffDeg(leg.paDeg, paFrom);
+      const absDPa = Math.abs(dPa);
+      if (absDPa <= 15 && dFrom > leg.sepDeg * 1.12) {
+        beaconsAhead.push({ star: s, dFrom, dTo, paFrom, dPa, absDPa });
+      } else if (Math.abs(absDPa - 180) <= 15 && dFrom <= 18 && s.mag <= 3.6) {
+        beaconsBehind.push({ star: s, dFrom, dTo, paFrom, dPa, absDPa });
+      }
+    }
+    beaconsAhead.sort(
+      (a, b) =>
+        a.star.mag + a.absDPa * 0.16 + a.dFrom * 0.08 - (b.star.mag + b.absDPa * 0.16 + b.dFrom * 0.08)
+    );
+    beaconsBehind.sort(
+      (a, b) =>
+        a.star.mag + Math.abs(a.absDPa - 180) * 0.16 + a.dFrom * 0.1 -
+        (b.star.mag + Math.abs(b.absDPa - 180) * 0.16 + b.dFrom * 0.1)
+    );
+
+    const guideStars: StarHopGuideStarRef[] = [];
+    let directionHint = '';
+
+    // 1) En-route stepping stone star directly along the leg (20%..85% of leg, <= 14° off axis)
+    const enRoute = fovStars
+      .filter(
+        (c) =>
+          c.absDPa <= 14 &&
+          c.dFrom >= Math.max(0.1, leg.sepDeg * 0.18) &&
+          c.dFrom <= leg.sepDeg * 0.86
+      )
+      .sort((a, b) => a.star.mag + a.absDPa * 0.18 - (b.star.mag + b.absDPa * 0.18));
+
+    // 2) Gate between two FOV stars straddling the heading (flip-invariant!)
+    const inFov = fovStars.filter((c) => c.dFrom <= fovRadius * 1.02);
+    const leftSide = inFov
+      .filter((c) => c.dPa < -6 && c.dPa > -54 && c.dFrom >= Math.min(0.15, fovRadius * 0.18))
+      .sort((a, b) => a.star.mag + a.absDPa * 0.04 - (b.star.mag + b.absDPa * 0.04));
+    const rightSide = inFov
+      .filter((c) => c.dPa > 6 && c.dPa < 54 && c.dFrom >= Math.min(0.15, fovRadius * 0.18))
+      .sort((a, b) => a.star.mag + a.absDPa * 0.04 - (b.star.mag + b.absDPa * 0.04));
+    let bestGate: { l: FieldStarCandidate; r: FieldStarCandidate; score: number } | null = null;
+    for (let li = 0; li < Math.min(4, leftSide.length); li++) {
+      for (let ri = 0; ri < Math.min(4, rightSide.length); ri++) {
+        const l = leftSide[li];
+        const r = rightSide[ri];
+        const span = Math.abs(r.dPa - l.dPa);
+        if (span < 16 || span > 82) continue;
+        const distRatio = Math.max(l.dFrom, r.dFrom) / Math.max(0.05, Math.min(l.dFrom, r.dFrom));
+        if (distRatio > 2.6) continue;
+        const score = l.star.mag + r.star.mag + Math.abs(l.dPa + r.dPa) * 0.08 + span * 0.02;
+        if (!bestGate || score < bestGate.score) {
+          bestGate = { l, r, score };
+        }
+      }
+    }
+
+    // 3) Direct forward pointer star inside FOV (<= 18° off axis)
+    const forwardFov = inFov
+      .filter((c) => c.absDPa <= 18 && c.dFrom >= Math.min(0.12, fovRadius * 0.16))
+      .sort((a, b) => a.star.mag + a.absDPa * 0.14 - (b.star.mag + b.absDPa * 0.14));
+
+    // 4) Opposite star inside FOV (180° behind heading)
+    const oppositeFov = inFov
+      .filter((c) => Math.abs(c.absDPa - 180) <= 18 && c.star.mag <= fovMagCap - 0.5)
+      .sort(
+        (a, b) =>
+          a.star.mag + Math.abs(a.absDPa - 180) * 0.12 -
+          (b.star.mag + Math.abs(b.absDPa - 180) * 0.12)
+      );
+
+    if (enRoute[0]) {
+      const s = enRoute[0];
+      const frac = formatFractionHint(s.dFrom / Math.max(0.05, leg.sepDeg), nameLang);
+      const sLabel = formatHintStarName(s.star, nameLang);
+      guideStars.push({
+        raDeg: s.star.ra,
+        decDeg: s.star.dec,
+        label: sLabel,
+        mag: s.star.mag,
+        role: 'enroute',
+      });
+      directionHint =
+        nameLang === 'en'
+          ? `Pass ${sLabel} (${frac}) straight ahead in ${opticWord.toLowerCase()}`
+          : `${opticWord} 시야 내 ${sLabel}을 지나 직진 (${frac})`;
+    } else if (beaconsAhead[0] && beaconsAhead[0].star.mag <= 3.0) {
+      const b = beaconsAhead[0];
+      const frac = formatFractionHint(leg.sepDeg / b.dFrom, nameLang);
+      const bLabel = formatHintStarName(b.star, nameLang);
+      guideStars.push({
+        raDeg: b.star.ra,
+        decDeg: b.star.dec,
+        label: bLabel,
+        mag: b.star.mag,
+        role: 'beacon',
+      });
+      directionHint =
+        nameLang === 'en'
+          ? `Head toward bright ${bLabel} (${frac})`
+          : `밝은 별 ${bLabel} 방향 직선상 ${frac}`;
+    } else if (forwardFov[0]) {
+      const f = forwardFov[0];
+      const fLabel = formatHintStarName(f.star, nameLang);
+      guideStars.push({
+        raDeg: f.star.ra,
+        decDeg: f.star.dec,
+        label: fLabel,
+        mag: f.star.mag,
+        role: 'beacon',
+      });
+      if (f.dFrom > leg.sepDeg * 1.15) {
+        const frac = formatFractionHint(leg.sepDeg / f.dFrom, nameLang);
+        directionHint =
+          nameLang === 'en'
+            ? `In ${opticWord.toLowerCase()}, head toward ${fLabel} (${frac})`
+            : `${opticWord} 시야의 ${fLabel} 쪽 직선상 ${frac}`;
+      } else {
+        directionHint =
+          nameLang === 'en'
+            ? `In ${opticWord.toLowerCase()}, move toward ${fLabel} (${formatShortHopDeg(f.dFrom)})`
+            : `${opticWord} 시야 내 ${fLabel}(${formatShortHopDeg(f.dFrom)}) 방향으로 이동`;
+      }
+    } else if (bestGate) {
+      const lLabel = formatHintStarName(bestGate.l.star, nameLang);
+      const rLabel = formatHintStarName(bestGate.r.star, nameLang);
+      guideStars.push(
+        {
+          raDeg: bestGate.l.star.ra,
+          decDeg: bestGate.l.star.dec,
+          label: lLabel,
+          mag: bestGate.l.star.mag,
+          role: 'gate',
+        },
+        {
+          raDeg: bestGate.r.star.ra,
+          decDeg: bestGate.r.star.dec,
+          label: rLabel,
+          mag: bestGate.r.star.mag,
+          role: 'gate',
+        }
+      );
+      directionHint =
+        nameLang === 'en'
+          ? `Pass between ${lLabel} & ${rLabel} in ${opticWord.toLowerCase()}`
+          : `${opticWord} 시야의 ${lLabel}·${rLabel} 두 별 사이로 통과`;
+    } else if (beaconsAhead[0]) {
+      const b = beaconsAhead[0];
+      const frac = formatFractionHint(leg.sepDeg / b.dFrom, nameLang);
+      const bLabel = formatHintStarName(b.star, nameLang);
+      guideStars.push({
+        raDeg: b.star.ra,
+        decDeg: b.star.dec,
+        label: bLabel,
+        mag: b.star.mag,
+        role: 'beacon',
+      });
+      directionHint =
+        nameLang === 'en'
+          ? `Line up toward ${bLabel} (${frac})`
+          : `밝은 별 ${bLabel} 방향 직선상 ${frac}`;
+    } else if (beaconsBehind[0] || oppositeFov[0]) {
+      const opp = beaconsBehind[0] ?? oppositeFov[0];
+      const oppLabel = formatHintStarName(opp.star, nameLang);
+      guideStars.push({
+        raDeg: opp.star.ra,
+        decDeg: opp.star.dec,
+        label: oppLabel,
+        mag: opp.star.mag,
+        role: 'beacon',
+      });
+      directionHint =
+        nameLang === 'en'
+          ? `Extend line from ${oppLabel} straight through ${fromShort}`
+          : `${oppLabel} → ${fromShort} 연결선을 반대편으로 그대로 연장`;
+    } else if (inFov.length > 0) {
+      const ref = [...inFov].sort((a, b) => a.star.mag + a.dFrom * 0.4 - (b.star.mag + b.dFrom * 0.4))[0];
+      const refLabel = formatHintStarName(ref.star, nameLang);
+      const ang = Math.round(ref.absDPa);
+      guideStars.push({
+        raDeg: ref.star.ra,
+        decDeg: ref.star.dec,
+        label: refLabel,
+        mag: ref.star.mag,
+        role: 'pattern',
+      });
+      if (Math.abs(ang - 90) <= 20) {
+        directionHint =
+          nameLang === 'en'
+            ? `In ${opticWord.toLowerCase()}, turn ~90° from ${refLabel} (${formatShortHopDeg(ref.dFrom)})`
+            : `${opticWord} 시야의 ${refLabel}(${formatShortHopDeg(ref.dFrom)})과 직각(약 ${ang}°) 방향`;
+      } else {
+        directionHint =
+          nameLang === 'en'
+            ? `In ${opticWord.toLowerCase()}, offset ~${ang}° from ${refLabel} (${formatShortHopDeg(ref.dFrom)})`
+            : `${opticWord} 시야의 ${refLabel}(${formatShortHopDeg(ref.dFrom)})에서 약 ${ang}° 꺾은 방향`;
+      }
+    } else {
+      const fovMulti = isEp ? leg.eyepieceSteps ?? 1 : leg.finderSteps;
+      directionHint =
+        nameLang === 'en'
+          ? `Move ${fovMulti.toFixed(1)}× ${opticWord.toLowerCase()} FOV ${leg.compass}`
+          : `${opticWord} ${fovMulti.toFixed(1)}시야만큼 ${leg.compass} 방향으로 이동`;
+    }
+
+    // If primary cue used a faint unnamed star and a bright named beacon aligns closely, append beacon reference
+    if (
+      guideStars.length > 0 &&
+      guideStars[0].role !== 'beacon' &&
+      beaconsAhead[0] &&
+      beaconsAhead[0].star.mag <= 2.8 &&
+      beaconsAhead[0].absDPa <= 12
+    ) {
+      const b = beaconsAhead[0];
+      const bLabel = formatHintStarName(b.star, nameLang);
+      guideStars.push({
+        raDeg: b.star.ra,
+        decDeg: b.star.dec,
+        label: bLabel,
+        mag: b.star.mag,
+        role: 'beacon',
+      });
+      directionHint +=
+        nameLang === 'en' ? ` (toward ${bLabel})` : ` · ${bLabel} 방향`;
+    }
+
+    // Arrival visual confirmation hint at leg.to (waypoint or target DSO)
+    let arrivalHint: string | undefined;
+    const patMeta = patternMetaByNodeId.get(leg.to.id);
+    if (patMeta) {
+      if (patMeta.kind === 'triangle' && patMeta.starLabels.length >= 2) {
+        arrivalHint =
+          nameLang === 'en'
+            ? `Confirm: ${patMeta.shapeLabel} with ${patMeta.starLabels[0]} & ${patMeta.starLabels[1]}`
+            : `도착 확인: ${patMeta.starLabels[0]}·${patMeta.starLabels[1]}과 ${patMeta.shapeLabel} 패턴`;
+      } else if (patMeta.kind === 'pair' && patMeta.starLabels.length >= 1) {
+        const distPart =
+          patMeta.pairDistDeg !== undefined ? `(${formatShortHopDeg(patMeta.pairDistDeg)})` : '';
+        arrivalHint =
+          nameLang === 'en'
+            ? `Confirm: guide pair beside ${patMeta.starLabels[0]}${distPart}`
+            : `도착 확인: ${patMeta.starLabels[0]}${distPart} 옆 길잡이 쌍성`;
+      }
+    } else {
+      // Find closest recognizable confirmation star near leg.to
+      const nearRadius = Math.max(0.3, Math.min(1.4, safeEyepieceFov * 0.95));
+      let bestNear: { star: Star; d: number } | null = null;
+      for (let k = 0; k < hintPool.length; k++) {
+        const s = hintPool[k];
+        if (s.mag > 8.2) continue;
+        if (leg.to.hip && s.hip === leg.to.hip) continue;
+        if (leg.from.hip && s.hip === leg.from.hip) continue;
+        if (Math.abs(s.dec - leg.to.decDeg) > nearRadius + 0.15) continue;
+        const d = angleDegFromVec(toVec, toUnitVec(s.ra, s.dec));
+        if (d < 0.04 || d > nearRadius) continue;
+        if (!bestNear || s.mag + d * 1.4 < bestNear.star.mag + bestNear.d * 1.4) {
+          bestNear = { star: s, d };
+        }
+      }
+      if (bestNear) {
+        const nearLabel = formatHintStarName(bestNear.star, nameLang);
+        const dirFromNear = getCompassDirection(
+          positionAngleDeg(bestNear.star.ra, bestNear.star.dec, leg.to.raDeg, leg.to.decDeg),
+          nameLang
+        );
+        arrivalHint =
+          nameLang === 'en'
+            ? `Confirm: ${formatShortHopDeg(bestNear.d)} ${dirFromNear} of ${nearLabel}`
+            : `도착 확인: ${nearLabel}에서 ${formatShortHopDeg(bestNear.d)} ${dirFromNear}`;
+      }
+    }
+
+    leg.directionHint = directionHint;
+    leg.arrivalHint = arrivalHint;
+    leg.guideStars = guideStars;
   }
 
   return {
@@ -699,7 +1164,7 @@ export function drawStarHopOverlay(
       }
     }
 
-    // 1c. Clear Geodesic Dashed Path + Directional Chevrons (defer leg text boxes until after Start/Target placement)
+    // 1c. Clear Geodesic Dashed Path + Directional Chevrons + Matching 1..N Step Badges
     interface PendingLegBadge {
       mx: number;
       my: number;
@@ -754,14 +1219,17 @@ export function drawStarHopOverlay(
       ctx.stroke();
       ctx.setLineDash([]);
 
+      const midIdx = Math.floor(pts.length / 2);
+      const aPt = pts[Math.max(0, midIdx - 1)];
+      const bPt = pts[Math.min(pts.length - 1, midIdx)];
+      const mx = (aPt.x + bPt.x) / 2;
+      const my = (aPt.y + bPt.y) / 2;
+      const ang = Math.atan2(bPt.y - aPt.y, bPt.x - aPt.x);
+      const nx = -Math.sin(ang);
+      const ny = Math.cos(ang);
+
       // Directional chevron arrow at midpoint
       if (segPx >= 34) {
-        const midIdx = Math.floor(pts.length / 2);
-        const aPt = pts[Math.max(0, midIdx - 1)];
-        const bPt = pts[Math.min(pts.length - 1, midIdx)];
-        const mx = (aPt.x + bPt.x) / 2;
-        const my = (aPt.y + bPt.y) / 2;
-        const ang = Math.atan2(bPt.y - aPt.y, bPt.x - aPt.x);
         const sz = isFocusedLeg ? 7 : 6;
         ctx.beginPath();
         ctx.moveTo(mx + Math.cos(ang) * sz, my + Math.sin(ang) * sz);
@@ -780,15 +1248,86 @@ export function drawStarHopOverlay(
           pendingLegBadges.push({
             mx,
             my,
-            nx: -Math.sin(ang),
-            ny: Math.cos(ang),
+            nx,
+            ny,
             segPx,
             text: `${formatShortHopDeg(leg.sepDeg)} · ${leg.compass}`,
             borderColor: legStroke,
           });
         }
       }
+
+      // Step number badge (1..N matching HUD steps 1-to-1) placed on every leg
+      if (segPx >= 14) {
+        const prefSide = ny < 0 ? -1 : 1; // push gently upward/clear of path
+        const stepOffset = segPx >= 34 ? 13 : 0;
+        const badgeX = mx + nx * stepOffset * prefSide;
+        const badgeY = my + ny * stepOffset * prefSide;
+        const badgeR = isFocusedLeg ? 8.5 : 7.5;
+        ctx.beginPath();
+        ctx.arc(badgeX, badgeY, badgeR, 0, Math.PI * 2);
+        ctx.fillStyle = legStroke;
+        ctx.fill();
+        ctx.strokeStyle = haloColor;
+        ctx.lineWidth = 2.2;
+        ctx.stroke();
+        ctx.fillStyle = theme === 'white' ? '#FFFFFF' : '#0F172A';
+        ctx.font = isFocusedLeg
+          ? '800 9.5px "IBM Plex Mono", ui-monospace, monospace'
+          : '700 9px "IBM Plex Mono", ui-monospace, monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(String(i + 1), badgeX, badgeY + 0.5);
+        nodeCircles.push({ x: badgeX, y: badgeY, r: badgeR + 4 });
+      }
       ctx.restore();
+    }
+
+    // 1c-2. Active leg guide star sightlines & markers (beacons / gates / en-route stars)
+    const activeLegForGuides =
+      activeLegIndex !== null && route.legs[activeLegIndex] ? route.legs[activeLegIndex] : null;
+    const pendingGuideTags: Array<{ x: number; y: number; text: string }> = [];
+    if (activeLegForGuides && activeLegForGuides.guideStars && activeLegForGuides.guideStars.length > 0) {
+      const pFrom = projectPointWithZone(
+        activeLegForGuides.from.raDeg,
+        activeLegForGuides.from.decDeg
+      );
+      if (pFrom) {
+        ctx.save();
+        for (const gs of activeLegForGuides.guideStars) {
+          const pg = projectPointWithZone(gs.raDeg, gs.decDeg);
+          if (!pg) continue;
+          ctx.beginPath();
+          ctx.setLineDash([2.5, 4]);
+          ctx.moveTo(pFrom.x, pFrom.y);
+          ctx.lineTo(pg.x, pg.y);
+          ctx.strokeStyle =
+            theme === 'white'
+              ? 'rgba(2, 132, 199, 0.45)'
+              : theme === 'red'
+              ? 'rgba(252, 165, 165, 0.45)'
+              : 'rgba(56, 189, 248, 0.45)';
+          ctx.lineWidth = 1.25;
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          // Highlight ring + diamond tick around guide star
+          ctx.beginPath();
+          ctx.arc(pg.x, pg.y, 7, 0, Math.PI * 2);
+          ctx.strokeStyle = haloColor;
+          ctx.lineWidth = 2.6;
+          ctx.stroke();
+          ctx.strokeStyle = pathActiveColor;
+          ctx.lineWidth = 1.4;
+          ctx.stroke();
+
+          nodeCircles.push({ x: pg.x, y: pg.y, r: 10 });
+          if (canShowRouteLabels) {
+            pendingGuideTags.push({ x: pg.x, y: pg.y, text: gs.label });
+          }
+        }
+        ctx.restore();
+      }
     }
 
     // 1d. Waypoint & Endpoint Rings (always visible at every zoom)
@@ -833,7 +1372,7 @@ export function drawStarHopOverlay(
         ctx.stroke();
         ctx.restore();
       } else {
-        // Intermediate waypoint star: numbered circle badge
+        // Intermediate waypoint star: clean landmark ring (step numbers are shown on legs 1..N)
         ctx.save();
         ctx.beginPath();
         ctx.arc(np.x, np.y, 8, 0, Math.PI * 2);
@@ -843,18 +1382,6 @@ export function drawStarHopOverlay(
         ctx.strokeStyle = pathColor;
         ctx.lineWidth = 1.75;
         ctx.stroke();
-
-        const numX = np.x + 10;
-        const numY = np.y - 10;
-        ctx.beginPath();
-        ctx.arc(numX, numY, 7, 0, Math.PI * 2);
-        ctx.fillStyle = pathColor;
-        ctx.fill();
-        ctx.fillStyle = theme === 'white' ? '#FFFFFF' : '#0F172A';
-        ctx.font = '700 9px "IBM Plex Mono", ui-monospace, monospace';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(String(i), numX, numY + 0.5);
         ctx.restore();
       }
     }
@@ -989,6 +1516,24 @@ export function drawStarHopOverlay(
             drawTagBox(box, lb.text, lb.borderColor, badgeText, legFont);
             break;
           }
+        }
+      }
+
+      // Priority 4: Active leg guide star tags (when clear of other labels)
+      if (pendingGuideTags.length > 0) {
+        const guideFont = '500 9px "IBM Plex Mono", "Noto Sans KR", ui-monospace, monospace';
+        for (const gt of pendingGuideTags) {
+          tryPlaceTagAroundPoint(
+            gt.x,
+            gt.y,
+            0,
+            -1,
+            10,
+            gt.text,
+            pathActiveColor,
+            badgeText,
+            guideFont
+          );
         }
       }
     }
