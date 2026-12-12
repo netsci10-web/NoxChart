@@ -117,10 +117,21 @@ export class EquipmentManager {
   async connect(role: EquipmentRole, ref: DeviceRef, site?: SiteInfo) {
     if (!EQUIPMENT_ROLES.includes(role)) throw new EquipmentError('알 수 없는 장비 역할입니다.');
     if (ROLE_KIND[role] !== ref.kind) throw new EquipmentError('선택한 장치 종류가 이 역할과 맞지 않습니다.');
+    for (const other of this.slots.values()) {
+      if (other.role !== role && other.ref.id && other.ref.id === ref.id) {
+        throw new EquipmentError(`이 장치는 이미 다른 역할(${other.role})로 연결되어 있습니다.`, 'in_use', 409);
+      }
+    }
     await this.disconnect(role).catch(() => undefined);
     const driver = await createDriver(ref);
-    if (driver.kind === 'telescope') await driver.connect(site);
-    else await driver.connect();
+    try {
+      if (driver.kind === 'telescope') await driver.connect(site);
+      else await driver.connect();
+    } catch (err) {
+      // Release the COM object / INDI socket reference of the half-open driver.
+      await driver.disconnect().catch(() => undefined);
+      throw err;
+    }
     const slot: RoleSlot = {
       role,
       ref,
@@ -253,7 +264,14 @@ export class EquipmentManager {
       cancelled: false,
     };
     slot.job = job;
-    await cam.startExposure(opts);
+    try {
+      await cam.startExposure(opts);
+    } catch (err) {
+      // A rejected start must not leave the role stuck in "already exposing".
+      job.state = 'error';
+      job.error = (err as Error)?.message ?? String(err);
+      throw err;
+    }
     void this.runJob(slot, cam, job);
   }
 

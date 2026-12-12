@@ -261,14 +261,38 @@ export function useEquipmentController(active: boolean) {
     [run]
   );
 
-  /** Direction-pad moves bypass the busy flag so press/release stay responsive. */
-  const mountMove = useCallback(async (dir: 'N' | 'S' | 'E' | 'W' | null, speed: number) => {
-    try {
-      await api('/api/equipment/mount/move', { dir, speed });
-    } catch (err) {
-      setNotice({ kind: 'error', text: err instanceof Error ? err.message : String(err) });
+  /**
+   * Direction-pad moves bypass the busy flag so press/release stay responsive, but are
+   * strictly ordered: a "stop" can never overtake the "move" it follows. While a key is
+   * held the move is re-sent every 3 s (the server stops the mount if that heartbeat ends).
+   */
+  const moveChainRef = useRef<Promise<void>>(Promise.resolve());
+  const heartbeatRef = useRef<number | null>(null);
+  const mountMove = useCallback((dir: 'N' | 'S' | 'E' | 'W' | null, speed: number) => {
+    if (heartbeatRef.current !== null) {
+      window.clearInterval(heartbeatRef.current);
+      heartbeatRef.current = null;
     }
+    const send = () => {
+      moveChainRef.current = moveChainRef.current.then(async () => {
+        try {
+          await api('/api/equipment/mount/move', { dir, speed });
+        } catch (err) {
+          setNotice({ kind: 'error', text: err instanceof Error ? err.message : String(err) });
+        }
+      });
+      return moveChainRef.current;
+    };
+    if (dir) heartbeatRef.current = window.setInterval(() => void send(), 3000);
+    return send();
   }, []);
+
+  useEffect(
+    () => () => {
+      if (heartbeatRef.current !== null) window.clearInterval(heartbeatRef.current);
+    },
+    []
+  );
 
   const camera = useCallback(
     (role: 'camera' | 'finder', action: 'expose' | 'abort' | 'cooler', body: Record<string, unknown> = {}) =>
