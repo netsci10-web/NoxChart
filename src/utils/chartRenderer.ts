@@ -3446,7 +3446,10 @@ function renderStarChartPass(
       labelPrefix?: string,
       extraSeenKey?: string
     ) => {
-      const pt = projectStereographic(dso.ra, dso.dec, proj, 40);
+      // A large object (M31, M42, Veil…) reaches into the view while its centre is outside:
+      // keep it (and let it take part in the density ranking) while its outline can show.
+      const reachPx = Math.min(Math.max(width, height), Math.max(6, (dso.majAx / 60) * pxPerDeg * 0.5));
+      const pt = projectStereographic(dso.ra, dso.dec, proj, Math.max(40, reachPx));
       if (!pt) return;
 
       let belowMinAlt = false;
@@ -3477,6 +3480,9 @@ function renderStarChartPass(
 
       markSeenDso(dso, extraSeenKey);
       const isOnScreen = pt.x >= 0 && pt.x <= width && pt.y >= 0 && pt.y <= height;
+      const reachesView =
+        isOnScreen ||
+        (pt.x >= -reachPx && pt.x <= width + reachPx && pt.y >= -reachPx && pt.y <= height + reachPx);
       const entry: PendingDso = {
         dso,
         pt,
@@ -3488,7 +3494,7 @@ function renderStarChartPass(
         extMag,
       };
       pendingDsos.push(entry);
-      if (isOnScreen && !belowMinAlt && !isKnownForced) {
+      if (reachesView && !belowMinAlt && !isKnownForced) {
         onScreenGeneral.push(entry);
       }
     };
@@ -3648,16 +3654,23 @@ function renderStarChartPass(
           ? Math.max(0.14, Math.pow(10, -0.28 * extMag))
           : 1.0;
       // Keep DSO symbol & label opacity faithful to the user's slider setting instead of washing them out with Bortle/twilight dimming
-      const effDsoSymbolOpacity = Math.max(
-        0.05,
-        dsoSymbolOpacity * (0.82 + 0.18 * dsoExtScale)
-      );
+      // Messier / Caldwell rows have their own 진하기 slider: it drives both the symbol and
+      // the label of that catalog (their symbols show even while general DSO symbols are off,
+      // when the DSO symbol slider is disabled).
       const baseItemLabelOpacity =
         showKnownMessier && isDsoMessier
           ? messierLabelOpacity
           : showKnownCaldwell && isDsoCaldwell
           ? caldwellLabelOpacity
           : dsoLabelOpacity;
+      const baseItemSymbolOpacity =
+        (showKnownMessier && isDsoMessier) || (showKnownCaldwell && isDsoCaldwell)
+          ? baseItemLabelOpacity
+          : dsoSymbolOpacity;
+      const effDsoSymbolOpacity = Math.max(
+        0.05,
+        baseItemSymbolOpacity * (0.82 + 0.18 * dsoExtScale)
+      );
       const effDsoLabelOpacity = Math.max(
         0.05,
         baseItemLabelOpacity * (0.82 + 0.18 * dsoExtScale)
@@ -3687,7 +3700,9 @@ function renderStarChartPass(
           effDsoSymbolOpacity
         );
         if (dso.mag < 11.5 && dso.type !== 'DARK' && !belowMinAlt) {
-          placer.registerObstacle(pt.x, pt.y, symR);
+          // Only the core: a large outline symbol (M31, M42 zoomed in) is hollow, and blocking
+          // its full radius hid its own label (placed ~24 px out) and every label inside it.
+          placer.registerObstacle(pt.x, pt.y, Math.min(symR, 18));
         }
       }
 
@@ -3782,6 +3797,11 @@ function renderStarChartPass(
           if (i < maxDsoCandidates || item.isSelected) {
             labelCandidates.push(item.candidate);
           }
+        }
+      } else if (!layers.showDsoLabels) {
+        // Labels off: the selected DSO still gets its name.
+        for (const item of generalItems) {
+          if (item.isSelected) labelCandidates.push(item.candidate);
         }
       }
 

@@ -3367,6 +3367,7 @@ export function ControlSidebar({
                       min={0.05}
                       max={1}
                       step={0.05}
+                      disabled={!layers.showMessierCatalog}
                       value={layers.messierLabelOpacity ?? layers.dsoLabelOpacity ?? 1}
                       onChange={(e) =>
                         onChangeLayers((p) => ({
@@ -3374,11 +3375,11 @@ export function ControlSidebar({
                           messierLabelOpacity: Number(e.target.value),
                         }))
                       }
-                      title={`메시에 천체 라벨 진하기: ${Math.round(
+                      title={`메시에 천체 진하기 (심볼·라벨): ${Math.round(
                         (layers.messierLabelOpacity ?? layers.dsoLabelOpacity ?? 1) * 100
                       )}%`}
-                      aria-label="메시에 천체 라벨 진하기"
-                      className="flex-1 min-w-[32px] max-w-[78px] h-1 accent-cyan-500 cursor-pointer"
+                      aria-label="메시에 천체 진하기"
+                      className="flex-1 min-w-[32px] max-w-[78px] h-1 accent-cyan-500 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                     />
                     <div className="flex items-center gap-1.5 shrink-0">
                       <ColorCirclePopover
@@ -3427,6 +3428,7 @@ export function ControlSidebar({
                         min={0.05}
                         max={1}
                         step={0.05}
+                        disabled={!layers.showCaldwellCatalog}
                         value={layers.caldwellLabelOpacity ?? layers.dsoLabelOpacity ?? 1}
                         onChange={(e) =>
                           onChangeLayers((p) => ({
@@ -3434,11 +3436,11 @@ export function ControlSidebar({
                             caldwellLabelOpacity: Number(e.target.value),
                           }))
                         }
-                        title={`콜드웰 천체 라벨 진하기: ${Math.round(
+                        title={`콜드웰 천체 진하기 (심볼·라벨): ${Math.round(
                           (layers.caldwellLabelOpacity ?? layers.dsoLabelOpacity ?? 1) * 100
                         )}%`}
-                        aria-label="콜드웰 천체 라벨 진하기"
-                        className="flex-1 min-w-[32px] max-w-[78px] h-1 accent-cyan-500 cursor-pointer"
+                        aria-label="콜드웰 천체 진하기"
+                        className="flex-1 min-w-[32px] max-w-[78px] h-1 accent-cyan-500 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                       />
                       <div className="flex items-center gap-1.5 shrink-0">
                         <ColorCirclePopover
