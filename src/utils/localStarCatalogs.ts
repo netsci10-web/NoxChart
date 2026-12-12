@@ -1643,92 +1643,114 @@ export function subscribeLocalStarCatalogs(listener: () => void): () => void {
 /**
  * Zero-allocation dense spatial cell query (avoids string keys and Map hashing on every animation frame).
  */
-export function getVisibleLocalStarCells(
-  raHours: number,
-  decDeg: number,
-  fszDeg: number
-): LocalStarCellData[] {
-  if (activeSpatialCoords.length === 0) return [];
-  const halfSpan = Math.min(72, fszDeg * 0.72);
-  const decMin = Math.max(-90, decDeg - halfSpan);
-  const decMax = Math.min(90, decDeg + halfSpan);
-  const startDec = Math.max(0, Math.floor((decMin + 90) / DEC_CELL_DEG));
-  const endDec = Math.min(
-    DEC_CELL_COUNT - 1,
-    Math.floor((Math.min(89.999, decMax) + 90) / DEC_CELL_DEG)
-  );
+// Half-diagonal of a 10°×10° cell is at most ~7.1°.
+const CELL_HALF_DIAG_DEG = 7.1;
+const cellCenterVecs: Float64Array = (() => {
+  const v = new Float64Array(TOTAL_CELLS * 3);
+  for (let d = 0; d < DEC_CELL_COUNT; d++) {
+    const dec = (-90 + (d + 0.5) * DEC_CELL_DEG) * DEG2RAD;
+    for (let r = 0; r < RA_CELL_COUNT; r++) {
+      const ra = (r + 0.5) * RA_CELL_DEG * DEG2RAD;
+      const i = (d * RA_CELL_COUNT + r) * 3;
+      v[i] = Math.cos(dec) * Math.cos(ra);
+      v[i + 1] = Math.cos(dec) * Math.sin(ra);
+      v[i + 2] = Math.sin(dec);
+    }
+  }
+  return v;
+})();
 
+/**
+ * Cell indices covering a sky circle of `radiusDeg` around (raHours, decDeg).
+ * Exact RA half-width of the circle (asin(sin r / cos δ0)), full RA rings when a pole is
+ * inside the circle, and a final distance test that drops cells in the bounding box's
+ * corners.
+ */
+function collectLocalCellIndices(raHours: number, decDeg: number, radiusDeg: number): number[] {
+  const r = Math.max(0.1, Math.min(180, radiusDeg));
+  const out: number[] = [];
+  if (r >= 90) {
+    for (let c = 0; c < TOTAL_CELLS; c++) if (spatialCells[c]) out.push(c);
+    return out;
+  }
+  const decMin = Math.max(-90, decDeg - r);
+  const decMax = Math.min(90, decDeg + r);
+  const startDec = Math.max(0, Math.floor((decMin + 90) / DEC_CELL_DEG));
+  const endDec = Math.min(DEC_CELL_COUNT - 1, Math.floor((Math.min(89.999, decMax) + 90) / DEC_CELL_DEG));
   const raCenterDeg = ((raHours * 15) % 360 + 360) % 360;
-  const cells: LocalStarCellData[] = [];
+  const poleInside = Math.abs(decDeg) + r >= 90;
+  const sinR = Math.sin(r * DEG2RAD);
+  const cosDec0 = Math.cos(decDeg * DEG2RAD);
+  const raHalfDeg = poleInside || sinR >= cosDec0 ? 180 : Math.asin(sinR / cosDec0) / DEG2RAD;
+
+  const dec0 = decDeg * DEG2RAD;
+  const ra0 = raCenterDeg * DEG2RAD;
+  const cx = Math.cos(dec0) * Math.cos(ra0);
+  const cy = Math.cos(dec0) * Math.sin(ra0);
+  const cz = Math.sin(dec0);
+  const cosLimit = Math.cos(Math.min(180, r + CELL_HALF_DIAG_DEG) * DEG2RAD);
 
   for (let d = startDec; d <= endDec; d++) {
     const rowBase = d * RA_CELL_COUNT;
-    const bandDecMin = -90 + d * DEC_CELL_DEG;
-    const bandDecMax = bandDecMin + DEC_CELL_DEG;
-    const maxAbsDec = Math.max(Math.abs(bandDecMin), Math.abs(bandDecMax));
-    const cosBand = Math.max(0.12, Math.cos(Math.min(85, maxAbsDec) * DEG2RAD));
-    const raHalfDeg = Math.min(180, halfSpan / cosBand);
-
-    if (raHalfDeg >= 170) {
-      for (let r = 0; r < RA_CELL_COUNT; r++) {
-        const cell = spatialCells[rowBase + r];
-        if (cell) cells.push(cell);
-      }
-    } else {
-      const startRa = Math.floor((raCenterDeg - raHalfDeg) / RA_CELL_DEG);
+    let startRa = 0;
+    let countRa = RA_CELL_COUNT;
+    if (raHalfDeg < 175) {
+      startRa = Math.floor((raCenterDeg - raHalfDeg) / RA_CELL_DEG);
       const endRa = Math.floor((raCenterDeg + raHalfDeg) / RA_CELL_DEG);
-      const countRa = Math.min(RA_CELL_COUNT, endRa - startRa + 1);
-      for (let step = 0; step < countRa; step++) {
-        const normR = (((startRa + step) % RA_CELL_COUNT) + RA_CELL_COUNT) % RA_CELL_COUNT;
-        const cell = spatialCells[rowBase + normR];
-        if (cell) cells.push(cell);
-      }
+      countRa = Math.min(RA_CELL_COUNT, endRa - startRa + 1);
+    }
+    for (let step = 0; step < countRa; step++) {
+      const c = rowBase + ((((startRa + step) % RA_CELL_COUNT) + RA_CELL_COUNT) % RA_CELL_COUNT);
+      if (!spatialCells[c]) continue;
+      const v = c * 3;
+      if (cellCenterVecs[v] * cx + cellCenterVecs[v + 1] * cy + cellCenterVecs[v + 2] * cz < cosLimit) continue;
+      out.push(c);
     }
   }
+  return out;
+}
+
+/**
+ * Zero-allocation dense spatial cell query (avoids string keys and Map hashing on every animation frame).
+ * `radiusDeg` (centre-to-corner angle of the actual screen) should be passed by renderers;
+ * without it a circle of 0.72 × fsz is assumed.
+ */
+export function getVisibleLocalStarCells(
+  raHours: number,
+  decDeg: number,
+  fszDeg: number,
+  radiusDeg?: number
+): LocalStarCellData[] {
+  if (activeSpatialCoords.length === 0) return [];
+  const idx = collectLocalCellIndices(raHours, decDeg, radiusDeg ?? Math.min(72, fszDeg * 0.72));
+  const cells: LocalStarCellData[] = new Array(idx.length);
+  for (let i = 0; i < idx.length; i++) cells[i] = spatialCells[idx[i]]!;
   return cells;
+}
+
+/** Number of stars with mag <= limit in a magnitude-sorted cell (binary search). */
+export function countLocalCellStarsUpTo(cell: LocalStarCellData, magLimit: number): number {
+  const flat = cell.coords;
+  let lo = 0;
+  let hi = flat.length >> 2;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (flat[mid * 4 + 2] <= magLimit) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
 }
 
 export function getVisibleLocalStarCellKeys(
   raHours: number,
   decDeg: number,
-  fszDeg: number
+  fszDeg: number,
+  radiusDeg?: number
 ): string[] {
   if (activeSpatialCoords.length === 0) return [];
-  const halfSpan = Math.min(72, fszDeg * 0.72);
-  const decMin = Math.max(-90, decDeg - halfSpan);
-  const decMax = Math.min(90, decDeg + halfSpan);
-  const startDec = Math.max(0, Math.floor((decMin + 90) / DEC_CELL_DEG));
-  const endDec = Math.min(
-    DEC_CELL_COUNT - 1,
-    Math.floor((Math.min(89.999, decMax) + 90) / DEC_CELL_DEG)
+  return collectLocalCellIndices(raHours, decDeg, radiusDeg ?? Math.min(72, fszDeg * 0.72)).map(
+    (c) => CELL_KEYS[c]
   );
-
-  const raCenterDeg = ((raHours * 15) % 360 + 360) % 360;
-  const keys: string[] = [];
-
-  for (let d = startDec; d <= endDec; d++) {
-    const rowBase = d * RA_CELL_COUNT;
-    const bandDecMin = -90 + d * DEC_CELL_DEG;
-    const bandDecMax = bandDecMin + DEC_CELL_DEG;
-    const maxAbsDec = Math.max(Math.abs(bandDecMin), Math.abs(bandDecMax));
-    const cosBand = Math.max(0.12, Math.cos(Math.min(85, maxAbsDec) * DEG2RAD));
-    const raHalfDeg = Math.min(180, halfSpan / cosBand);
-
-    if (raHalfDeg >= 170) {
-      for (let r = 0; r < RA_CELL_COUNT; r++) {
-        if (spatialCells[rowBase + r]) keys.push(CELL_KEYS[rowBase + r]);
-      }
-    } else {
-      const startRa = Math.floor((raCenterDeg - raHalfDeg) / RA_CELL_DEG);
-      const endRa = Math.floor((raCenterDeg + raHalfDeg) / RA_CELL_DEG);
-      const countRa = Math.min(RA_CELL_COUNT, endRa - startRa + 1);
-      for (let step = 0; step < countRa; step++) {
-        const normR = (((startRa + step) % RA_CELL_COUNT) + RA_CELL_COUNT) % RA_CELL_COUNT;
-        if (spatialCells[rowBase + normR]) keys.push(CELL_KEYS[rowBase + normR]);
-      }
-    }
-  }
-  return keys;
 }
 
 // Parse coordinate queries like:

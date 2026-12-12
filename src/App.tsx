@@ -5145,7 +5145,9 @@ export default function App() {
           snap.dsosBright.find((x) => x.id === target.objectId) ??
           snap.darkNebulae.find((x) => x.id === target.objectId) ??
           snap.dsosDeep.find((x) => x.id === target.objectId) ??
-          snap.caldwell.find((x) => x.id === target.objectId);
+          snap.caldwell.find((x) => x.id === target.objectId) ??
+          snap.dsosExtra.find((x) => x.id === target.objectId) ??
+          snap.dsosGalaxies.find((x) => x.id === target.objectId);
         if (d) found = { kind: 'dso', data: d };
       } else if (target.objectKind === 'planet') {
         const bodies = getSolarSystemBodies(observer.useLiveTime ? Date.now() : observer.timestampMs);
@@ -6374,7 +6376,12 @@ export default function App() {
                 d.id.replace(/\s+/g, '').toUpperCase() === key ||
                 (d.altId && d.altId.replace(/\s+/g, '').toUpperCase() === key)
             ) ??
-            catalogs.darkNebulae.find((d) => d.id.replace(/\s+/g, '').toUpperCase() === key);
+            catalogs.darkNebulae.find((d) => d.id.replace(/\s+/g, '').toUpperCase() === key) ??
+            catalogs.dsosExtra.find(
+              (d) =>
+                d.id.replace(/\s+/g, '').toUpperCase() === key ||
+                (d.altId && d.altId.replace(/\s+/g, '').toUpperCase() === key)
+            );
           if (dsoHit) {
             coords.push({ ra: dsoHit.ra, dec: dsoHit.dec });
           } else {
@@ -6548,6 +6555,7 @@ export default function App() {
           ...snap.darkNebulae,
           ...snap.dsosDeep,
           ...snap.caldwell,
+          ...snap.dsosExtra,
         ];
         const found = allDsos.find(
           (d) =>

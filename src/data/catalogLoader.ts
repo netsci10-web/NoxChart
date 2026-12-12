@@ -16,7 +16,7 @@ import {
   getDsoLimitingMagnitude,
   getLimitingMagnitude,
 } from '../utils/astronomy';
-import { formatCatalogCode, normalizeCatalogToken } from '../utils/catalogNames';
+import { formatCatalogCode, normalizeCatalogToken, registerDsoCrossIds } from '../utils/catalogNames';
 import {
   getLocalContinuousMaxMag,
   getLocalStarCatalogState,
@@ -80,7 +80,8 @@ type DsoTuple = [
   number,  // pa
   string,  // name
   string,  // koName
-  string   // con
+  string,  // con
+  string?  // xids "a|b|c" (dsos-extra / dsos-galaxies only)
 ];
 
 type DoubleStarPairTuple = [
@@ -167,6 +168,11 @@ export interface CatalogSnapshot {
   doubleStars: DoubleStarSystem[];
   dsosBright: DeepSkyObject[];
   dsosDeep: DeepSkyObject[];
+  /** Sharpless, vdB, RCW, LDN, LBN, Collinder, Melotte, Trumpler, Stock, Ruprecht, Arp, Hickson,
+   *  Abell clusters, planetary nebulae, SNRs … not in NGC/IC (Stellarium DSO catalog) */
+  dsosExtra: DeepSkyObject[];
+  /** Faint PGC / UGC / ESO-only galaxies (deep zoom) */
+  dsosGalaxies: DeepSkyObject[];
   caldwell: CaldwellEntry[];
   darkNebulae: DeepSkyObject[];
   nebulaContours: NebulaContour[];
@@ -177,6 +183,8 @@ export interface CatalogSnapshot {
   coreLoaded: boolean;
   deepStarsLoaded: boolean;
   deepDsosLoaded: boolean;
+  extraDsosLoaded: boolean;
+  galaxyDsosLoaded: boolean;
   doubleStarsLoaded: boolean;
 }
 
@@ -197,6 +205,8 @@ const cache: CatalogSnapshot = {
   doubleStars: [],
   dsosBright: [],
   dsosDeep: [],
+  dsosExtra: [],
+  dsosGalaxies: [],
   caldwell: [],
   darkNebulae: [],
   nebulaContours: [],
@@ -207,12 +217,16 @@ const cache: CatalogSnapshot = {
   coreLoaded: false,
   deepStarsLoaded: false,
   deepDsosLoaded: false,
+  extraDsosLoaded: false,
+  galaxyDsosLoaded: false,
   doubleStarsLoaded: false,
 };
 
 let corePromise: Promise<void> | null = null;
 let deepStarsPromise: Promise<void> | null = null;
 let deepDsosPromise: Promise<void> | null = null;
+let extraDsosPromise: Promise<void> | null = null;
+let galaxyDsosPromise: Promise<void> | null = null;
 let doubleStarsPromise: Promise<void> | null = null;
 const ultraTilePromises = new Map<string, Promise<void>>();
 const gaiaPatchCache = new Map<string, { stars: Star[]; patch: GaiaPatchMeta }>();
@@ -334,7 +348,7 @@ function rebuildDsoFallbackMap(caldwell: CaldwellEntry[]): void {
 }
 
 function mapDso(t: DsoTuple): DeepSkyObject {
-  const [rawId, rawAltId, type, ra, dec, mag, majAx, minAx, pa, rawName, rawKoName, con] = t;
+  const [rawId, rawAltId, type, ra, dec, mag, majAx, minAx, pa, rawName, rawKoName, con, rawXids] = t;
   const id = rawId;
   const formattedAlt = rawAltId ? formatCatalogCode(rawAltId) : undefined;
   const fb =
@@ -360,6 +374,7 @@ function mapDso(t: DsoTuple): DeepSkyObject {
     name: rawName || fb?.name || undefined,
     koName: rawKoName || fb?.koName || undefined,
     con,
+    ...(rawXids ? { xids: rawXids.split('|') } : {}),
   };
 }
 
@@ -416,9 +431,11 @@ function mapDoubleStar(t: DoubleStarTuple): DoubleStarSystem {
 export function getVisibleUltraTileKeys(
   raHours: number,
   decDeg: number,
-  fszDeg: number
+  fszDeg: number,
+  radiusDeg?: number
 ): string[] {
-  const halfSpan = Math.min(60, fszDeg * 0.75);
+  // radiusDeg: centre-to-corner sky radius of the frame (wide windows reach well past fsz/2).
+  const halfSpan = Math.min(180, radiusDeg ?? Math.min(60, fszDeg * 0.75));
   const decMin = Math.max(-90, decDeg - halfSpan);
   const decMax = Math.min(90, decDeg + halfSpan);
 
@@ -427,8 +444,13 @@ export function getVisibleUltraTileKeys(
   if (decMax >= -30 && decMin <= 30) decBands.push(1);
   if (decMax > 30) decBands.push(2);
 
-  const cosDec = Math.max(0.18, Math.cos(decDeg * DEG2RAD));
-  const raHalfDeg = Math.min(180, halfSpan / cosDec);
+  // Exact RA half-width of the sky circle; every RA when a pole lies inside it.
+  const sinR = Math.sin(Math.min(90, halfSpan) * DEG2RAD);
+  const cosDec0 = Math.cos(decDeg * DEG2RAD);
+  const raHalfDeg =
+    halfSpan >= 90 || Math.abs(decDeg) + halfSpan >= 90 || sinR >= cosDec0
+      ? 180
+      : Math.asin(sinR / cosDec0) / DEG2RAD;
   const raCenterDeg = ((raHours * 15) % 360 + 360) % 360;
 
   const raBins = new Set<number>();
@@ -618,6 +640,66 @@ export async function ensureDeepDsos(): Promise<void> {
   })();
 
   return deepDsosPromise;
+}
+
+function registerCrossIdsOf(list: DeepSkyObject[]): void {
+  for (const d of list) {
+    if (d.xids && d.xids.length > 0) registerDsoCrossIds(d.id, d.xids);
+  }
+}
+
+/**
+ * Extra deep-sky catalogs (public/data/dsos-extra.json, built by
+ * scripts/build-extra-dso-catalogs.py from the Stellarium DSO catalog) plus the further
+ * designations of objects NoxChart already has (dso-xids.json).
+ */
+export async function ensureExtraDsos(): Promise<void> {
+  if (cache.extraDsosLoaded) return;
+  if (extraDsosPromise) return extraDsosPromise;
+
+  extraDsosPromise = (async () => {
+    const [raw, xidMap] = await Promise.all([
+      safeFetchJson<DsoTuple[]>(`${DATA_BASE}/dsos-extra.json`, 2),
+      safeFetchJson<Record<string, string>>(`${DATA_BASE}/dso-xids.json`, 2),
+    ]);
+    if (raw) {
+      if (xidMap) {
+        for (const [id, list] of Object.entries(xidMap)) {
+          if (list) registerDsoCrossIds(id, list.split('|'));
+        }
+      }
+      const list = raw.map(mapDso).sort((a, b) => a.mag - b.mag);
+      registerCrossIdsOf(list);
+      cache.dsosExtra = list;
+      cache.extraDsosLoaded = true;
+      notifyCatalogListeners();
+    } else {
+      extraDsosPromise = null;
+    }
+  })();
+
+  return extraDsosPromise;
+}
+
+/** ~69k faint galaxies known only by PGC / UGC / ESO / VV numbers (loaded when zoomed in). */
+export async function ensureGalaxyDsos(): Promise<void> {
+  if (cache.galaxyDsosLoaded) return;
+  if (galaxyDsosPromise) return galaxyDsosPromise;
+
+  galaxyDsosPromise = (async () => {
+    const raw = await safeFetchJson<DsoTuple[]>(`${DATA_BASE}/dsos-galaxies.json`, 2);
+    if (raw) {
+      const list = raw.map(mapDso).sort((a, b) => a.mag - b.mag);
+      registerCrossIdsOf(list);
+      cache.dsosGalaxies = list;
+      cache.galaxyDsosLoaded = true;
+      notifyCatalogListeners();
+    } else {
+      galaxyDsosPromise = null;
+    }
+  })();
+
+  return galaxyDsosPromise;
 }
 
 export async function ensureDoubleStars(): Promise<void> {
@@ -951,6 +1033,9 @@ function getVisibleGaiaFinderTiles(
  * - Live ESA Gaia DR3 stars (8.3m–20.0m) with 4° finder tiles (3.2°–10.0°) & deep cones (<= 3.2°)
  * - 8,260 Washington Double Star (WDS) visual double & multiple systems
  * - 12,344 OpenNGC/Messier/IC DSOs + 109 Caldwell + 391 Barnard/LDN Dark Nebulae
+ * - 13.6k extra DSOs (Sharpless, vdB, RCW, LDN, LBN, Collinder, Melotte, Trumpler, Stock,
+ *   Ruprecht, Arp, Hickson, Abell clusters, PN G/PK, SNR …) + 68.6k PGC/UGC/ESO galaxies, from
+ *   the Stellarium DSO catalog (GPL-2.0+; scripts/build-extra-dso-catalogs.py)
  * - 513 FChart3 multi-level Nebula Contours + 88 IAU Constellations + 782 Boundaries
  */
 export function useCatalogData(
@@ -1055,7 +1140,8 @@ export function useCatalogData(
     const localContMax = getLocalContinuousMaxMag();
     if (localContMax >= Math.min(13.78, magLimit) - 0.02) return;
 
-    const neededKeys = getVisibleUltraTileKeys(raHours, decDeg, fsz).filter(
+    // fsz spans the shorter screen side; 1.15 × fsz reaches the corners of wide windows.
+    const neededKeys = getVisibleUltraTileKeys(raHours, decDeg, fsz, Math.min(180, fsz * 1.15 + 1)).filter(
       (k) => !cache.ultraStarTiles.has(k)
     );
     if (neededKeys.length === 0) return;
@@ -1084,6 +1170,24 @@ export function useCatalogData(
     const dsoMagLimit = getDsoLimitingMagnitude(fsz, dsoMagOffset);
     if ((fsz <= 45 || searchActive || dsoMagLimit > 10.5) && !cache.deepDsosLoaded) {
       void ensureDeepDsos();
+    }
+  }, [coreLoaded, fsz, searchActive, dsoMagOffset]);
+
+  // Lazy-load the extra deep-sky catalogs (Sharpless, LDN, LBN, Collinder, Abell, PN, SNR …)
+  useEffect(() => {
+    if (!coreLoaded) return;
+    const dsoMagLimit = getDsoLimitingMagnitude(fsz, dsoMagOffset);
+    if ((fsz <= 60 || searchActive || dsoMagLimit > 10.0) && !cache.extraDsosLoaded) {
+      void ensureExtraDsos();
+    }
+  }, [coreLoaded, fsz, searchActive, dsoMagOffset]);
+
+  // Faint PGC/UGC/ESO galaxies: only once the DSO limit reaches them (≈ fsz ≤ 6°) or for search
+  useEffect(() => {
+    if (!coreLoaded) return;
+    const dsoMagLimit = getDsoLimitingMagnitude(fsz, dsoMagOffset);
+    if ((dsoMagLimit > 13.5 || searchActive) && !cache.galaxyDsosLoaded) {
+      void ensureGalaxyDsos();
     }
   }, [coreLoaded, fsz, searchActive, dsoMagOffset]);
 
@@ -1604,6 +1708,8 @@ export function useCatalogData(
       doubleStars: cache.doubleStars,
       dsosBright: cache.dsosBright,
       dsosDeep: cache.dsosDeep,
+      dsosExtra: cache.dsosExtra,
+      dsosGalaxies: cache.dsosGalaxies,
       caldwell: cache.caldwell,
       darkNebulae: cache.darkNebulae,
       nebulaContours: cache.nebulaContours,
@@ -1614,6 +1720,8 @@ export function useCatalogData(
       coreLoaded: cache.coreLoaded,
       deepStarsLoaded: cache.deepStarsLoaded,
       deepDsosLoaded: cache.deepDsosLoaded,
+      extraDsosLoaded: cache.extraDsosLoaded,
+      galaxyDsosLoaded: cache.galaxyDsosLoaded,
       doubleStarsLoaded: cache.doubleStarsLoaded,
     }),
     [

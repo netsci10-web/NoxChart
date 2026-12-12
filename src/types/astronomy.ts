@@ -84,6 +84,7 @@ export interface DeepSkyObject {
   name?: string; // Common English name
   koName?: string; // Common Korean name
   con: string; // Constellation IAU abbreviation
+  xids?: string[]; // Further designations (Sh2-…, LBN …, Cr …, PGC …) from the extra catalogs
 }
 
 export interface CaldwellEntry extends DeepSkyObject {

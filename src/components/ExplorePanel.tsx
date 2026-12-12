@@ -1555,10 +1555,14 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
       }
     }
 
+    // The ~69k PGC/UGC/ESO-only galaxies are searched only for catalog-number queries.
+    const wantsGalaxyCatalog = /^(pgc|ugc|eso|vv|mcg)\d/.test(qCompact);
     const extraPools: { list: DeepSkyObject[]; badge: string }[] = [
       { list: catalogs.dsosBright, badge: 'DSO' },
       { list: catalogs.darkNebulae, badge: '암흑' },
       { list: catalogs.dsosDeep, badge: 'DSO' },
+      { list: catalogs.dsosExtra, badge: 'DSO' },
+      ...(wantsGalaxyCatalog ? [{ list: catalogs.dsosGalaxies, badge: '은하' }] : []),
     ];
     for (const pool of extraPools) {
       for (const dso of pool.list) {
@@ -1566,7 +1570,7 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
         const k2 = normDsoKey(dso.altId);
         if ((k1 && seenDsoIds.has(k1)) || (k2 && seenDsoIds.has(k2))) continue;
         const score = scoreSearchMatch(
-          [dso.id, dso.altId, dso.koName, dso.name],
+          [...getDsoSearchAliases(dso), dso.koName, dso.name],
           [dso.con],
           q,
           qCompact
@@ -1766,6 +1770,8 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
     catalogs.dsosBright,
     catalogs.darkNebulae,
     catalogs.dsosDeep,
+    catalogs.dsosExtra,
+    catalogs.dsosGalaxies,
     catalogs.gaiaStars,
     catalogs.supernovae,
     catalogs.localStarCount,
