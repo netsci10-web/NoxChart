@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { activityLog } from '../utils/activityLogger';
 
 /** Mirrors server/equipment/types.ts (kept separate: client bundle). */
 export type EquipmentRole = 'mount' | 'camera' | 'finder' | 'focuser' | 'filterwheel';
@@ -170,11 +171,33 @@ export function useEquipmentController(active: boolean) {
   const [previewVersion, setPreviewVersion] = useState<Record<string, string>>({});
   const anyConnected = Object.values(snapshot.roles).some((r) => r.connected);
   const timerRef = useRef<number | null>(null);
+  const prevStateSigRef = useRef<string>('');
 
   const refresh = useCallback(async () => {
     try {
       const s = await api<EquipmentSnapshot & { ok: boolean }>('/api/equipment/state');
       setSnapshot({ roles: s.roles, platform: s.platform, saveDir: s.saveDir });
+      const sig = JSON.stringify({
+        platform: s.platform,
+        roles: Object.fromEntries(
+          Object.entries(s.roles).map(([k, r]) => [
+            k,
+            { connected: r.connected, device: r.device?.name ?? null, error: r.error ?? null, exp: r.exposure?.state ?? null },
+          ])
+        ),
+      });
+      if (sig !== prevStateSigRef.current) {
+        prevStateSigRef.current = sig;
+        const connectedList = Object.entries(s.roles)
+          .filter(([, r]) => r.connected)
+          .map(([k, r]) => `${k}:${r.device?.name ?? '?'}`);
+        activityLog.info(
+          'equipment',
+          'equipment.state.change',
+          `장비 상태 갱신 (플랫폼=${s.platform || '?'}, 연결=${connectedList.length ? connectedList.join(', ') : '없음'})`,
+          { platform: s.platform, saveDir: s.saveDir, connected: connectedList }
+        );
+      }
       setPreviewVersion((prev) => {
         let changed = false;
         const next = { ...prev };
@@ -202,16 +225,30 @@ export function useEquipmentController(active: boolean) {
   }, [active, anyConnected, refresh]);
 
   const run = useCallback(
-    async <T,>(label: string, fn: () => Promise<T>, okText?: string): Promise<T | null> => {
+    async <T,>(label: string, fn: () => Promise<T>, okText?: string, meta?: Record<string, unknown>): Promise<T | null> => {
+      const startedAt = Date.now();
       setBusy(label);
       setNotice(null);
+      activityLog.info('equipment', `ui.${label}.start`, `장비 명령 시작: ${label}`, meta);
       try {
         const out = await fn();
+        const elapsedMs = Date.now() - startedAt;
+        activityLog.info('equipment', `ui.${label}.ok`, `장비 명령 완료: ${label} (${elapsedMs}ms)${okText ? ` — ${okText}` : ''}`, {
+          elapsedMs,
+          ...(meta ?? {}),
+        });
         if (okText) setNotice({ kind: 'info', text: okText });
         void refresh();
         return out;
       } catch (err) {
-        setNotice({ kind: 'error', text: err instanceof Error ? err.message : String(err) });
+        const msg = err instanceof Error ? err.message : String(err);
+        const elapsedMs = Date.now() - startedAt;
+        activityLog.error('equipment', `ui.${label}.error`, `장비 명령 실패: ${label} (${elapsedMs}ms) — ${msg}`, {
+          elapsedMs,
+          error: msg,
+          ...(meta ?? {}),
+        });
+        setNotice({ kind: 'error', text: msg });
         return null;
       } finally {
         setBusy(null);
@@ -224,15 +261,29 @@ export function useEquipmentController(active: boolean) {
     (protocol: EquipmentProtocol, opts: { host?: string; port?: number; kind?: EquipmentDeviceKind } = {}) =>
       run('discover', async () => {
         const r = await api<{ devices: EquipmentDeviceRef[]; errors?: string[] }>('/api/equipment/discover', { protocol, ...opts });
+        activityLog.info('equipment', 'ui.discover.result', `${protocol.toUpperCase()} 탐색 결과: ${r.devices.length}개 장치`, {
+          protocol,
+          opts,
+          count: r.devices.length,
+          devices: r.devices.map((d) => ({ kind: d.kind, name: d.name, progId: d.progId, host: d.host, port: d.port })),
+          errors: r.errors ?? [],
+        });
         if (r.errors?.length && !r.devices.length) throw new Error(r.errors.join(' / '));
         return r.devices;
-      }),
+      }, undefined, { protocol, ...opts }),
     [run]
   );
 
   const chooseAscom = useCallback(
     (kind: EquipmentDeviceKind, progId?: string) =>
-      run('choose', async () => (await api<{ device: EquipmentDeviceRef | null }>('/api/equipment/ascom/choose', { kind, progId })).device),
+      run('choose', async () => {
+        const res = await api<{ device: EquipmentDeviceRef | null }>('/api/equipment/ascom/choose', { kind, progId });
+        activityLog.info('ascom', 'ui.ascom.choose.result', res.device ? `ASCOM 선택 완료: ${res.device.name}` : 'ASCOM 선택창 취소됨', {
+          kind,
+          selected: res.device ?? null,
+        });
+        return res.device;
+      }, undefined, { kind, progId: progId ?? null }),
     [run]
   );
 
@@ -242,7 +293,7 @@ export function useEquipmentController(active: boolean) {
         await api('/api/equipment/connect', { role, device, site });
         saveRef(role, device);
         return true;
-      }, `${device.name} 연결됨`),
+      }, `${device.name} 연결됨`, { role, device, site: site ?? null }),
     [run]
   );
 
@@ -251,13 +302,13 @@ export function useEquipmentController(active: boolean) {
       run(`disconnect:${role}`, async () => {
         await api('/api/equipment/disconnect', { role });
         return true;
-      }),
+      }, undefined, { role }),
     [run]
   );
 
   const mount = useCallback(
     (action: 'goto' | 'sync' | 'abort' | 'tracking' | 'park' | 'unpark' | 'move', body: Record<string, unknown> = {}, okText?: string) =>
-      run(`mount:${action}`, () => api(`/api/equipment/mount/${action}`, body), okText),
+      run(`mount:${action}`, () => api(`/api/equipment/mount/${action}`, body), okText, body),
     [run]
   );
 
@@ -269,6 +320,7 @@ export function useEquipmentController(active: boolean) {
   const moveChainRef = useRef<Promise<void>>(Promise.resolve());
   const heartbeatRef = useRef<number | null>(null);
   const mountMove = useCallback((dir: 'N' | 'S' | 'E' | 'W' | null, speed: number) => {
+    activityLog.info('equipment', 'ui.mount.move', dir ? `마운트 방향 이동: ${dir} (속도 ${speed})` : '마운트 방향 이동 정지', { dir, speed });
     if (heartbeatRef.current !== null) {
       window.clearInterval(heartbeatRef.current);
       heartbeatRef.current = null;
@@ -278,7 +330,9 @@ export function useEquipmentController(active: boolean) {
         try {
           await api('/api/equipment/mount/move', { dir, speed });
         } catch (err) {
-          setNotice({ kind: 'error', text: err instanceof Error ? err.message : String(err) });
+          const msg = err instanceof Error ? err.message : String(err);
+          activityLog.error('equipment', 'ui.mount.move.error', `마운트 이동 오류: ${msg}`, { dir, speed });
+          setNotice({ kind: 'error', text: msg });
         }
       });
       return moveChainRef.current;
@@ -296,18 +350,18 @@ export function useEquipmentController(active: boolean) {
 
   const camera = useCallback(
     (role: 'camera' | 'finder', action: 'expose' | 'abort' | 'cooler', body: Record<string, unknown> = {}) =>
-      run(`${role}:${action}`, () => api(`/api/equipment/camera/${role}/${action}`, body)),
+      run(`${role}:${action}`, () => api(`/api/equipment/camera/${role}/${action}`, body), undefined, { role, action, ...body }),
     [run]
   );
 
   const focuser = useCallback(
     (action: 'move' | 'step' | 'halt', body: Record<string, unknown> = {}) =>
-      run(`focuser:${action}`, () => api(`/api/equipment/focuser/${action}`, body)),
+      run(`focuser:${action}`, () => api(`/api/equipment/focuser/${action}`, body), undefined, { action, ...body }),
     [run]
   );
 
   const setFilter = useCallback(
-    (index: number) => run('filter', () => api('/api/equipment/filterwheel/set', { index })),
+    (index: number) => run('filter', () => api('/api/equipment/filterwheel/set', { index }), undefined, { index }),
     [run]
   );
 

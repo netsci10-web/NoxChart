@@ -43,7 +43,9 @@ import {
   Cable,
 } from 'lucide-react';
 import { EquipmentControlWindow } from './components/EquipmentControlWindow';
+import { SystemLogModal } from './components/SystemLogModal';
 import { EquipmentMountStatus, useEquipmentController } from './hooks/useEquipmentController';
+import { activityLog } from './utils/activityLogger';
 import { resetAllPanelPositions } from './hooks/useDraggablePanel';
 import { IconTile } from './components/DwarfIconTile';
 import { composePrintPage, PRINT_PAPER_MM, PrintLayout, PrintPaper, printSheetMm } from './utils/printPageLayout';
@@ -1633,6 +1635,7 @@ export default function App() {
   const [dwarfModalOpen, setDwarfModalOpen] = useState(false);
   const [dwarfHudOpen, setDwarfHudOpen] = useState(false);
   const [equipmentOpen, setEquipmentOpen] = useState(false);
+  const [logModalOpen, setLogModalOpen] = useState(false);
   const equipment = useEquipmentController(equipmentOpen);
   const equipmentPointing = useMemo<EquipmentPointingOverlay | null>(() => {
     const m = equipment.snapshot.roles.mount;
@@ -2599,6 +2602,221 @@ export default function App() {
     },
     []
   );
+
+  // Unified internal activity logging for star chart movements, observer/time, selections, layers, and equipment UI
+  const prevLoggedViewRef = useRef<ChartViewState | null>(null);
+  useEffect(() => {
+    if (prevLoggedViewRef.current) {
+      activityLog.logChartViewChange(prevLoggedViewRef.current, view);
+    } else {
+      activityLog.info(
+        'chart',
+        'chart.init',
+        `초기 성도 뷰: RA ${view.ra.toFixed(3)}h Dec ${view.dec >= 0 ? '+' : ''}${view.dec.toFixed(2)}° FOV ${view.fsz.toFixed(1)}° (${view.projection}/${view.coordSystem})`,
+        {
+          raH: Number(view.ra.toFixed(4)),
+          decDeg: Number(view.dec.toFixed(3)),
+          fovDeg: Number(view.fsz.toFixed(2)),
+          projection: view.projection,
+          coordSystem: view.coordSystem,
+        }
+      );
+    }
+    prevLoggedViewRef.current = view;
+  }, [view]);
+
+  const prevLoggedObsRef = useRef<ObserverConfig | null>(null);
+  useEffect(() => {
+    const prev = prevLoggedObsRef.current;
+    prevLoggedObsRef.current = observer;
+    if (!prev) {
+      activityLog.info(
+        'time',
+        'observer.init',
+        `초기 관측지: ${observer.name || '미지정'} (${observer.lat.toFixed(3)}°, ${observer.lon.toFixed(3)}°)`,
+        {
+          name: observer.name,
+          lat: observer.lat,
+          lon: observer.lon,
+          timestampIso: new Date(observer.timestampMs).toISOString(),
+        }
+      );
+      return;
+    }
+    const siteChanged =
+      Math.abs(observer.lat - prev.lat) > 1e-4 ||
+      Math.abs(observer.lon - prev.lon) > 1e-4 ||
+      observer.name !== prev.name;
+    if (siteChanged) {
+      activityLog.info(
+        'time',
+        'observer.site',
+        `관측지 변경: ${observer.name || '사용자 지정'} (${observer.lat.toFixed(4)}°, ${observer.lon.toFixed(4)}°)`,
+        {
+          from: { name: prev.name, lat: prev.lat, lon: prev.lon },
+          to: { name: observer.name, lat: observer.lat, lon: observer.lon, bortle: observer.bortleClass },
+        }
+      );
+    }
+    if (
+      observer.useLiveTime !== prev.useLiveTime ||
+      observer.isPlaying !== prev.isPlaying ||
+      observer.timeRateSecPerSec !== prev.timeRateSecPerSec
+    ) {
+      activityLog.info(
+        'time',
+        'observer.time_mode',
+        `시간 제어 변경: 실시간=${observer.useLiveTime ? 'ON' : 'OFF'}, 재생=${observer.isPlaying ? 'ON' : 'OFF'}, 배속=${observer.timeRateSecPerSec}x`,
+        {
+          useLiveTime: observer.useLiveTime,
+          isPlaying: observer.isPlaying,
+          timeRateSecPerSec: observer.timeRateSecPerSec,
+          timestampIso: new Date(observer.timestampMs).toISOString(),
+        }
+      );
+    } else {
+      const jumpSec = Math.abs(observer.timestampMs - prev.timestampMs) / 1000;
+      const expectedMaxStep = Math.max(5, Math.abs(observer.timeRateSecPerSec) * 3);
+      if (jumpSec > expectedMaxStep) {
+        activityLog.info(
+          'time',
+          'observer.time_jump',
+          `관측 시각 이동: ${new Date(observer.timestampMs).toISOString()}`,
+          {
+            fromIso: new Date(prev.timestampMs).toISOString(),
+            toIso: new Date(observer.timestampMs).toISOString(),
+            deltaSec: Math.round((observer.timestampMs - prev.timestampMs) / 1000),
+          }
+        );
+      }
+    }
+  }, [observer]);
+
+  const prevLoggedSelectedRef = useRef<SelectedItem | null | undefined>(undefined);
+  useEffect(() => {
+    if (prevLoggedSelectedRef.current === undefined) {
+      prevLoggedSelectedRef.current = selected;
+      return;
+    }
+    if (prevLoggedSelectedRef.current === selected) return;
+    prevLoggedSelectedRef.current = selected;
+    if (!selected) {
+      activityLog.info('selection', 'object.deselect', '천체 선택 해제');
+      return;
+    }
+    const d = selected.data as unknown as Record<string, unknown>;
+    const label = String(d?.koName || d?.name || d?.id || d?.designation || selected.kind);
+    activityLog.info('selection', 'object.select', `천체 선택: [${selected.kind}] ${label}`, {
+      kind: selected.kind,
+      id: d?.id ?? d?.hip ?? null,
+      name: label,
+      ra: typeof d?.ra === 'number' ? Number(d.ra.toFixed(4)) : null,
+      dec: typeof d?.dec === 'number' ? Number(d.dec.toFixed(4)) : null,
+    });
+  }, [selected]);
+
+  const prevLoggedLayersRef = useRef<LayerSettings | null>(null);
+  useEffect(() => {
+    const prev = prevLoggedLayersRef.current;
+    prevLoggedLayersRef.current = layers;
+    if (!prev) return;
+    const diffs: Record<string, { from: unknown; to: unknown }> = {};
+    for (const key of Object.keys(layers) as (keyof LayerSettings)[]) {
+      if (prev[key] !== layers[key]) {
+        diffs[String(key)] = { from: prev[key], to: layers[key] };
+      }
+    }
+    const keys = Object.keys(diffs);
+    if (keys.length === 0) return;
+    const summary = keys
+      .slice(0, 4)
+      .map((k) => `${k}: ${String(diffs[k].from)} → ${String(diffs[k].to)}`)
+      .join(', ');
+    activityLog.info(
+      'layer',
+      'layers.change',
+      `표시 설정 변경 (${keys.length}개): ${summary}${keys.length > 4 ? ' …' : ''}`,
+      diffs
+    );
+  }, [layers]);
+
+  const prevLoggedHipsRef = useRef<HipsSettings | null>(null);
+  useEffect(() => {
+    const prev = prevLoggedHipsRef.current;
+    prevLoggedHipsRef.current = hips;
+    if (!prev) return;
+    const diffs: Record<string, { from: unknown; to: unknown }> = {};
+    for (const key of Object.keys(hips) as (keyof HipsSettings)[]) {
+      if (prev[key] !== hips[key]) {
+        diffs[String(key)] = { from: prev[key], to: hips[key] };
+      }
+    }
+    const keys = Object.keys(diffs);
+    if (keys.length === 0) return;
+    activityLog.info(
+      'layer',
+      'hips.change',
+      `실사배경(HiPS) 변경: ${keys.map((k) => `${k}=${String(diffs[k].to)}`).join(', ')}`,
+      diffs
+    );
+  }, [hips]);
+
+  const prevEquipOpenRef = useRef<boolean | null>(null);
+  useEffect(() => {
+    if (prevEquipOpenRef.current === null) {
+      prevEquipOpenRef.current = equipmentOpen;
+      return;
+    }
+    if (prevEquipOpenRef.current !== equipmentOpen) {
+      prevEquipOpenRef.current = equipmentOpen;
+      activityLog.info('equipment', equipmentOpen ? 'ui.equipment.open' : 'ui.equipment.close', equipmentOpen ? '장비 제어 창 열림' : '장비 제어 창 닫힘');
+    }
+  }, [equipmentOpen]);
+
+  const prevDwarfLogRef = useRef<{ conn: string; gotoState: number; target: string | null; err: string | null } | null>(null);
+  useEffect(() => {
+    const cur = {
+      conn: dwarf.status.connectionState,
+      gotoState: dwarf.status.gotoState,
+      target: dwarf.status.syncedTargetName ?? null,
+      err: dwarf.status.lastError ?? null,
+    };
+    const prev = prevDwarfLogRef.current;
+    prevDwarfLogRef.current = cur;
+    if (!prev) return;
+    if (prev.conn !== cur.conn) {
+      activityLog.info('dwarf', 'dwarf.connection', `DWARF 연결 상태 변경: ${prev.conn} → ${cur.conn}`, {
+        from: prev.conn,
+        to: cur.conn,
+        model: dwarf.status.modelName ?? null,
+        host: dwarf.status.host ?? null,
+      });
+    }
+    if (prev.gotoState !== cur.gotoState || (prev.target !== cur.target && cur.target)) {
+      activityLog.info('dwarf', 'dwarf.goto', `DWARF GoTo/동기화 상태 변경 (state=${cur.gotoState}${cur.target ? `, ${cur.target}` : ''})`, {
+        gotoState: cur.gotoState,
+        target: cur.target,
+        gotoTargetRaHours: dwarf.status.gotoTargetRaHours,
+        gotoTargetDecDeg: dwarf.status.gotoTargetDecDeg,
+        pointingRaHours: dwarf.status.pointingRaHours,
+        pointingDecDeg: dwarf.status.pointingDecDeg,
+      });
+    }
+    if (prev.err !== cur.err && cur.err) {
+      activityLog.error('dwarf', 'dwarf.error', `DWARF 오류: ${cur.err}`, { error: cur.err });
+    }
+  }, [
+    dwarf.status.connectionState,
+    dwarf.status.gotoState,
+    dwarf.status.syncedTargetName,
+    dwarf.status.gotoTargetRaHours,
+    dwarf.status.gotoTargetDecDeg,
+    dwarf.status.lastError,
+    dwarf.status.modelName,
+    dwarf.status.host,
+    dwarf.status.pointingRaHours,
+    dwarf.status.pointingDecDeg,
+  ]);
 
   const handleChangeObserver = useCallback(
     (updater: (prev: ObserverConfig) => ObserverConfig) => {
@@ -10769,6 +10987,15 @@ export default function App() {
               }}
               onCenterChart={(raDeg, decDeg) => canvasHandleRef.current?.smoothCenterOn(raDeg, decDeg)}
             />
+            <SystemLogModal
+              open={logModalOpen}
+              onClose={() => setLogModalOpen(false)}
+              theme={theme}
+              view={view}
+              observer={observer}
+              equipmentSnapshot={equipment.snapshot}
+              dwarfConnectionState={dwarf.status.connectionState}
+            />
             <DwarfFloatingWindow
               open={dwarfHudOpen && !dwarfModalOpen}
               onClose={() => setDwarfHudOpen(false)}
@@ -10981,6 +11208,7 @@ export default function App() {
             dwarfHudOpen={dwarfHudOpen}
             onToggleDwarfHud={() => setDwarfHudOpen((o) => !o)}
             onOpenDwarfModal={handleOpenDwarfModal}
+            onOpenLogModal={() => setLogModalOpen(true)}
           />
         </div>
 

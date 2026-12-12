@@ -13,6 +13,7 @@ import {
 import type { DwarfModelKey } from './server/dwarfProtocol.js';
 import { dwarfRtspHub, probeTcpPort } from './server/dwarfRtspBridge.js';
 import { registerEquipmentRoutes } from './server/equipment/routes.js';
+import { serverLog } from './server/activityLogger.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -712,6 +713,68 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
     : path.resolve(__dirname, 'dist');
 
   const app = express();
+
+  // Lightweight API diagnostic tracer (DWARF commands, non-polling API actions, and HTTP >= 400 errors)
+  app.use('/api', (req, res, next) => {
+    const reqPath = req.path || '';
+    if (reqPath.startsWith('/logs') || reqPath === '/health') {
+      next();
+      return;
+    }
+    const isNoisyPoll =
+      req.method === 'GET' &&
+      (reqPath === '/equipment/state' ||
+        reqPath === '/dwarf/status' ||
+        reqPath === '/dwarf/events' ||
+        reqPath.includes('/stream') ||
+        reqPath.includes('/preview.png'));
+    const startedAt = Date.now();
+    res.on('finish', () => {
+      const status = res.statusCode;
+      const elapsedMs = Date.now() - startedAt;
+      if (isNoisyPoll && status < 400) return;
+      // /api/equipment/* already logs richer details in equipment routes; only capture uncaught 5xx or DWARF/general API here
+      if (reqPath.startsWith('/equipment/') && status < 500) return;
+      const isDwarf = reqPath.startsWith('/dwarf/');
+      const category = isDwarf ? 'dwarf' : 'network';
+      const level = status >= 500 ? 'error' : status >= 400 ? 'warn' : isDwarf ? 'info' : 'debug';
+      serverLog.log(
+        level,
+        category,
+        `api.${req.method.toLowerCase()}`,
+        `${req.method} /api${reqPath} → ${status} (${elapsedMs}ms)`,
+        {
+          method: req.method,
+          path: `/api${reqPath}`,
+          status,
+          elapsedMs,
+        }
+      );
+    });
+    next();
+  });
+
+  app.get('/api/logs', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const sinceId = Number(req.query.sinceId ?? 0);
+    const limit = Number(req.query.limit ?? 3000);
+    const { entries, latestId, totalBuffered } = serverLog.list({
+      sinceId: Number.isFinite(sinceId) ? sinceId : 0,
+      limit: Number.isFinite(limit) ? limit : 3000,
+    });
+    res.json({
+      ok: true,
+      entries,
+      latestId,
+      totalBuffered,
+      meta: serverLog.getMeta(),
+    });
+  });
+
+  app.post('/api/logs/clear', (_req, res) => {
+    serverLog.clear();
+    res.json({ ok: true });
+  });
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true });
@@ -6240,6 +6303,14 @@ export async function startNoxChartServer(options: StartNoxChartServerOptions = 
   const addr = server.address();
   const boundPort = typeof addr === 'object' && addr ? addr.port : effectivePort;
   console.log(`Sidereal Atlas server running at http://${effectiveHost}:${boundPort}`);
+  serverLog.info('system', 'server.listen', `NoxChart 서버 실행됨 (http://${effectiveHost}:${boundPort})`, {
+    host: effectiveHost,
+    port: boundPort,
+    isProd: effectiveIsProd,
+    platform: process.platform,
+    arch: process.arch,
+    downloadsDir: DOWNLOADS_ROOT_DIR,
+  });
   return {
     app,
     server,
@@ -6287,6 +6358,9 @@ if (process.env.NOXCHART_EMBEDDED !== '1') {
 
 process.on('unhandledRejection', (reason) => {
   console.error('[server] Unhandled rejection:', reason);
+  serverLog.error('system', 'server.unhandledRejection', reason instanceof Error ? reason.message : String(reason), {
+    reason,
+  });
 });
 
 if (process.env.NOXCHART_EMBEDDED !== '1') {

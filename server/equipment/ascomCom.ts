@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { AscomParamValue, AscomTransport } from './ascomDevices.js';
+import { serverLog } from '../activityLogger.js';
 import { DeviceKind, DeviceRef, EquipmentError, RawFrame } from './types.js';
 
 const PS_SCRIPT = String.raw`
@@ -104,6 +105,8 @@ while ($true) {
 type Arch = 'native' | 'x86';
 
 interface Pending {
+  op: string;
+  startedAt: number;
   resolve: (v: any) => void;
   reject: (e: Error) => void;
   timer: NodeJS.Timeout;
@@ -115,6 +118,7 @@ class PowerShellComBridge {
   private pending = new Map<number, Pending>();
   private nextId = 1;
   private buffer = '';
+  private stderrTail = '';
 
   constructor(private arch: Arch) {}
 
@@ -127,18 +131,38 @@ class PowerShellComBridge {
 
   private start(): Promise<void> {
     if (this.ready) return this.ready;
+    const exePath = this.exe();
     const scriptPath = path.join(os.tmpdir(), `noxchart-ascom-bridge-${this.arch}.ps1`);
     // UTF-8 BOM so Windows PowerShell 5.1 reads the script (and Korean text) correctly.
     fs.writeFileSync(scriptPath, '\ufeff' + PS_SCRIPT, 'utf8');
+    const spawnStartedAt = Date.now();
+    this.stderrTail = '';
+    serverLog.info('ascom', 'ascom.bridge.spawn', `ASCOM PowerShell 브리지 시작 (${this.arch})`, {
+      arch: this.arch,
+      exePath,
+      scriptPath,
+    });
     this.ready = new Promise<void>((resolve, reject) => {
-      const proc = spawn(this.exe(), ['-NoLogo', '-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', scriptPath], {
+      const proc = spawn(exePath, ['-NoLogo', '-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', scriptPath], {
         windowsHide: true,
         stdio: ['pipe', 'pipe', 'pipe'],
       });
       this.proc = proc;
+      serverLog.debug('ascom', 'ascom.bridge.pid', `PowerShell 프로세스 생성됨 (PID ${proc.pid ?? 'unknown'})`, {
+        arch: this.arch,
+        pid: proc.pid ?? null,
+      });
       let started = false;
       const startTimer = setTimeout(() => {
-        if (!started) reject(new EquipmentError('ASCOM 연결용 PowerShell이 시작되지 않았습니다.', 'ascom_bridge', 500));
+        if (!started) {
+          serverLog.error('ascom', 'ascom.bridge.start_timeout', `ASCOM PowerShell 브리지 시작 시간 초과 (${this.arch})`, {
+            arch: this.arch,
+            pid: proc.pid ?? null,
+            elapsedMs: Date.now() - spawnStartedAt,
+            stderrTail: this.stderrTail || null,
+          });
+          reject(new EquipmentError('ASCOM 연결용 PowerShell이 시작되지 않았습니다.', 'ascom_bridge', 500));
+        }
       }, 20000);
       proc.stdout.setEncoding('utf8');
       proc.stdout.on('data', (chunk: string) => {
@@ -152,11 +176,19 @@ class PowerShellComBridge {
           try {
             msg = JSON.parse(line.replace(/^\ufeff/, ''));
           } catch {
+            serverLog.debug('ascom', 'ascom.bridge.stdout_nonjson', `PowerShell stdout(비-JSON): ${line.slice(0, 300)}`, {
+              arch: this.arch,
+            });
             continue;
           }
           if (msg?.ready) {
             started = true;
             clearTimeout(startTimer);
+            serverLog.info('ascom', 'ascom.bridge.ready', `ASCOM PowerShell 브리지 준비 완료 (${this.arch}, ${Date.now() - spawnStartedAt}ms)`, {
+              arch: this.arch,
+              pid: proc.pid ?? null,
+              elapsedMs: Date.now() - spawnStartedAt,
+            });
             resolve();
             continue;
           }
@@ -164,13 +196,47 @@ class PowerShellComBridge {
           if (!p) continue;
           this.pending.delete(Number(msg.id));
           clearTimeout(p.timer);
-          if (msg.ok) p.resolve(msg.value);
-          else p.reject(new EquipmentError(String(msg.error || 'ASCOM 오류'), 'ascom_error', 400));
+          const elapsedMs = Date.now() - p.startedAt;
+          if (msg.ok) {
+            if (p.op !== 'get') {
+              serverLog.debug('ascom', `ascom.com.${p.op}.ok`, `COM ${p.op} 성공 (${elapsedMs}ms)`, {
+                arch: this.arch,
+                op: p.op,
+                elapsedMs,
+              });
+            }
+            p.resolve(msg.value);
+          } else {
+            const errText = String(msg.error || 'ASCOM 오류');
+            serverLog.error('ascom', `ascom.com.${p.op}.error`, `COM ${p.op} 실패: ${errText}`, {
+              arch: this.arch,
+              op: p.op,
+              elapsedMs,
+              error: errText,
+            });
+            p.reject(new EquipmentError(errText, 'ascom_error', 400));
+          }
         }
       });
-      proc.stderr.on('data', () => undefined);
+      proc.stderr.setEncoding('utf8');
+      proc.stderr.on('data', (chunk: string) => {
+        const text = chunk.trim();
+        if (!text) return;
+        this.stderrTail = (this.stderrTail + '\n' + text).slice(-2000).trim();
+        serverLog.warn('ascom', 'ascom.bridge.stderr', `PowerShell stderr (${this.arch}): ${text.slice(0, 400)}`, {
+          arch: this.arch,
+          pid: proc.pid ?? null,
+          stderr: text,
+        });
+      });
       const fail = (why: string) => {
         clearTimeout(startTimer);
+        serverLog.error('ascom', 'ascom.bridge.fail', why, {
+          arch: this.arch,
+          started,
+          pendingOps: Array.from(this.pending.values()).map((p) => p.op),
+          stderrTail: this.stderrTail || null,
+        });
         for (const p of this.pending.values()) {
           clearTimeout(p.timer);
           p.reject(new EquipmentError(why, 'ascom_bridge', 500));
@@ -181,7 +247,7 @@ class PowerShellComBridge {
         if (!started) reject(new EquipmentError(why, 'ascom_bridge', 500));
       };
       proc.on('error', (err) => fail(`PowerShell 실행 실패: ${err.message}`));
-      proc.on('exit', (code) => fail(`ASCOM 연결용 PowerShell이 종료되었습니다 (code ${code}).`));
+      proc.on('exit', (code, signal) => fail(`ASCOM 연결용 PowerShell이 종료되었습니다 (code ${code}, signal ${signal ?? 'none'}).`));
     });
     return this.ready;
   }
@@ -189,17 +255,40 @@ class PowerShellComBridge {
   async request(op: string, payload: Record<string, unknown> = {}, timeoutMs = 30000): Promise<any> {
     await this.start();
     const id = this.nextId++;
+    const startedAt = Date.now();
+    if (op !== 'get') {
+      serverLog.debug('ascom', `ascom.com.${op}.start`, `COM 요청 전송: ${op}`, {
+        arch: this.arch,
+        id,
+        op,
+        timeoutMs,
+        ...payload,
+      });
+    }
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
+        serverLog.error('ascom', `ascom.com.${op}.timeout`, `ASCOM 응답 시간 초과 (${op}, ${timeoutMs}ms)`, {
+          arch: this.arch,
+          id,
+          op,
+          timeoutMs,
+          stderrTail: this.stderrTail || null,
+        });
         reject(new EquipmentError(`ASCOM 응답 시간 초과 (${op})`, 'timeout', 504));
       }, timeoutMs);
-      this.pending.set(id, { resolve, reject, timer });
+      this.pending.set(id, { op, startedAt, resolve, reject, timer });
       this.proc!.stdin.write(JSON.stringify({ id, op, ...payload }) + '\n');
     });
   }
 
   stop() {
+    if (this.proc) {
+      serverLog.info('ascom', 'ascom.bridge.stop', `ASCOM PowerShell 브리지 종료 (${this.arch})`, {
+        arch: this.arch,
+        pid: this.proc.pid ?? null,
+      });
+    }
     try {
       this.proc?.stdin.end();
       this.proc?.kill();
@@ -214,6 +303,9 @@ class PowerShellComBridge {
 const bridges: Partial<Record<Arch, PowerShellComBridge>> = {};
 function bridge(arch: Arch): PowerShellComBridge {
   if (process.platform !== 'win32') {
+    serverLog.warn('ascom', 'ascom.unsupported_os', `비-Windows 환경(${process.platform})에서 ASCOM(COM) 호출 차단`, {
+      platform: process.platform,
+    });
     throw new EquipmentError('ASCOM(COM) 드라이버는 Windows에서만 사용할 수 있습니다. 다른 OS에서는 Alpaca 또는 INDI를 사용하세요.', 'unsupported', 400);
   }
   return (bridges[arch] ??= new PowerShellComBridge(arch));
@@ -227,9 +319,10 @@ const ASCOM_TYPE: Record<DeviceKind, string> = {
 };
 
 export async function listAscomDrivers(kind: DeviceKind): Promise<DeviceRef[]> {
+  serverLog.info('ascom', 'ascom.list.start', `ASCOM 드라이버 목록 조회 시작 (${ASCOM_TYPE[kind]})`, { kind });
   const list = await bridge('native').request('list', { kind: ASCOM_TYPE[kind] }, 20000);
   const arr: any[] = Array.isArray(list) ? list : list ? [list] : [];
-  return arr
+  const devices = arr
     .filter((d) => d?.progId)
     .map((d) => ({
       id: `ascom:${d.progId}`,
@@ -238,12 +331,26 @@ export async function listAscomDrivers(kind: DeviceKind): Promise<DeviceRef[]> {
       name: String(d.name || d.progId),
       progId: String(d.progId),
     }));
+  serverLog.info('ascom', 'ascom.list.done', `ASCOM 드라이버 ${devices.length}개 조회됨 (${ASCOM_TYPE[kind]})`, {
+    kind,
+    count: devices.length,
+    progIds: devices.map((d) => d.progId),
+  });
+  return devices;
 }
 
 /** Opens the standard ASCOM Chooser dialog; resolves the chosen ProgID or null. */
 export async function chooseAscomDriver(kind: DeviceKind, current?: string): Promise<DeviceRef | null> {
+  serverLog.info('ascom', 'ascom.choose.start', `ASCOM 선택창(Chooser) 열기 요청 (${ASCOM_TYPE[kind]})`, {
+    kind,
+    current: current || null,
+  });
   const progId = await bridge('native').request('choose', { kind: ASCOM_TYPE[kind], progId: current || '' }, 10 * 60 * 1000);
-  if (!progId) return null;
+  if (!progId) {
+    serverLog.info('ascom', 'ascom.choose.cancel', `ASCOM 선택창 취소됨 (${ASCOM_TYPE[kind]})`, { kind });
+    return null;
+  }
+  serverLog.info('ascom', 'ascom.choose.selected', `ASCOM 드라이버 선택됨: ${progId}`, { kind, progId: String(progId) });
   return { id: `ascom:${progId}`, protocol: 'ascom', kind, name: String(progId), progId: String(progId) };
 }
 

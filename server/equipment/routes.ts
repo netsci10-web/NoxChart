@@ -9,6 +9,7 @@ import { discoverAlpacaServers, listAlpacaDevices } from './alpaca.js';
 import { chooseAscomDriver, listAscomDrivers, stopAscomBridges } from './ascomCom.js';
 import { discoverIndiDevices } from './indi.js';
 import { EquipmentManager } from './manager.js';
+import { serverLog } from '../activityLogger.js';
 import { DeviceKind, DeviceRef, EQUIPMENT_ROLES, EquipmentError, EquipmentRole, SiteInfo } from './types.js';
 
 const KINDS: DeviceKind[] = ['telescope', 'camera', 'focuser', 'filterwheel'];
@@ -81,12 +82,36 @@ export function registerEquipmentRoutes(app: Express, opts: { getSaveDir: () => 
   };
   const json = express.json({ limit: '64kb' });
   const wrap =
-    (fn: (req: Request, res: Response) => Promise<unknown>) =>
+    (fn: (req: Request, res: Response) => Promise<unknown>, optsWrap?: { silentOk?: boolean }) =>
     async (req: Request, res: Response) => {
+      const startedAt = Date.now();
+      const isStatePoll = optsWrap?.silentOk === true;
+      if (!isStatePoll) {
+        serverLog.info('equipment', 'equipment.api.request', `${req.method} ${req.path}`, {
+          method: req.method,
+          path: req.path,
+          body: req.body && typeof req.body === 'object' ? req.body : undefined,
+        });
+      }
       try {
         const out = await fn(req, res);
+        if (!isStatePoll) {
+          serverLog.debug('equipment', 'equipment.api.ok', `${req.method} ${req.path} 완료 (${Date.now() - startedAt}ms)`, {
+            method: req.method,
+            path: req.path,
+            elapsedMs: Date.now() - startedAt,
+          });
+        }
         if (!res.headersSent) res.json({ ok: true, ...(out && typeof out === 'object' ? out : {}) });
       } catch (err) {
+        const e = err as EquipmentError;
+        serverLog.error('equipment', 'equipment.api.error', `${req.method} ${req.path} 실패: ${e?.message || String(err)}`, {
+          method: req.method,
+          path: req.path,
+          status: typeof e?.status === 'number' ? e.status : 500,
+          code: e?.code || 'error',
+          elapsedMs: Date.now() - startedAt,
+        });
         sendError(res, err);
       }
     };
@@ -94,7 +119,7 @@ export function registerEquipmentRoutes(app: Express, opts: { getSaveDir: () => 
   app.get('/api/equipment/state', wrap(async (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     return manager.snapshot();
-  }));
+  }, { silentOk: true }));
 
   app.post('/api/equipment/discover', json, wrap(async (req) => {
     const body = req.body ?? {};
@@ -124,17 +149,35 @@ export function registerEquipmentRoutes(app: Express, opts: { getSaveDir: () => 
           errors.push(`${s.host}:${s.port} — ${(err as Error).message}`);
         }
       }
+      serverLog.info('alpaca', 'alpaca.discover.done', `Alpaca 탐색 완료: 서버 ${servers.length}개, 장치 ${devices.length}개`, {
+        servers,
+        deviceCount: devices.length,
+        devices: devices.map((d) => ({ kind: d.kind, name: d.name, host: d.host, port: d.port })),
+        errors,
+      });
       return { devices, servers, errors };
     }
     if (protocol === 'indi') {
       const host = parseHost(body.host, 'localhost');
       const port = finiteOrNull(body.port) ?? 7624;
-      return { devices: await discoverIndiDevices(host, port) };
+      const devices = await discoverIndiDevices(host, port);
+      serverLog.info('indi', 'indi.discover.done', `INDI 탐색 완료 (${host}:${port}): 장치 ${devices.length}개`, {
+        host,
+        port,
+        deviceCount: devices.length,
+        devices: devices.map((d) => ({ kind: d.kind, name: d.name })),
+      });
+      return { devices };
     }
     if (protocol === 'ascom') {
       const kinds: DeviceKind[] = KINDS.includes(body.kind) ? [body.kind] : KINDS;
       const devices: DeviceRef[] = [];
       for (const k of kinds) devices.push(...(await listAscomDrivers(k)));
+      serverLog.info('ascom', 'ascom.discover.done', `ASCOM 탐색 완료: 총 ${devices.length}개 드라이버`, {
+        kinds,
+        deviceCount: devices.length,
+        devices: devices.map((d) => ({ kind: d.kind, progId: d.progId, name: d.name })),
+      });
       return { devices };
     }
     throw new EquipmentError('지원하지 않는 연결 방식입니다.');

@@ -9,6 +9,7 @@ import { AscomCamera, AscomFilterWheel, AscomFocuser, AscomTelescope, AscomTrans
 import { ComTransport } from './ascomCom.js';
 import { decodeFits, encodeFits16, makePreviewPng, MonoImage, rawFrameToMono } from './image.js';
 import { IndiCamera, IndiFilterWheel, IndiFocuser, IndiMount } from './indi.js';
+import { serverLog } from '../activityLogger.js';
 import {
   AnyDriver,
   CameraDriver,
@@ -123,11 +124,20 @@ export class EquipmentManager {
       }
     }
     await this.disconnect(role).catch(() => undefined);
+    serverLog.info('equipment', 'equipment.connect.start', `장비 연결 시작: [${role}] ${ref.name} (${ref.protocol})`, {
+      role,
+      ref,
+      site: site ?? null,
+    });
     const driver = await createDriver(ref);
     try {
       if (driver.kind === 'telescope') await driver.connect(site);
       else await driver.connect();
     } catch (err) {
+      serverLog.error('equipment', 'equipment.connect.fail', `장비 연결 실패: [${role}] ${ref.name} — ${(err as Error)?.message ?? String(err)}`, {
+        role,
+        ref,
+      });
       // Release the COM object / INDI socket reference of the half-open driver.
       await driver.disconnect().catch(() => undefined);
       throw err;
@@ -146,11 +156,20 @@ export class EquipmentManager {
     };
     this.slots.set(role, slot);
     await this.refresh(slot);
+    serverLog.info('equipment', 'equipment.connect.ok', `장비 연결 완료: [${role}] ${ref.name}`, {
+      role,
+      ref,
+      statusError: slot.statusError,
+    });
   }
 
   async disconnect(role: EquipmentRole) {
     const s = this.slots.get(role);
     if (!s) return;
+    serverLog.info('equipment', 'equipment.disconnect', `장비 연결 해제: [${role}] ${s.ref.name}`, {
+      role,
+      ref: s.ref,
+    });
     if (s.job) s.job.cancelled = true;
     this.slots.delete(role);
     await s.driver.disconnect().catch(() => undefined);
@@ -167,7 +186,15 @@ export class EquipmentManager {
         slot.status = await (slot.driver as { status(): Promise<unknown> }).status();
         slot.statusError = null;
       } catch (err) {
-        slot.statusError = (err as Error)?.message ?? String(err);
+        const msg = (err as Error)?.message ?? String(err);
+        if (slot.statusError !== msg) {
+          serverLog.warn('equipment', 'equipment.status.error', `장비 상태 폴링 오류 [${slot.role}]: ${msg}`, {
+            role: slot.role,
+            device: slot.ref.name,
+            error: msg,
+          });
+        }
+        slot.statusError = msg;
       } finally {
         slot.statusAt = Date.now();
         slot.polling = null;
@@ -264,12 +291,23 @@ export class EquipmentManager {
       cancelled: false,
     };
     slot.job = job;
+    serverLog.info('equipment', 'camera.expose.start', `카메라 촬영 시작 [${role}]: ${opts.durationSec}초 (${opts.light ? 'Light' : 'Dark'})`, {
+      role,
+      device: slot.ref.name,
+      durationSec: opts.durationSec,
+      light: opts.light,
+      gain: opts.gain ?? null,
+      bin: opts.bin ?? null,
+      loop: opts.loop,
+      target: opts.target ?? null,
+    });
     try {
       await cam.startExposure(opts);
     } catch (err) {
       // A rejected start must not leave the role stuck in "already exposing".
       job.state = 'error';
       job.error = (err as Error)?.message ?? String(err);
+      serverLog.error('equipment', 'camera.expose.start_fail', `촬영 시작 실패 [${role}]: ${job.error}`, { role });
       throw err;
     }
     void this.runJob(slot, cam, job);
@@ -277,6 +315,7 @@ export class EquipmentManager {
 
   async abortExposure(role: EquipmentRole) {
     const slot = this.slot(role);
+    serverLog.info('equipment', 'camera.expose.abort', `촬영 중단 요청 [${role}]`, { role, device: slot.ref.name });
     if (slot.job) {
       slot.job.cancelled = true;
       slot.job.state = 'aborted';
@@ -355,6 +394,13 @@ export class EquipmentManager {
           median: preview.stats.median,
           max: preview.stats.max,
         };
+        serverLog.info('equipment', 'camera.frame.saved', `프레임 수신 완료 [${slot.role}] #${job.frames} (${mono.width}x${mono.height})`, {
+          role: slot.role,
+          frame: job.frames,
+          width: mono.width,
+          height: mono.height,
+          savedPath,
+        });
         if (!job.opts.loop || job.cancelled || this.slots.get(slot.role) !== slot) {
           job.state = 'done';
           return;
@@ -367,6 +413,10 @@ export class EquipmentManager {
       if (!job.cancelled) {
         job.state = 'error';
         job.error = (err as Error)?.message ?? String(err);
+        serverLog.error('equipment', 'camera.expose.error', `촬영 중 오류 [${slot.role}]: ${job.error}`, {
+          role: slot.role,
+          error: job.error,
+        });
       }
     }
   }

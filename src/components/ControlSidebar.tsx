@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
+  Activity,
   BookmarkPlus,
   Check,
   ChevronDown,
@@ -12,6 +13,8 @@ import {
   Crosshair,
   Download,
   Eye,
+  FileCode2,
+  FileText,
   FlipHorizontal2,
   FlipVertical2,
   Focus,
@@ -210,6 +213,13 @@ import { ColorCirclePopover } from './ColorCirclePopover';
 import { EquipmentLockerPanel } from './EquipmentLockerPanel';
 import { ExplorePanel } from './ExplorePanel';
 import { SolarExploreToolId } from './SolarExplorerModal';
+import {
+  activityLog,
+  buildLogExportBundle,
+  downloadTextFile,
+  formatEntriesAsPlainLog,
+  makeLogFileStamp,
+} from '../utils/activityLogger';
 
 type SidebarTab = 'explore' | 'layers' | 'optics' | 'observer' | 'settings';
 
@@ -281,6 +291,7 @@ interface ControlSidebarProps {
   dwarfHudOpen?: boolean;
   onToggleDwarfHud?: () => void;
   onOpenDwarfModal?: () => void;
+  onOpenLogModal?: () => void;
 }
 
 const SITE_PRESETS = [
@@ -390,8 +401,17 @@ export function ControlSidebar({
   dwarfHudOpen = false,
   onToggleDwarfHud,
   onOpenDwarfModal,
+  onOpenLogModal,
 }: ControlSidebarProps) {
   const [tab, setTab] = useState<SidebarTab>('explore');
+  const [logSummary, setLogSummary] = useState(() => activityLog.getCounts());
+  const [logQuickNotice, setLogQuickNotice] = useState<string | null>(null);
+  useEffect(() => {
+    if (tab !== 'settings') return;
+    setLogSummary(activityLog.getCounts());
+    void activityLog.syncServerLogs(false);
+    return activityLog.subscribe(() => setLogSummary(activityLog.getCounts()));
+  }, [tab]);
   useEffect(() => {
     if (requestedTab) {
       setTab(requestedTab.tab);
@@ -7763,6 +7783,7 @@ export function ControlSidebar({
             'settings_mpc_comets',
             'settings_supernovae',
             'settings_layer_backup',
+            'settings_logs',
           ] as const;
           const allSettingsOpen = SETTINGS_SECTION_IDS.every((id) => isSectionOpen(id));
           const anySettingsOpen = SETTINGS_SECTION_IDS.some((id) => isSectionOpen(id));
@@ -9759,6 +9780,138 @@ export function ControlSidebar({
                     </button>
                     {layerStatusMsg && (
                       <div className={`text-[10px] ${ui.accentText}`}>{layerStatusMsg}</div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* 10. Internal Activity & Diagnostic Logs */}
+              <div className="space-y-1.5">
+                <button
+                  type="button"
+                  onClick={() => toggleSection('settings_logs')}
+                  aria-expanded={isSectionOpen('settings_logs')}
+                  className={`w-full font-semibold text-[11px] flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-md border whitespace-nowrap tracking-[-0.04em] text-left transition-colors cursor-pointer ${ui.textPrimary} ${sectionHeaderCls(
+                    isSectionOpen('settings_logs')
+                  )}`}
+                >
+                  <span className="flex items-center gap-1.5 min-w-0">
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 shrink-0 transition-transform duration-150 ${sectionChevronCls(
+                        isSectionOpen('settings_logs')
+                      )} ${isSectionOpen('settings_logs') ? '' : '-rotate-90'}`}
+                    />
+                    <Activity className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">로그</span>
+                  </span>
+                  <span
+                    className={`text-[9.5px] font-mono tabular-nums shrink-0 ${
+                      logSummary.errors > 0
+                        ? theme === 'white'
+                          ? 'text-rose-600 font-semibold'
+                          : 'text-rose-400 font-semibold'
+                        : ui.textMuted
+                    }`}
+                  >
+                    {logSummary.total}건{logSummary.errors > 0 ? ` · 오류 ${logSummary.errors}` : ''}
+                  </span>
+                </button>
+
+                {isSectionOpen('settings_logs') && (
+                  <div className={`space-y-2 ${sectionBodyCls}`}>
+                    <p className={`text-[10px] leading-relaxed break-keep ${ui.textMuted}`}>
+                      장비 제어(ASCOM·Alpaca·INDI·DWARF), 성도 이동·줌, 표시·시간 변경 및 서버 오류 등 내부 동작 기록을 확인하고 파일로 저장합니다.
+                    </p>
+                    <div className={`px-2 py-1.5 rounded border text-[9.5px] grid grid-cols-3 gap-1 text-center font-mono tabular-nums ${ui.panelMuted} ${ui.border}`}>
+                      <div>
+                        <div className={ui.textMuted}>장비</div>
+                        <div className={`font-semibold ${ui.textPrimary}`}>{logSummary.equipment}</div>
+                      </div>
+                      <div>
+                        <div className={ui.textMuted}>성도</div>
+                        <div className={`font-semibold ${ui.textPrimary}`}>{logSummary.chart}</div>
+                      </div>
+                      <div>
+                        <div className={ui.textMuted}>오류</div>
+                        <div
+                          className={`font-semibold ${
+                            logSummary.errors > 0
+                              ? theme === 'white'
+                                ? 'text-rose-600'
+                                : 'text-rose-400'
+                              : ui.textPrimary
+                          }`}
+                        >
+                          {logSummary.errors}
+                        </div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onOpenLogModal?.()}
+                      className={`w-full py-1.5 px-2.5 border rounded text-[10.5px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${ui.buttonActive}`}
+                    >
+                      <Activity className="w-3.5 h-3.5 shrink-0" />
+                      <span>로그 뷰어 열기</span>
+                    </button>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await activityLog.syncServerLogs(false);
+                          const entries = activityLog.getAllEntries();
+                          const bundle = buildLogExportBundle(entries, {
+                            chartView: {
+                              raHours: Number(view.ra.toFixed(5)),
+                              decDeg: Number(view.dec.toFixed(4)),
+                              fovDeg: Number(view.fsz.toFixed(3)),
+                              projection: view.projection,
+                              coordSystem: view.coordSystem,
+                            },
+                            observer: {
+                              name: observer.name,
+                              lat: observer.lat,
+                              lon: observer.lon,
+                              timestampIso: new Date(observer.timestampMs).toISOString(),
+                            },
+                          });
+                          const file = `noxchart-log-${makeLogFileStamp()}.json`;
+                          downloadTextFile(file, JSON.stringify(bundle, null, 2), 'application/json;charset=utf-8');
+                          setLogQuickNotice(`${file} 저장됨 (${entries.length}건)`);
+                          window.setTimeout(() => setLogQuickNotice(null), 3000);
+                        }}
+                        className={`py-1.5 px-2 border rounded text-[10px] font-medium flex items-center justify-center gap-1 cursor-pointer transition-colors ${ui.buttonSave}`}
+                      >
+                        <FileCode2 className="w-3 h-3 shrink-0" />
+                        <span>JSON 저장</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await activityLog.syncServerLogs(false);
+                          const entries = activityLog.getAllEntries();
+                          const text = formatEntriesAsPlainLog(entries, {
+                            chartView: {
+                              raHours: Number(view.ra.toFixed(5)),
+                              decDeg: Number(view.dec.toFixed(4)),
+                              fovDeg: Number(view.fsz.toFixed(3)),
+                              projection: view.projection,
+                              coordSystem: view.coordSystem,
+                            },
+                          });
+                          const file = `noxchart-log-${makeLogFileStamp()}.log`;
+                          downloadTextFile(file, text, 'text/plain;charset=utf-8');
+                          setLogQuickNotice(`${file} 저장됨 (${entries.length}건)`);
+                          window.setTimeout(() => setLogQuickNotice(null), 3000);
+                        }}
+                        className={`py-1.5 px-2 border rounded text-[10px] font-medium flex items-center justify-center gap-1 cursor-pointer transition-colors ${ui.buttonLoad}`}
+                      >
+                        <FileText className="w-3 h-3 shrink-0" />
+                        <span>LOG 저장</span>
+                      </button>
+                    </div>
+                    {logQuickNotice && (
+                      <div className={`text-[10px] ${ui.accentText}`}>{logQuickNotice}</div>
                     )}
                   </div>
                 )}
