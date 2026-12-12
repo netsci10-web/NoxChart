@@ -55,6 +55,7 @@ declare global {
         dataUrl: string;
         title?: string;
         landscape?: boolean;
+        paper?: 'A4' | 'B4' | 'A3';
       }) => Promise<{ ok: boolean; reason?: string }>;
     };
   }
