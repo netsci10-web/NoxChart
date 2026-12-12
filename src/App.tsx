@@ -2199,6 +2199,8 @@ export default function App() {
       return true;
     }
   });
+  const [printBusy, setPrintBusy] = useState(false);
+  const [printNotice, setPrintNotice] = useState<string | null>(null);
   const printNegativeHipsRef = useRef(printNegativeHips);
   printNegativeHipsRef.current = printNegativeHips;
 
@@ -6872,6 +6874,40 @@ export default function App() {
     });
   };
 
+  const handlePrintPreviewNow = async () => {
+    if (!printPreview || printBusy) return;
+    setPrintNotice(null);
+    const desktopPrint = window.noxchartDesktop?.printImage;
+    if (!desktopPrint) {
+      // Browser: the dedicated .print-only sheet is what @media print shows.
+      window.print();
+      return;
+    }
+    setPrintBusy(true);
+    try {
+      const res = await desktopPrint({
+        dataUrl: printPreview.dataUrl,
+        title: printPreview.title,
+        landscape: true,
+      });
+      if (!res.ok) {
+        const reason = (res.reason || '').toLowerCase();
+        if (reason === 'cancelled' || reason === 'canceled') return;
+        setPrintNotice(
+          reason.includes('no valid printers')
+            ? '사용 가능한 프린터가 없습니다. 프린터를 연결하거나 “PNG 저장” 후 인쇄해 주세요.'
+            : `인쇄하지 못했습니다${res.reason ? ` (${res.reason})` : ''}. “PNG 저장” 후 인쇄해 주세요.`
+        );
+      }
+    } catch (err) {
+      setPrintNotice(
+        `인쇄 창을 열지 못했습니다 (${err instanceof Error ? err.message : String(err)}). “PNG 저장” 후 인쇄해 주세요.`
+      );
+    } finally {
+      setPrintBusy(false);
+    }
+  };
+
   const handleDownloadPrintablePng = () => {
     if (!printPreview) return;
     const link = document.createElement('a');
@@ -11182,7 +11218,10 @@ export default function App() {
           role="dialog"
           aria-modal="true"
           aria-label="성도 인쇄 미리보기"
-          onClick={() => setPrintPreview(null)}
+          onClick={() => {
+            setPrintNotice(null);
+            setPrintPreview(null);
+          }}
         >
           <div
             className={`w-full max-w-5xl max-h-[92vh] border flex flex-col overflow-hidden shadow-2xl ${ui.panel}`}
@@ -11201,6 +11240,15 @@ export default function App() {
                   · A4 가로 ({printPreview.mode === 'as-is' ? '현재 화면 그대로' : '색상 반전'})
                 </span>
               </div>
+              {printNotice && (
+                <div
+                  role="alert"
+                  className="w-full order-last text-[11px] px-2 py-1 border border-rose-500/40 text-rose-300 bg-rose-500/10"
+                  style={{ borderRadius: '5px' }}
+                >
+                  {printNotice}
+                </div>
+              )}
 
               <div className="flex items-stretch gap-1 shrink-0">
                 {(() => {
@@ -11278,10 +11326,17 @@ export default function App() {
                           ui={ui}
                           act={printAct}
                           active
-                          icon={<Printer className="w-4 h-4" />}
-                          label="인쇄"
-                          title="인쇄하기"
-                          onClick={() => window.print()}
+                          disabled={printBusy}
+                          icon={
+                            printBusy ? (
+                              <Loader2 className="w-4 h-4 animate-spin" />
+                            ) : (
+                              <Printer className="w-4 h-4" />
+                            )
+                          }
+                          label={printBusy ? '준비 중' : '인쇄'}
+                          title="프린터 선택 창을 열어 인쇄하기"
+                          onClick={() => void handlePrintPreviewNow()}
                         />
                       </div>
                       <button

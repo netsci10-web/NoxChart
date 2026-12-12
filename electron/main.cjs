@@ -1,6 +1,7 @@
 const { app, BrowserWindow, dialog, ipcMain, shell } = require('electron');
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
 const { pathToFileURL } = require('url');
 
 const PREFERRED_PORT = 41739;
@@ -217,6 +218,69 @@ if (!gotSingleInstanceLock) {
   });
 
   app.whenReady().then(async () => {
+    // window.print() is unreliable in Electron (often silently does nothing), so print the
+    // prepared chart image from a hidden window with webContents.print() and the OS dialog.
+    ipcMain.handle('noxchart:print-image', async (_event, payload) => {
+      const dataUrl = payload && typeof payload.dataUrl === 'string' ? payload.dataUrl : '';
+      const match = /^data:image\/(png|jpeg);base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl);
+      if (!match) return { ok: false, reason: 'invalid-image' };
+      const title = String((payload && payload.title) || 'NoxChart').slice(0, 120);
+      const landscape = payload && typeof payload.landscape === 'boolean' ? payload.landscape : true;
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'noxchart-print-'));
+      const imgName = `chart.${match[1] === 'jpeg' ? 'jpg' : 'png'}`;
+      fs.writeFileSync(path.join(dir, imgName), Buffer.from(match[2], 'base64'));
+      const esc = (t) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+      const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(title)}</title>
+<style>
+@page { size: ${landscape ? 'landscape' : 'portrait'}; margin: 8mm; }
+html, body { margin: 0; padding: 0; background: #fff; }
+body { display: flex; align-items: center; justify-content: center; height: 100vh; }
+img { max-width: 100%; max-height: 100vh; object-fit: contain; display: block;
+  -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+</style></head><body><img id="chart" src="${imgName}" alt=""></body></html>`;
+      const htmlPath = path.join(dir, 'print.html');
+      fs.writeFileSync(htmlPath, html, 'utf8');
+      const parent = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+      const printWin = new BrowserWindow({
+        show: false,
+        parent,
+        width: 1100,
+        height: 800,
+        webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, javascript: true },
+      });
+      const cleanup = () => {
+        try {
+          if (!printWin.isDestroyed()) printWin.destroy();
+        } catch {
+          // ignore
+        }
+        try {
+          fs.rmSync(dir, { recursive: true, force: true });
+        } catch {
+          // ignore
+        }
+      };
+      try {
+        await printWin.loadFile(htmlPath);
+        // Make sure the (large) image is decoded before the print snapshot is taken.
+        await printWin.webContents.executeJavaScript(
+          "new Promise((r) => { const i = document.getElementById('chart'); if (!i || i.complete) r(true); else { i.onload = () => r(true); i.onerror = () => r(false); } })",
+          true
+        );
+        const result = await new Promise((resolve) => {
+          printWin.webContents.print(
+            { silent: false, printBackground: true, landscape },
+            (success, failureReason) => resolve({ ok: Boolean(success), reason: failureReason || '' })
+          );
+        });
+        return result;
+      } catch (err) {
+        return { ok: false, reason: err && err.message ? err.message : String(err) };
+      } finally {
+        cleanup();
+      }
+    });
+
     ipcMain.handle('noxchart:pick-directory', async (_event, defaultPath) => {
       const targetWindow = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
       let resolvedDefault;

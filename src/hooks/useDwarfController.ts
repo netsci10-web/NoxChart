@@ -50,6 +50,12 @@ declare global {
       isElectron?: boolean;
       platform?: string;
       pickDirectory?: (defaultPath?: string) => Promise<string | null>;
+      /** Opens the OS print dialog for a prepared image (Electron only). */
+      printImage?: (payload: {
+        dataUrl: string;
+        title?: string;
+        landscape?: boolean;
+      }) => Promise<{ ok: boolean; reason?: string }>;
     };
   }
 }
