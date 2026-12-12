@@ -36,12 +36,15 @@ import {
   Frame as FrameIcon,
   MonitorSmartphone,
   Image as ImageIcon,
+  NotebookPen,
+  RectangleHorizontal,
   Cable,
 } from 'lucide-react';
 import { EquipmentControlWindow } from './components/EquipmentControlWindow';
 import { EquipmentMountStatus, useEquipmentController } from './hooks/useEquipmentController';
 import { resetAllPanelPositions } from './hooks/useDraggablePanel';
 import { IconTile } from './components/DwarfIconTile';
+import { composePrintPage, PRINT_PAPER_MM, PrintLayout, PrintPaper, printSheetMm } from './utils/printPageLayout';
 import { AuthSyncControls } from './components/AuthSyncControls';
 import {
   ConfirmDialogContext,
@@ -2218,6 +2221,24 @@ export default function App() {
     }
   });
   const [printBusy, setPrintBusy] = useState(false);
+  // Paper size + layout (landscape full sheet, or portrait with a notes box)
+  const [printPaper, setPrintPaper] = useState<PrintPaper>(() => {
+    try {
+      const v = localStorage.getItem('noxchart_print_paper_v1');
+      return v === 'B4' || v === 'A3' ? v : 'A4';
+    } catch {
+      return 'A4';
+    }
+  });
+  const [printLayout, setPrintLayout] = useState<PrintLayout>(() => {
+    try {
+      return localStorage.getItem('noxchart_print_layout_v1') === 'portrait-notes' ? 'portrait-notes' : 'landscape';
+    } catch {
+      return 'landscape';
+    }
+  });
+  const [printNotes, setPrintNotes] = useState('');
+  const [printPageUrl, setPrintPageUrl] = useState<string | null>(null);
   const [printNotice, setPrintNotice] = useState<string | null>(null);
   const printNegativeHipsRef = useRef(printNegativeHips);
   printNegativeHipsRef.current = printNegativeHips;
@@ -6895,18 +6916,31 @@ export default function App() {
   const handlePrintPreviewNow = async () => {
     if (!printPreview || printBusy) return;
     setPrintNotice(null);
+    const pageUrl = printPageUrl ?? printPreview.dataUrl;
+    const sheet = printSheetMm(printPaper, printLayout);
     const desktopPrint = window.noxchartDesktop?.printImage;
     if (!desktopPrint) {
-      // Browser: the dedicated .print-only sheet is what @media print shows.
+      // Browser: the dedicated .print-only sheet is what @media print shows; set the sheet size.
+      const style = document.createElement('style');
+      style.id = 'noxchart-print-page-size';
+      style.textContent = `@page { size: ${sheet.w}mm ${sheet.h}mm; margin: 8mm; }`;
+      document.getElementById(style.id)?.remove();
+      document.head.appendChild(style);
+      const cleanup = () => {
+        style.remove();
+        window.removeEventListener('afterprint', cleanup);
+      };
+      window.addEventListener('afterprint', cleanup);
       window.print();
       return;
     }
     setPrintBusy(true);
     try {
       const res = await desktopPrint({
-        dataUrl: printPreview.dataUrl,
+        dataUrl: pageUrl,
         title: printPreview.title,
-        landscape: true,
+        landscape: printLayout === 'landscape',
+        paper: printPaper,
       });
       if (!res.ok) {
         const reason = (res.reason || '').toLowerCase();
@@ -6934,9 +6968,48 @@ export default function App() {
     link.download = printPreview.filenameBase
       ? `${printPreview.filenameBase}-${modeTag}.png`
       : `noxchart-print-${modeTag}${fovTag}-${view.coordSystem}-ra${view.ra.toFixed(2)}-dec${view.dec.toFixed(1)}.png`;
-    link.href = printPreview.dataUrl;
+    if (printLayout !== 'landscape' || printPaper !== 'A4') {
+      link.download = link.download.replace(/\.png$/, `-${printPaper}-${printLayout === 'landscape' ? 'landscape' : 'notes'}.png`);
+    }
+    link.href = printPageUrl ?? printPreview.dataUrl;
     link.click();
   };
+
+  // Compose the final sheet (chart + optional notes box) whenever inputs change.
+  useEffect(() => {
+    if (!printPreview) {
+      setPrintPageUrl(null);
+      return;
+    }
+    let cancelled = false;
+    const t = window.setTimeout(() => {
+      composePrintPage(printPreview.dataUrl, {
+        paper: printPaper,
+        layout: printLayout,
+        notes: printNotes,
+        title: printPreview.title,
+      })
+        .then((url) => {
+          if (!cancelled) setPrintPageUrl(url);
+        })
+        .catch(() => {
+          if (!cancelled) setPrintPageUrl(printPreview.dataUrl);
+        });
+    }, 150);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(t);
+    };
+  }, [printPreview, printPaper, printLayout, printNotes]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('noxchart_print_paper_v1', printPaper);
+      localStorage.setItem('noxchart_print_layout_v1', printLayout);
+    } catch {
+      // ignore storage errors
+    }
+  }, [printPaper, printLayout]);
 
   const handleImportLayerSettings = useCallback((bundle: LayerSettingsBundle) => {
     setLayers(bundle.layers);
@@ -11237,7 +11310,7 @@ export default function App() {
       {/* Dedicated Print-Only Sheet (rendered exclusively by @media print) */}
       {printPreview && (
         <div className="print-only" aria-hidden="true">
-          <img src={printPreview.dataUrl} alt={printPreview.title} />
+          <img src={printPageUrl ?? printPreview.dataUrl} alt={printPreview.title} />
         </div>
       )}
 
@@ -11267,7 +11340,8 @@ export default function App() {
                   {printPreview.title}
                 </span>
                 <span className={`hidden md:inline text-[11px] ${ui.textMuted}`}>
-                  · A4 가로 ({printPreview.mode === 'as-is' ? '현재 화면 그대로' : '색상 반전'})
+                  · {printPaper} {printLayout === 'landscape' ? '가로' : '세로 + 기록란'} (
+                  {printPreview.mode === 'as-is' ? '현재 화면 그대로' : '색상 반전'})
                 </span>
               </div>
               {printNotice && (
@@ -11385,11 +11459,74 @@ export default function App() {
               </div>
             </div>
 
+            {/* Paper size · layout */}
+            <div className={`px-3.5 py-2 border-b flex flex-wrap items-center gap-2 shrink-0 ${ui.divider}`}>
+              <div className="flex items-center gap-1" role="radiogroup" aria-label="용지 크기">
+                <span className={`text-[10.5px] mr-0.5 ${ui.textMuted}`}>용지</span>
+                {(['A4', 'B4', 'A3'] as const).map((p) => (
+                  <button
+                    key={p}
+                    type="button"
+                    role="radio"
+                    aria-checked={printPaper === p}
+                    onClick={() => setPrintPaper(p)}
+                    title={`${p} (${PRINT_PAPER_MM[p].w}×${PRINT_PAPER_MM[p].h}mm)`}
+                    className={`h-7 px-2.5 border text-[11px] font-semibold ${
+                      printPaper === p ? getNightActiveClass(theme) : ui.buttonIdle
+                    }`}
+                    style={{ borderRadius: '5px' }}
+                  >
+                    {p}
+                  </button>
+                ))}
+              </div>
+              <div className="flex items-center gap-1" role="radiogroup" aria-label="배치">
+                <span className={`text-[10.5px] mr-0.5 ${ui.textMuted}`}>배치</span>
+                {(
+                  [
+                    ['landscape', '가로 꽉 채움', <RectangleHorizontal key="l" className="w-3.5 h-3.5" />],
+                    ['portrait-notes', '세로 + 기록란', <NotebookPen key="p" className="w-3.5 h-3.5" />],
+                  ] as const
+                ).map(([id, label, icon]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    role="radio"
+                    aria-checked={printLayout === id}
+                    onClick={() => setPrintLayout(id)}
+                    title={
+                      id === 'landscape'
+                        ? '용지를 가로로 놓고 성도를 가득 채워 인쇄'
+                        : '용지를 세로로 놓고 위쪽 절반에 성도, 아래쪽에 관측 기록·설명 상자를 인쇄'
+                    }
+                    className={`h-7 px-2 border text-[11px] font-medium inline-flex items-center gap-1 ${
+                      printLayout === id ? getNightActiveClass(theme) : ui.buttonIdle
+                    }`}
+                    style={{ borderRadius: '5px' }}
+                  >
+                    {icon}
+                    {label}
+                  </button>
+                ))}
+              </div>
+              {printLayout === 'portrait-notes' && (
+                <textarea
+                  value={printNotes}
+                  onChange={(e) => setPrintNotes(e.target.value)}
+                  rows={2}
+                  placeholder="설명 (선택) — 적으면 기록란 줄 위에 인쇄되고, 비우면 손으로 쓸 빈 줄로 인쇄됩니다"
+                  aria-label="기록란에 인쇄할 설명"
+                  className={`w-full basis-full px-2 py-1 border text-[11.5px] resize-y ${ui.input}`}
+                  style={{ borderRadius: '5px' }}
+                />
+              )}
+            </div>
+
             <div className="flex-1 min-h-0 overflow-auto p-3 sm:p-4 bg-slate-900/60 flex items-center justify-center">
               <img
-                src={printPreview.dataUrl}
+                src={printPageUrl ?? printPreview.dataUrl}
                 alt={printPreview.title}
-                className={`max-w-full max-h-[76vh] w-auto h-auto object-contain shadow-xl border ${
+                className={`max-w-full max-h-[70vh] w-auto h-auto object-contain shadow-xl border ${
                   printPreview.mode === 'as-is' && theme !== 'white'
                     ? 'bg-slate-950 border-slate-700'
                     : 'bg-white border-slate-300'

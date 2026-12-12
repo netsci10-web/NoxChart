@@ -226,13 +226,17 @@ if (!gotSingleInstanceLock) {
       if (!match) return { ok: false, reason: 'invalid-image' };
       const title = String((payload && payload.title) || 'NoxChart').slice(0, 120);
       const landscape = payload && typeof payload.landscape === 'boolean' ? payload.landscape : true;
+      const PAPERS = { A4: [210, 297], B4: [257, 364], A3: [297, 420] };
+      const paperMm = PAPERS[payload && payload.paper] || PAPERS.A4;
+      const sheetW = landscape ? paperMm[1] : paperMm[0];
+      const sheetH = landscape ? paperMm[0] : paperMm[1];
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'noxchart-print-'));
       const imgName = `chart.${match[1] === 'jpeg' ? 'jpg' : 'png'}`;
       fs.writeFileSync(path.join(dir, imgName), Buffer.from(match[2], 'base64'));
       const esc = (t) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
       const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(title)}</title>
 <style>
-@page { size: ${landscape ? 'landscape' : 'portrait'}; margin: 8mm; }
+@page { size: ${sheetW}mm ${sheetH}mm; margin: 8mm; }
 html, body { margin: 0; padding: 0; background: #fff; }
 body { display: flex; align-items: center; justify-content: center; height: 100vh; }
 img { max-width: 100%; max-height: 100vh; object-fit: contain; display: block;
@@ -269,7 +273,13 @@ img { max-width: 100%; max-height: 100vh; object-fit: contain; display: block;
         );
         const result = await new Promise((resolve) => {
           printWin.webContents.print(
-            { silent: false, printBackground: true, landscape },
+            {
+              silent: false,
+              printBackground: true,
+              landscape,
+              // microns, portrait orientation; 'landscape' rotates it
+              pageSize: { width: paperMm[0] * 1000, height: paperMm[1] * 1000 },
+            },
             (success, failureReason) => resolve({ ok: Boolean(success), reason: failureReason || '' })
           );
         });
