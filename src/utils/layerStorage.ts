@@ -308,6 +308,14 @@ export function sanitizeLayerSettings(
       0.05,
       1.0
     ),
+    showNgcIcCatalog: readBool(obj.showNgcIcCatalog, fallback.showNgcIcCatalog),
+    ngcIcColor: readHexColor(obj.ngcIcColor, fallback.ngcIcColor, true),
+    ngcIcLabelOpacity: clampNum(
+      obj.ngcIcLabelOpacity,
+      fallback.ngcIcLabelOpacity ?? 1.0,
+      0.05,
+      1.0
+    ),
     dsoSymbolDensityPct: clampNum(
       obj.dsoSymbolDensityPct,
       fallback.dsoSymbolDensityPct,
@@ -628,6 +636,9 @@ const RECOGNIZED_LAYER_KEYS: readonly string[] = [
   'messierLabelOpacity',
   'caldwellColor',
   'caldwellLabelOpacity',
+  'showNgcIcCatalog',
+  'ngcIcColor',
+  'ngcIcLabelOpacity',
 ];
 
 function looksLikeLayerObject(obj: unknown): boolean {

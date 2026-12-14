@@ -79,8 +79,13 @@ import { TimeControlBar } from './components/TimeControlBar';
 import { TourGuideOverlay } from './components/TourGuideOverlay';
 import { useDwarfController } from './hooks/useDwarfController';
 import {
+  HEADER_TOOLBAR_ITEM_MAP,
+  HeaderToolbarItemId,
   HeaderToolbarVisibility,
+  loadHeaderToolbarOrder,
   loadHeaderToolbarVisibility,
+  reorderHeaderToolbar,
+  saveHeaderToolbarOrder,
   saveHeaderToolbarVisibility,
 } from './utils/headerToolbarConfig';
 import {
@@ -268,6 +273,16 @@ import {
   isValidUiThemePresetId,
   UI_THEME_PRESETS,
 } from './utils/themeClasses';
+import {
+  buildUserCustomThemeSnapshot,
+  computeThemeStyleSignature,
+  getUserCustomThemeAccentPreview,
+  loadUserCustomTheme,
+  sanitizeUserCustomTheme,
+  saveUserCustomTheme,
+  THEME_LINKED_LAYER_COLOR_RESET,
+  UserCustomThemeSnapshot,
+} from './utils/userCustomTheme';
 
 const SESSION_STORAGE_KEY = 'sidereal_atlas_session_v1';
 const OBSERVING_LISTS_STORAGE_KEY = 'sidereal_atlas_observing_lists_v1';
@@ -302,10 +317,12 @@ const APP_PREFS_STORAGE_KEY = 'noxchart_app_prefs_v1';
 interface SavedAppPrefs {
   theme?: ThemeMode;
   uiThemePreset?: UiThemePresetId;
+  useUserCustomTheme?: boolean;
   redIntensity?: number;
   uiFontFamily?: UiFontFamily;
   uiFontSizeStep?: number;
   sidebarsPinned?: boolean;
+  sidebarsPushChart?: boolean;
   coordSystem?: CoordSystem;
   projection?: ProjectionMode;
   fsz?: number;
@@ -448,6 +465,9 @@ const DEFAULT_LAYERS: LayerSettings = {
   showCaldwellCatalog: false,
   caldwellColor: '',
   caldwellLabelOpacity: 1.0,
+  showNgcIcCatalog: false,
+  ngcIcColor: '',
+  ngcIcLabelOpacity: 1.0,
   dsoSymbolDensityPct: 30,
   showDsoLabels: true,
   dsoLabelDensityPct: 30,
@@ -460,7 +480,7 @@ const DEFAULT_LAYERS: LayerSettings = {
   dsoNameStyle: 'code_name',
   showProperStarNames: false,
   properStarNameDensityPct: 100,
-  starLabelDensityPct: 7,
+  starLabelDensityPct: 25,
   starLabelColor: '',
   starLabelOpacity: 1.0,
   showFieldStars: true,
@@ -583,6 +603,9 @@ function loadSavedAppPrefs(): SavedAppPrefs {
         if (isValidUiThemePresetId(parsed.uiThemePreset)) {
           res.uiThemePreset = parsed.uiThemePreset;
         }
+        if (typeof parsed.useUserCustomTheme === 'boolean') {
+          res.useUserCustomTheme = parsed.useUserCustomTheme;
+        }
         if (typeof parsed.redIntensity === 'number' && Number.isFinite(parsed.redIntensity)) {
           res.redIntensity = Math.max(0, Math.min(100, Math.round(parsed.redIntensity)));
         }
@@ -594,6 +617,9 @@ function loadSavedAppPrefs(): SavedAppPrefs {
         }
         if (typeof parsed.sidebarsPinned === 'boolean') {
           res.sidebarsPinned = parsed.sidebarsPinned;
+        }
+        if (typeof parsed.sidebarsPushChart === 'boolean') {
+          res.sidebarsPushChart = parsed.sidebarsPushChart;
         }
         if (parsed.coordSystem === 'horizontal' || parsed.coordSystem === 'equatorial') {
           res.coordSystem = parsed.coordSystem;
@@ -903,17 +929,86 @@ export default function App() {
     if (initialAppPrefs.uiThemePreset) return initialAppPrefs.uiThemePreset;
     return getDefaultPresetForThemeMode(initialAppPrefs.theme ?? initialUrl.theme);
   });
+  const [userCustomTheme, setUserCustomTheme] = useState<UserCustomThemeSnapshot | null>(() =>
+    loadUserCustomTheme()
+  );
+  const [activeThemeIsCustom, setActiveThemeIsCustom] = useState<boolean>(() =>
+    Boolean(initialAppPrefs.useUserCustomTheme && loadUserCustomTheme())
+  );
+  const uiThemePresetRef = useRef<UiThemePresetId>(uiThemePreset);
+  uiThemePresetRef.current = uiThemePreset;
+  const userCustomThemeRef = useRef<UserCustomThemeSnapshot | null>(userCustomTheme);
+  userCustomThemeRef.current = userCustomTheme;
+  const activeThemeIsCustomRef = useRef<boolean>(activeThemeIsCustom);
+  activeThemeIsCustomRef.current = activeThemeIsCustom;
+  const themeBaselineSigRef = useRef<string | null>(null);
+  const pendingThemeBaselineSyncRef = useRef<boolean>(false);
+
   const handleChangeTheme = useCallback((nextMode: ThemeMode) => {
     setTheme(nextMode);
-    setUiThemePreset((prev) => {
-      const curPreset = getUiThemePreset(prev);
-      return curPreset.chartMode === nextMode ? prev : getDefaultPresetForThemeMode(nextMode);
-    });
+    const curPreset = getUiThemePreset(uiThemePresetRef.current);
+    const nextPresetId =
+      curPreset.chartMode === nextMode ? curPreset.id : getDefaultPresetForThemeMode(nextMode);
+    if (nextPresetId !== uiThemePresetRef.current || activeThemeIsCustomRef.current) {
+      pendingThemeBaselineSyncRef.current = true;
+      setActiveThemeIsCustom(false);
+      setLayers((prev) => ({ ...prev, ...THEME_LINKED_LAYER_COLOR_RESET }));
+      setOptics((prev) => ({
+        ...prev,
+        crosshairColor: undefined,
+        telradColor: undefined,
+        eyepieceColor: undefined,
+        sensorBoxColor: undefined,
+      }));
+    }
+    setUiThemePreset(nextPresetId);
   }, []);
   const handleSelectUiThemePreset = useCallback((presetId: UiThemePresetId) => {
     const preset = getUiThemePreset(presetId);
+    if (uiThemePresetRef.current !== preset.id || activeThemeIsCustomRef.current) {
+      pendingThemeBaselineSyncRef.current = true;
+      setActiveThemeIsCustom(false);
+      setLayers((prev) => ({ ...prev, ...THEME_LINKED_LAYER_COLOR_RESET }));
+      setOptics((prev) => ({
+        ...prev,
+        crosshairColor: undefined,
+        telradColor: undefined,
+        eyepieceColor: undefined,
+        sensorBoxColor: undefined,
+      }));
+    }
     setUiThemePreset(preset.id);
     setTheme(preset.chartMode);
+  }, []);
+  const handleSelectUserCustomTheme = useCallback(() => {
+    const saved = userCustomThemeRef.current;
+    if (!saved) return;
+    const basePreset = getUiThemePreset(saved.basePresetId);
+    pendingThemeBaselineSyncRef.current = true;
+    setActiveThemeIsCustom(true);
+    setUiThemePreset(basePreset.id);
+    setTheme(basePreset.chartMode);
+    setLayers((prev) => ({
+      ...prev,
+      ...THEME_LINKED_LAYER_COLOR_RESET,
+      ...saved.layers,
+    }));
+    setOptics((prev) => ({
+      ...prev,
+      crosshairColor: saved.opticsColors?.crosshairColor,
+      telradColor: saved.opticsColors?.telradColor,
+      eyepieceColor: saved.opticsColors?.eyepieceColor,
+      sensorBoxColor: saved.opticsColors?.sensorBoxColor,
+    }));
+    if (typeof saved.redIntensity === 'number') {
+      setRedIntensity(saved.redIntensity);
+    }
+    if (saved.uiFontFamily) {
+      setUiFontFamily(saved.uiFontFamily);
+    }
+    if (typeof saved.uiFontSizeStep === 'number') {
+      setUiFontSizeStep(saved.uiFontSizeStep);
+    }
   }, []);
   const [redIntensity, setRedIntensity] = useState<number>(
     () => initialAppPrefs.redIntensity ?? 50
@@ -929,6 +1024,9 @@ export default function App() {
   );
   const sidebarsPinnedRef = useRef<boolean>(sidebarsPinned);
   sidebarsPinnedRef.current = sidebarsPinned;
+  const [sidebarsPushChart, setSidebarsPushChart] = useState<boolean>(
+    () => initialAppPrefs.sidebarsPushChart ?? false
+  );
   const [requestedSidebarTab, setRequestedSidebarTab] = useState<{
     tab: 'explore' | 'layers' | 'optics' | 'observer' | 'settings';
     seq: number;
@@ -1175,6 +1273,7 @@ export default function App() {
             showDso: false,
             showMessierCatalog: false,
             showCaldwellCatalog: false,
+            showNgcIcCatalog: false,
             showDsoLabels: false,
             showNebulaContours: false,
             showMilkyWay: false,
@@ -2179,6 +2278,15 @@ export default function App() {
   const [headerToolbarVisibility, setHeaderToolbarVisibility] = useState<HeaderToolbarVisibility>(
     () => loadHeaderToolbarVisibility()
   );
+  const [headerToolbarOrder, setHeaderToolbarOrder] = useState<HeaderToolbarItemId[]>(() =>
+    loadHeaderToolbarOrder()
+  );
+  const [headerEditMode, setHeaderEditMode] = useState(false);
+  const [draggingToolbarId, setDraggingToolbarId] = useState<HeaderToolbarItemId | null>(null);
+  const [dragOverToolbar, setDragOverToolbar] = useState<{
+    id: HeaderToolbarItemId;
+    side: 'before' | 'after';
+  } | null>(null);
   const [headerScrollState, setHeaderScrollState] = useState<{
     canLeft: boolean;
     canRight: boolean;
@@ -2187,6 +2295,120 @@ export default function App() {
   useEffect(() => {
     saveHeaderToolbarVisibility(headerToolbarVisibility);
   }, [headerToolbarVisibility]);
+
+  useEffect(() => {
+    saveHeaderToolbarOrder(headerToolbarOrder);
+  }, [headerToolbarOrder]);
+
+  const headerToolbarOrderIndex = useMemo(() => {
+    const map = {} as Record<HeaderToolbarItemId, number>;
+    headerToolbarOrder.forEach((id, idx) => {
+      map[id] = idx;
+    });
+    return map;
+  }, [headerToolbarOrder]);
+
+  const handleReorderHeaderToolbar = useCallback(
+    (sourceId: HeaderToolbarItemId, targetId: HeaderToolbarItemId, side: 'before' | 'after') => {
+      setHeaderToolbarOrder((prev) => reorderHeaderToolbar(prev, sourceId, targetId, side));
+    },
+    []
+  );
+
+  const handleSetHeaderEditMode = useCallback((editing: boolean) => {
+    setHeaderEditMode(editing);
+    if (editing) {
+      setCardinalMenuOpen(false);
+      setThemeMenuOpen(false);
+      setFovMenuOpen(false);
+      setLangMenuOpen(false);
+    } else {
+      setDraggingToolbarId(null);
+      setDragOverToolbar(null);
+    }
+  }, []);
+
+  const renderToolbarSlot = (id: HeaderToolbarItemId, content: React.ReactNode) => {
+    if (!headerToolbarVisibility[id]) return null;
+    const isDragging = draggingToolbarId === id;
+    const isDropBefore =
+      headerEditMode && dragOverToolbar?.id === id && dragOverToolbar.side === 'before';
+    const isDropAfter =
+      headerEditMode && dragOverToolbar?.id === id && dragOverToolbar.side === 'after';
+    return (
+      <div
+        key={id}
+        data-toolbar-slot={id}
+        draggable={headerEditMode}
+        onDragStart={(e) => {
+          if (!headerEditMode) return;
+          setDraggingToolbarId(id);
+          e.dataTransfer.effectAllowed = 'move';
+          e.dataTransfer.setData('text/plain', id);
+        }}
+        onDragOver={(e) => {
+          if (!headerEditMode) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = 'move';
+          const rect = e.currentTarget.getBoundingClientRect();
+          const side: 'before' | 'after' =
+            e.clientX < rect.left + rect.width * 0.5 ? 'before' : 'after';
+          if (dragOverToolbar?.id !== id || dragOverToolbar?.side !== side) {
+            setDragOverToolbar({ id, side });
+          }
+        }}
+        onDrop={(e) => {
+          if (!headerEditMode) return;
+          e.preventDefault();
+          const srcId = (draggingToolbarId ||
+            e.dataTransfer.getData('text/plain')) as HeaderToolbarItemId;
+          if (srcId && srcId !== id) {
+            const rect = e.currentTarget.getBoundingClientRect();
+            const side: 'before' | 'after' =
+              e.clientX < rect.left + rect.width * 0.5 ? 'before' : 'after';
+            handleReorderHeaderToolbar(srcId, id, side);
+          }
+          setDraggingToolbarId(null);
+          setDragOverToolbar(null);
+        }}
+        onDragEnd={() => {
+          setDraggingToolbarId(null);
+          setDragOverToolbar(null);
+        }}
+        style={{ order: headerToolbarOrderIndex[id] ?? 99 }}
+        title={
+          headerEditMode
+            ? `${HEADER_TOOLBAR_ITEM_MAP[id]?.label ?? id} · 드래그하여 위치 이동`
+            : undefined
+        }
+        className={`relative flex items-center shrink-0 transition-opacity ${
+          headerEditMode
+            ? `cursor-grab active:cursor-grabbing rounded-lg px-0.5 py-0.5 border border-dashed ${
+                isDragging
+                  ? 'opacity-40 border-[var(--ui-accent)]'
+                  : 'border-[var(--ui-accent)]/65 bg-[var(--ui-accent)]/5 hover:border-[var(--ui-accent)]'
+              }`
+            : ''
+        }`}
+      >
+        {isDropBefore && (
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute -left-1.5 top-0.5 bottom-0.5 w-1 rounded-full bg-[var(--ui-accent)] z-30"
+          />
+        )}
+        <div className={headerEditMode ? 'pointer-events-none flex items-center' : 'contents'}>
+          {content}
+        </div>
+        {isDropAfter && (
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute -right-1.5 top-0.5 bottom-0.5 w-1 rounded-full bg-[var(--ui-accent)] z-30"
+          />
+        )}
+      </div>
+    );
+  };
 
   const updateHeaderScrollState = useCallback(() => {
     const el = headerRef.current;
@@ -2221,7 +2443,7 @@ export default function App() {
       ro?.disconnect();
       window.removeEventListener('resize', updateHeaderScrollState);
     };
-  }, [updateHeaderScrollState, headerToolbarVisibility]);
+  }, [updateHeaderScrollState, headerToolbarVisibility, headerToolbarOrder, headerEditMode]);
 
   const cardinalMenuRef = useRef<HTMLDivElement>(null);
   const cardinalDropdownRef = useRef<HTMLDivElement>(null);
@@ -3548,16 +3770,54 @@ export default function App() {
     }
   }, [optics]);
 
+  // Auto-save into 사용자 테마 whenever the user modifies colors or visual style settings after selecting a theme
+  useEffect(() => {
+    const sig = computeThemeStyleSignature({
+      layers,
+      optics,
+      redIntensity,
+      uiFontFamily,
+      uiFontSizeStep,
+    });
+    if (
+      themeBaselineSigRef.current === null ||
+      pendingThemeBaselineSyncRef.current ||
+      hydratingCloudRef.current
+    ) {
+      themeBaselineSigRef.current = sig;
+      pendingThemeBaselineSyncRef.current = false;
+      return;
+    }
+    if (sig !== themeBaselineSigRef.current) {
+      themeBaselineSigRef.current = sig;
+      const nextSnapshot = buildUserCustomThemeSnapshot({
+        basePresetId: uiThemePresetRef.current,
+        layers,
+        optics,
+        redIntensity,
+        uiFontFamily,
+        uiFontSizeStep,
+      });
+      setUserCustomTheme(nextSnapshot);
+      saveUserCustomTheme(nextSnapshot);
+      if (!activeThemeIsCustomRef.current) {
+        setActiveThemeIsCustom(true);
+      }
+    }
+  }, [layers, optics, redIntensity, uiFontFamily, uiFontSizeStep]);
+
   // Persist theme & core chart view preferences locally
   useEffect(() => {
     try {
       const prefs: SavedAppPrefs = {
         theme,
         uiThemePreset,
+        useUserCustomTheme: activeThemeIsCustom,
         redIntensity,
         uiFontFamily,
         uiFontSizeStep,
         sidebarsPinned,
+        sidebarsPushChart,
         coordSystem: view.coordSystem,
         projection: view.projection ?? 'hybrid',
         fsz: view.fsz,
@@ -3571,10 +3831,12 @@ export default function App() {
   }, [
     theme,
     uiThemePreset,
+    activeThemeIsCustom,
     redIntensity,
     uiFontFamily,
     uiFontSizeStep,
     sidebarsPinned,
+    sidebarsPushChart,
     view.coordSystem,
     view.projection,
     view.fsz,
@@ -3617,11 +3879,15 @@ export default function App() {
           : undefined,
         prefs: {
           theme,
+          uiThemePreset,
+          useUserCustomTheme: activeThemeIsCustom,
+          userCustomTheme,
           coordSystem: view.coordSystem,
           flipH: view.flipH,
           flipV: view.flipV,
           infoWindowDockSide,
           sidebarsPinned,
+          sidebarsPushChart,
         },
         layers,
         hips,
@@ -3646,11 +3912,15 @@ export default function App() {
     [
       authUser,
       theme,
+      uiThemePreset,
+      activeThemeIsCustom,
+      userCustomTheme,
       view.coordSystem,
       view.flipH,
       view.flipV,
       infoWindowDockSide,
       sidebarsPinned,
+      sidebarsPushChart,
       layers,
       hips,
       optics,
@@ -3717,6 +3987,7 @@ export default function App() {
       let nextFlipV = basePayload.root.prefs?.flipV ?? false;
       let nextInfoDockSide: 'left' | 'right' = basePayload.root.prefs?.infoWindowDockSide ?? 'right';
       let nextSidebarsPinned = basePayload.root.prefs?.sidebarsPinned ?? false;
+      let nextSidebarsPushChart = basePayload.root.prefs?.sidebarsPushChart ?? false;
       let nextLayers = basePayload.root.layers ?? DEFAULT_LAYERS;
       let nextHips = basePayload.root.hips ?? DEFAULT_HIPS;
       let nextOptics = basePayload.root.optics ?? DEFAULT_OPTICS;
@@ -3747,6 +4018,27 @@ export default function App() {
             if (p.theme === 'dark' || p.theme === 'white' || p.theme === 'red') {
               nextTheme = p.theme;
             }
+            if (isValidUiThemePresetId(p.uiThemePreset) && p.uiThemePreset !== uiThemePresetRef.current) {
+              pendingThemeBaselineSyncRef.current = true;
+              setUiThemePreset(p.uiThemePreset);
+              changed = true;
+            }
+            if (p.userCustomTheme !== undefined) {
+              const sanitizedCustom = sanitizeUserCustomTheme(p.userCustomTheme);
+              if (serialize(sanitizedCustom) !== serialize(userCustomThemeRef.current)) {
+                setUserCustomTheme(sanitizedCustom);
+                saveUserCustomTheme(sanitizedCustom);
+                changed = true;
+              }
+            }
+            if (
+              typeof p.useUserCustomTheme === 'boolean' &&
+              p.useUserCustomTheme !== activeThemeIsCustomRef.current
+            ) {
+              pendingThemeBaselineSyncRef.current = true;
+              setActiveThemeIsCustom(p.useUserCustomTheme);
+              changed = true;
+            }
             if (p.coordSystem === 'horizontal' || p.coordSystem === 'equatorial') {
               nextCoordSystem = p.coordSystem;
             }
@@ -3758,10 +4050,14 @@ export default function App() {
             if (typeof p.sidebarsPinned === 'boolean') {
               nextSidebarsPinned = p.sidebarsPinned;
             }
+            if (typeof p.sidebarsPushChart === 'boolean') {
+              nextSidebarsPushChart = p.sidebarsPushChart;
+            }
 
             const basePrefs = basePayload.root.prefs;
             if (nextTheme !== (basePrefs?.theme ?? DEFAULT_THEME)) {
-              handleChangeTheme(nextTheme);
+              pendingThemeBaselineSyncRef.current = true;
+              setTheme(nextTheme);
               changed = true;
             }
             if (
@@ -3783,6 +4079,10 @@ export default function App() {
             }
             if (nextSidebarsPinned !== (basePrefs?.sidebarsPinned ?? false)) {
               setSidebarsPinned(nextSidebarsPinned);
+              changed = true;
+            }
+            if (nextSidebarsPushChart !== (basePrefs?.sidebarsPushChart ?? false)) {
+              setSidebarsPushChart(nextSidebarsPushChart);
               changed = true;
             }
           }
@@ -4084,6 +4384,7 @@ export default function App() {
               flipV: nextFlipV,
               infoWindowDockSide: nextInfoDockSide,
               sidebarsPinned: nextSidebarsPinned,
+              sidebarsPushChart: nextSidebarsPushChart,
             },
             layers: nextLayers,
             hips: nextHips,
@@ -7450,6 +7751,8 @@ export default function App() {
 
   const handleResetLayerSettings = useCallback(() => {
     const isHorizontal = viewRef.current.coordSystem === 'horizontal';
+    pendingThemeBaselineSyncRef.current = true;
+    setActiveThemeIsCustom(false);
     setLayers({
       ...DEFAULT_LAYERS,
       dsoCategories: { ...DEFAULT_LAYERS.dsoCategories },
@@ -7463,6 +7766,8 @@ export default function App() {
 
   const handleResetToDefaults = () => {
     lockedHzRef.current = null;
+    pendingThemeBaselineSyncRef.current = true;
+    setActiveThemeIsCustom(false);
     const resetObs: ObserverConfig = {
       ...DEFAULT_OBSERVER,
       timestampMs: Date.now(),
@@ -7560,6 +7865,7 @@ export default function App() {
       showDso: true,
       showMessierCatalog: true,
       showCaldwellCatalog: true,
+      showNgcIcCatalog: false,
       showDsoLabels: true,
       hideDsoSymbols: true,
       showDoubleStars: false,
@@ -9066,10 +9372,24 @@ export default function App() {
     >
       {/* Top Precision Telemetry Ribbon (extends seamlessly behind mobile/tablet status bar safe-area) */}
       <div
-        className={`no-print relative z-40 shrink-0 border-b ${ui.header}`}
-        style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}
+        className={`no-print relative z-40 shrink-0 px-1.5 sm:px-2 pb-1 bg-[var(--ui-bg-main)] text-[var(--ui-text-primary)] ${
+          theme === 'white'
+            ? 'shadow-[0_2px_10px_rgba(15,23,42,0.10)]'
+            : theme === 'red'
+            ? 'shadow-[0_4px_14px_rgba(0,0,0,0.82)]'
+            : 'shadow-[0_4px_16px_rgba(0,0,0,0.68)]'
+        }`}
+        style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 4px)' }}
       >
-        <div className="relative flex items-center">
+        <div
+          className={`relative flex items-center rounded-xl border overflow-hidden bg-[var(--ui-header-bg,var(--ui-bg-surface))] border-[var(--ui-header-border,var(--ui-border))] ${
+            theme === 'white'
+              ? 'shadow-[inset_0_1px_0_rgba(255,255,255,0.65)]'
+              : theme === 'red'
+              ? 'shadow-[inset_0_1px_0_rgba(255,120,120,0.10)]'
+              : 'shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]'
+          }`}
+        >
           {headerScrollState.canLeft && (
             <button
               type="button"
@@ -9079,7 +9399,7 @@ export default function App() {
               className="absolute left-0 top-0 bottom-0 z-20 w-8 flex items-center justify-start pl-1 cursor-pointer transition-opacity text-[var(--ui-text-primary)] hover:text-[var(--ui-accent-text)]"
               style={{
                 background:
-                  'linear-gradient(to right, var(--ui-bg-main) 62%, transparent 100%)',
+                  'linear-gradient(to right, var(--ui-header-bg, var(--ui-bg-main)) 62%, transparent 100%)',
               }}
             >
               <span className="w-6 h-7 rounded-md border flex items-center justify-center shadow-sm bg-[var(--ui-bg-surface)] border-[var(--ui-border)]">
@@ -9106,14 +9426,14 @@ export default function App() {
               el.scrollLeft += e.deltaY;
             }
           }}
-          className="h-12 w-full overflow-x-auto overflow-y-hidden header-scroll touch-pan-x"
+          className="h-11 w-full overflow-x-auto overflow-y-hidden header-scroll touch-pan-x"
         >
           <div
             ref={headerContentRef}
-            className="h-full min-w-max w-full px-2 sm:px-3 flex items-center justify-between gap-1.5 sm:gap-2.5"
+            className="h-full min-w-max w-full px-2 sm:px-3 flex items-center justify-start gap-2 sm:gap-2.5"
           >
         {/* Left: Brand */}
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
             onClick={handleResetViewOnly}
@@ -9122,12 +9442,26 @@ export default function App() {
           >
             NoxChart
           </button>
+          {headerEditMode && (
+            <button
+              type="button"
+              onClick={() => handleSetHeaderEditMode(false)}
+              title="상단 메뉴바 위치 편집 종료"
+              className="h-6 px-2 rounded-md border text-[10px] font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors bg-[var(--ui-accent)] border-[var(--ui-accent)] text-[var(--ui-accent-contrast)] hover:opacity-90"
+            >
+              편집 완료
+            </button>
+          )}
         </div>
 
-        {/* Center: Coordinate System Switcher, Terrain Toggle, Cardinal Quick-Jump, Limiting Magnitude */}
-        <div className="flex items-center gap-2 shrink-0">
+        {/* Unified Reorderable Header Toolbar Items */}
+        <div
+          className={`flex items-center gap-1.5 shrink-0 ${
+            headerEditMode ? 'px-1 py-0.5 rounded-lg bg-[var(--ui-accent)]/5' : ''
+          }`}
+        >
           {/* Equatorial vs Horizontal Coordinate System Icon-Only Switcher */}
-          {headerToolbarVisibility.coordSystem && (
+          {renderToolbarSlot('coordSystem', (
           <div
             className="flex items-center gap-1 p-0.5 rounded-lg border bg-[var(--ui-bg-surface)] border-[var(--ui-border)]"
             role="group"
@@ -9160,37 +9494,64 @@ export default function App() {
               <Mountain className="w-4 h-4" />
             </button>
           </div>
-          )}
+          ))}
 
-          {/* Terrain Visibility Checkbox next to Horizontal Coordinate System */}
-          {headerToolbarVisibility.terrain && (
-          <label
-            title="지평선 및 아래 지형 실루엣 표시"
-            className={`h-8 px-2 rounded-lg border flex items-center gap-1.5 text-[11px] font-medium cursor-pointer select-none whitespace-nowrap shrink-0 transition-colors ${
+          {/* Terrain Visibility Icon Toggle next to Horizontal Coordinate System */}
+          {renderToolbarSlot('terrain', (
+          <button
+            type="button"
+            onClick={() => {
+              setLayers((prev) => {
+                const next = !prev.showTerrain;
+                return {
+                  ...prev,
+                  showTerrain: next,
+                  showHorizon: next,
+                };
+              });
+            }}
+            title={
               layers.showTerrain
-                ? 'bg-[var(--ui-bg-hover)] border-[var(--ui-accent)] text-[var(--ui-accent-text)]'
-                : 'bg-[var(--ui-bg-surface)] border-[var(--ui-border)] text-[var(--ui-text-secondary)] hover:text-[var(--ui-text-primary)] hover:bg-[var(--ui-bg-hover)]'
+                ? '지평선 및 지형 실루엣 숨기기'
+                : '지평선 및 지형 실루엣 표시'
+            }
+            aria-label="지형 표시"
+            aria-pressed={Boolean(layers.showTerrain)}
+            className={`h-8 w-8 rounded-lg border flex items-center justify-center transition-colors shrink-0 cursor-pointer ${
+              layers.showTerrain
+                ? 'bg-[var(--ui-accent)] border-[var(--ui-accent)] text-[var(--ui-accent-contrast)] shadow-xs'
+                : 'bg-[var(--ui-bg-surface)] border-[var(--ui-border)] text-[var(--ui-text-muted)] hover:text-[var(--ui-text-primary)] hover:bg-[var(--ui-bg-hover)]'
             }`}
           >
-            <input
-              type="checkbox"
-              checked={layers.showTerrain}
-              onChange={(e) => {
-                const checked = e.target.checked;
-                setLayers((prev) => ({
-                  ...prev,
-                  showTerrain: checked,
-                  showHorizon: checked,
-                }));
-              }}
-              className="w-3.5 h-3.5 cursor-pointer"
-            />
-            <span>지형</span>
-          </label>
-          )}
+            <svg
+              viewBox="0 0 24 24"
+              className="w-[17px] h-[17px] shrink-0"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.85"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path
+                d="M3 18.5C5.4 11.8 10.6 11.8 14.2 18.5Z"
+                fill="currentColor"
+                fillOpacity="0.2"
+              />
+              <path
+                d="M12.2 18.5C14.6 15.2 18.6 15.2 21 18.5Z"
+                fill="currentColor"
+                fillOpacity="0.2"
+              />
+              <path d="M16.8 5.8 13.8 11.8h6Z" fill="currentColor" fillOpacity="0.16" />
+              <path d="M16.8 11.8v4" />
+              <path d="M2.5 18.5h19" />
+            </svg>
+          </button>
+          ))}
 
           {/* Day/Night Twilight & Atmospheric Extinction Quick Toggle (Sun icon next to Terrain) */}
-          {headerToolbarVisibility.twilight && (
+          {renderToolbarSlot('twilight', (
           <button
             type="button"
             onClick={() =>
@@ -9220,10 +9581,10 @@ export default function App() {
           >
             <Sun className="w-4 h-4 shrink-0" />
           </button>
-          )}
+          ))}
 
           {/* Cardinal Direction Quick-Jump Dropdown (Compass icon -> 동/서/남/북 downward) */}
-          {headerToolbarVisibility.cardinal && (
+          {renderToolbarSlot('cardinal', (
           <div ref={cardinalMenuRef} className="relative shrink-0">
             <button
               type="button"
@@ -9288,10 +9649,10 @@ export default function App() {
                 document.body
               )}
           </div>
-          )}
+          ))}
 
           {/* Limiting Magnitude Display + Slider (2-row compact layout: badges on top, slider below) */}
-          {headerToolbarVisibility.magLimit && (
+          {renderToolbarSlot('magLimit', (
           <div
             className="flex flex-col justify-center gap-0.5 rounded-lg border px-2 py-0.5 shrink-0 bg-[var(--ui-bg-surface)] border-[var(--ui-border)] text-[var(--ui-text-secondary)]"
             title="현재 시야각 기준 항성 및 DSO 한계등급 조절"
@@ -9305,13 +9666,13 @@ export default function App() {
                 DSO{' '}
                 {layers.showDso
                   ? dsoMagLimit.toFixed(1)
-                  : layers.showMessierCatalog && layers.showCaldwellCatalog
-                  ? 'M+C'
-                  : layers.showMessierCatalog
-                  ? 'M'
-                  : layers.showCaldwellCatalog
-                  ? 'C'
-                  : 'OFF'}
+                  : [
+                      layers.showMessierCatalog ? 'M' : '',
+                      layers.showCaldwellCatalog ? 'C' : '',
+                      layers.showNgcIcCatalog ? 'N' : '',
+                    ]
+                      .filter(Boolean)
+                      .join('+') || 'OFF'}
               </span>
             </div>
             <div className="flex items-center gap-1 leading-none">
@@ -9355,10 +9716,10 @@ export default function App() {
               </button>
             </div>
           </div>
-          )}
+          ))}
 
           {/* Time Control Panel Toggle (Clock icon right of Limiting Magnitude) */}
-          {headerToolbarVisibility.timeControl && (
+          {renderToolbarSlot('timeControl', (
           <button
             type="button"
             onClick={() => setTimeControlOpen((prev) => !prev)}
@@ -9377,10 +9738,10 @@ export default function App() {
           >
             <Clock3 className="w-4 h-4 shrink-0" />
           </button>
-          )}
+          ))}
 
           {/* Temporary Hide Sky Layers — 7 Individual Category Icons */}
-          {headerToolbarVisibility.layerQuickHide && (
+          {renderToolbarSlot('layerQuickHide', (
           <div
             className="flex items-center gap-0.5 p-0.5 rounded-lg border shrink-0 bg-[var(--ui-bg-surface)] border-[var(--ui-border)]"
             role="group"
@@ -9497,6 +9858,7 @@ export default function App() {
                     layers.showDsoLabels ||
                     layers.showMessierCatalog ||
                     layers.showCaldwellCatalog ||
+                    layers.showNgcIcCatalog ||
                     layers.showNebulaContours ||
                     layers.showMilkyWay,
                   icon: (
@@ -9608,10 +9970,10 @@ export default function App() {
               );
             })}
           </div>
-          )}
+          ))}
 
           {/* Optical FOV Rings Quick-Check Dropdown */}
-          {headerToolbarVisibility.fovRings && (() => {
+          {renderToolbarSlot('fovRings', (() => {
             const activeFovRingCount =
               Number(optics.showCrosshair) +
               Number(optics.showTelrad) +
@@ -9903,7 +10265,7 @@ export default function App() {
                           />
                         </label>
 
-                        {/* 5. 촬영 센서 화각 프레임 */}
+                        {/* 5. 천체 촬영 */}
                         <label
                           className={`flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-md cursor-pointer transition-colors border ${
                             optics.showSensorBox
@@ -9917,22 +10279,55 @@ export default function App() {
                               : 'border-transparent hover:bg-white/5'
                           }`}
                         >
-                          <span className="flex items-center gap-1.5 min-w-0">
-                            <span
-                              className={`w-3 h-2.5 rounded-[2px] border-2 shrink-0 inline-block ${
-                                optics.sensorBoxColor
-                                  ? ''
-                                  : theme === 'red'
-                                  ? 'border-[#EF4444]'
-                                  : 'border-emerald-400'
-                              }`}
-                              style={optics.sensorBoxColor ? { borderColor: optics.sensorBoxColor } : undefined}
-                              aria-hidden="true"
-                            />
-                            <span className={`truncate text-[11px] tracking-[-0.04em] ${ui.textSecondary}`}>
-                              촬영 센서 화각 ({sensorEffW.toFixed(2)}°×{sensorEffH.toFixed(2)}°)
-                            </span>
-                          </span>
+                          {(() => {
+                            const equipLabel =
+                              activeSensorEquipmentName &&
+                              !activeSensorEquipmentName.startsWith('FOV_')
+                                ? activeSensorEquipmentName
+                                : '';
+                            return (
+                              <span className="flex items-center gap-1.5 min-w-0">
+                                <span
+                                  className={`w-3 h-2.5 rounded-[2px] border-2 shrink-0 inline-block ${
+                                    optics.sensorBoxColor
+                                      ? ''
+                                      : theme === 'red'
+                                      ? 'border-[#EF4444]'
+                                      : 'border-emerald-400'
+                                  }`}
+                                  style={
+                                    optics.sensorBoxColor
+                                      ? { borderColor: optics.sensorBoxColor }
+                                      : undefined
+                                  }
+                                  aria-hidden="true"
+                                />
+                                <span className="min-w-0 flex flex-col">
+                                  <span
+                                    className={`truncate text-[11px] leading-tight tracking-[-0.04em] ${ui.textSecondary}`}
+                                  >
+                                    천체 촬영 ({sensorEffW.toFixed(2)}°×{sensorEffH.toFixed(2)}°)
+                                  </span>
+                                  {equipLabel && (
+                                    <span
+                                      className={`truncate text-[9.5px] leading-tight mt-0.5 tracking-[-0.03em] ${
+                                        optics.showSensorBox
+                                          ? theme === 'white'
+                                            ? 'text-emerald-700'
+                                            : theme === 'red'
+                                            ? 'text-[#F87171]'
+                                            : 'text-emerald-300/90'
+                                          : ui.textMuted
+                                      }`}
+                                      title={equipLabel}
+                                    >
+                                      {equipLabel}
+                                    </span>
+                                  )}
+                                </span>
+                              </span>
+                            );
+                          })()}
                           <input
                             type="checkbox"
                             checked={optics.showSensorBox}
@@ -10000,10 +10395,10 @@ export default function App() {
                   )}
               </div>
             );
-          })()}
+          })())}
 
           {/* Quick Search Icon directly before Celestial Info Window Toggle */}
-          {headerToolbarVisibility.quickSearch && (
+          {renderToolbarSlot('quickSearch', (
             <button
               type="button"
               onClick={() => setQuickSearchOpen((v) => !v)}
@@ -10018,10 +10413,10 @@ export default function App() {
             >
               <Search className="w-4 h-4 shrink-0" />
             </button>
-          )}
+          ))}
 
           {/* Celestial Info Window Enable/Disable Toggle */}
-          {headerToolbarVisibility.infoWindowToggle && (
+          {renderToolbarSlot('infoWindowToggle', (
           <button
             type="button"
             onClick={() => {
@@ -10098,18 +10493,19 @@ export default function App() {
               </svg>
             )}
           </button>
-          )}
-        </div>
+          ))}
 
-        {/* Right: Theme Dropdown, Standalone Ruler (척도), Grouped Tool Box (관측목록/챌린지/작도), URL Share, PNG Export, Sensor FOV PNG, Print */}
-        <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
-          {/* Single-Icon Screen Theme Preset Dropdown (9 Curated Themes) */}
-          {headerToolbarVisibility.themeMenu && (
+          {/* Single-Icon Screen Theme Preset Dropdown (9 Curated Themes + Saved User Custom Theme) */}
+          {renderToolbarSlot('themeMenu', (
           <div ref={themeMenuRef} className="relative shrink-0">
             <button
               type="button"
               onClick={() => setThemeMenuOpen((o) => !o)}
-              title={`화면 테마 선택 (현재: ${getUiThemePreset(uiThemePreset).name})`}
+              title={
+                activeThemeIsCustom
+                  ? `화면 테마 선택 (현재: 사용자 테마 · ${getUiThemePreset(uiThemePreset).name} 기반)`
+                  : `화면 테마 선택 (현재: ${getUiThemePreset(uiThemePreset).name})`
+              }
               aria-label="화면 테마 메뉴"
               aria-expanded={themeMenuOpen}
               aria-haspopup="menu"
@@ -10121,8 +10517,17 @@ export default function App() {
             >
               <Palette className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
               <span
-                className="w-2 h-2 rounded-full border border-current/40 shrink-0"
-                style={{ backgroundColor: getUiThemePreset(uiThemePreset).accent }}
+                className={`w-2 h-2 rounded-full border shrink-0 ${
+                  activeThemeIsCustom ? 'ring-1 ring-[var(--ui-accent)] border-white/70' : 'border-current/40'
+                }`}
+                style={{
+                  backgroundColor: activeThemeIsCustom
+                    ? getUserCustomThemeAccentPreview(
+                        userCustomTheme,
+                        getUiThemePreset(uiThemePreset).accent
+                      )
+                    : getUiThemePreset(uiThemePreset).accent,
+                }}
                 aria-hidden="true"
               />
               <ChevronDown
@@ -10140,10 +10545,62 @@ export default function App() {
                   role="menu"
                   aria-label="화면 테마 선택"
                   style={{ left: themeMenuPos.left, top: themeMenuPos.top }}
-                  className="fixed z-[120] w-[232px] max-h-[min(430px,calc(100vh-80px))] overflow-y-auto astro-scroll p-1 rounded-lg border shadow-xl flex flex-col gap-0.5 bg-[var(--ui-bg-main)] border-[var(--ui-border)] text-[var(--ui-text-primary)]"
+                  className="fixed z-[120] w-[240px] max-h-[min(450px,calc(100vh-80px))] overflow-y-auto astro-scroll p-1 rounded-lg border shadow-xl flex flex-col gap-0.5 bg-[var(--ui-bg-main)] border-[var(--ui-border)] text-[var(--ui-text-primary)]"
                 >
+                  {userCustomTheme && (() => {
+                    const customBase = getUiThemePreset(userCustomTheme.basePresetId);
+                    const customAccent = getUserCustomThemeAccentPreview(
+                      userCustomTheme,
+                      customBase.accent
+                    );
+                    return (
+                      <div className="pb-1 mb-0.5 border-b border-[var(--ui-border)]">
+                        <button
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={activeThemeIsCustom}
+                          onClick={() => {
+                            handleSelectUserCustomTheme();
+                            setThemeMenuOpen(false);
+                          }}
+                          title={`사용자 테마 (${customBase.name} 기반 · 색상 및 표시 설정 자동 저장)`}
+                          className={`w-full py-1.5 px-2 rounded-md flex items-center justify-between gap-2 text-[11px] font-semibold transition-colors cursor-pointer ${
+                            activeThemeIsCustom
+                              ? 'bg-[var(--ui-accent)] text-[var(--ui-accent-contrast)]'
+                              : 'text-[var(--ui-text-primary)] hover:text-[var(--ui-accent-text)] hover:bg-[var(--ui-bg-hover)]'
+                          }`}
+                        >
+                          <span className="flex items-center gap-1.5 min-w-0">
+                            <span
+                              className="inline-flex items-center shrink-0 rounded overflow-hidden border"
+                              style={{ borderColor: customBase.border }}
+                              aria-hidden="true"
+                            >
+                              <span
+                                className="w-1.5 h-3 block"
+                                style={{ backgroundColor: customBase.bgMain }}
+                              />
+                              <span
+                                className="w-1.5 h-3 block"
+                                style={{ backgroundColor: customBase.bgSurface }}
+                              />
+                              <span
+                                className="w-1.5 h-3 block"
+                                style={{ backgroundColor: customAccent }}
+                              />
+                            </span>
+                            <span className="truncate">사용자 테마</span>
+                            <span className="text-[9px] font-normal opacity-75 truncate">
+                              ({customBase.name.split(' ')[0]})
+                            </span>
+                          </span>
+                          {activeThemeIsCustom && <Check className="w-3 h-3 shrink-0" />}
+                        </button>
+                      </div>
+                    );
+                  })()}
                   {UI_THEME_PRESETS.map((preset) => {
-                    const active = uiThemePreset === preset.id;
+                    const active = !activeThemeIsCustom && uiThemePreset === preset.id;
                     const isRedNightItem = preset.id === 'red-night';
                     const isRedNightActive = uiThemePreset === 'red-night' || theme === 'red';
                     return (
@@ -10242,9 +10699,9 @@ export default function App() {
                 document.body
               )}
           </div>
-          )}
+          ))}
 
-          {headerToolbarVisibility.ruler && (
+          {renderToolbarSlot('ruler', (
           <button
             type="button"
             onClick={handleToggleRulerMode}
@@ -10262,9 +10719,9 @@ export default function App() {
           >
             <Ruler className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
           </button>
-          )}
+          ))}
 
-          {headerToolbarVisibility.starHop && (
+          {renderToolbarSlot('starHop', (
           <button
             type="button"
             onClick={handleToggleStarHopMode}
@@ -10282,9 +10739,9 @@ export default function App() {
           >
             <Route className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
           </button>
-          )}
+          ))}
 
-          {headerToolbarVisibility.equipmentControl && (
+          {renderToolbarSlot('equipmentControl', (
           <button
             type="button"
             onClick={() => setEquipmentOpen((o) => !o)}
@@ -10310,10 +10767,10 @@ export default function App() {
             <Cable className="w-3.5 h-3.5 shrink-0" />
             <span className="hidden md:inline tracking-tight">장비</span>
           </button>
-          )}
+          ))}
 
           {/* Grouped Rectangular Box: 관측목록 · 챌린지 · 그리기 */}
-          {headerToolbarVisibility.rightTools && (
+          {renderToolbarSlot('rightTools', (
           <div
             className="flex items-center gap-0.5 p-0.5 rounded-lg border shrink-0 bg-[var(--ui-bg-surface)] border-[var(--ui-border)]"
             role="group"
@@ -10468,9 +10925,9 @@ export default function App() {
               );
             })()}
           </div>
-          )}
+          ))}
 
-          {headerToolbarVisibility.shareUrl && (
+          {renderToolbarSlot('shareUrl', (
           <button
             type="button"
             onClick={handleCopyShareUrl}
@@ -10487,9 +10944,9 @@ export default function App() {
               <Share2 className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
             )}
           </button>
-          )}
+          ))}
 
-          {headerToolbarVisibility.exportPng && (
+          {renderToolbarSlot('exportPng', (
           <button
             type="button"
             onClick={() => canvasHandleRef.current?.exportPng()}
@@ -10500,9 +10957,9 @@ export default function App() {
           >
             <Download className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
           </button>
-          )}
+          ))}
 
-          {headerToolbarVisibility.exportSensorPng && (
+          {renderToolbarSlot('exportSensorPng', (
           <button
             type="button"
             disabled={sensorPngExporting}
@@ -10553,9 +11010,9 @@ export default function App() {
               <Camera className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
             )}
           </button>
-          )}
+          ))}
 
-          {headerToolbarVisibility.printChart && (
+          {renderToolbarSlot('printChart', (
           <button
             type="button"
             onClick={() => handlePrintWhiteChart('as-is')}
@@ -10566,17 +11023,12 @@ export default function App() {
           >
             <Printer className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
           </button>
-          )}
+          ))}
 
-          {/* Far-Right Live Translation, Account Login & Settings Group */}
-          {(headerToolbarVisibility.liveTranslate || headerToolbarVisibility.account) && (
-          <div
-            className={`flex items-center gap-1 pl-1.5 ml-0.5 border-l shrink-0 ${ui.divider}`}
-          >
-            {/* Real-Time UI Translation Button (default Korean, placed left of Login) */}
-            {headerToolbarVisibility.liveTranslate && (
-            <>
-            <div ref={langMenuRef} className="relative shrink-0" data-no-translate="true">
+          {/* Real-Time UI Translation Button (default Korean, placed left of Login) */}
+          {renderToolbarSlot('liveTranslate', (
+          <>
+          <div ref={langMenuRef} className="relative shrink-0" data-no-translate="true">
               {(() => {
                 const activeLangOpt =
                   UI_LANGUAGE_OPTIONS.find((o) => o.code === liveTranslation.lang) ??
@@ -10660,9 +11112,9 @@ export default function App() {
                 document.body
               )}
             </>
-            )}
+            ))}
 
-            {headerToolbarVisibility.account && (
+            {renderToolbarSlot('account', (
             authUser ? (
               <button
                 type="button"
@@ -10722,9 +11174,7 @@ export default function App() {
                 <LogIn className="w-3.5 h-3.5 shrink-0" />
                 <span className="hidden sm:inline tracking-[-0.04em]">로그인</span>
               </button>
-            ))}
-          </div>
-          )}
+            )))}
         </div>
           </div>
         </header>
@@ -10738,7 +11188,7 @@ export default function App() {
               className="absolute right-0 top-0 bottom-0 z-20 w-8 flex items-center justify-end pr-1 cursor-pointer transition-opacity text-[var(--ui-text-primary)] hover:text-[var(--ui-accent-text)]"
               style={{
                 background:
-                  'linear-gradient(to left, var(--ui-bg-main) 62%, transparent 100%)',
+                  'linear-gradient(to left, var(--ui-header-bg, var(--ui-bg-main)) 62%, transparent 100%)',
               }}
             >
               <span className="w-6 h-7 rounded-md border flex items-center justify-center shadow-sm bg-[var(--ui-bg-surface)] border-[var(--ui-border)]">
@@ -10773,13 +11223,20 @@ export default function App() {
         onMouseLeave={handleMainMouseLeave}
         className="relative flex-1 min-h-0 overflow-hidden flex"
       >
-        {/* Star Chart + Bottom Time Dock (pushes left when right drawer opens) */}
-        <div className="flex-1 min-w-0 h-full flex flex-col min-h-0 overflow-hidden">
+        {/* Star Chart + Bottom Time Dock (optionally pushes sideways when sidebars open) */}
+        <div
+          className="flex-1 min-w-0 h-full flex flex-col min-h-0 overflow-hidden transition-[margin] duration-200 ease-out"
+          style={{
+            marginLeft: sidebarsPushChart && leftOpen ? '270px' : '0px',
+            marginRight: sidebarsPushChart && rightOpen ? '292px' : '0px',
+          }}
+        >
           <div className="relative flex-1 min-h-0 flex flex-col overflow-hidden">
             <StarChartCanvas
               ref={canvasHandleRef}
               view={view}
               theme={theme}
+              uiThemePreset={uiThemePreset}
               layers={tourAwareLayers}
               optics={tourAwareOptics}
               observer={observer}
@@ -10794,8 +11251,8 @@ export default function App() {
               sessionPlan={sessionPlan}
               challenges={chartChallenges}
               hoverPreview={chartHoverPreview}
-              leftDrawerOpen={leftOpen}
-              rightDrawerOpen={rightOpen}
+              leftDrawerOpen={leftOpen && !sidebarsPushChart}
+              rightDrawerOpen={rightOpen && !sidebarsPushChart}
               challengePickMode={isChallengePicking}
               challengePickAllowEmpty={challengePickAllowEmpty}
               challengeDraftCount={challengeDraft?.checkpoints.length ?? 0}
@@ -11036,8 +11493,8 @@ export default function App() {
                 tonightListId={observingListsState.tonightListId}
                 observationLogStore={observationLogStore}
                 asterismMode={asterismMode}
-                leftDrawerOpen={leftOpen}
-                rightDrawerOpen={rightOpen}
+                leftDrawerOpen={leftOpen && !sidebarsPushChart}
+                rightDrawerOpen={rightOpen && !sidebarsPushChart}
                 dockSide={infoWindowDockSide}
                 onChangeDockSide={setInfoWindowDockSide}
                 onClose={() => setDetailWindowOpen(false)}
@@ -11138,8 +11595,8 @@ export default function App() {
               dwarf={dwarf}
               dwarfScopeLocked={dwarfScopeLocked}
               onToggleDwarfScopeLock={handleToggleDwarfScopeLock}
-              leftDrawerOpen={leftOpen}
-              rightDrawerOpen={rightOpen}
+              leftDrawerOpen={leftOpen && !sidebarsPushChart}
+              rightDrawerOpen={rightOpen && !sidebarsPushChart}
             />
             <DwarfControlModal
               open={dwarfModalOpen}
@@ -11225,13 +11682,13 @@ export default function App() {
               onPickNativeDirectory={dwarf.pickPhotoSaveDir}
             />
 
-            {/* Bottom-Right Draggable Time Control Panel */}
+            {/* Bottom-Center Draggable Time Control Panel */}
             {timeControlOpen && (
               <TimeControlBar
                 theme={theme}
                 observer={observer}
                 onChangeObserver={handleChangeObserver}
-                rightDrawerOpen={rightOpen}
+                rightDrawerOpen={rightOpen && !sidebarsPushChart}
                 onClose={() => setTimeControlOpen(false)}
               />
             )}
@@ -11314,6 +11771,9 @@ export default function App() {
             onChangeTheme={handleChangeTheme}
             uiThemePreset={uiThemePreset}
             onChangeUiThemePreset={handleSelectUiThemePreset}
+            activeThemeIsCustom={activeThemeIsCustom}
+            userCustomTheme={userCustomTheme}
+            onSelectUserCustomTheme={handleSelectUserCustomTheme}
             redIntensity={redIntensity}
             onChangeRedIntensity={setRedIntensity}
             uiFontFamily={uiFontFamily}
@@ -11322,8 +11782,14 @@ export default function App() {
             onChangeUiFontSizeStep={setUiFontSizeStep}
             sidebarsPinned={sidebarsPinned}
             onChangeSidebarsPinned={setSidebarsPinned}
+            sidebarsPushChart={sidebarsPushChart}
+            onChangeSidebarsPushChart={setSidebarsPushChart}
             headerToolbarVisibility={headerToolbarVisibility}
             onChangeHeaderToolbarVisibility={setHeaderToolbarVisibility}
+            headerToolbarOrder={headerToolbarOrder}
+            onChangeHeaderToolbarOrder={setHeaderToolbarOrder}
+            headerEditMode={headerEditMode}
+            onChangeHeaderEditMode={handleSetHeaderEditMode}
             authUser={authUser}
             authReady={authReady}
             authBusy={authBusy}
@@ -11818,7 +12284,7 @@ export default function App() {
                             active={Boolean(printPreview.sensorFovOnly)}
                             icon={<FrameIcon className="w-4 h-4" />}
                             label="센서 화각"
-                            title="활성화된 촬영센서 화각 프레임 영역에 맞춰서 인쇄합니다"
+                            title="활성화된 천체 촬영 영역에 맞춰서 인쇄합니다"
                             onClick={() => handleTogglePrintSensorFov(!printPreview.sensorFovOnly)}
                           />
                         </div>

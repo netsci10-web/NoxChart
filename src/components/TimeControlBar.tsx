@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   ChevronsLeft,
   ChevronsRight,
+  Clock3,
   GripVertical,
   Minus,
   Pause,
@@ -135,6 +136,13 @@ export function TimeControlBar({
     }));
   };
 
+  const handleResetSpeed = () => {
+    onChangeObserver((p) => ({
+      ...p,
+      timeRateSecPerSec: 1,
+    }));
+  };
+
   const handleTogglePlay = () => {
     onChangeObserver((p) => {
       const nextPlaying = !p.isPlaying;
@@ -208,6 +216,11 @@ export function TimeControlBar({
 
   const isLiveNow = observer.useLiveTime;
   const nowBtnCls = isLiveNow
+    ? 'bg-[var(--ui-accent)] border-[var(--ui-accent)] text-[var(--ui-accent-contrast)] shadow-xs'
+    : 'bg-[var(--ui-bg-surface)] border-[var(--ui-border)] text-[var(--ui-text-secondary)] hover:bg-[var(--ui-bg-hover)] hover:text-[var(--ui-accent-text)]';
+
+  const isSpeedModified = observer.timeRateSecPerSec !== 1;
+  const resetSpeedBtnCls = isSpeedModified
     ? 'bg-[var(--ui-bg-hover)] border-[var(--ui-accent)] text-[var(--ui-accent-text)]'
     : 'bg-[var(--ui-bg-surface)] border-[var(--ui-border)] text-[var(--ui-text-secondary)] hover:bg-[var(--ui-bg-hover)] hover:text-[var(--ui-text-primary)]';
 
@@ -224,11 +237,11 @@ export function TimeControlBar({
       title={drag.handleTitle}
       role="region"
       aria-label="시간 제어판"
-      className={`no-print absolute z-20 bottom-3 border px-2.5 py-2 rounded-lg shadow-xl backdrop-blur-md transition-[right] duration-200 ease-out flex flex-col items-center justify-center gap-1.5 select-none max-w-[calc(100%-24px)] ${ui.hudOverlay}`}
+      className={`no-print absolute z-20 bottom-3 border px-2.5 py-2 rounded-lg shadow-xl backdrop-blur-md flex flex-col items-center justify-center gap-1.5 select-none max-w-[calc(100%-24px)] ${ui.hudOverlay}`}
       style={{
-        right: rightDrawerOpen ? '304px' : '12px',
+        left: '50%',
         ...drag.handleProps.style,
-        ...drag.transformStyle,
+        transform: `translate(calc(-50% + ${drag.offset.x}px), ${drag.offset.y}px)`,
       }}
     >
       {/* Row 1 (Top): [-] [YYYY년 MM월 DD일  HH시 MM분 SS초] [+] */}
@@ -317,7 +330,7 @@ export function TimeControlBar({
         )}
       </div>
 
-      {/* Row 2 (Bottom): Drag grip + Compact Fixed Max-Width Speed Readout + Playback/Acceleration Capsule [<<] [▶/⏸] [↺] [>>] */}
+      {/* Row 2 (Bottom): Drag grip + Speed Readout + Playback/Acceleration Capsule [<<] [▶/⏸] [↺] [>>] + [NOW] */}
       <div className="flex items-center justify-center gap-1.5 max-w-full shrink-0">
         <GripVertical
           className="w-3.5 h-3.5 shrink-0 opacity-45"
@@ -341,7 +354,7 @@ export function TimeControlBar({
             onClick={handleDecelerate}
             title="감속 (속도 감소 / 역방향 가속)"
             aria-label="감속"
-            className={`h-5 w-5 rounded border flex items-center justify-center transition-colors shrink-0 ${decelBtnCls}`}
+            className={`h-5 w-5 rounded border flex items-center justify-center transition-colors shrink-0 cursor-pointer ${decelBtnCls}`}
           >
             <ChevronsLeft className="w-3.5 h-3.5" />
           </button>
@@ -351,7 +364,7 @@ export function TimeControlBar({
             onClick={handleTogglePlay}
             title={observer.isPlaying ? '정지' : '재생'}
             aria-label={observer.isPlaying ? '정지' : '재생'}
-            className={`h-5 w-6 rounded border flex items-center justify-center transition-colors shrink-0 ${playBtnCls}`}
+            className={`h-5 w-6 rounded border flex items-center justify-center transition-colors shrink-0 cursor-pointer ${playBtnCls}`}
           >
             {observer.isPlaying ? (
               <Pause className="w-3 h-3 fill-current" />
@@ -362,10 +375,10 @@ export function TimeControlBar({
 
           <button
             type="button"
-            onClick={handleResetNow}
-            title="현재 시각으로 복귀 (1배속)"
-            aria-label="현재 시각"
-            className={`h-5 w-6 rounded border flex items-center justify-center transition-colors shrink-0 ${nowBtnCls}`}
+            onClick={handleResetSpeed}
+            title="배속 초기화 (x1 · 표시 시각 유지)"
+            aria-label="배속 초기화"
+            className={`h-5 w-6 rounded border flex items-center justify-center transition-colors shrink-0 cursor-pointer ${resetSpeedBtnCls}`}
           >
             <RotateCcw className="w-3 h-3" />
           </button>
@@ -375,11 +388,23 @@ export function TimeControlBar({
             onClick={handleAccelerate}
             title="가속 (속도 증가)"
             aria-label="가속"
-            className={`h-5 w-5 rounded border flex items-center justify-center transition-colors shrink-0 ${accelBtnCls}`}
+            className={`h-5 w-5 rounded border flex items-center justify-center transition-colors shrink-0 cursor-pointer ${accelBtnCls}`}
           >
             <ChevronsRight className="w-3.5 h-3.5" />
           </button>
         </div>
+
+        <button
+          type="button"
+          onClick={handleResetNow}
+          aria-pressed={isLiveNow}
+          title="현재 시각으로 이동 (실시간 NOW)"
+          aria-label="현재 시각 (NOW)"
+          className={`h-6 px-2 rounded-md border flex items-center justify-center gap-1 font-mono text-[10.5px] font-bold tracking-tight whitespace-nowrap transition-colors shrink-0 cursor-pointer ${nowBtnCls}`}
+        >
+          <Clock3 className="w-3 h-3 shrink-0" />
+          <span>NOW</span>
+        </button>
       </div>
     </div>
   );

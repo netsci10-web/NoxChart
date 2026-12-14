@@ -287,6 +287,17 @@ export function applyUiThemePresetToDom(presetId: UiThemePresetId): UiThemePrese
     el.style.setProperty('--ui-border', preset.border);
     el.style.setProperty('--ui-hud-bg', preset.hudBg);
     el.style.setProperty('--ui-input-bg', preset.inputBg);
+    const headerBg = preset.isLight
+      ? `color-mix(in srgb, ${preset.bgSurface} 82%, ${preset.border} 18%)`
+      : `color-mix(in srgb, ${preset.bgMain} 52%, ${preset.bgSurface} 48%)`;
+    const headerBorder =
+      preset.chartMode === 'red'
+        ? `color-mix(in srgb, ${preset.border} 48%, ${preset.accent} 52%)`
+        : preset.isLight
+        ? `color-mix(in srgb, ${preset.border} 68%, ${preset.textSecondary} 32%)`
+        : `color-mix(in srgb, ${preset.border} 65%, ${preset.textSecondary} 35%)`;
+    el.style.setProperty('--ui-header-bg', headerBg);
+    el.style.setProperty('--ui-header-border', headerBorder);
   }
   return preset;
 }

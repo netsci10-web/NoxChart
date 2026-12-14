@@ -1556,13 +1556,14 @@ export function getAltitudeProfile24h(
 export function bvToStarColor(
   bv: number,
   theme: ThemeMode,
-  useSpectralColors: boolean
+  useSpectralColors: boolean,
+  monoOverrideHex?: string
 ): string {
   if (theme === 'white') {
-    if (!useSpectralColors) return '#0F172A';
+    if (!useSpectralColors) return monoOverrideHex || '#0F172A';
     // Subtle print-friendly ink tints while maintaining high white-paper contrast
     if (bv < 0.0) return '#1E3A8A';
-    if (bv < 0.6) return '#0F172A';
+    if (bv < 0.6) return monoOverrideHex || '#0F172A';
     if (bv < 1.2) return '#451A03';
     return '#7C2D12';
   }
@@ -1573,7 +1574,7 @@ export function bvToStarColor(
     return '#DC2626';
   }
   if (!useSpectralColors) {
-    return '#EEF4FF';
+    return monoOverrideHex || '#EEF4FF';
   }
 
   // Continuous SkySafari-calibrated B-V spectral color interpolation

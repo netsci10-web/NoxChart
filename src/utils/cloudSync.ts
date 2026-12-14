@@ -25,7 +25,9 @@ import {
   OpticsSettings,
   SavedObservingSite,
   ThemeMode,
+  UiThemePresetId,
 } from '../types/astronomy';
+import { UserCustomThemeSnapshot } from './userCustomTheme';
 
 export type CloudSyncStatus =
   | 'idle'
@@ -39,12 +41,16 @@ export type CloudSyncStatus =
 
 export interface CloudAppPrefs {
   theme: ThemeMode;
+  uiThemePreset?: UiThemePresetId;
+  useUserCustomTheme?: boolean;
+  userCustomTheme?: UserCustomThemeSnapshot | null;
   coordSystem: CoordSystem;
   fsz?: number;
   flipH: boolean;
   flipV: boolean;
   infoWindowDockSide?: 'left' | 'right';
   sidebarsPinned?: boolean;
+  sidebarsPushChart?: boolean;
 }
 
 export interface CloudActiveSite {
@@ -164,11 +170,15 @@ export function computePayloadHashes(payload: CloudSyncPayload): SyncHashes {
     prefs: payload.root.prefs
       ? {
           theme: payload.root.prefs.theme,
+          uiThemePreset: payload.root.prefs.uiThemePreset,
+          useUserCustomTheme: payload.root.prefs.useUserCustomTheme ?? false,
+          userCustomTheme: payload.root.prefs.userCustomTheme ?? null,
           coordSystem: payload.root.prefs.coordSystem,
           flipH: payload.root.prefs.flipH,
           flipV: payload.root.prefs.flipV,
           infoWindowDockSide: payload.root.prefs.infoWindowDockSide ?? 'right',
           sidebarsPinned: payload.root.prefs.sidebarsPinned ?? false,
+          sidebarsPushChart: payload.root.prefs.sidebarsPushChart ?? false,
         }
       : undefined,
     layers: payload.root.layers,

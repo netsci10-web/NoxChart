@@ -10,6 +10,7 @@ import {
   OpticsSettings,
   SelectedItem,
   ThemeMode,
+  UiThemePresetId,
 } from '../types/astronomy';
 import {
   createProjectionParams,
@@ -35,6 +36,7 @@ import { getUiTheme } from '../utils/themeClasses';
 export interface WideFieldInsetProps {
   view: ChartViewState;
   theme: ThemeMode;
+  uiThemePreset?: UiThemePresetId;
   layers: LayerSettings;
   optics: OpticsSettings;
   observer: ObserverConfig;
@@ -96,6 +98,7 @@ function getSelectedRaDec(selected: SelectedItem | null): { ra: number; dec: num
 export const WideFieldInset: React.FC<WideFieldInsetProps> = ({
   view,
   theme,
+  uiThemePreset,
   layers,
   optics,
   observer,
@@ -229,7 +232,7 @@ export const WideFieldInset: React.FC<WideFieldInsetProps> = ({
     const h = canvasH;
     const cx = w / 2;
     const cy = h / 2;
-    const palette = getThemePalette(theme);
+    const palette = getThemePalette(theme, uiThemePreset);
     const lstDeg = getLSTDeg(observer.timestampMs, observer.lon);
 
     // Always project upright (unflipped true sky) so orientation stays clear even when eyepiece is flipped
@@ -804,6 +807,7 @@ export const WideFieldInset: React.FC<WideFieldInsetProps> = ({
     canvasH,
     view,
     theme,
+    uiThemePreset,
     layers,
     optics,
     observer.timestampMs,

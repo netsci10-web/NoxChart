@@ -23,8 +23,15 @@ import {
   SATURN_RING_RADII,
   SaturnMoonId,
 } from '../utils/saturnSystem';
+import {
+  equatorialToHorizontal,
+  getAltitudeProfile24h,
+  getLSTDeg,
+  getSunEquatorialDeg,
+} from '../utils/astronomy';
 import { checkPlanetEventObservability } from '../utils/planetEventVisibility';
 import { usePlanetPhotoDisc } from '../utils/planetTextureRenderer';
+import { getSolarSystemBodies } from '../utils/solarSystem';
 import { getUiTheme } from '../utils/themeClasses';
 import { OpticalOrientation } from './JupiterSimulatorPanel';
 import { SimulatorTargetHighlight, useEventTargetHighlight } from './SimulatorTargetHighlight';
@@ -140,6 +147,8 @@ export function SaturnSimulatorPanel({
   const bandsGradId = `${svgUid}-sat-bands-grad`;
   const limbShadeId = `${svgUid}-sat-limb-shade`;
   const backRingClipId = `${svgUid}-sat-back-ring-clip`;
+  const belowHatchId = `${svgUid}-sat-below-hatch`;
+  const altBgClipId = `${svgUid}-sat-alt-bg-clip`;
 
   const [simTimeMs, setSimTimeMs] = useState<number>(chartTimestampMs);
   const [syncWithChart, setSyncWithChart] = useState<boolean>(true);
@@ -149,6 +158,7 @@ export function SaturnSimulatorPanel({
   const [showIapetus, setShowIapetus] = useState<boolean>(false);
   const [openGuideId, setOpenGuideId] = useState<string | null>('large');
   const [isDraggingWave, setIsDraggingWave] = useState(false);
+  const [isDraggingAlt, setIsDraggingAlt] = useState(false);
   const [hoverMs, setHoverMs] = useState<number | null>(null);
   const [eventAnchorMs, setEventAnchorMs] = useState<number>(chartTimestampMs);
   const [expandedRightTab, setExpandedRightTab] = useState<'wave' | 'events'>('wave');
@@ -166,6 +176,12 @@ export function SaturnSimulatorPanel({
     startSimMs: number;
     moved: boolean;
   } | null>(null);
+  const altDragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startMs: number;
+    width: number;
+  } | null>(null);
 
   const applySimTime = useCallback(
     (nextMs: number, _recenterWave = true) => {
@@ -179,19 +195,19 @@ export function SaturnSimulatorPanel({
   );
 
   useEffect(() => {
-    if (!syncWithChart || isDraggingWave) return;
+    if (!syncWithChart || isDraggingWave || isDraggingAlt) return;
     if (Math.abs(chartTimestampMs - lastChartSyncRef.current) >= 1000) {
       lastChartSyncRef.current = chartTimestampMs;
       setSimTimeMs(chartTimestampMs);
     }
-  }, [chartTimestampMs, syncWithChart, isDraggingWave]);
+  }, [chartTimestampMs, syncWithChart, isDraggingWave, isDraggingAlt]);
 
   useEffect(() => {
-    if (isDraggingWave) return;
+    if (isDraggingWave || isDraggingAlt) return;
     if (Math.abs(simTimeMs - eventAnchorMs) >= 30 * 60000) {
       setEventAnchorMs(simTimeMs);
     }
-  }, [simTimeMs, isDraggingWave, eventAnchorMs]);
+  }, [simTimeMs, isDraggingWave, isDraggingAlt, eventAnchorMs]);
 
   const orientMeta = useMemo(
     () => ORIENTATION_OPTIONS.find((o) => o.id === orientation) ?? ORIENTATION_OPTIONS[0],
@@ -216,6 +232,113 @@ export function SaturnSimulatorPanel({
     () => computeSaturnEvents(eventAnchorMs - (totalWaveHours / 2) * 3600000, spanDays),
     [eventAnchorMs, totalWaveHours, spanDays]
   );
+
+  // Saturn J2000 equatorial coordinates (quantized to 1-hour bucket for fast 60fps scrubbing)
+  const satPosHourBucket = Math.floor(simTimeMs / 3600000);
+  const saturnCoords = useMemo(() => {
+    const tMs = satPosHourBucket * 3600000 + 1800000;
+    const sat = getSolarSystemBodies(tMs).find((b) => b.id === 'Saturn');
+    return sat ? { raDeg: sat.ra, decDeg: sat.dec } : null;
+  }, [satPosHourBucket]);
+
+  // 24-hour altitude profile centered on simTimeMs (-12h .. +12h)
+  const saturnAltProfile = useMemo(() => {
+    if (!saturnCoords) return null;
+    return getAltitudeProfile24h(
+      saturnCoords.raDeg,
+      saturnCoords.decDeg,
+      observerLatDeg,
+      observerLonDeg,
+      simTimeMs
+    );
+  }, [saturnCoords, observerLatDeg, observerLonDeg, simTimeMs]);
+
+  // Current Saturn & Sun altitude at simTimeMs
+  const currentObsState = useMemo(() => {
+    if (!saturnCoords) {
+      return { satAltDeg: 0, sunAltDeg: -18, status: 'observable' as const };
+    }
+    const lst = getLSTDeg(simTimeMs, observerLonDeg);
+    const satAltDeg = equatorialToHorizontal(
+      saturnCoords.raDeg,
+      saturnCoords.decDeg,
+      lst,
+      observerLatDeg
+    ).altDeg;
+    const sunEq = getSunEquatorialDeg(simTimeMs);
+    const sunAltDeg = equatorialToHorizontal(
+      sunEq.raDeg,
+      sunEq.decDeg,
+      lst,
+      observerLatDeg
+    ).altDeg;
+    const status: 'observable' | 'daylight' | 'below_horizon' =
+      satAltDeg <= 0 ? 'below_horizon' : sunAltDeg >= -6 ? 'daylight' : 'observable';
+    return { satAltDeg, sunAltDeg, status };
+  }, [saturnCoords, simTimeMs, observerLatDeg, observerLonDeg]);
+
+  // Altitude & daylight shading bands + horizon rise/set crossings across [0, totalWaveHours]
+  const waveVisibility = useMemo(() => {
+    type VisKind = 'observable' | 'daylight' | 'below_horizon';
+    const bands: { startOffsetHrs: number; endOffsetHrs: number; kind: VisKind }[] = [];
+    const crossings: { offsetHrs: number; kind: 'rise' | 'set'; label: string }[] = [];
+    if (!saturnCoords) return { bands, crossings };
+
+    const stepMin = spanDays === 1 ? 10 : spanDays === 3 ? 20 : 30;
+    const totalSteps = Math.round((totalWaveHours * 60) / stepMin);
+    const classify = (tMs: number): { kind: VisKind; satAltDeg: number } => {
+      const lst = getLSTDeg(tMs, observerLonDeg);
+      const satAltDeg = equatorialToHorizontal(
+        saturnCoords.raDeg,
+        saturnCoords.decDeg,
+        lst,
+        observerLatDeg
+      ).altDeg;
+      if (satAltDeg <= 0) return { kind: 'below_horizon', satAltDeg };
+      const sunEq = getSunEquatorialDeg(tMs);
+      const sunAltDeg = equatorialToHorizontal(
+        sunEq.raDeg,
+        sunEq.decDeg,
+        lst,
+        observerLatDeg
+      ).altDeg;
+      return { kind: sunAltDeg >= -6 ? 'daylight' : 'observable', satAltDeg };
+    };
+
+    let prev = classify(waveWindowStartMs);
+    let bandStartHrs = 0;
+    let currentKind: VisKind = prev.kind;
+
+    for (let i = 1; i <= totalSteps; i++) {
+      const offsetHrs = (i * stepMin) / 60;
+      const tMs = waveWindowStartMs + offsetHrs * 3600000;
+      const cur = classify(tMs);
+
+      if ((prev.satAltDeg <= 0 && cur.satAltDeg > 0) || (prev.satAltDeg > 0 && cur.satAltDeg <= 0)) {
+        const denom = cur.satAltDeg - prev.satAltDeg;
+        const frac = Math.abs(denom) > 1e-6 ? Math.max(0, Math.min(1, -prev.satAltDeg / denom)) : 0.5;
+        const crossHrs = ((i - 1 + frac) * stepMin) / 60;
+        const crossMs = waveWindowStartMs + crossHrs * 3600000;
+        crossings.push({
+          offsetHrs: crossHrs,
+          kind: cur.satAltDeg > 0 ? 'rise' : 'set',
+          label: formatLocalTime(crossMs),
+        });
+      }
+
+      if (cur.kind !== currentKind) {
+        const boundaryHrs = ((i - 0.5) * stepMin) / 60;
+        bands.push({ startOffsetHrs: bandStartHrs, endOffsetHrs: boundaryHrs, kind: currentKind });
+        bandStartHrs = boundaryHrs;
+        currentKind = cur.kind;
+      }
+
+      prev = cur;
+    }
+
+    bands.push({ startOffsetHrs: bandStartHrs, endOffsetHrs: totalWaveHours, kind: currentKind });
+    return { bands, crossings };
+  }, [saturnCoords, waveWindowStartMs, totalWaveHours, spanDays, observerLatDeg, observerLonDeg]);
 
   const isRed = theme === 'red';
   const isWhite = theme === 'white';
@@ -1133,7 +1256,7 @@ export function SaturnSimulatorPanel({
         </div>
       </div>
 
-      {/* Legend */}
+      {/* Legend + altitude status */}
       <div className="flex items-center justify-between gap-1.5 text-[9.5px] flex-wrap">
         <div className="flex items-center gap-2 flex-wrap">
           {coreWaveMoons.map((m) => (
@@ -1146,9 +1269,37 @@ export function SaturnSimulatorPanel({
             </span>
           ))}
         </div>
-        <span className={`font-mono text-[9px] ${ui.textMuted}`}>
-          {orientMeta.leftDir.split(' ')[0]} ← ♄ → {orientMeta.rightDir.split(' ')[0]}
-        </span>
+        <div className="flex items-center gap-2 font-mono text-[9px]">
+          <span
+            className={
+              currentObsState.status === 'observable'
+                ? isRed
+                  ? 'text-red-300'
+                  : isWhite
+                  ? 'text-emerald-700 font-semibold'
+                  : 'text-emerald-400'
+                : currentObsState.status === 'daylight'
+                ? isRed
+                  ? 'text-red-400/80'
+                  : isWhite
+                  ? 'text-amber-700'
+                  : 'text-sky-300/90'
+                : ui.textMuted
+            }
+            title="현재 시각 기준 토성 고도 및 관측 가능 여부"
+          >
+            고도 {currentObsState.satAltDeg >= 0 ? '+' : ''}
+            {currentObsState.satAltDeg.toFixed(0)}°
+            {currentObsState.status === 'below_horizon'
+              ? ' (지평선 아래)'
+              : currentObsState.status === 'daylight'
+              ? ' (낮)'
+              : ''}
+          </span>
+          <span className={ui.textMuted}>
+            {orientMeta.leftDir.split(' ')[0]} ← ♄ → {orientMeta.rightDir.split(' ')[0]}
+          </span>
+        </div>
       </div>
 
       <div
@@ -1173,6 +1324,24 @@ export function SaturnSimulatorPanel({
           aria-valuemax={totalWaveHours}
           aria-valuenow={Number(currentOffsetHours.toFixed(2))}
         >
+          <defs>
+            <pattern
+              id={belowHatchId}
+              width="7"
+              height="7"
+              patternUnits="userSpaceOnUse"
+              patternTransform="rotate(45)"
+            >
+              <line
+                x1="0"
+                y1="0"
+                x2="0"
+                y2="7"
+                stroke={isRed ? 'rgba(239,68,68,0.16)' : 'rgba(148,163,184,0.16)'}
+                strokeWidth="1.2"
+              />
+            </pattern>
+          </defs>
           <rect
             x={waveCx - waveRingHalfW}
             y={padT}
@@ -1278,6 +1447,124 @@ export function SaturnSimulatorPanel({
             />
           ))}
 
+          {/* Altitude & Daylight Visibility Shading Overlays */}
+          <g pointerEvents="none">
+            {waveVisibility.bands.map((band, idx) => {
+              if (band.kind === 'observable') return null;
+              const y1 = waveY(band.startOffsetHrs);
+              const y2 = waveY(band.endOffsetHrs);
+              const h = Math.max(0.5, y2 - y1);
+              if (band.kind === 'below_horizon') {
+                return (
+                  <g key={`sat-vis-band-${idx}`}>
+                    <rect
+                      x={padL}
+                      y={y1}
+                      width={plotW}
+                      height={h}
+                      fill={isRed ? 'rgba(10, 1, 1, 0.72)' : 'rgba(2, 6, 23, 0.68)'}
+                    />
+                    <rect
+                      x={padL}
+                      y={y1}
+                      width={plotW}
+                      height={h}
+                      fill={`url(#${belowHatchId})`}
+                    />
+                    {h >= 22 && (
+                      <text
+                        x={waveW - padR - 4}
+                        y={y1 + h / 2 + 2.8}
+                        textAnchor="end"
+                        fill={isRed ? 'rgba(252,165,165,0.52)' : 'rgba(148,163,184,0.55)'}
+                        fontSize={7.8}
+                        fontWeight={600}
+                        fontFamily="Pretendard, sans-serif"
+                      >
+                        지평선 아래
+                      </text>
+                    )}
+                  </g>
+                );
+              }
+              return (
+                <g key={`sat-vis-band-${idx}`}>
+                  <rect
+                    x={padL}
+                    y={y1}
+                    width={plotW}
+                    height={h}
+                    fill={isRed ? 'rgba(127, 29, 29, 0.34)' : 'rgba(56, 189, 248, 0.14)'}
+                  />
+                  <rect
+                    x={padL}
+                    y={y1}
+                    width={plotW}
+                    height={h}
+                    fill={isRed ? 'rgba(10, 1, 1, 0.35)' : 'rgba(2, 6, 23, 0.34)'}
+                  />
+                  {h >= 20 && (
+                    <text
+                      x={waveW - padR - 4}
+                      y={y1 + h / 2 + 2.8}
+                      textAnchor="end"
+                      fill={isRed ? 'rgba(254,202,202,0.55)' : 'rgba(125,211,252,0.65)'}
+                      fontSize={7.8}
+                      fontWeight={600}
+                      fontFamily="Pretendard, sans-serif"
+                    >
+                      주간 (낮)
+                    </text>
+                  )}
+                </g>
+              );
+            })}
+
+            {/* Exact 0° horizon rise/set transition lines (clean on 1d & 3d views) */}
+            {spanDays <= 3 &&
+              waveVisibility.crossings.map((c, idx) => {
+                const cy = waveY(c.offsetHrs);
+                const stroke =
+                  c.kind === 'rise'
+                    ? isRed
+                      ? 'rgba(254,202,202,0.55)'
+                      : 'rgba(52,211,153,0.55)'
+                    : isRed
+                    ? 'rgba(248,113,113,0.5)'
+                    : 'rgba(251,191,36,0.5)';
+                return (
+                  <g key={`sat-vis-cross-${idx}`}>
+                    <line
+                      x1={padL}
+                      y1={cy}
+                      x2={waveW - padR}
+                      y2={cy}
+                      stroke={stroke}
+                      strokeWidth={0.85}
+                      strokeDasharray="3 2"
+                    />
+                    {spanDays === 1 && (
+                      <text
+                        x={waveW - padR - 3}
+                        y={
+                          c.kind === 'rise'
+                            ? Math.max(padT + 8, cy - 2.5)
+                            : Math.min(padT + plotH - 2, cy + 8.5)
+                        }
+                        textAnchor="end"
+                        fill={stroke}
+                        fontSize={7.5}
+                        fontWeight={700}
+                        fontFamily="IBM Plex Mono, monospace"
+                      >
+                        {c.kind === 'rise' ? `↑${c.label}` : `↓${c.label}`}
+                      </text>
+                    )}
+                  </g>
+                );
+              })}
+          </g>
+
           {hoverMs !== null && !isDraggingWave && (() => {
             const hy = waveY((hoverMs - waveWindowStartMs) / 3600000);
             return (
@@ -1364,8 +1651,551 @@ export function SaturnSimulatorPanel({
           </text>
         </svg>
       </div>
+
+      {/* Shading Legend */}
+      <div className={`flex items-center justify-end gap-2.5 text-[8.5px] tracking-[-0.03em] ${ui.textMuted}`}>
+        <span className="inline-flex items-center gap-1">
+          <span
+            className="inline-block w-2.5 h-2 border border-current/30"
+            style={{
+              backgroundColor: isRed ? 'rgba(10, 1, 1, 0.85)' : 'rgba(2, 6, 23, 0.8)',
+              backgroundImage: isRed
+                ? 'repeating-linear-gradient(45deg, rgba(239,68,68,0.35) 0 1px, transparent 1px 3.5px)'
+                : 'repeating-linear-gradient(45deg, rgba(148,163,184,0.35) 0 1px, transparent 1px 3.5px)',
+              borderRadius: '1.5px',
+            }}
+          />
+          지평선 아래(음영)
+        </span>
+        <span className="inline-flex items-center gap-1">
+          <span
+            className="inline-block w-2.5 h-2 border border-current/30"
+            style={{
+              backgroundColor: isRed ? 'rgba(127, 29, 29, 0.45)' : 'rgba(56, 189, 248, 0.25)',
+              borderRadius: '1.5px',
+            }}
+          />
+          주간(낮)
+        </span>
+        <span className="inline-flex items-center gap-1">
+          <span
+            className="inline-block w-2.5 h-2 border border-current/30"
+            style={{
+              backgroundColor: stageBg,
+              borderRadius: '1.5px',
+            }}
+          />
+          야간 관측 가능
+        </span>
+      </div>
     </div>
   );
+
+  // 24-Hour Altitude Chart Section (shown below hourly satellite tracks in expanded view)
+  const altitude24hSection = (() => {
+    if (!saturnAltProfile) return null;
+    const altSvgW = 350;
+    const altSvgH = 108;
+    const altPlotTop = 14;
+    const altPlotBottom = 94;
+    const altPlotH = altPlotBottom - altPlotTop;
+    const offsetToX = (offsetHours: number) => ((offsetHours + 12) / 24) * altSvgW;
+    const altToY = (alt: number) => {
+      const clamped = Math.max(-10, Math.min(90, alt));
+      return altPlotTop + ((90 - clamped) / 100) * altPlotH;
+    };
+    const horizonY = altToY(0);
+    const optimalY = altToY(30);
+    const alt60Y = altToY(60);
+    const curvePoints = saturnAltProfile.points
+      .map((pt) => `${offsetToX(pt.offsetHours).toFixed(1)},${altToY(pt.altDeg).toFixed(1)}`)
+      .join(' ');
+    const nowPt = saturnAltProfile.points.find((p) => Math.abs(p.offsetHours) < 1e-6);
+    const nowX = offsetToX(0);
+    const nowY = nowPt ? altToY(nowPt.altDeg) : horizonY;
+    const maxAlt = saturnAltProfile.maxAlt;
+    const dNow = new Date(simTimeMs);
+    const centerDateTimeLabel = `${String(dNow.getMonth() + 1).padStart(2, '0')}/${String(
+      dNow.getDate()
+    ).padStart(2, '0')} ${String(dNow.getHours()).padStart(2, '0')}:${String(
+      dNow.getMinutes()
+    ).padStart(2, '0')}`;
+
+    const strokeColor = isRed ? '#EF4444' : isWhite ? '#2563EB' : '#06B6D4';
+    const riseColor = isRed ? '#FECACA' : isWhite ? '#047857' : '#34D399';
+    const setColor = isRed ? '#F87171' : isWhite ? '#B45309' : '#FBBF24';
+    const labelHaloColor = isWhite
+      ? 'rgba(255,255,255,0.92)'
+      : isRed
+      ? 'rgba(18,3,3,0.92)'
+      : 'rgba(10,16,28,0.92)';
+    const dayBarFill = isRed
+      ? 'rgba(185, 28, 28, 0.34)'
+      : isWhite
+      ? 'rgba(125, 211, 252, 0.36)'
+      : 'rgba(56, 189, 248, 0.24)';
+    const twilightBarFill = isRed
+      ? 'rgba(127, 29, 29, 0.26)'
+      : isWhite
+      ? 'rgba(148, 163, 184, 0.30)'
+      : 'rgba(99, 102, 241, 0.22)';
+    const nightBarFill = isRed
+      ? 'rgba(10, 1, 1, 0.78)'
+      : isWhite
+      ? 'rgba(15, 23, 42, 0.22)'
+      : 'rgba(2, 6, 23, 0.72)';
+    const clampLabelX = (x: number) => Math.max(24, Math.min(altSvgW - 24, x));
+
+    return (
+      <div className={`border p-2 space-y-1.5 ${surfaceCls}`} style={{ borderRadius: '6px' }}>
+        <div className="flex items-center justify-between gap-1">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className={`text-[10.5px] font-semibold whitespace-nowrap tracking-[-0.03em] ${ui.textPrimary}`}>
+              24시간 고도
+            </span>
+            <span className={`font-mono text-[9.5px] tabular-nums ${ui.accentText}`}>
+              현재 {currentObsState.satAltDeg >= 0 ? '+' : ''}
+              {currentObsState.satAltDeg.toFixed(0)}°
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => applySimTime(simTimeMs + maxAlt.offsetHours * 3600000, true)}
+            title="클릭하여 토성 최고 고도(남중) 시각으로 이동"
+            className={`font-mono text-[9.5px] tracking-[-0.04em] tabular-nums whitespace-nowrap hover:underline cursor-pointer ${ui.textMuted}`}
+          >
+            최고 {maxAlt.altDeg.toFixed(0)}° ({maxAlt.label})
+          </button>
+        </div>
+
+        {saturnAltProfile.isCircumpolar ? (
+          <div className={`text-[10px] font-medium ${ui.textSecondary}`}>
+            항상 지평선 위 (주극성)
+          </div>
+        ) : saturnAltProfile.isNeverRises ? (
+          <div className={`text-[10px] font-medium ${ui.textSecondary}`}>
+            항상 지평선 아래
+          </div>
+        ) : (
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              disabled={!saturnAltProfile.primaryRise}
+              onClick={() => {
+                if (!saturnAltProfile.primaryRise) return;
+                applySimTime(
+                  simTimeMs + saturnAltProfile.primaryRise.offsetHours * 3600000,
+                  true
+                );
+              }}
+              title={
+                saturnAltProfile.primaryRise
+                  ? `클릭하여 뜨는 시각(${saturnAltProfile.primaryRise.label})으로 이동`
+                  : undefined
+              }
+              className={`flex items-center justify-between gap-1 px-2 py-1 border text-left transition-all ${
+                saturnAltProfile.primaryRise
+                  ? 'cursor-pointer hover:brightness-110 active:scale-[0.98]'
+                  : 'cursor-default opacity-75'
+              } ${
+                isWhite
+                  ? 'bg-emerald-50 border-emerald-200 hover:bg-emerald-100/80'
+                  : isRed
+                  ? 'bg-red-950/60 border-red-800/70 hover:border-red-600/80'
+                  : 'bg-emerald-950/45 border-emerald-500/35 hover:border-emerald-400/70'
+              }`}
+              style={{ borderRadius: '4px' }}
+            >
+              <span
+                className="text-[10px] font-semibold whitespace-nowrap tracking-[-0.04em]"
+                style={{ color: riseColor }}
+              >
+                ↑ 뜨는 시간
+              </span>
+              <span
+                className={`font-mono text-[10.5px] font-bold tabular-nums whitespace-nowrap ${
+                  isWhite ? 'text-emerald-950' : isRed ? 'text-[#FEE2E2]' : 'text-white'
+                }`}
+              >
+                {saturnAltProfile.primaryRise?.label ?? '--:--'}
+              </span>
+            </button>
+            <button
+              type="button"
+              disabled={!saturnAltProfile.primarySet}
+              onClick={() => {
+                if (!saturnAltProfile.primarySet) return;
+                applySimTime(
+                  simTimeMs + saturnAltProfile.primarySet.offsetHours * 3600000,
+                  true
+                );
+              }}
+              title={
+                saturnAltProfile.primarySet
+                  ? `클릭하여 지는 시각(${saturnAltProfile.primarySet.label})으로 이동`
+                  : undefined
+              }
+              className={`flex items-center justify-between gap-1 px-2 py-1 border text-left transition-all ${
+                saturnAltProfile.primarySet
+                  ? 'cursor-pointer hover:brightness-110 active:scale-[0.98]'
+                  : 'cursor-default opacity-75'
+              } ${
+                isWhite
+                  ? 'bg-amber-50 border-amber-200 hover:bg-amber-100/80'
+                  : isRed
+                  ? 'bg-red-950/35 border-red-900/65 hover:border-red-600/80'
+                  : 'bg-amber-950/45 border-amber-500/35 hover:border-amber-400/70'
+              }`}
+              style={{ borderRadius: '4px' }}
+            >
+              <span
+                className="text-[10px] font-semibold whitespace-nowrap tracking-[-0.04em]"
+                style={{ color: setColor }}
+              >
+                ↓ 지는 시간
+              </span>
+              <span
+                className={`font-mono text-[10.5px] font-bold tabular-nums whitespace-nowrap ${
+                  isWhite ? 'text-amber-950' : isRed ? 'text-[#FECACA]' : 'text-white'
+                }`}
+              >
+                {saturnAltProfile.primarySet?.label ?? '--:--'}
+              </span>
+            </button>
+          </div>
+        )}
+
+        <svg
+          viewBox={`0 0 ${altSvgW} ${altSvgH}`}
+          className={`w-full overflow-visible select-none touch-none ${
+            isDraggingAlt ? 'cursor-grabbing' : 'cursor-ew-resize'
+          }`}
+          style={{ height: `${altSvgH}px` }}
+          onPointerDown={(e) => {
+            if (e.button !== 0) return;
+            const rect = e.currentTarget.getBoundingClientRect();
+            if (rect.width <= 0) return;
+            e.currentTarget.setPointerCapture(e.pointerId);
+            altDragRef.current = {
+              pointerId: e.pointerId,
+              startX: e.clientX,
+              startMs: simTimeMs,
+              width: rect.width,
+            };
+            setIsDraggingAlt(true);
+          }}
+          onPointerMove={(e) => {
+            const drag = altDragRef.current;
+            if (!drag || drag.pointerId !== e.pointerId) return;
+            const dx = e.clientX - drag.startX;
+            if (Math.abs(dx) < 1) return;
+            const deltaHours = -(dx / drag.width) * 24;
+            applySimTime(Math.round(drag.startMs + deltaHours * 3600000), true);
+          }}
+          onPointerUp={(e) => {
+            if (altDragRef.current?.pointerId === e.pointerId) {
+              altDragRef.current = null;
+              setIsDraggingAlt(false);
+              if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                e.currentTarget.releasePointerCapture(e.pointerId);
+              }
+            }
+          }}
+          onPointerCancel={(e) => {
+            if (altDragRef.current?.pointerId === e.pointerId) {
+              altDragRef.current = null;
+              setIsDraggingAlt(false);
+            }
+          }}
+          onDoubleClick={(e) => {
+            const rect = e.currentTarget.getBoundingClientRect();
+            if (rect.width <= 0) return;
+            const relX = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+            const offsetHours = (relX - 0.5) * 24;
+            applySimTime(Math.round(simTimeMs + offsetHours * 3600000), true);
+          }}
+        >
+          <title>좌우로 드래그해 시간 이동 · 더블클릭으로 해당 시각으로 이동</title>
+          <defs>
+            <clipPath id={altBgClipId}>
+              <rect x={0} y={altPlotTop} width={altSvgW} height={altPlotH} rx={3} ry={3} />
+            </clipPath>
+          </defs>
+
+          <g clipPath={`url(#${altBgClipId})`}>
+            {saturnAltProfile.skySegments.map((seg, idx) => {
+              const x1 = offsetToX(seg.startOffsetHours);
+              const x2 = offsetToX(seg.endOffsetHours);
+              const w = Math.max(0.5, x2 - x1);
+              const fill =
+                seg.phase === 'day'
+                  ? dayBarFill
+                  : seg.phase === 'twilight'
+                  ? twilightBarFill
+                  : nightBarFill;
+              return (
+                <rect
+                  key={`sat-sky-seg-${idx}`}
+                  x={x1}
+                  y={altPlotTop}
+                  width={w}
+                  height={altPlotH}
+                  fill={fill}
+                />
+              );
+            })}
+
+            {/* Below-horizon dark shading band */}
+            <rect
+              x={0}
+              y={horizonY}
+              width={altSvgW}
+              height={Math.max(0, altPlotBottom - horizonY)}
+              fill={isRed ? 'rgba(10, 1, 1, 0.45)' : 'rgba(2, 6, 23, 0.4)'}
+            />
+
+            {/* Gridlines (+60°, +30°, 0° horizon) */}
+            <line
+              x1={0}
+              y1={alt60Y}
+              x2={altSvgW}
+              y2={alt60Y}
+              stroke="currentColor"
+              strokeOpacity={0.14}
+              strokeDasharray="2 3"
+            />
+            <line
+              x1={0}
+              y1={optimalY}
+              x2={altSvgW}
+              y2={optimalY}
+              stroke="currentColor"
+              strokeOpacity={0.24}
+              strokeDasharray="3 3"
+            />
+            <line
+              x1={0}
+              y1={horizonY}
+              x2={altSvgW}
+              y2={horizonY}
+              stroke="currentColor"
+              strokeOpacity={0.5}
+              strokeWidth={0.9}
+            />
+
+            {/* Altitude Curve */}
+            <polyline
+              fill="none"
+              stroke={strokeColor}
+              strokeWidth={1.75}
+              strokeLinejoin="round"
+              strokeLinecap="round"
+              points={curvePoints}
+            />
+          </g>
+
+          {/* Border */}
+          <rect
+            x={0.4}
+            y={altPlotTop + 0.4}
+            width={altSvgW - 0.8}
+            height={altPlotH - 0.8}
+            rx={3}
+            ry={3}
+            fill="none"
+            stroke="currentColor"
+            strokeOpacity={0.32}
+            strokeWidth={0.8}
+          />
+
+          {/* Center Current Time Playhead */}
+          <line
+            x1={nowX}
+            y1={altPlotTop - 1}
+            x2={nowX}
+            y2={altPlotBottom}
+            stroke={strokeColor}
+            strokeOpacity={0.85}
+            strokeWidth={1.15}
+            strokeDasharray="2.5 2"
+          />
+          <g>
+            <rect
+              x={nowX - 36}
+              y={0.5}
+              width={72}
+              height={12}
+              rx={3}
+              fill={isWhite ? '#EFF6FF' : isRed ? '#2A0505' : '#0C1A2E'}
+              stroke={strokeColor}
+              strokeWidth={0.8}
+            />
+            <text
+              x={nowX}
+              y={9.2}
+              textAnchor="middle"
+              fontSize={8.4}
+              fontWeight={700}
+              fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+              fill={strokeColor}
+            >
+              {centerDateTimeLabel}
+            </text>
+          </g>
+
+          {/* Scale Ticks */}
+          <g pointerEvents="none">
+            {[
+              { label: '60°', y: alt60Y, strong: false },
+              { label: '30°', y: optimalY, strong: false },
+              { label: '0°', y: horizonY, strong: true },
+            ].map((tick) => (
+              <text
+                key={`sat-alt-tick-${tick.label}`}
+                x={nowX}
+                y={tick.y + 2.7}
+                textAnchor="middle"
+                fontSize={7.8}
+                fontWeight={tick.strong ? 700 : 600}
+                fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                fill={
+                  tick.strong
+                    ? isWhite
+                      ? '#0F172A'
+                      : isRed
+                      ? '#FEE2E2'
+                      : '#F8FAFC'
+                    : isWhite
+                    ? '#334155'
+                    : isRed
+                    ? '#FCA5A5'
+                    : '#CBD5E1'
+                }
+                stroke={labelHaloColor}
+                strokeWidth={3}
+                strokeLinejoin="round"
+                paintOrder="stroke"
+              >
+                {tick.label}
+              </text>
+            ))}
+          </g>
+
+          {/* Rise & Set Markers */}
+          {saturnAltProfile.rises.map((crossing, idx) => {
+            const cx = offsetToX(crossing.offsetHours);
+            const isPrimary = saturnAltProfile.primaryRise === crossing;
+            return (
+              <g key={`sat-rise-${idx}`}>
+                <circle
+                  cx={cx}
+                  cy={horizonY}
+                  r={3}
+                  fill={riseColor}
+                  stroke={labelHaloColor}
+                  strokeWidth={1.1}
+                />
+                {isPrimary && (
+                  <text
+                    x={clampLabelX(cx)}
+                    y={horizonY - 8}
+                    textAnchor="middle"
+                    fontSize={9.2}
+                    fontWeight={700}
+                    fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                    fill={riseColor}
+                    stroke={labelHaloColor}
+                    strokeWidth={3}
+                    strokeLinejoin="round"
+                    paintOrder="stroke"
+                  >
+                    ↑{crossing.label}
+                  </text>
+                )}
+              </g>
+            );
+          })}
+          {saturnAltProfile.sets.map((crossing, idx) => {
+            const cx = offsetToX(crossing.offsetHours);
+            const isPrimary = saturnAltProfile.primarySet === crossing;
+            const primaryRiseX = saturnAltProfile.primaryRise
+              ? offsetToX(saturnAltProfile.primaryRise.offsetHours)
+              : null;
+            const setLabelY =
+              primaryRiseX !== null && Math.abs(cx - primaryRiseX) < 40
+                ? horizonY - 20
+                : horizonY - 8;
+            return (
+              <g key={`sat-set-${idx}`}>
+                <circle
+                  cx={cx}
+                  cy={horizonY}
+                  r={3}
+                  fill={setColor}
+                  stroke={labelHaloColor}
+                  strokeWidth={1.1}
+                />
+                {isPrimary && (
+                  <text
+                    x={clampLabelX(cx)}
+                    y={setLabelY}
+                    textAnchor="middle"
+                    fontSize={9.2}
+                    fontWeight={700}
+                    fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                    fill={setColor}
+                    stroke={labelHaloColor}
+                    strokeWidth={3}
+                    strokeLinejoin="round"
+                    paintOrder="stroke"
+                  >
+                    ↓{crossing.label}
+                  </text>
+                )}
+              </g>
+            );
+          })}
+          <circle
+            cx={nowX}
+            cy={nowY}
+            r={3.2}
+            fill={strokeColor}
+            stroke={labelHaloColor}
+            strokeWidth={1}
+          />
+        </svg>
+
+        <div className={`flex justify-between text-[9px] font-mono tracking-[-0.04em] tabular-nums ${ui.textMuted}`}>
+          <span>-12h</span>
+          <span>-10°~90° · 드래그·더블클릭 시간 이동</span>
+          <span>+12h</span>
+        </div>
+        <div className={`flex items-center justify-end gap-2.5 text-[8.5px] tracking-[-0.03em] ${ui.textMuted}`}>
+          <span className="inline-flex items-center gap-1">
+            <span
+              className="inline-block w-2.5 h-2 border border-current/30"
+              style={{ backgroundColor: dayBarFill, borderRadius: '1.5px' }}
+            />
+            낮
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <span
+              className="inline-block w-2.5 h-2 border border-current/30"
+              style={{ backgroundColor: twilightBarFill, borderRadius: '1.5px' }}
+            />
+            박명
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <span
+              className="inline-block w-2.5 h-2 border border-current/30"
+              style={{ backgroundColor: nightBarFill, borderRadius: '1.5px' }}
+            />
+            밤
+          </span>
+        </div>
+      </div>
+    );
+  })();
 
   const eventsSection = (
     <div className={expanded ? 'space-y-1.5' : `border p-2 space-y-1.5 ${surfaceCls}`} style={expanded ? undefined : { borderRadius: '6px' }}>
@@ -1523,37 +2353,40 @@ export function SaturnSimulatorPanel({
             {guideSection}
           </div>
 
-          {/* Right: Tabbed Wave Trajectory & Major Events Panel */}
-          <div className={`border p-2 space-y-2 ${surfaceCls}`} style={{ borderRadius: '6px' }}>
-            <div
-              className="grid grid-cols-2 gap-1 p-0.5 rounded-md border bg-[var(--ui-bg-main)] border-[var(--ui-border)]"
-              role="tablist"
-              aria-label="토성 위성 궤적 및 주요 이벤트 탭"
-            >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={expandedRightTab === 'wave'}
-                onClick={() => setExpandedRightTab('wave')}
-                className={`py-1 px-2 rounded text-[10.5px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                  expandedRightTab === 'wave' ? ui.buttonActive : ui.textSecondary
-                }`}
+          {/* Right: Tabbed Wave Trajectory & Major Events Panel + 24h Altitude */}
+          <div className="space-y-2.5 min-w-0">
+            <div className={`border p-2 space-y-2 ${surfaceCls}`} style={{ borderRadius: '6px' }}>
+              <div
+                className="grid grid-cols-2 gap-1 p-0.5 rounded-md border bg-[var(--ui-bg-main)] border-[var(--ui-border)]"
+                role="tablist"
+                aria-label="토성 위성 궤적 및 주요 이벤트 탭"
               >
-                시간대별 위성 궤적
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={expandedRightTab === 'events'}
-                onClick={() => setExpandedRightTab('events')}
-                className={`py-1 px-2 rounded text-[10.5px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                  expandedRightTab === 'events' ? ui.buttonActive : ui.textSecondary
-                }`}
-              >
-                주요 이벤트 ({saturnEvents.length})
-              </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={expandedRightTab === 'wave'}
+                  onClick={() => setExpandedRightTab('wave')}
+                  className={`py-1 px-2 rounded text-[10.5px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                    expandedRightTab === 'wave' ? ui.buttonActive : ui.textSecondary
+                  }`}
+                >
+                  시간대별 위성 궤적
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={expandedRightTab === 'events'}
+                  onClick={() => setExpandedRightTab('events')}
+                  className={`py-1 px-2 rounded text-[10.5px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                    expandedRightTab === 'events' ? ui.buttonActive : ui.textSecondary
+                  }`}
+                >
+                  주요 이벤트 ({saturnEvents.length})
+                </button>
+              </div>
+              {expandedRightTab === 'wave' ? waveSection : eventsSection}
             </div>
-            {expandedRightTab === 'wave' ? waveSection : eventsSection}
+            {altitude24hSection}
           </div>
         </div>
       </div>

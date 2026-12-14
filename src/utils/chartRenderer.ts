@@ -3,6 +3,7 @@ import {
   GAIA_LIVE_MAX_FSZ,
   getVisibleUltraTileKeys,
 } from '../data/catalogLoader';
+import { enrichKnownNgcIcDso, isKnownNgcIcId } from '../data/knownNgcIc';
 import { getFieldStarsInBounds } from './fieldStars';
 import {
   buildLocalStarObject,
@@ -48,7 +49,9 @@ import {
   StarHopGuide,
   StarHopRenderContext,
   ThemeMode,
+  UiThemePresetId,
 } from '../types/astronomy';
+import { getDefaultPresetForThemeMode, getUiThemePreset } from './themeClasses';
 import { computeJupiterSystem, GalileanMoonState } from './jupiterSatellites';
 import { computeSaturnSystem, SaturnMoonState } from './saturnSystem';
 import { drawStarHopOverlay } from './starHopping';
@@ -153,16 +156,25 @@ export interface ThemePalette {
   darkNebulaStroke: string;
   gridEq: string;
   gridEqText: string;
+  gridEqHex: string;
   gridAltAz: string;
   gridAltAzText: string;
+  gridAltAzHex: string;
   horizonStroke: string;
   horizonText: string;
   eclipticStroke: string;
   lunarOrbitStroke: string;
   constellationLine: string;
+  constellationLineHex: string;
   constellationBoundary: string;
   constellationName: string;
+  constellationNameHex: string;
+  starOutline: string;
+  starMonoColor: string;
+  starMonoRgb: [number, number, number];
+  solarSystemLabel: string;
   dsoColor: Record<string, string>;
+  dsoPrimaryHex: string;
   dsoLabel: string;
   starLabel: string;
   doubleStarStroke: string;
@@ -176,65 +188,20 @@ export interface ThemePalette {
 }
 
 /**
- * Independent 3-Mode Color Palettes (Dark Obsidian / White Print Atlas / Red Night Scotopic).
+ * Curated chart color palettes synchronized to all 9 UI theme presets
+ * (Dark / White Print / Red Night), so stars, constellations, labels, DSOs, and grids
+ * automatically harmonize with the active theme.
  */
-export function getThemePalette(theme: ThemeMode): ThemePalette {
-  if (theme === 'white') {
-    return {
-      bg: '#F1F5F9',
-      skyCircleBg: '#FFFFFF',
-      starHaloStroke: '#FFFFFF',
-      belowHorizonFill: 'rgba(15, 23, 42, 0.065)',
-      minAltStroke: 'rgba(37, 99, 235, 0.72)',
-      minAltText: '#1D4ED8',
-      milkyWayFill: 'rgba(100, 116, 139, 0.11)',
-      nebulaContourFill: [
-        'rgba(5, 150, 105, 0.055)',
-        'rgba(5, 150, 105, 0.11)',
-        'rgba(4, 120, 87, 0.19)',
-      ],
-      nebulaContourStroke: [
-        'rgba(4, 120, 87, 0.36)',
-        'rgba(4, 120, 87, 0.56)',
-        'rgba(6, 95, 70, 0.78)',
-      ],
-      darkNebulaFill: 'rgba(51, 65, 85, 0.11)',
-      darkNebulaStroke: 'rgba(51, 65, 85, 0.62)',
-      gridEq: 'rgba(15, 23, 42, 0.14)',
-      gridEqText: 'rgba(15, 23, 42, 0.85)',
-      gridAltAz: 'rgba(37, 99, 235, 0.17)',
-      gridAltAzText: 'rgba(29, 78, 216, 0.88)',
-      horizonStroke: '#DC2626',
-      horizonText: '#B91C1C',
-      eclipticStroke: 'rgba(180, 83, 9, 0.85)',
-      lunarOrbitStroke: 'rgba(71, 85, 105, 0.82)',
-      constellationLine: 'rgb(30, 58, 138)',
-      constellationBoundary: 'rgb(71, 85, 105)',
-      constellationName: 'rgb(15, 23, 42)',
-      dsoColor: {
-        GX: '#B91C1C',
-        OC: '#B45309',
-        GC: '#9A3412',
-        DN: '#047857',
-        DARK: '#475569',
-        PN: '#0F766E',
-        SNR: '#6D28D9',
-        AST: '#475569',
-      },
-      dsoLabel: '#020617',
-      starLabel: '#0F172A',
-      doubleStarStroke: '#B45309',
-      multipleStarStroke: '#1D4ED8',
-      doubleStarLabel: '#92400E',
-      reticleTelrad: '#DC2626',
-      reticleEyepiece: '#2563EB',
-      reticleSensor: '#059669',
-      starHop: '#D97706',
-      selectionRing: '#2563EB',
-    };
-  }
+export function getThemePalette(
+  theme: ThemeMode,
+  uiThemePreset?: UiThemePresetId
+): ThemePalette {
+  const effectivePreset: UiThemePresetId =
+    uiThemePreset && getUiThemePreset(uiThemePreset).chartMode === theme
+      ? uiThemePreset
+      : getDefaultPresetForThemeMode(theme);
 
-  if (theme === 'red') {
+  if (theme === 'red' || effectivePreset === 'red-night') {
     return {
       bg: '#040000',
       skyCircleBg: '#080101',
@@ -257,15 +224,23 @@ export function getThemePalette(theme: ThemeMode): ThemePalette {
       darkNebulaStroke: 'rgba(185, 28, 28, 0.55)',
       gridEq: 'rgba(220, 38, 38, 0.16)',
       gridEqText: 'rgba(255, 107, 107, 0.85)',
+      gridEqHex: '#DC2626',
       gridAltAz: 'rgba(239, 68, 68, 0.22)',
       gridAltAzText: 'rgba(255, 138, 138, 0.88)',
+      gridAltAzHex: '#EF4444',
       horizonStroke: 'rgba(239, 68, 68, 0.72)',
       horizonText: '#F87171',
       eclipticStroke: 'rgba(248, 113, 113, 0.78)',
       lunarOrbitStroke: 'rgba(220, 38, 38, 0.72)',
       constellationLine: 'rgb(220, 38, 38)',
+      constellationLineHex: '#DC2626',
       constellationBoundary: 'rgb(185, 28, 28)',
       constellationName: 'rgb(255, 107, 107)',
+      constellationNameHex: '#FF6B6B',
+      starOutline: '#F87171',
+      starMonoColor: '#EF4444',
+      starMonoRgb: [248, 96, 86],
+      solarSystemLabel: '#FCA5A5',
       dsoColor: {
         GX: '#EF4444',
         OC: '#DC2626',
@@ -276,6 +251,7 @@ export function getThemePalette(theme: ThemeMode): ThemePalette {
         SNR: '#DC2626',
         AST: '#B91C1C',
       },
+      dsoPrimaryHex: '#EF4444',
       dsoLabel: '#FF7070',
       starLabel: '#FF5A5A',
       doubleStarStroke: '#EF4444',
@@ -289,15 +265,183 @@ export function getThemePalette(theme: ThemeMode): ThemePalette {
     };
   }
 
-  // Dark Mode (SkySafari Deep Space Obsidian)
-  return {
-    bg: '#010204',
-    skyCircleBg: '#020306',
-    starHaloStroke: '#020306',
-    belowHorizonFill: 'rgba(2, 6, 18, 0.58)',
-    minAltStroke: 'rgba(34, 211, 238, 0.72)',
-    minAltText: '#22D3EE',
-    milkyWayFill: 'rgba(148, 179, 224, 0.085)',
+  if (theme === 'white') {
+    const baseWhite: ThemePalette = {
+      bg: '#ECE8DF',
+      skyCircleBg: '#FAF8F4',
+      starHaloStroke: '#FAF8F4',
+      belowHorizonFill: 'rgba(15, 23, 42, 0.065)',
+      minAltStroke: 'rgba(30, 58, 138, 0.72)',
+      minAltText: '#1E3A8A',
+      milkyWayFill: 'rgba(100, 116, 139, 0.11)',
+      nebulaContourFill: [
+        'rgba(5, 150, 105, 0.055)',
+        'rgba(5, 150, 105, 0.11)',
+        'rgba(4, 120, 87, 0.19)',
+      ],
+      nebulaContourStroke: [
+        'rgba(4, 120, 87, 0.36)',
+        'rgba(4, 120, 87, 0.56)',
+        'rgba(6, 95, 70, 0.78)',
+      ],
+      darkNebulaFill: 'rgba(51, 65, 85, 0.11)',
+      darkNebulaStroke: 'rgba(51, 65, 85, 0.62)',
+      gridEq: 'rgba(30, 41, 59, 0.14)',
+      gridEqText: 'rgba(30, 41, 59, 0.85)',
+      gridEqHex: '#475569',
+      gridAltAz: 'rgba(30, 58, 138, 0.17)',
+      gridAltAzText: 'rgba(30, 58, 138, 0.88)',
+      gridAltAzHex: '#1E3A8A',
+      horizonStroke: '#B91C1C',
+      horizonText: '#991B1B',
+      eclipticStroke: 'rgba(180, 83, 9, 0.85)',
+      lunarOrbitStroke: 'rgba(71, 85, 105, 0.82)',
+      constellationLine: 'rgb(30, 58, 138)',
+      constellationLineHex: '#1E3A8A',
+      constellationBoundary: 'rgb(71, 85, 105)',
+      constellationName: 'rgb(30, 41, 59)',
+      constellationNameHex: '#1E293B',
+      starOutline: '#1E3A8A',
+      starMonoColor: '#1E293B',
+      starMonoRgb: [30, 41, 59],
+      solarSystemLabel: '#1E3A8A',
+      dsoColor: {
+        GX: '#B91C1C',
+        OC: '#B45309',
+        GC: '#9A3412',
+        DN: '#047857',
+        DARK: '#475569',
+        PN: '#0F766E',
+        SNR: '#6D28D9',
+        AST: '#475569',
+      },
+      dsoPrimaryHex: '#1E3A8A',
+      dsoLabel: '#0F172A',
+      starLabel: '#1E293B',
+      doubleStarStroke: '#B45309',
+      multipleStarStroke: '#1D4ED8',
+      doubleStarLabel: '#92400E',
+      reticleTelrad: '#DC2626',
+      reticleEyepiece: '#1E3A8A',
+      reticleSensor: '#059669',
+      starHop: '#1E3A8A',
+      selectionRing: '#1E3A8A',
+    };
+
+    if (effectivePreset === 'antique-parchment') {
+      return {
+        ...baseWhite,
+        bg: '#E9DFCE',
+        skyCircleBg: '#F7F1E4',
+        starHaloStroke: '#F7F1E4',
+        belowHorizonFill: 'rgba(68, 64, 60, 0.08)',
+        minAltStroke: 'rgba(154, 52, 18, 0.72)',
+        minAltText: '#9A3412',
+        milkyWayFill: 'rgba(120, 113, 108, 0.13)',
+        gridEq: 'rgba(68, 64, 60, 0.15)',
+        gridEqText: 'rgba(68, 64, 60, 0.86)',
+        gridEqHex: '#78716C',
+        gridAltAz: 'rgba(154, 52, 18, 0.17)',
+        gridAltAzText: 'rgba(124, 45, 18, 0.88)',
+        gridAltAzHex: '#9A3412',
+        horizonStroke: '#9A3412',
+        horizonText: '#7C2D12',
+        eclipticStroke: 'rgba(180, 83, 9, 0.86)',
+        lunarOrbitStroke: 'rgba(120, 113, 108, 0.82)',
+        constellationLine: 'rgb(154, 52, 18)',
+        constellationLineHex: '#9A3412',
+        constellationBoundary: 'rgb(120, 113, 108)',
+        constellationName: 'rgb(69, 26, 3)',
+        constellationNameHex: '#451A03',
+        starOutline: '#9A3412',
+        starMonoColor: '#292524',
+        starMonoRgb: [41, 37, 36],
+        solarSystemLabel: '#7C2D12',
+        dsoColor: {
+          GX: '#9A3412',
+          OC: '#B45309',
+          GC: '#7C2D12',
+          DN: '#115E59',
+          DARK: '#57534E',
+          PN: '#0F766E',
+          SNR: '#7E22CE',
+          AST: '#57534E',
+        },
+        dsoPrimaryHex: '#9A3412',
+        dsoLabel: '#292524',
+        starLabel: '#292524',
+        doubleStarStroke: '#B45309',
+        multipleStarStroke: '#9A3412',
+        doubleStarLabel: '#7C2D12',
+        reticleEyepiece: '#9A3412',
+        starHop: '#B45309',
+        selectionRing: '#9A3412',
+      };
+    }
+
+    if (effectivePreset === 'frost-blue') {
+      return {
+        ...baseWhite,
+        bg: '#DFE8F2',
+        skyCircleBg: '#F3F8FD',
+        starHaloStroke: '#F3F8FD',
+        belowHorizonFill: 'rgba(14, 116, 144, 0.065)',
+        minAltStroke: 'rgba(2, 132, 199, 0.72)',
+        minAltText: '#0369A1',
+        milkyWayFill: 'rgba(56, 189, 248, 0.11)',
+        gridEq: 'rgba(15, 23, 42, 0.14)',
+        gridEqText: 'rgba(15, 23, 42, 0.85)',
+        gridEqHex: '#64748B',
+        gridAltAz: 'rgba(2, 132, 199, 0.19)',
+        gridAltAzText: 'rgba(3, 105, 161, 0.88)',
+        gridAltAzHex: '#0284C7',
+        horizonStroke: '#0369A1',
+        horizonText: '#075985',
+        eclipticStroke: 'rgba(3, 105, 161, 0.82)',
+        lunarOrbitStroke: 'rgba(71, 85, 105, 0.80)',
+        constellationLine: 'rgb(2, 132, 199)',
+        constellationLineHex: '#0284C7',
+        constellationBoundary: 'rgb(100, 116, 139)',
+        constellationName: 'rgb(12, 74, 110)',
+        constellationNameHex: '#0C4A6E',
+        starOutline: '#0369A1',
+        starMonoColor: '#0F172A',
+        starMonoRgb: [15, 23, 42],
+        solarSystemLabel: '#0369A1',
+        dsoColor: {
+          GX: '#0369A1',
+          OC: '#0284C7',
+          GC: '#1D4ED8',
+          DN: '#0F766E',
+          DARK: '#475569',
+          PN: '#0891B2',
+          SNR: '#4F46E5',
+          AST: '#475569',
+        },
+        dsoPrimaryHex: '#0284C7',
+        dsoLabel: '#0F172A',
+        starLabel: '#0F172A',
+        doubleStarStroke: '#0284C7',
+        multipleStarStroke: '#0369A1',
+        doubleStarLabel: '#075985',
+        reticleEyepiece: '#0284C7',
+        starHop: '#0284C7',
+        selectionRing: '#0284C7',
+      };
+    }
+
+    return baseWhite;
+  }
+
+  // Dark Modes (5 Curated Presets: Pure Carbon, Deep Navy, Midnight Amber, Obsidian Emerald, Cosmic Violet)
+  const baseDark: ThemePalette = {
+    bg: '#020204',
+    skyCircleBg: '#040507',
+    starHaloStroke: '#040507',
+    belowHorizonFill: 'rgba(12, 13, 18, 0.58)',
+    minAltStroke: 'rgba(228, 228, 231, 0.68)',
+    minAltText: '#E4E4E7',
+    milkyWayFill: 'rgba(161, 161, 170, 0.085)',
     nebulaContourFill: [
       'rgba(16, 185, 129, 0.065)',
       'rgba(20, 184, 166, 0.12)',
@@ -309,39 +453,254 @@ export function getThemePalette(theme: ThemeMode): ThemePalette {
       'rgba(110, 231, 183, 0.72)',
     ],
     darkNebulaFill: 'rgba(3, 5, 10, 0.52)',
-    darkNebulaStroke: 'rgba(148, 163, 184, 0.46)',
-    gridEq: 'rgba(148, 163, 184, 0.14)',
-    gridEqText: 'rgba(203, 213, 225, 0.86)',
-    gridAltAz: 'rgba(6, 182, 212, 0.16)',
-    gridAltAzText: 'rgba(103, 232, 249, 0.88)',
-    horizonStroke: 'rgba(245, 158, 11, 0.65)',
-    horizonText: '#F59E0B',
-    eclipticStroke: 'rgba(251, 191, 36, 0.78)',
-    lunarOrbitStroke: 'rgba(226, 232, 240, 0.82)',
-    constellationLine: 'rgb(100, 149, 237)',
-    constellationBoundary: 'rgb(148, 163, 184)',
-    constellationName: 'rgb(226, 232, 240)',
+    darkNebulaStroke: 'rgba(161, 161, 170, 0.46)',
+    gridEq: 'rgba(161, 161, 170, 0.14)',
+    gridEqText: 'rgba(212, 212, 216, 0.86)',
+    gridEqHex: '#A1A1AA',
+    gridAltAz: 'rgba(228, 228, 231, 0.16)',
+    gridAltAzText: 'rgba(228, 228, 231, 0.88)',
+    gridAltAzHex: '#D4D4D8',
+    horizonStroke: 'rgba(212, 212, 216, 0.62)',
+    horizonText: '#E4E4E7',
+    eclipticStroke: 'rgba(228, 228, 231, 0.72)',
+    lunarOrbitStroke: 'rgba(161, 161, 170, 0.78)',
+    constellationLine: 'rgb(161, 161, 170)',
+    constellationLineHex: '#A1A1AA',
+    constellationBoundary: 'rgb(113, 113, 122)',
+    constellationName: 'rgb(228, 228, 231)',
+    constellationNameHex: '#E4E4E7',
+    starOutline: '#E4E4E7',
+    starMonoColor: '#F4F4F5',
+    starMonoRgb: [244, 244, 246],
+    solarSystemLabel: '#E4E4E7',
     dsoColor: {
       GX: '#FB7185',
       OC: '#FBBF24',
       GC: '#F59E0B',
       DN: '#34D399',
-      DARK: '#94A3B8',
-      PN: '#22D3EE',
-      SNR: '#A78BFA',
-      AST: '#94A3B8',
+      DARK: '#A1A1AA',
+      PN: '#38BDF8',
+      SNR: '#C084FC',
+      AST: '#A1A1AA',
     },
-    dsoLabel: '#FFFFFF',
-    starLabel: '#F8FAFC',
-    doubleStarStroke: '#FCD34D',
-    multipleStarStroke: '#38BDF8',
-    doubleStarLabel: '#FDE68A',
+    dsoPrimaryHex: '#E4E4E7',
+    dsoLabel: '#FAFAFA',
+    starLabel: '#F4F4F5',
+    doubleStarStroke: '#D4D4D8',
+    multipleStarStroke: '#A1A1AA',
+    doubleStarLabel: '#E4E4E7',
     reticleTelrad: '#EF4444',
-    reticleEyepiece: '#06B6D4',
+    reticleEyepiece: '#E4E4E7',
     reticleSensor: '#10B981',
-    starHop: '#F59E0B',
-    selectionRing: '#06B6D4',
+    starHop: '#E4E4E7',
+    selectionRing: '#E4E4E7',
   };
+
+  if (effectivePreset === 'deep-navy') {
+    return {
+      ...baseDark,
+      bg: '#020714',
+      skyCircleBg: '#040C1F',
+      starHaloStroke: '#040C1F',
+      belowHorizonFill: 'rgba(2, 10, 28, 0.60)',
+      minAltStroke: 'rgba(56, 189, 248, 0.72)',
+      minAltText: '#38BDF8',
+      milkyWayFill: 'rgba(148, 179, 224, 0.09)',
+      gridEq: 'rgba(148, 163, 184, 0.15)',
+      gridEqText: 'rgba(203, 213, 225, 0.86)',
+      gridEqHex: '#94A3B8',
+      gridAltAz: 'rgba(56, 189, 248, 0.18)',
+      gridAltAzText: 'rgba(125, 211, 252, 0.90)',
+      gridAltAzHex: '#38BDF8',
+      horizonStroke: 'rgba(56, 189, 248, 0.65)',
+      horizonText: '#7DD3FC',
+      eclipticStroke: 'rgba(251, 191, 36, 0.78)',
+      lunarOrbitStroke: 'rgba(186, 230, 253, 0.80)',
+      constellationLine: 'rgb(96, 165, 250)',
+      constellationLineHex: '#60A5FA',
+      constellationBoundary: 'rgb(100, 116, 139)',
+      constellationName: 'rgb(186, 230, 253)',
+      constellationNameHex: '#BAE6FD',
+      starOutline: '#38BDF8',
+      starMonoColor: '#E0F2FE',
+      starMonoRgb: [216, 238, 255],
+      solarSystemLabel: '#7DD3FC',
+      dsoColor: {
+        GX: '#FB7185',
+        OC: '#FBBF24',
+        GC: '#F59E0B',
+        DN: '#34D399',
+        DARK: '#94A3B8',
+        PN: '#22D3EE',
+        SNR: '#A78BFA',
+        AST: '#94A3B8',
+      },
+      dsoPrimaryHex: '#38BDF8',
+      dsoLabel: '#E0F2FE',
+      starLabel: '#E0F2FE',
+      doubleStarStroke: '#FCD34D',
+      multipleStarStroke: '#38BDF8',
+      doubleStarLabel: '#BAE6FD',
+      reticleEyepiece: '#38BDF8',
+      starHop: '#38BDF8',
+      selectionRing: '#38BDF8',
+    };
+  }
+
+  if (effectivePreset === 'midnight-amber') {
+    return {
+      ...baseDark,
+      bg: '#07070A',
+      skyCircleBg: '#0C0D12',
+      starHaloStroke: '#0C0D12',
+      belowHorizonFill: 'rgba(18, 14, 8, 0.60)',
+      minAltStroke: 'rgba(245, 158, 11, 0.72)',
+      minAltText: '#FBBF24',
+      milkyWayFill: 'rgba(217, 179, 120, 0.085)',
+      gridEq: 'rgba(156, 163, 175, 0.14)',
+      gridEqText: 'rgba(209, 213, 219, 0.85)',
+      gridEqHex: '#9CA3AF',
+      gridAltAz: 'rgba(245, 158, 11, 0.18)',
+      gridAltAzText: 'rgba(251, 191, 36, 0.88)',
+      gridAltAzHex: '#F59E0B',
+      horizonStroke: 'rgba(245, 158, 11, 0.72)',
+      horizonText: '#FBBF24',
+      eclipticStroke: 'rgba(251, 191, 36, 0.82)',
+      lunarOrbitStroke: 'rgba(229, 231, 235, 0.76)',
+      constellationLine: 'rgb(245, 158, 11)',
+      constellationLineHex: '#F59E0B',
+      constellationBoundary: 'rgb(180, 83, 9)',
+      constellationName: 'rgb(253, 230, 138)',
+      constellationNameHex: '#FDE68A',
+      starOutline: '#FBBF24',
+      starMonoColor: '#FEF3C7',
+      starMonoRgb: [255, 240, 202],
+      solarSystemLabel: '#FCD34D',
+      dsoColor: {
+        GX: '#FB7185',
+        OC: '#FBBF24',
+        GC: '#F59E0B',
+        DN: '#34D399',
+        DARK: '#9CA3AF',
+        PN: '#FDBA74',
+        SNR: '#F97316',
+        AST: '#D1D5DB',
+      },
+      dsoPrimaryHex: '#F59E0B',
+      dsoLabel: '#FEF3C7',
+      starLabel: '#FEF3C7',
+      doubleStarStroke: '#F59E0B',
+      multipleStarStroke: '#FDE68A',
+      doubleStarLabel: '#FDE68A',
+      reticleEyepiece: '#F59E0B',
+      starHop: '#FBBF24',
+      selectionRing: '#F59E0B',
+    };
+  }
+
+  if (effectivePreset === 'obsidian-emerald') {
+    return {
+      ...baseDark,
+      bg: '#020A08',
+      skyCircleBg: '#04110E',
+      starHaloStroke: '#04110E',
+      belowHorizonFill: 'rgba(4, 24, 18, 0.58)',
+      minAltStroke: 'rgba(16, 185, 129, 0.72)',
+      minAltText: '#34D399',
+      milkyWayFill: 'rgba(110, 231, 183, 0.08)',
+      gridEq: 'rgba(110, 231, 183, 0.13)',
+      gridEqText: 'rgba(167, 243, 208, 0.84)',
+      gridEqHex: '#6EE7B7',
+      gridAltAz: 'rgba(16, 185, 129, 0.19)',
+      gridAltAzText: 'rgba(52, 211, 153, 0.90)',
+      gridAltAzHex: '#10B981',
+      horizonStroke: 'rgba(16, 185, 129, 0.70)',
+      horizonText: '#34D399',
+      eclipticStroke: 'rgba(110, 231, 183, 0.76)',
+      lunarOrbitStroke: 'rgba(167, 243, 208, 0.76)',
+      constellationLine: 'rgb(16, 185, 129)',
+      constellationLineHex: '#10B981',
+      constellationBoundary: 'rgb(5, 150, 105)',
+      constellationName: 'rgb(167, 243, 208)',
+      constellationNameHex: '#A7F3D0',
+      starOutline: '#34D399',
+      starMonoColor: '#D1FAE5',
+      starMonoRgb: [214, 252, 236],
+      solarSystemLabel: '#6EE7B7',
+      dsoColor: {
+        GX: '#FB7185',
+        OC: '#FBBF24',
+        GC: '#34D399',
+        DN: '#10B981',
+        DARK: '#6EE7B7',
+        PN: '#2DD4BF',
+        SNR: '#38BDF8',
+        AST: '#94A3B8',
+      },
+      dsoPrimaryHex: '#10B981',
+      dsoLabel: '#ECFDF5',
+      starLabel: '#D1FAE5',
+      doubleStarStroke: '#34D399',
+      multipleStarStroke: '#2DD4BF',
+      doubleStarLabel: '#A7F3D0',
+      reticleEyepiece: '#10B981',
+      starHop: '#34D399',
+      selectionRing: '#10B981',
+    };
+  }
+
+  if (effectivePreset === 'cosmic-violet') {
+    return {
+      ...baseDark,
+      bg: '#070411',
+      skyCircleBg: '#0C071D',
+      starHaloStroke: '#0C071D',
+      belowHorizonFill: 'rgba(20, 10, 42, 0.60)',
+      minAltStroke: 'rgba(168, 85, 247, 0.72)',
+      minAltText: '#C084FC',
+      milkyWayFill: 'rgba(192, 132, 252, 0.085)',
+      gridEq: 'rgba(167, 139, 250, 0.14)',
+      gridEqText: 'rgba(216, 180, 254, 0.85)',
+      gridEqHex: '#A78BFA',
+      gridAltAz: 'rgba(192, 132, 252, 0.18)',
+      gridAltAzText: 'rgba(216, 180, 254, 0.90)',
+      gridAltAzHex: '#C084FC',
+      horizonStroke: 'rgba(168, 85, 247, 0.70)',
+      horizonText: '#C084FC',
+      eclipticStroke: 'rgba(232, 121, 249, 0.76)',
+      lunarOrbitStroke: 'rgba(216, 180, 254, 0.78)',
+      constellationLine: 'rgb(168, 85, 247)',
+      constellationLineHex: '#A855F7',
+      constellationBoundary: 'rgb(126, 34, 206)',
+      constellationName: 'rgb(233, 213, 255)',
+      constellationNameHex: '#E9D5FF',
+      starOutline: '#C084FC',
+      starMonoColor: '#F3E8FF',
+      starMonoRgb: [238, 224, 255],
+      solarSystemLabel: '#D8B4FE',
+      dsoColor: {
+        GX: '#F472B6',
+        OC: '#FBBF24',
+        GC: '#C084FC',
+        DN: '#A855F7',
+        DARK: '#A78BFA',
+        PN: '#38BDF8',
+        SNR: '#E879F9',
+        AST: '#C4B5FD',
+      },
+      dsoPrimaryHex: '#A855F7',
+      dsoLabel: '#F5F3FF',
+      starLabel: '#F3E8FF',
+      doubleStarStroke: '#C084FC',
+      multipleStarStroke: '#F472B6',
+      doubleStarLabel: '#E9D5FF',
+      reticleEyepiece: '#A855F7',
+      starHop: '#C084FC',
+      selectionRing: '#A855F7',
+    };
+  }
+
+  return baseDark;
 }
 
 function galacticToEquatorial(lDeg: number, bDeg: number): { raDeg: number; decDeg: number } {
@@ -368,42 +727,194 @@ function galacticToEquatorial(lDeg: number, bDeg: number): { raDeg: number; decD
   };
 }
 
+const _clipOut = new Float64Array(4);
+
+/**
+ * Determine whether two consecutive projected curve points cross a projection seam /
+ * antipodal discontinuity. Unlike a fixed screen-fraction threshold (which erroneously
+ * drops constellation lines and sky curves when zoomed in below ~1° FOV where a single
+ * degree spans more than half the viewport), this scales with projection geometry.
+ */
+function isProjectionDiscontinuity(
+  x0: number,
+  y0: number,
+  cosC0: number,
+  x1: number,
+  y1: number,
+  cosC1: number,
+  proj: ProjectionParams
+): boolean {
+  if (
+    !Number.isFinite(x0) ||
+    !Number.isFinite(y0) ||
+    !Number.isFinite(x1) ||
+    !Number.isFinite(y1)
+  ) {
+    return true;
+  }
+  const dist = Math.hypot(x1 - x0, y1 - y0);
+  if (proj.projection === 'equirectangular') {
+    // At the ±180° wrap seam, longitude jumps by ~2π (≈ 2π * proj.scale pixels),
+    // while legitimate adjacent curve samples are far closer regardless of zoom level.
+    return dist > Math.PI * proj.scale;
+  }
+  // In azimuthal projections (hybrid, gnomonic, stereographic, orthographic, lambert-aea,
+  // azimuthal-equidistant), the front hemisphere is continuous with no wrap seam even at
+  // ultra-deep zoom (< 1° FOV) where adjacent vertices project thousands of pixels apart.
+  if (cosC0 > -0.15 && cosC1 > -0.15) {
+    return false;
+  }
+  return dist > Math.max(proj.width, proj.height) * 0.85;
+}
+
+/**
+ * Zero-allocation Liang-Barsky 2D segment clipper against [minX, maxX] x [minY, maxY].
+ * Writes clipped endpoints to `_clipOut` and returns true when the segment intersects the box.
+ */
+function clipCurveSegmentToRect(
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  minX: number,
+  minY: number,
+  maxX: number,
+  maxY: number
+): boolean {
+  const dx = x1 - x0;
+  const dy = y1 - y0;
+  let t0 = 0;
+  let t1 = 1;
+
+  if (dx === 0) {
+    if (x0 < minX || x0 > maxX) return false;
+  } else {
+    let r = (minX - x0) / dx;
+    if (dx > 0) {
+      if (r > t1) return false;
+      if (r > t0) t0 = r;
+    } else {
+      if (r < t0) return false;
+      if (r < t1) t1 = r;
+    }
+    r = (maxX - x0) / dx;
+    if (dx < 0) {
+      if (r > t1) return false;
+      if (r > t0) t0 = r;
+    } else {
+      if (r < t0) return false;
+      if (r < t1) t1 = r;
+    }
+  }
+
+  if (dy === 0) {
+    if (y0 < minY || y0 > maxY) return false;
+  } else {
+    let r = (minY - y0) / dy;
+    if (dy > 0) {
+      if (r > t1) return false;
+      if (r > t0) t0 = r;
+    } else {
+      if (r < t0) return false;
+      if (r < t1) t1 = r;
+    }
+    r = (maxY - y0) / dy;
+    if (dy < 0) {
+      if (r > t1) return false;
+      if (r > t0) t0 = r;
+    } else {
+      if (r < t0) return false;
+      if (r < t1) t1 = r;
+    }
+  }
+
+  _clipOut[0] = x0 + t0 * dx;
+  _clipOut[1] = y0 + t0 * dy;
+  _clipOut[2] = x0 + t1 * dx;
+  _clipOut[3] = y0 + t1 * dy;
+  return true;
+}
+
 function drawProjectedCurve(
   ctx: CanvasRenderingContext2D,
   points: { raDeg: number; decDeg: number }[],
   proj: ProjectionParams,
   closed = false
 ) {
-  let started = false;
+  if (points.length < 2) return;
+  const clipPad = Math.max(48, (ctx.lineWidth || 1) * 0.75 + 48);
+  const minX = -clipPad;
+  const minY = -clipPad;
+  const maxX = proj.width + clipPad;
+  const maxY = proj.height + clipPad;
+
+  let hasPrev = false;
   let prevX = 0;
   let prevY = 0;
-  const jumpThreshold = Math.max(proj.width, proj.height) * 0.45;
+  let prevCosC = 0;
+  let hasDrawn = false;
+  let lastDrawnX = NaN;
+  let lastDrawnY = NaN;
 
-  ctx.beginPath();
+  const emitSegment = (
+    x0: number,
+    y0: number,
+    c0: number,
+    x1: number,
+    y1: number,
+    c1: number
+  ) => {
+    if (isProjectionDiscontinuity(x0, y0, c0, x1, y1, c1, proj)) return;
+    if (!clipCurveSegmentToRect(x0, y0, x1, y1, minX, minY, maxX, maxY)) return;
+    const cx0 = _clipOut[0];
+    const cy0 = _clipOut[1];
+    const cx1 = _clipOut[2];
+    const cy1 = _clipOut[3];
+    if (!hasDrawn) {
+      ctx.beginPath();
+      ctx.moveTo(cx0, cy0);
+      hasDrawn = true;
+    } else if (Math.abs(cx0 - lastDrawnX) > 0.01 || Math.abs(cy0 - lastDrawnY) > 0.01) {
+      ctx.moveTo(cx0, cy0);
+    }
+    ctx.lineTo(cx1, cy1);
+    lastDrawnX = cx1;
+    lastDrawnY = cy1;
+  };
+
+  let hasFirst = false;
+  let firstX = 0;
+  let firstY = 0;
+  let firstCosC = 0;
+
   for (let i = 0; i < points.length; i++) {
     const pt = projectStereographicRaw(points[i].raDeg, points[i].decDeg, proj);
     if (!pt) {
-      started = false;
+      hasPrev = false;
       continue;
     }
-    if (!started) {
-      ctx.moveTo(pt.x, pt.y);
-      started = true;
-    } else if (Math.hypot(pt.x - prevX, pt.y - prevY) > jumpThreshold) {
-      ctx.moveTo(pt.x, pt.y);
-    } else {
-      ctx.lineTo(pt.x, pt.y);
+    if (i === 0) {
+      firstX = pt.x;
+      firstY = pt.y;
+      firstCosC = pt.cosC;
+      hasFirst = true;
+    }
+    if (hasPrev) {
+      emitSegment(prevX, prevY, prevCosC, pt.x, pt.y, pt.cosC);
     }
     prevX = pt.x;
     prevY = pt.y;
+    prevCosC = pt.cosC;
+    hasPrev = true;
   }
-  if (closed && started) {
-    const first = projectStereographicRaw(points[0].raDeg, points[0].decDeg, proj);
-    if (first && Math.hypot(first.x - prevX, first.y - prevY) < jumpThreshold) {
-      ctx.lineTo(first.x, first.y);
-    }
+
+  if (closed && hasPrev && hasFirst) {
+    emitSegment(prevX, prevY, prevCosC, firstX, firstY, firstCosC);
   }
-  ctx.stroke();
+
+  if (hasDrawn) {
+    ctx.stroke();
+  }
 }
 
 function drawProjectedTupleCurve(
@@ -411,30 +922,56 @@ function drawProjectedTupleCurve(
   points: [number, number][],
   proj: ProjectionParams
 ) {
-  let started = false;
+  if (points.length < 2) return;
+  const clipPad = Math.max(48, (ctx.lineWidth || 1) * 0.75 + 48);
+  const minX = -clipPad;
+  const minY = -clipPad;
+  const maxX = proj.width + clipPad;
+  const maxY = proj.height + clipPad;
+
+  let hasPrev = false;
   let prevX = 0;
   let prevY = 0;
-  const jumpThreshold = Math.max(proj.width, proj.height) * 0.45;
+  let prevCosC = 0;
+  let hasDrawn = false;
+  let lastDrawnX = NaN;
+  let lastDrawnY = NaN;
 
-  ctx.beginPath();
   for (let i = 0; i < points.length; i++) {
     const pt = projectStereographicRaw(points[i][0], points[i][1], proj);
     if (!pt) {
-      started = false;
+      hasPrev = false;
       continue;
     }
-    if (!started) {
-      ctx.moveTo(pt.x, pt.y);
-      started = true;
-    } else if (Math.hypot(pt.x - prevX, pt.y - prevY) > jumpThreshold) {
-      ctx.moveTo(pt.x, pt.y);
-    } else {
-      ctx.lineTo(pt.x, pt.y);
+    if (
+      hasPrev &&
+      !isProjectionDiscontinuity(prevX, prevY, prevCosC, pt.x, pt.y, pt.cosC, proj) &&
+      clipCurveSegmentToRect(prevX, prevY, pt.x, pt.y, minX, minY, maxX, maxY)
+    ) {
+      const cx0 = _clipOut[0];
+      const cy0 = _clipOut[1];
+      const cx1 = _clipOut[2];
+      const cy1 = _clipOut[3];
+      if (!hasDrawn) {
+        ctx.beginPath();
+        ctx.moveTo(cx0, cy0);
+        hasDrawn = true;
+      } else if (Math.abs(cx0 - lastDrawnX) > 0.01 || Math.abs(cy0 - lastDrawnY) > 0.01) {
+        ctx.moveTo(cx0, cy0);
+      }
+      ctx.lineTo(cx1, cy1);
+      lastDrawnX = cx1;
+      lastDrawnY = cy1;
     }
     prevX = pt.x;
     prevY = pt.y;
+    prevCosC = pt.cosC;
+    hasPrev = true;
   }
-  ctx.stroke();
+
+  if (hasDrawn) {
+    ctx.stroke();
+  }
 }
 
 let milkyWayOffscreenCanvas: HTMLCanvasElement | null = null;
@@ -679,7 +1216,6 @@ function drawNebulaContours(
 ) {
   if (contours.length === 0 || opacityScale <= 0.02) return;
   const viewHalfRadius = proj.fovDeg * 0.85;
-  const jumpThreshold = Math.max(proj.width, proj.height) * 0.45;
   const altFilterActive = observer.minAltitudeDeg > -90;
 
   ctx.save();
@@ -709,6 +1245,7 @@ function drawNebulaContours(
       let validPts = 0;
       let prevX = 0;
       let prevY = 0;
+      let prevCosC = 0;
       let broken = false;
 
       ctx.beginPath();
@@ -721,7 +1258,7 @@ function drawNebulaContours(
         if (validPts === 0) {
           ctx.moveTo(pt.x, pt.y);
         } else {
-          if (Math.hypot(pt.x - prevX, pt.y - prevY) > jumpThreshold) {
+          if (isProjectionDiscontinuity(prevX, prevY, prevCosC, pt.x, pt.y, pt.cosC, proj)) {
             broken = true;
             break;
           }
@@ -729,6 +1266,7 @@ function drawNebulaContours(
         }
         prevX = pt.x;
         prevY = pt.y;
+        prevCosC = pt.cosC;
         validPts++;
       }
 
@@ -2445,6 +2983,7 @@ interface PassOptions {
   finderFlipActive?: boolean;
   rotationDeg?: number;
   sensorPhotoMode?: boolean;
+  uiThemePreset?: UiThemePresetId;
 }
 
 // Uniform screen-space grid over drawn stars: lets per-object "snap to nearest rendered star"
@@ -2528,7 +3067,7 @@ function renderStarChartPass(
   asterismCtx?: AsterismRenderContext,
   hoverPreview?: ChartHoverPreview | null
 ): RenderResult {
-  const palette = getThemePalette(theme);
+  const palette = getThemePalette(theme, passOptions?.uiThemePreset);
   const nameLang = layers.starLabelLanguage ?? 'ko';
   const obsTimeMs = observer.timestampMs;
   const lstDeg = getLSTDeg(obsTimeMs, observer.lon);
@@ -3317,7 +3856,7 @@ function renderStarChartPass(
         const x2 = c2 * Math.cos(a2);
         const y2 = c2 * Math.sin(a2);
         const z2 = Math.sin(d2);
-        const steps = 6;
+        const steps = proj.projection === 'equirectangular' ? 12 : 6;
         const pts: { raDeg: number; decDeg: number }[] = [];
         for (let t = 0; t <= steps; t++) {
           const f = t / steps;
@@ -3373,7 +3912,7 @@ function renderStarChartPass(
     fovDeg: view.fsz,
     width,
     height,
-    starDensityPct: layers.starLabelDensityPct ?? 10,
+    starDensityPct: layers.starLabelDensityPct ?? 25,
     dsoDensityPct: layers.dsoSymbolDensityPct ?? layers.dsoLabelDensityPct ?? 30,
     selectedKind:
       selected?.kind === 'star' ||
@@ -3409,7 +3948,8 @@ function renderStarChartPass(
   const dsoMagCutoff = getDsoLimitingMagnitude(view.fsz, layers.dsoMagOffset);
   const showKnownMessier = Boolean(layers.showMessierCatalog);
   const showKnownCaldwell = Boolean(layers.showCaldwellCatalog);
-  const renderAnyDso = layers.showDso || showKnownMessier || showKnownCaldwell;
+  const showKnownNgcIc = Boolean(layers.showNgcIcCatalog);
+  const renderAnyDso = layers.showDso || showKnownMessier || showKnownCaldwell || showKnownNgcIc;
   const isMessierId = isMessierIdCached;
   let visibleDsoCount = 0;
   if (renderAnyDso) {
@@ -3440,7 +3980,6 @@ function renderStarChartPass(
     }
 
     const pendingDsos: PendingDso[] = [];
-    const onScreenGeneral: PendingDso[] = [];
     const seenDsoKeys = new Set<string>();
 
     const checkSelectedDso = (dso: DeepSkyObject) =>
@@ -3520,9 +4059,6 @@ function renderStarChartPass(
         extMag,
       };
       pendingDsos.push(entry);
-      if (reachesView && !belowMinAlt && !isKnownForced) {
-        onScreenGeneral.push(entry);
-      }
     };
 
     // 7a. Standard Deep Sky Objects (unified symbol + name label)
@@ -3569,13 +4105,16 @@ function renderStarChartPass(
           const caldwellMatch =
             caldwellByNormKey.get(normDsoId(dso.id)) ??
             (dso.altId ? caldwellByNormKey.get(normDsoId(dso.altId)) : undefined);
+          const isKnownNgcIc = !isMessier && isKnownNgcIcId(dso.id, dso.altId);
           const isKnownForced =
-            (showKnownMessier && isMessier) || (showKnownCaldwell && Boolean(caldwellMatch));
+            (showKnownMessier && isMessier) ||
+            (showKnownCaldwell && Boolean(caldwellMatch)) ||
+            (showKnownNgcIc && isKnownNgcIc);
           const isSelected = checkSelectedDso(dso);
 
           if (!isKnownForced) {
             if (dso.mag > dsoMagCutoff && !isSelected) {
-              // Every list except the bright one (where known Messier/Caldwell objects are
+              // Every list except the bright one (where known Messier/Caldwell/NGC-IC objects are
               // forced regardless of magnitude) is sorted by magnitude: stop at the cutoff.
               if (list !== catalogs.dsosBright) break;
               continue;
@@ -3586,7 +4125,7 @@ function renderStarChartPass(
           if (isSeenDso(dso, caldwellMatch?.caldwellId)) continue;
 
           pushPendingDso(
-            dso,
+            showKnownNgcIc && isKnownNgcIc ? enrichKnownNgcIcDso(dso) : dso,
             isSelected,
             isKnownForced,
             showKnownCaldwell && caldwellMatch ? caldwellMatch.caldwellId : undefined,
@@ -3616,7 +4155,42 @@ function renderStarChartPass(
       }
     }
 
-    // 7d. Ensure a currently selected DSO (Messier, Caldwell, or faint NGC/IC beyond dsoMagCutoff)
+    // 7d. Known DSO Override: Curated famous, bright, easy-to-observe NGC/IC showpieces
+    if (showKnownNgcIc) {
+      const brightSource = catalogs.dsosBright;
+      for (let i = 0; i < brightSource.length; i++) {
+        const dso = brightSource[i];
+        if (isMessierId(dso.id)) continue;
+        if (!isKnownNgcIcId(dso.id, dso.altId)) continue;
+        const calMatch =
+          caldwellByNormKey.get(normDsoId(dso.id)) ??
+          (dso.altId ? caldwellByNormKey.get(normDsoId(dso.altId)) : undefined);
+        if (isSeenDso(dso, calMatch?.caldwellId)) continue;
+        pushPendingDso(
+          enrichKnownNgcIcDso(dso),
+          checkSelectedDso(dso),
+          true,
+          undefined,
+          calMatch?.caldwellId
+        );
+      }
+      // Include famous bright NGC/IC entries stored in caldwell.json (e.g. NGC 2244, NGC 2362)
+      // under their NGC/IC designation when Caldwell itself is not enabled.
+      for (let i = 0; i < catalogs.caldwell.length; i++) {
+        const c = catalogs.caldwell[i];
+        if (!isKnownNgcIcId(c.id, c.altId)) continue;
+        if (isSeenDso(c, c.caldwellId)) continue;
+        pushPendingDso(
+          enrichKnownNgcIcDso(c),
+          checkSelectedDso(c),
+          true,
+          undefined,
+          c.caldwellId
+        );
+      }
+    }
+
+    // 7e. Ensure a currently selected DSO (Messier, Caldwell, or faint NGC/IC beyond dsoMagCutoff)
     // is never dropped by magnitude cutoffs or early loop breaks.
     if (selected?.kind === 'dso') {
       const selDso = selected.data;
@@ -3626,7 +4200,8 @@ function renderStarChartPass(
       if (!isSeenDso(selDso, selCalMatch?.caldwellId)) {
         const selIsKnownForced =
           (showKnownMessier && isMessierId(selDso.id)) ||
-          (showKnownCaldwell && Boolean(selCalMatch));
+          (showKnownCaldwell && Boolean(selCalMatch)) ||
+          (showKnownNgcIc && !isMessierId(selDso.id) && isKnownNgcIcId(selDso.id, selDso.altId));
         pushPendingDso(
           selDso,
           true,
@@ -3638,25 +4213,29 @@ function renderStarChartPass(
     }
 
     const symPct = Math.max(0, Math.min(100, layers.dsoSymbolDensityPct ?? 100));
+    const dsoAreaScale = Math.max(0.3, Math.min(2.2, (width * height) / 1_240_000));
+    const dsoSatMag = Math.min(
+      dsoMagCutoff,
+      17.6 - 4.1 * Math.log10(Math.max(0.15, view.fsz)) + Math.log10(dsoAreaScale) / 0.4
+    );
+    const dsoT = symPct / 100;
+    const dsoCurve = 0.22 * dsoT + 0.33 * dsoT * dsoT + 0.45 * dsoT * dsoT * dsoT;
+    const dsoSymbolMagCutoff =
+      symPct <= 0
+        ? -99
+        : symPct >= 100
+        ? Infinity
+        : dsoSatMag + Math.log10(Math.max(1e-4, dsoCurve)) / 0.4;
+
     const allowedSymbolSet = new Set<PendingDso>();
     if (layers.showDso) {
-      if (symPct >= 100) {
-        for (const entry of pendingDsos) allowedSymbolSet.add(entry);
-      } else {
-        if (onScreenGeneral.length > 0) {
-          onScreenGeneral.sort((a, b) => a.dso.mag - b.dso.mag);
-          const symQuota = symPct <= 0 ? 0 : Math.ceil((onScreenGeneral.length * symPct) / 100);
-          for (let i = 0; i < symQuota && i < onScreenGeneral.length; i++) {
-            allowedSymbolSet.add(onScreenGeneral[i]);
-          }
-        }
-        // Known catalogs (Messier / Caldwell) and selected DSOs always display all symbols regardless of general DSO density
-        for (const entry of pendingDsos) {
-          if (entry.isKnownForced || entry.isSelected) allowedSymbolSet.add(entry);
+      for (const entry of pendingDsos) {
+        if (entry.isKnownForced || entry.isSelected || entry.dso.mag <= dsoSymbolMagCutoff) {
+          allowedSymbolSet.add(entry);
         }
       }
     } else {
-      // General DSO symbols are OFF: only known catalogs (Messier / Caldwell) and selected DSO draw symbols
+      // General DSO symbols are OFF: only known catalogs (Messier / Caldwell / Known NGC·IC) and selected DSO draw symbols
       for (const entry of pendingDsos) {
         if (entry.isKnownForced || entry.isSelected) allowedSymbolSet.add(entry);
       }
@@ -3679,6 +4258,10 @@ function renderStarChartPass(
       0.05,
       Math.min(1, layers.caldwellLabelOpacity ?? dsoLabelOpacity)
     );
+    const ngcIcLabelOpacity = Math.max(
+      0.05,
+      Math.min(1, layers.ngcIcLabelOpacity ?? dsoLabelOpacity)
+    );
     const hexColorRe = /^#[0-9A-Fa-f]{6}$/;
     const dsoCustomColor =
       theme !== 'red' && layers.dsoColor && hexColorRe.test(layers.dsoColor) ? layers.dsoColor : '';
@@ -3686,6 +4269,8 @@ function renderStarChartPass(
       theme !== 'red' && layers.messierColor && hexColorRe.test(layers.messierColor) ? layers.messierColor : '';
     const caldwellCustomColor =
       theme !== 'red' && layers.caldwellColor && hexColorRe.test(layers.caldwellColor) ? layers.caldwellColor : '';
+    const ngcIcCustomColor =
+      theme !== 'red' && layers.ngcIcColor && hexColorRe.test(layers.ngcIcColor) ? layers.ngcIcColor : '';
 
     for (const entry of pendingDsos) {
       const { dso, pt, belowMinAlt, isSelected, isOnScreen, isKnownForced, labelPrefix, extMag } =
@@ -3698,18 +4283,22 @@ function renderStarChartPass(
       if (!inSymbolSet && !canShowLabel) continue;
       const isDsoMessier = isMessierId(dso.id);
       const isDsoCaldwell = Boolean(labelPrefix?.toUpperCase().startsWith('C'));
+      const isDsoKnownNgcIc =
+        !isDsoMessier && !isDsoCaldwell && isKnownNgcIcId(dso.id, dso.altId);
       const knownColorOverride =
         showKnownMessier && isDsoMessier && messierCustomColor
           ? messierCustomColor
           : showKnownCaldwell && isDsoCaldwell && caldwellCustomColor
           ? caldwellCustomColor
+          : showKnownNgcIc && isDsoKnownNgcIc && ngcIcCustomColor
+          ? ngcIcCustomColor
           : '';
       const dsoExtScale =
         extActive && !isSelected && extMag > 0.05
           ? Math.max(0.14, Math.pow(10, -0.28 * extMag))
           : 1.0;
       // Keep DSO symbol & label opacity faithful to the user's slider setting instead of washing them out with Bortle/twilight dimming
-      // Messier / Caldwell rows have their own 진하기 slider: it drives both the symbol and
+      // Messier / Caldwell / Known NGC-IC rows have their own 진하기 slider: it drives both the symbol and
       // the label of that catalog (their symbols show even while general DSO symbols are off,
       // when the DSO symbol slider is disabled).
       const baseItemLabelOpacity =
@@ -3717,9 +4306,13 @@ function renderStarChartPass(
           ? messierLabelOpacity
           : showKnownCaldwell && isDsoCaldwell
           ? caldwellLabelOpacity
+          : showKnownNgcIc && isDsoKnownNgcIc
+          ? ngcIcLabelOpacity
           : dsoLabelOpacity;
       const baseItemSymbolOpacity =
-        (showKnownMessier && isDsoMessier) || (showKnownCaldwell && isDsoCaldwell)
+        (showKnownMessier && isDsoMessier) ||
+        (showKnownCaldwell && isDsoCaldwell) ||
+        (showKnownNgcIc && isDsoKnownNgcIc)
           ? baseItemLabelOpacity
           : dsoSymbolOpacity;
       const effDsoSymbolOpacity = Math.max(
@@ -3830,7 +4423,7 @@ function renderStarChartPass(
             placementMode: 'horizontalSides',
             kind: 'dso',
             mag: effDsoMag,
-            isLandmark: isDsoMessier || isDsoCaldwell || hasDsoCommonName,
+            isLandmark: isDsoMessier || isDsoCaldwell || (showKnownNgcIc && isDsoKnownNgcIc) || hasDsoCommonName,
             isImportant:
               isSelected || isDsoHovered || inDsoSession || isKnownForced || isDsoMessier || symR >= 14,
           },
@@ -3844,7 +4437,7 @@ function renderStarChartPass(
 
       if (layers.showDso && generalItems.length > 0) {
         generalItems.sort((a, b) => a.mag - b.mag);
-        const maxDsoCandidates = Math.min(generalItems.length, 650);
+        const maxDsoCandidates = Math.min(generalItems.length, 1200);
         for (let i = 0; i < generalItems.length; i++) {
           const item = generalItems[i];
           if (i < maxDsoCandidates || item.isSelected) {
@@ -4191,14 +4784,19 @@ function renderStarChartPass(
     }
   }
 
-  // Viewport-relative top-N% apparent-magnitude star labels & known proper star names
+  // Pan-invariant FOV + density absolute magnitude cutoffs for star labels & known proper star names
   if (layers.showStarLabels || layers.showProperStarNames) {
     const onScreenStars = drawableStars.filter(
-      (item) => !item.dimmed && item.x >= 0 && item.x <= width && item.y >= 0 && item.y <= height
+      (item) =>
+        !item.dimmed &&
+        item.x >= -12 &&
+        item.x <= width + 12 &&
+        item.y >= -12 &&
+        item.y <= height + 12
     );
     if (onScreenStars.length > 0) {
       onScreenStars.sort((a, b) => a.star.mag - b.star.mag);
-      const starPct = Math.max(0, Math.min(100, layers.starLabelDensityPct ?? 10));
+      const starPct = Math.max(0, Math.min(100, layers.starLabelDensityPct ?? 25));
       const starLabelOpacity = Math.max(0.05, Math.min(1, layers.starLabelOpacity ?? 1));
       const customStarLabelColor =
         theme !== 'red' &&
@@ -4211,21 +4809,23 @@ function renderStarChartPass(
       const labeledStarIds = new Set<string>();
 
       // Known proper star names: stars that carry a dedicated alias/proper name
-      // (works even when general showStarLabels is off, controlled by properStarNameDensityPct)
+      // (pan-invariant magnitude cutoff derived solely from properStarNameDensityPct & magLimit)
       if (layers.showProperStarNames) {
-        const onScreenProperStars = onScreenStars.filter((item) =>
-          Boolean(item.star.koName?.trim() || item.star.name?.trim())
-        );
         const properPct = Math.max(0, Math.min(100, layers.properStarNameDensityPct ?? 100));
-        const properQuota =
-          properPct <= 0 ? 0 : Math.ceil((onScreenProperStars.length * properPct) / 100);
-        const maxProperCandidates = Math.min(properQuota, 450);
-        for (let i = 0; i < onScreenProperStars.length; i++) {
-          const item = onScreenProperStars[i];
+        const properUpperMag = Math.max(3.5, Math.min(magLimit, 7.2));
+        const properMagCutoff =
+          properPct <= 0
+            ? -99
+            : properPct >= 100
+            ? Infinity
+            : 0.6 + (properUpperMag - 0.6) * Math.pow(properPct / 100, 0.72);
+        for (let i = 0; i < onScreenStars.length; i++) {
+          const item = onScreenStars[i];
+          if (!item.star.koName?.trim() && !item.star.name?.trim()) continue;
           const { star, x, y, radius, isSelected } = item;
           const isStarHovered = hoveredId === star.id;
           const inStarSession = sessionIds.has(star.id);
-          if (i >= maxProperCandidates && !isSelected && !isStarHovered && !inStarSession) continue;
+          if (star.mag > properMagCutoff && !isSelected && !isStarHovered && !inStarSession) continue;
           const properAlias = formatStarChartLabel(star.koName, star.name, nameLang);
           if (!properAlias) continue;
           const bayerStr = star.bayer?.trim() ?? '';
@@ -4275,15 +4875,33 @@ function renderStarChartPass(
       }
 
       if (layers.showStarLabels) {
-        const starQuota = starPct <= 0 ? 0 : Math.ceil((onScreenStars.length * starPct) / 100);
-        const maxStarCandidates = Math.min(starQuota, 650);
+        // Pan-invariant FOV + density absolute magnitude cutoff:
+        // Derived purely from FOV, viewport size, magLimit, and starLabelDensityPct (never on-screen star count),
+        // so star labels never flicker or pop in/out while panning and reach full saturation at 100%.
+        const starAreaScale = Math.max(0.3, Math.min(2.2, (width * height) / 1_240_000));
+        const satMagAtFov =
+          13.9 - 4.17 * Math.log10(Math.max(0.05, view.fsz)) + Math.log10(starAreaScale) / 0.48;
+        const maxLabelMag = Math.min(magLimit, satMagAtFov);
+        const t = starPct / 100;
+        const denseCurve = 0.16 * t + 0.24 * t * t + 0.6 * t * t * t;
+        const starLabelMagCutoff =
+          starPct <= 0
+            ? -99
+            : maxLabelMag + Math.log10(Math.max(1e-4, denseCurve)) / 0.48;
+
+        // Generous safety cap solely to guard extreme Milky Way cores at 100% density
+        const perfCap = 1600;
+        let addedCount = 0;
         for (let i = 0; i < onScreenStars.length; i++) {
           const item = onScreenStars[i];
+          if (item.star.id.startsWith('field_')) continue;
           const prelimHovered = hoveredId === item.star.id;
           const prelimSession = sessionIds.has(item.star.id);
-          if (i >= maxStarCandidates && !item.isSelected && !prelimHovered && !prelimSession) {
+          const withinCutoff = item.star.mag <= starLabelMagCutoff && addedCount < perfCap;
+          if (!withinCutoff && !item.isSelected && !prelimHovered && !prelimSession) {
             continue;
           }
+          addedCount++;
           const star = materializeDrawableStar(item);
           const { x, y, radius, isSelected } = item;
           if (labeledStarIds.has(star.id)) continue;
@@ -4454,7 +5072,12 @@ function renderStarChartPass(
 
       for (let i = 0; i < renderStars.length; i++) {
         const { star, x, y, radius, dimmed, isSelected, extMag } = renderStars[i];
-        const color = bvToStarColor(star.bv, theme, layers.showStarColors);
+        const color = bvToStarColor(
+          star.bv,
+          theme,
+          layers.showStarColors,
+          palette.starMonoColor
+        );
 
         let starAlpha = dimmed ? 0.16 : 1.0;
         const effMag = star.mag + extMag;
@@ -4514,7 +5137,8 @@ function renderStarChartPass(
           theme,
           layers.showStarColors,
           alphaMul,
-          haloScaleMul
+          haloScaleMul,
+          palette.starMonoRgb
         );
       }
 
@@ -4530,13 +5154,7 @@ function renderStarChartPass(
         /^#[0-9A-Fa-f]{6}$/.test(layers.starOutlineColor.trim())
           ? layers.starOutlineColor.trim()
           : '';
-      ctx.strokeStyle =
-        customStarOutlineColor ||
-        (theme === 'white'
-          ? 'rgba(15, 23, 42, 0.92)'
-          : theme === 'red'
-          ? 'rgba(248, 113, 113, 0.92)'
-          : 'rgba(186, 230, 253, 0.92)');
+      ctx.strokeStyle = customStarOutlineColor || palette.starOutline;
       for (let i = 0; i < renderStars.length; i++) {
         const { star, x, y, radius, dimmed, isSelected, extMag } = renderStars[i];
         let ringAlpha = (dimmed ? 0.16 : baseActiveRingAlpha) * outlineOpacity;
@@ -4583,7 +5201,6 @@ function renderStarChartPass(
     const doubleMagCutoff = Math.min(8.8, magLimit + 0.55);
     const minSep = layers.doubleStarMinSepArcsec ?? 0;
     const pendingDoubles: PendingDouble[] = [];
-    const onScreenNonDimmedDoubles: PendingDouble[] = [];
 
     for (let i = 0; i < catalogs.doubleStars.length; i++) {
       const sys = catalogs.doubleStars[i];
@@ -4611,31 +5228,28 @@ function renderStarChartPass(
         isOnScreen,
       };
       pendingDoubles.push(entry);
-      if (isOnScreen && !altCheck.dimmed) {
-        onScreenNonDimmedDoubles.push(entry);
-      }
     }
 
     const densityPct = Math.max(0, Math.min(100, layers.doubleStarDensityPct ?? 30));
+    const dblAreaScale = Math.max(0.3, Math.min(2.2, (width * height) / 1_240_000));
+    const dblSatMag = Math.min(
+      doubleMagCutoff,
+      14.3 - 4.15 * Math.log10(Math.max(0.2, view.fsz)) + Math.log10(dblAreaScale) / 0.44
+    );
+    const dblT = densityPct / 100;
+    const dblCurve = 0.18 * dblT + 0.32 * dblT * dblT + 0.5 * dblT * dblT * dblT;
+    const doubleScoreCutoff =
+      densityPct <= 0
+        ? -99
+        : densityPct >= 100
+        ? Infinity
+        : dblSatMag + Math.log10(Math.max(1e-4, dblCurve)) / 0.44;
+
     const allowedDoubles = new Set<PendingDouble>();
-    if (densityPct >= 100) {
-      for (const e of pendingDoubles) allowedDoubles.add(e);
-    } else {
-      onScreenNonDimmedDoubles.sort((a, b) => {
-        const scoreA = a.sys.mag - (a.sys.isMultiple ? 0.25 : 0) - (a.sys.koName ? 0.2 : 0);
-        const scoreB = b.sys.mag - (b.sys.isMultiple ? 0.25 : 0) - (b.sys.koName ? 0.2 : 0);
-        return scoreA - scoreB;
-      });
-      const quota =
-        densityPct <= 0 ? 0 : Math.ceil((onScreenNonDimmedDoubles.length * densityPct) / 100);
-      const maxDraw = Math.min(quota, 420);
-      for (let i = 0; i < onScreenNonDimmedDoubles.length; i++) {
-        if (i < maxDraw || onScreenNonDimmedDoubles[i].isSelected) {
-          allowedDoubles.add(onScreenNonDimmedDoubles[i]);
-        }
-      }
-      for (const e of pendingDoubles) {
-        if (e.isSelected) allowedDoubles.add(e);
+    for (const e of pendingDoubles) {
+      const score = e.sys.mag - (e.sys.isMultiple ? 0.25 : 0) - (e.sys.koName ? 0.2 : 0);
+      if (e.isSelected || score <= doubleScoreCutoff) {
+        allowedDoubles.add(e);
       }
     }
 
@@ -4849,18 +5463,40 @@ function renderStarChartPass(
     }
     ctx.restore();
 
-    // Double & Multiple star labels
+    // Double & Multiple star labels (pan-invariant FOV + density score cutoff)
     if (layers.showDoubleStarLabels && renderedOnScreenDoubles.length > 0) {
       renderedOnScreenDoubles.sort((a, b) => a.entry.sys.mag - b.entry.sys.mag);
       const lblPct = Math.max(0, Math.min(100, layers.doubleStarLabelDensityPct ?? 12));
-      const lblQuota =
-        lblPct <= 0 ? 0 : Math.ceil((renderedOnScreenDoubles.length * lblPct) / 100);
-      const maxLbl = Math.min(lblQuota, 220);
+      const dblLblSatMag = Math.min(
+        doubleMagCutoff,
+        13.7 - 4.15 * Math.log10(Math.max(0.2, view.fsz)) + Math.log10(dblAreaScale) / 0.44
+      );
+      const lblT = lblPct / 100;
+      const lblCurve = 0.18 * lblT + 0.32 * lblT * lblT + 0.5 * lblT * lblT * lblT;
+      const doubleLabelScoreCutoff =
+        lblPct <= 0
+          ? -99
+          : lblPct >= 100
+          ? Infinity
+          : dblLblSatMag + Math.log10(Math.max(1e-4, lblCurve)) / 0.44;
 
+      const perfLblCap = 450;
+      let addedLbl = 0;
       for (let i = 0; i < renderedOnScreenDoubles.length; i++) {
         const { entry, markerR } = renderedOnScreenDoubles[i];
-        if (i >= maxLbl && !entry.isSelected) continue;
         const { sys, pt, isSelected } = entry;
+        const isDoubleHovered = hoveredId === sys.id;
+        const inDoubleSession = sessionIds.has(sys.id);
+        const lblScore = sys.mag - (sys.isMultiple ? 0.25 : 0) - (sys.koName ? 0.2 : 0);
+        if (
+          (lblScore > doubleLabelScoreCutoff || addedLbl >= perfLblCap) &&
+          !isSelected &&
+          !isDoubleHovered &&
+          !inDoubleSession
+        ) {
+          continue;
+        }
+        addedLbl++;
         const baseName = formatObjectDisplayName(
           sys.koName,
           sys.name,
@@ -4875,8 +5511,6 @@ function renderStarChartPass(
           : sepTxt;
         const text = `${baseName} ${tag}`;
 
-        const isDoubleHovered = hoveredId === sys.id;
-        const inDoubleSession = sessionIds.has(sys.id);
         labelCandidates.push({
           priority: isSelected
             ? -1005
@@ -5569,9 +6203,7 @@ function renderStarChartPass(
                 x: sx,
                 y: sy,
                 radius: Math.max(3, baseR * Math.max(gm.radiusRj, 0.032) + 2),
-                color:
-                  solarCustomCol ||
-                  (theme === 'red' ? '#FCA5A5' : theme === 'white' ? '#0F172A' : '#FDE68A'),
+                color: solarCustomCol || palette.solarSystemLabel,
                 alpha: isSensorPhoto ? 1 : solarLabelAlpha,
                 font: '600 9.5px "Pretendard", "IBM Plex Sans", sans-serif',
                 kind: 'solar',
@@ -5901,11 +6533,11 @@ function renderStarChartPass(
         const labelColor =
           solarCustomColor ||
           (theme === 'red'
-            ? '#EF4444'
+            ? palette.solarSystemLabel
             : theme === 'white'
             ? body.group === 'comet'
-              ? '#0E7490'
-              : '#0F172A'
+              ? palette.dsoColor.PN
+              : palette.solarSystemLabel
             : body.group === 'dwarf'
             ? '#D8B4FE'
             : body.group === 'asteroid'
@@ -5913,8 +6545,8 @@ function renderStarChartPass(
             : body.group === 'comet'
             ? '#67E8F9'
             : isPlanetaryMoon
-            ? '#E2E8F0'
-            : '#FDE68A');
+            ? palette.starLabel
+            : palette.solarSystemLabel);
         const baseDisplayName = formatObjectDisplayName(body.koName, body.name, body.id, nameLang);
         const phenomSuffix =
           moonPhenomState && view.fsz <= 3
@@ -7083,11 +7715,16 @@ function renderStarChartPass(
         });
       }
 
+      const { altDeg } = equatorialToHorizontal(item.data.ra, item.data.dec, lstDeg, observer.lat);
+      const isBelowHorizon = altDeg < 0;
       const accent = entry.observed ? doneColor : pendingColor;
       ctx.save();
       ctx.strokeStyle = accent;
-      ctx.globalAlpha = sessionOpacity;
-      ctx.lineWidth = 1.3;
+      ctx.globalAlpha = isBelowHorizon ? sessionOpacity * 0.28 : sessionOpacity;
+      ctx.lineWidth = isBelowHorizon ? 1.0 : 1.3;
+      if (isBelowHorizon) {
+        ctx.setLineDash([3, 3]);
+      }
       ctx.beginPath();
       ctx.arc(pt.x, pt.y, ringRadius, 0, Math.PI * 2);
       ctx.stroke();
@@ -7188,7 +7825,13 @@ function renderStarChartPass(
         const pt = projectStereographic(ra, dec, proj, 36);
         if (!pt) return;
 
+        const { altDeg } = equatorialToHorizontal(ra, dec, lstDeg, observer.lat);
+        const isBelowHorizon = altDeg < 0;
+
         ctx.save();
+        if (!isSingle && isBelowHorizon) {
+          ctx.globalAlpha = 0.32;
+        }
         // Soft preview halo
         ctx.fillStyle = hoverGlow;
         ctx.beginPath();
@@ -7197,12 +7840,16 @@ function renderStarChartPass(
 
         // Main preview ring
         ctx.strokeStyle = hoverColor;
-        ctx.lineWidth = isSingle ? 1.8 : 1.4;
+        ctx.lineWidth = isSingle ? 1.8 : isBelowHorizon ? 1.05 : 1.4;
+        if (!isSingle && isBelowHorizon) {
+          ctx.setLineDash([3, 3]);
+        }
         ctx.shadowColor = hoverColor;
-        ctx.shadowBlur = theme === 'white' ? 4 : 10;
+        ctx.shadowBlur = isBelowHorizon && !isSingle ? 0 : theme === 'white' ? 4 : 10;
         ctx.beginPath();
         ctx.arc(pt.x, pt.y, ringRadius, 0, Math.PI * 2);
         ctx.stroke();
+        ctx.setLineDash([]);
 
         if (isSingle) {
           // Outer dashed ring & 4 crosshair ticks for pinpoint hover focus
@@ -7408,7 +8055,6 @@ function renderStarChartPass(
         : theme === 'red'
         ? 'rgba(18, 2, 2, 0.88)'
         : 'rgba(7, 12, 22, 0.88)';
-    const jumpThreshold = Math.max(width, height) * 0.45;
     const challengeAlpha = Math.max(0.05, Math.min(1.0, layers.challengeOpacity ?? 1.0));
     const challengeLineW = Math.max(0.3, Math.min(3.0, layers.challengeLineWidth ?? 0.8));
     const customChallengeColor =
@@ -7538,7 +8184,10 @@ function renderStarChartPass(
           const dx = pMid.x - pPrev.x;
           const dy = pMid.y - pPrev.y;
           const segLen = Math.hypot(dx, dy);
-          if (segLen > 4 && segLen < jumpThreshold) {
+          if (
+            segLen > 4 &&
+            !isProjectionDiscontinuity(pPrev.x, pPrev.y, pPrev.cosC, pMid.x, pMid.y, pMid.cosC, proj)
+          ) {
             const ang = Math.atan2(dy, dx);
             const sz = Math.max(3.0, challengeLineW * (completed ? 3.8 : 3.2));
             ctx.save();
@@ -7958,7 +8607,14 @@ function renderStarChartPass(
   }
   // Dynamically resolve local star vs DSO crowding and assign opposite-side placement hints
   resolveStarDsoLabelContention(labelCandidates, labelPriorityCtx);
-  labelCandidates.sort((a, b) => a.priority - b.priority);
+  // Deterministic pan-invariant sort order (priority → magnitude → text)
+  labelCandidates.sort((a, b) => {
+    if (a.priority !== b.priority) return a.priority - b.priority;
+    const ma = a.mag ?? 99;
+    const mb = b.mag ?? 99;
+    if (ma !== mb) return ma - mb;
+    return a.text.localeCompare(b.text);
+  });
   ctx.save();
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'left';
@@ -9368,7 +10024,8 @@ export function renderStarChart(
   hoverPreview?: ChartHoverPreview | null,
   starHopCtx?: StarHopRenderContext,
   dwarfOverlay?: DwarfChartOverlayState | null,
-  equipmentPointing?: EquipmentPointingOverlay | null
+  equipmentPointing?: EquipmentPointingOverlay | null,
+  uiThemePreset?: UiThemePresetId
 ): RenderResult {
   const allowOpticalSplit = overrideRotationDeg === undefined && !sensorPhotoMode;
   const diagHalf = Math.hypot(width / 2, height / 2);
@@ -9469,6 +10126,7 @@ export function renderStarChart(
         finderFlipActive: optics.showFinder7x50 && finderTransformActive,
         rotationDeg: baseRotDeg,
         sensorPhotoMode: Boolean(sensorPhotoMode),
+        uiThemePreset,
       },
       sessionPlan,
       challenges,
@@ -9538,7 +10196,7 @@ export function renderStarChart(
     hoveredId,
     sessionIds,
     solarTrails,
-    { skipReticles: true, isInnerClip: false, rotationDeg: baseRotDeg },
+    { skipReticles: true, isInnerClip: false, rotationDeg: baseRotDeg, uiThemePreset },
     sessionPlan,
     challenges,
     asterismCtx,
@@ -9581,7 +10239,7 @@ export function renderStarChart(
       hoveredId,
       sessionIds,
       solarTrails,
-      { skipReticles: true, isInnerClip: true, rotationDeg: zone.rotDeg },
+      { skipReticles: true, isInnerClip: true, rotationDeg: zone.rotDeg, uiThemePreset },
       sessionPlan,
       challenges,
       asterismCtx,
@@ -9600,7 +10258,7 @@ export function renderStarChart(
     observer.lat,
     baseRotDeg
   );
-  const palette = getThemePalette(theme);
+  const palette = getThemePalette(theme, uiThemePreset);
   drawOpticalReticles(
     ctx,
     width,

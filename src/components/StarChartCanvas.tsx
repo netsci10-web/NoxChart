@@ -72,6 +72,7 @@ import {
   StarHopAnchor,
   StarHopRoute,
   ThemeMode,
+  UiThemePresetId,
 } from '../types/astronomy';
 import {
   angularDistanceDeg,
@@ -149,6 +150,7 @@ export interface StarChartCanvasHandle {
 interface StarChartCanvasProps {
   view: ChartViewState;
   theme: ThemeMode;
+  uiThemePreset?: UiThemePresetId;
   layers: LayerSettings;
   optics: OpticsSettings;
   observer: ObserverConfig;
@@ -556,6 +558,7 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
     {
       view,
       theme,
+      uiThemePreset,
       layers,
       optics,
       observer,
@@ -1215,7 +1218,10 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
                 showFinderCircles: starHopShowFinderCircles,
                 finderFovDeg: optics.finderFovDeg ?? 7.0,
               }
-            : undefined
+            : undefined,
+          undefined,
+          undefined,
+          uiThemePreset
         );
 
         outCtx.drawImage(vecCanvas, chartDrawX, chartDrawY);
@@ -1524,6 +1530,7 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
           showDsoLabels: true,
           showMessierCatalog: true,
           showCaldwellCatalog: true,
+          showNgcIcCatalog: layers.showNgcIcCatalog,
           showSolarSystemLabels: true,
         };
 
@@ -1588,7 +1595,14 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
             undefined,
             undefined,
             exportRotDeg,
-            true
+            true,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            uiThemePreset
           );
           outCtx.drawImage(vecCanvas, 0, 0);
         }
@@ -1834,7 +1848,8 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
               }
             : undefined,
           dwarfOverlay,
-          equipmentPointing
+          equipmentPointing,
+          uiThemePreset
         );
         targetsRef.current = result.targets;
         setRenderStats((prev) => {
@@ -1868,6 +1883,7 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
       size,
       view,
       theme,
+      uiThemePreset,
       layers,
       optics,
       observer,
@@ -4175,6 +4191,7 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
           <WideFieldInset
             view={view}
             theme={theme}
+            uiThemePreset={uiThemePreset}
             layers={layers}
             optics={optics}
             observer={observer}
@@ -4444,13 +4461,13 @@ export const StarChartCanvas = forwardRef<StarChartCanvasHandle, StarChartCanvas
                       DSO{' '}
                       {layers.showDso
                         ? starHopDsoMagLimit.toFixed(1)
-                        : layers.showMessierCatalog && layers.showCaldwellCatalog
-                        ? 'M+C'
-                        : layers.showMessierCatalog
-                        ? 'M'
-                        : layers.showCaldwellCatalog
-                        ? 'C'
-                        : 'OFF'}
+                        : [
+                            layers.showMessierCatalog ? 'M' : '',
+                            layers.showCaldwellCatalog ? 'C' : '',
+                            layers.showNgcIcCatalog ? 'N' : '',
+                          ]
+                            .filter(Boolean)
+                            .join('+') || 'OFF'}
                     </span>
                     {starHopMagTempActive && (
                       <span className="text-[9px] font-semibold text-[var(--ui-accent-text)] whitespace-nowrap">

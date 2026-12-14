@@ -1486,15 +1486,20 @@ export function ObjectInspector({
                         : 'bg-cyan-500/25 hover:bg-cyan-500/32 border-l-2 border-l-cyan-400'
                       : isBelowHorizon
                       ? theme === 'white'
-                        ? 'bg-slate-100/85 hover:bg-slate-200/90'
+                        ? 'bg-slate-100/65 hover:bg-slate-200/80'
                         : theme === 'red'
-                        ? 'bg-[#090101] hover:bg-[#1E0505]'
-                        : 'bg-slate-900/55 hover:bg-slate-800/85'
+                        ? 'bg-[#080101] hover:bg-[#190404]'
+                        : 'bg-slate-950/40 hover:bg-slate-800/70'
                       : theme === 'white'
                       ? 'bg-emerald-50/75 hover:bg-emerald-200/75'
                       : theme === 'red'
                       ? 'bg-[#190507] hover:bg-[#310A0E]'
                       : 'bg-emerald-500/10 hover:bg-emerald-500/28';
+                    const rowOpacityClass = isBelowHorizon
+                      ? isSelectedRow
+                        ? 'opacity-75'
+                        : 'opacity-45 hover:opacity-80'
+                      : '';
                     const titleColorClass = isSelectedRow
                       ? theme === 'white'
                         ? 'text-blue-950 font-semibold'
@@ -1503,10 +1508,10 @@ export function ObjectInspector({
                         : 'text-cyan-100 font-semibold'
                       : isBelowHorizon
                       ? theme === 'white'
-                        ? 'text-slate-400'
+                        ? 'text-slate-500'
                         : theme === 'red'
-                        ? 'text-[#7F1D1D]'
-                        : 'text-slate-500'
+                        ? 'text-[#991B1B]'
+                        : 'text-slate-400'
                       : ui.textPrimary;
                     const metaColorClass = isSelectedRow
                       ? theme === 'white'
@@ -1518,8 +1523,8 @@ export function ObjectInspector({
                       ? theme === 'white'
                         ? 'text-slate-400'
                         : theme === 'red'
-                        ? 'text-[#5C1111]'
-                        : 'text-slate-600'
+                        ? 'text-[#7F1D1D]'
+                        : 'text-slate-500'
                       : ui.textMuted;
 
                     const reorderIdx = !recommend25Active
@@ -1577,7 +1582,7 @@ export function ObjectInspector({
                           setDragSessionState(null);
                           setDragOverSessionKey(null);
                         }}
-                        className={`p-2 flex items-start gap-1.5 transition-colors ${rowBgClass} ${
+                        className={`p-2 flex items-start gap-1.5 transition-[background-color,opacity] ${rowBgClass} ${rowOpacityClass} ${
                           dragOverSessionKey === `tonight:${entry.id}`
                             ? 'ring-1 ring-inset ring-cyan-400'
                             : ''
@@ -1587,7 +1592,7 @@ export function ObjectInspector({
                           type="button"
                           onClick={() => onToggleObserved(entry.id, '__tonight__')}
                           title={entry.observed ? '관측 완료 취소' : '관측 완료 표시'}
-                          className={`mt-0.5 shrink-0 ${isBelowHorizon ? 'opacity-45' : ''}`}
+                          className="mt-0.5 shrink-0"
                         >
                           {entry.observed ? (
                             <CheckCircle2
@@ -1711,9 +1716,7 @@ export function ObjectInspector({
                               ? '오늘 밤 관측목록에서 제거'
                               : '오늘 밤 관측목록에서만 숨기기 (목록관리 원본 유지)'
                           }
-                          className={`p-0.5 ${metaColorClass} hover:opacity-80 shrink-0 ${
-                            isBelowHorizon ? 'opacity-50' : ''
-                          }`}
+                          className={`p-0.5 ${metaColorClass} hover:opacity-100 shrink-0`}
                         >
                           <Trash2 className="w-3 h-3" />
                         </button>
@@ -1956,7 +1959,7 @@ export function ObjectInspector({
                           style={{ borderRadius: '6px' }}
                         >
                           <div
-                            className={`px-2 py-1.5 flex items-center justify-between gap-1 text-[10px] font-semibold tracking-[-0.04em] ${belowHeaderCls}`}
+                            className={`px-2 py-1.5 flex items-center justify-between gap-1 text-[10px] font-semibold tracking-[-0.04em] opacity-75 ${belowHeaderCls}`}
                           >
                             <span>
                               {tonightPlanTime.enabled
@@ -2273,15 +2276,20 @@ export function ObjectInspector({
                               : 'bg-cyan-500/25 hover:bg-cyan-500/32 border-l-2 border-l-cyan-400'
                             : isBelowHorizon
                             ? theme === 'white'
-                              ? 'bg-slate-100/85 hover:bg-slate-200/90'
+                              ? 'bg-slate-100/65 hover:bg-slate-200/80'
                               : theme === 'red'
-                              ? 'bg-[#090101] hover:bg-[#1E0505]'
-                              : 'bg-slate-900/55 hover:bg-slate-800/85'
+                              ? 'bg-[#080101] hover:bg-[#190404]'
+                              : 'bg-slate-950/40 hover:bg-slate-800/70'
                             : theme === 'white'
                             ? 'bg-emerald-50/70 hover:bg-emerald-200/75'
                             : theme === 'red'
                             ? 'bg-[#190507] hover:bg-[#310A0E]'
                             : 'bg-emerald-500/10 hover:bg-emerald-500/28';
+                          const rowOpacityClass = isBelowHorizon
+                            ? isSelectedRow
+                              ? 'opacity-75'
+                              : 'opacity-45 hover:opacity-80'
+                            : '';
                           const titleColorClass = isSelectedRow
                             ? theme === 'white'
                               ? 'text-blue-950 font-semibold'
@@ -2290,10 +2298,10 @@ export function ObjectInspector({
                               : 'text-cyan-100 font-semibold'
                             : isBelowHorizon
                             ? theme === 'white'
-                              ? 'text-slate-400'
+                              ? 'text-slate-500'
                               : theme === 'red'
-                              ? 'text-[#7F1D1D]'
-                              : 'text-slate-500'
+                              ? 'text-[#991B1B]'
+                              : 'text-slate-400'
                             : ui.textPrimary;
                           const metaColorClass = isSelectedRow
                             ? theme === 'white'
@@ -2305,8 +2313,8 @@ export function ObjectInspector({
                             ? theme === 'white'
                               ? 'text-slate-400'
                               : theme === 'red'
-                              ? 'text-[#5C1111]'
-                              : 'text-slate-600'
+                              ? 'text-[#7F1D1D]'
+                              : 'text-slate-500'
                             : ui.textMuted;
 
                           const canReorderEntry = reorderEditMode && detailItems.length > 1;
@@ -2371,7 +2379,7 @@ export function ObjectInspector({
                                 setDragSessionState(null);
                                 setDragOverSessionKey(null);
                               }}
-                              className={`p-2 flex items-start gap-1.5 transition-colors ${rowBgClass} ${
+                              className={`p-2 flex items-start gap-1.5 transition-[background-color,opacity] ${rowBgClass} ${rowOpacityClass} ${
                                 dragOverSessionKey === `entry:${list.id}:${entry.id}`
                                   ? 'ring-1 ring-inset ring-cyan-400'
                                   : ''
@@ -2381,7 +2389,7 @@ export function ObjectInspector({
                                 type="button"
                                 onClick={() => onToggleObserved(entry.id, list.id)}
                                 title={entry.observed ? '관측 완료 취소' : '관측 완료 표시'}
-                                className={`mt-0.5 shrink-0 ${isBelowHorizon ? 'opacity-45' : ''}`}
+                                className="mt-0.5 shrink-0"
                               >
                                 {entry.observed ? (
                                   <CheckCircle2
@@ -2438,9 +2446,7 @@ export function ObjectInspector({
                                   if (ok) onToggleSessionItem(item, list.id);
                                 }}
                                 title="목록에서 제거"
-                                className={`p-0.5 ${metaColorClass} hover:opacity-100 shrink-0 ${
-                                  isBelowHorizon ? 'opacity-50' : ''
-                                }`}
+                                className={`p-0.5 ${metaColorClass} hover:opacity-100 shrink-0`}
                               >
                                 <Trash2 className="w-3 h-3" />
                               </button>

@@ -230,6 +230,9 @@ export interface LayerSettings {
   showCaldwellCatalog: boolean; // 알려진 심우주 천체: 콜드웰 (C1-C109) 독립 표시
   caldwellColor: string; // '' (기본색) 또는 #RRGGBB 콜드웰 천체 표시색
   caldwellLabelOpacity?: number; // 0.05..1.0 콜드웰 천체 라벨 진하기
+  showNgcIcCatalog: boolean; // 알려진 심우주 천체: 주요 밝은 NGC/IC 대표 대상 독립 표시
+  ngcIcColor: string; // '' (기본색) 또는 #RRGGBB 주요 NGC/IC 천체 표시색
+  ngcIcLabelOpacity?: number; // 0.05..1.0 주요 NGC/IC 천체 라벨 진하기
   dsoSymbolDensityPct: number; // 0..100 (% of currently visible on-screen DSOs to render)
   hideDsoSymbols?: boolean; // Runtime override: hide DSO symbols/rings while preserving DSO labels (e.g. during guided tour)
   showDsoLabels: boolean;
@@ -322,7 +325,7 @@ export interface OpticsSettings {
   showReticleLabel?: boolean; // 연동 제목 표시 여부 (예: 파인더(7°), 아이피스(1.7°))
   reticleLabelDirection?: OpticsLabelDirection; // 연동 제목 8방향 위치
   showSensorBox: boolean;
-  sensorBoxColor?: string; // 촬영 센서 화각 프레임 색상 (미지정 시 테마 기본색)
+  sensorBoxColor?: string; // 천체 촬영 색상 (미지정 시 테마 기본색)
   sensorWidthDeg: number;
   sensorHeightDeg: number;
   sensorRotationDeg: number; // Clockwise rotation angle (0..360°) of camera sensor framing box
@@ -596,7 +599,7 @@ export interface EquipmentItem {
 export interface EquipmentLockerState {
   items: EquipmentItem[];
   activeIds: Partial<Record<EquipmentCategory, string>>;
-  /** 촬영 센서 화각 프레임 전용 경통·리듀서/바로우 선택 (아이피스 시야각과 독립 적용) */
+  /** 천체 촬영 전용 경통·리듀서/바로우 선택 (아이피스 시야각과 독립 적용) */
   sensorActiveIds?: {
     telescope?: string;
     barlow?: string;

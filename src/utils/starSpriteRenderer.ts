@@ -189,14 +189,16 @@ export function getSkySafariStarSprite(
   bv: number,
   theme: ThemeMode,
   useSpectralColors: boolean,
-  tier: StarSpriteTier
+  tier: StarSpriteTier,
+  monoRgb?: [number, number, number]
 ): HTMLCanvasElement {
   const isRed = theme === 'red';
   if (!useSpectralColors && !isRed) {
-    const monoKey = `dark:mono:${tier}`;
+    const rgb: [number, number, number] = monoRgb ?? [236, 244, 255];
+    const monoKey = `dark:mono:${rgb[0]},${rgb[1]},${rgb[2]}:${tier}`;
     let cached = spriteCache.get(monoKey);
     if (!cached) {
-      cached = buildPsfSprite([236, 244, 255], tier, false);
+      cached = buildPsfSprite(rgb, tier, false);
       spriteCache.set(monoKey, cached);
     }
     return cached;
@@ -297,11 +299,12 @@ export function drawSkySafariStar(
   theme: ThemeMode,
   useSpectralColors: boolean,
   alphaMul = 1.0,
-  haloScaleMul = 1.0
+  haloScaleMul = 1.0,
+  monoRgb?: [number, number, number]
 ): void {
   const metrics = computeSkySafariStarMetrics(effMag, magLimit, fszDeg, haloScaleMul);
   const finalAlpha = clamp(metrics.baseAlpha * alphaMul, 0.04, 1);
-  const sprite = getSkySafariStarSprite(bv, theme, useSpectralColors, metrics.tier);
+  const sprite = getSkySafariStarSprite(bv, theme, useSpectralColors, metrics.tier, monoRgb);
   const r = metrics.spriteRadius;
   ctx.globalAlpha = finalAlpha;
   ctx.drawImage(sprite, x - r, y - r, r * 2, r * 2);

@@ -79,20 +79,6 @@ export function computeFovDsoPreference(fovDeg: number): number {
   return clamp(t, -1, 1);
 }
 
-function computeCenterFocusBonus(
-  x: number,
-  y: number,
-  width: number,
-  height: number,
-  maxBonus: number
-): number {
-  const halfW = Math.max(1, width * 0.5);
-  const halfH = Math.max(1, height * 0.5);
-  const normDist = Math.hypot((x - halfW) / halfW, (y - halfH) / halfH);
-  const weight = Math.max(0, 1 - Math.min(1, normDist));
-  return -weight * weight * maxBonus;
-}
-
 function computeDensityBalanceShift(ctx: DynamicLabelPriorityContext): number {
   // Positive when user emphasizes DSO labels more than star labels; negative when stars emphasized.
   const starNorm = clamp(ctx.starDensityPct, 0, 100) / 100;
@@ -141,16 +127,8 @@ export function computeStarLabelPriority(
     score += fovDsoPref * Math.min(5.2, (input.mag - 3.5) * 0.72);
   }
 
-  // Viewport-center focus bonus (stronger when eyepiece/finder reticle is active)
-  score += computeCenterFocusBonus(
-    input.x,
-    input.y,
-    ctx.width,
-    ctx.height,
-    ctx.opticsActive ? 1.9 : 1.05
-  );
-
   // User density preference & active selection context
+  // (Position-independent priority prevents labels from flickering/swapping during panning)
   score += densityShift;
   if (ctx.selectedKind === 'star') score -= 0.45;
   else if (ctx.selectedKind === 'dso') score += 0.45;
@@ -205,16 +183,8 @@ export function computeDsoLabelPriority(
   // FOV-adaptive boost: strong priority at telescopic scale, restrained at all-sky wide view
   score -= fovDsoPref * 2.85;
 
-  // Viewport-center focus bonus (stronger for centered DSO hunting targets)
-  score += computeCenterFocusBonus(
-    input.x,
-    input.y,
-    ctx.width,
-    ctx.height,
-    ctx.opticsActive ? 2.4 : 1.3
-  );
-
   // User density preference & active selection context
+  // (Position-independent priority prevents labels from flickering/swapping during panning)
   score -= densityShift;
   if (ctx.selectedKind === 'dso') score -= 0.55;
   else if (ctx.selectedKind === 'star') score += 0.35;

@@ -20,6 +20,7 @@ import {
   Focus,
   FolderOpen,
   Globe2,
+  GripVertical,
   HardDrive,
   Image,
   Languages,
@@ -32,6 +33,7 @@ import {
   MapPin,
   Maximize2,
   Minus,
+  PanelLeft,
   Pin,
   Play,
   Plus,
@@ -126,10 +128,13 @@ import {
   UiLanguageCode,
 } from '../utils/liveTranslator';
 import {
+  DEFAULT_HEADER_TOOLBAR_ORDER,
   DEFAULT_HEADER_TOOLBAR_VISIBILITY,
+  HEADER_TOOLBAR_ITEM_MAP,
   HEADER_TOOLBAR_ITEMS,
   HeaderToolbarItemId,
   HeaderToolbarVisibility,
+  reorderHeaderToolbar,
 } from '../utils/headerToolbarConfig';
 import {
   cancelStarPackDownload,
@@ -209,7 +214,17 @@ import {
   syncSupernovae,
 } from '../utils/supernovae';
 import type { DwarfControllerHandle, DwarfModelKey } from '../hooks/useDwarfController';
-import { getNightActiveClass, getUiTheme, UI_THEME_PRESETS } from '../utils/themeClasses';
+import {
+  getNightActiveClass,
+  getUiTheme,
+  getUiThemePreset,
+  UI_THEME_PRESETS,
+} from '../utils/themeClasses';
+import { getThemePalette } from '../utils/chartRenderer';
+import {
+  getUserCustomThemeAccentPreview,
+  UserCustomThemeSnapshot,
+} from '../utils/userCustomTheme';
 import { DATA_SOURCE_GROUP_LABELS, DataSourceGroup, getDataSources } from '../data/dataSources';
 import { ColorCirclePopover } from './ColorCirclePopover';
 import { ActiveEquipmentRigSummary, EquipmentLockerPanel } from './EquipmentLockerPanel';
@@ -264,6 +279,9 @@ interface ControlSidebarProps {
   onChangeTheme: (theme: ThemeMode) => void;
   uiThemePreset: UiThemePresetId;
   onChangeUiThemePreset: (preset: UiThemePresetId) => void;
+  activeThemeIsCustom: boolean;
+  userCustomTheme: UserCustomThemeSnapshot | null;
+  onSelectUserCustomTheme: () => void;
   redIntensity: number;
   onChangeRedIntensity: (val: number) => void;
   uiFontFamily: UiFontFamily;
@@ -272,10 +290,18 @@ interface ControlSidebarProps {
   onChangeUiFontSizeStep: (step: number) => void;
   sidebarsPinned: boolean;
   onChangeSidebarsPinned: (pinned: boolean) => void;
+  sidebarsPushChart: boolean;
+  onChangeSidebarsPushChart: (push: boolean) => void;
   headerToolbarVisibility: HeaderToolbarVisibility;
   onChangeHeaderToolbarVisibility: (
     updater: (prev: HeaderToolbarVisibility) => HeaderToolbarVisibility
   ) => void;
+  headerToolbarOrder: HeaderToolbarItemId[];
+  onChangeHeaderToolbarOrder: (
+    updater: (prev: HeaderToolbarItemId[]) => HeaderToolbarItemId[]
+  ) => void;
+  headerEditMode: boolean;
+  onChangeHeaderEditMode: (editing: boolean) => void;
   authUser: User | null;
   authReady: boolean;
   authBusy: boolean;
@@ -376,6 +402,9 @@ export function ControlSidebar({
   onResetLayerSettings,
   uiThemePreset,
   onChangeUiThemePreset,
+  activeThemeIsCustom,
+  userCustomTheme,
+  onSelectUserCustomTheme,
   redIntensity,
   onChangeRedIntensity,
   uiFontFamily,
@@ -384,8 +413,14 @@ export function ControlSidebar({
   onChangeUiFontSizeStep,
   sidebarsPinned,
   onChangeSidebarsPinned,
+  sidebarsPushChart,
+  onChangeSidebarsPushChart,
   headerToolbarVisibility,
   onChangeHeaderToolbarVisibility,
+  headerToolbarOrder,
+  onChangeHeaderToolbarOrder,
+  headerEditMode,
+  onChangeHeaderEditMode,
   authUser,
   authReady,
   authBusy,
@@ -405,6 +440,7 @@ export function ControlSidebar({
   onOpenDwarfModal,
   onOpenLogModal,
 }: ControlSidebarProps) {
+  const chartPalette = getThemePalette(theme, uiThemePreset);
   const [tab, setTab] = useState<SidebarTab>('explore');
   const [logSummary, setLogSummary] = useState(() => activityLog.getCounts());
   const [logQuickNotice, setLogQuickNotice] = useState<string | null>(null);
@@ -420,6 +456,11 @@ export function ControlSidebar({
     }
   }, [requestedTab]);
   const [themePresetDropdownOpen, setThemePresetDropdownOpen] = useState(false);
+  const [draggingToolbarListId, setDraggingToolbarListId] = useState<HeaderToolbarItemId | null>(null);
+  const [dragOverToolbarList, setDragOverToolbarList] = useState<{
+    id: HeaderToolbarItemId;
+    side: 'before' | 'after';
+  } | null>(null);
   const [sensorFrameMode, setSensorFrameMode] = useState<'combo' | 'smart'>(() => {
     const activeCamId = equipmentLocker.activeIds.camera;
     const activeCam = activeCamId
@@ -1759,9 +1800,7 @@ export function ControlSidebar({
                     theme={theme}
                     targetName="별자리 선"
                     currentHex={layers.constellationLineColor || ''}
-                    defaultHex={
-                      theme === 'white' ? '#1E3A8A' : theme === 'red' ? '#DC2626' : '#6495ED'
-                    }
+                    defaultHex={chartPalette.constellationLineHex}
                     onPick={(hex) =>
                       onChangeLayers((p) => ({
                         ...p,
@@ -1912,9 +1951,7 @@ export function ControlSidebar({
                     theme={theme}
                     targetName="별자리 이름"
                     currentHex={layers.constellationNameColor || ''}
-                    defaultHex={
-                      theme === 'white' ? '#0F172A' : theme === 'red' ? '#FF6B6B' : '#E2E8F0'
-                    }
+                    defaultHex={chartPalette.constellationNameHex}
                     onPick={(hex) =>
                       onChangeLayers((p) => ({
                         ...p,
@@ -2216,7 +2253,7 @@ export function ControlSidebar({
                     >
                       <span className={`flex items-center gap-1.5 whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
                         <span aria-hidden="true" className="text-[13px] leading-none opacity-80 shrink-0">•</span>
-                        <span>태양계 라벨</span>
+                        <span>태양계 이름</span>
                       </span>
                     </label>
                     <input
@@ -2232,8 +2269,8 @@ export function ControlSidebar({
                           solarSystemLabelOpacity: Number(e.target.value),
                         }))
                       }
-                      title={`태양계 라벨 진하기: ${Math.round(solarLabelOp * 100)}%`}
-                      aria-label="태양계 라벨 진하기"
+                      title={`태양계 이름 진하기: ${Math.round(solarLabelOp * 100)}%`}
+                      aria-label="태양계 이름 진하기"
                       className={`flex-1 min-w-[36px] max-w-[82px] h-1 accent-cyan-500 ${
                         solarLabelsActive ? 'cursor-pointer' : 'opacity-45 cursor-not-allowed'
                       }`}
@@ -2241,11 +2278,9 @@ export function ControlSidebar({
                     <div className="flex items-center gap-1.5 shrink-0">
                       <ColorCirclePopover
                         theme={theme}
-                        targetName="태양계 라벨"
+                        targetName="태양계 이름"
                         currentHex={layers.solarSystemLabelColor || ''}
-                        defaultHex={
-                          theme === 'white' ? '#0F172A' : theme === 'red' ? '#EF4444' : '#FDE68A'
-                        }
+                        defaultHex={chartPalette.solarSystemLabel}
                         onPick={(hex) =>
                           onChangeLayers((p) => ({
                             ...p,
@@ -2646,9 +2681,7 @@ export function ControlSidebar({
                     theme={theme}
                     targetName="항성표시"
                     currentHex={layers.starOutlineColor || ''}
-                    defaultHex={
-                      theme === 'white' ? '#334155' : theme === 'red' ? '#EF4444' : '#E2E8F0'
-                    }
+                    defaultHex={chartPalette.starOutline}
                     onPick={(hex) =>
                       onChangeLayers((p) => ({
                         ...p,
@@ -2742,9 +2775,7 @@ export function ControlSidebar({
                     theme={theme}
                     targetName="항성 이름"
                     currentHex={layers.starLabelColor || ''}
-                    defaultHex={
-                      theme === 'white' ? '#0F172A' : theme === 'red' ? '#FF5A5A' : '#F8FAFC'
-                    }
+                    defaultHex={chartPalette.starLabel}
                     onPick={(hex) =>
                       onChangeLayers((p) => ({
                         ...p,
@@ -3127,9 +3158,7 @@ export function ControlSidebar({
                     theme={theme}
                     targetName="이중성 · 다중성"
                     currentHex={layers.doubleStarColor || ''}
-                    defaultHex={
-                      theme === 'white' ? '#B45309' : theme === 'red' ? '#EF4444' : '#FCD34D'
-                    }
+                    defaultHex={chartPalette.doubleStarStroke}
                     onPick={(hex) =>
                       onChangeLayers((p) => ({
                         ...p,
@@ -3163,7 +3192,7 @@ export function ControlSidebar({
                       <div className="flex items-center justify-between gap-1 text-[9.5px]">
                         <span
                           className={`whitespace-nowrap tracking-[-0.05em] truncate ${ui.textMuted}`}
-                          title="이중성·다중성 표시 밀도 (화면 밝기 상위)"
+                          title="이중성·다중성 표시 밀도 (시야각·등급 기준)"
                         >
                           표시 밀도
                         </span>
@@ -3183,7 +3212,7 @@ export function ControlSidebar({
                             doubleStarDensityPct: Number(e.target.value),
                           }))
                         }
-                        title={`이중성·다중성 표시 밀도: ${layers.doubleStarDensityPct}% (화면 밝기 상위)`}
+                        title={`이중성·다중성 표시 밀도: ${layers.doubleStarDensityPct}% (시야각·등급 기준)`}
                         aria-label="이중성 다중성 표시 밀도"
                         className="w-full h-1 accent-cyan-500 cursor-pointer"
                       />
@@ -3261,7 +3290,7 @@ export function ControlSidebar({
                   <label className="flex items-center justify-between gap-1.5 py-0.5 cursor-pointer">
                     <span className={`flex items-center gap-1.5 whitespace-nowrap tracking-[-0.05em] ${ui.textSecondary}`}>
                       <span aria-hidden="true" className="text-[13px] leading-none opacity-80 shrink-0">•</span>
-                      <span>이중성 · 다중성 이름 라벨</span>
+                      <span>이중성 · 다중성 이름</span>
                     </span>
                     <input
                       type="checkbox"
@@ -3279,7 +3308,7 @@ export function ControlSidebar({
                         <div className="flex items-center justify-between gap-1 text-[9.5px]">
                           <span
                             className={`whitespace-nowrap tracking-[-0.05em] truncate ${ui.textMuted}`}
-                            title="이중성 이름 라벨 표시 밀도 (화면 밝기 상위)"
+                            title="이중성 이름 표시 밀도 (시야각·등급 기준)"
                           >
                             표시 밀도
                           </span>
@@ -3299,8 +3328,8 @@ export function ControlSidebar({
                               doubleStarLabelDensityPct: Number(e.target.value),
                             }))
                           }
-                          title={`이중성 이름 라벨 표시 밀도: ${layers.doubleStarLabelDensityPct}% (화면 밝기 상위)`}
-                          aria-label="이중성 다중성 이름 라벨 밀도"
+                          title={`이중성 이름 표시 밀도: ${layers.doubleStarLabelDensityPct}% (시야각·등급 기준)`}
+                          aria-label="이중성 다중성 이름 밀도"
                           className="w-full h-1 accent-cyan-500 cursor-pointer"
                         />
                       </div>
@@ -3309,7 +3338,7 @@ export function ControlSidebar({
                         <div className="flex items-center justify-between gap-1 text-[9.5px]">
                           <span
                             className={`whitespace-nowrap tracking-[-0.05em] truncate ${ui.textMuted}`}
-                            title="이중성 이름 라벨 진하기"
+                            title="이중성 이름 진하기"
                           >
                             진하기
                           </span>
@@ -3329,8 +3358,8 @@ export function ControlSidebar({
                               doubleStarLabelOpacity: Number(e.target.value),
                             }))
                           }
-                          title={`이중성 이름 라벨 진하기: ${Math.round((layers.doubleStarLabelOpacity ?? 1) * 100)}%`}
-                          aria-label="이중성 다중성 이름 라벨 진하기"
+                          title={`이중성 이름 진하기: ${Math.round((layers.doubleStarLabelOpacity ?? 1) * 100)}%`}
+                          aria-label="이중성 다중성 이름 진하기"
                           className="w-full h-1 accent-cyan-500 cursor-pointer"
                         />
                       </div>
@@ -3415,9 +3444,7 @@ export function ControlSidebar({
                       theme={theme}
                       targetName="심우주 천체 (DSO)"
                       currentHex={layers.dsoColor || ''}
-                      defaultHex={
-                        theme === 'white' ? '#B91C1C' : theme === 'red' ? '#EF4444' : '#FB7185'
-                      }
+                      defaultHex={chartPalette.dsoPrimaryHex}
                       onPick={(hex) =>
                         onChangeLayers((p) => {
                           if (!hex) return { ...p, dsoColor: hex };
@@ -3529,7 +3556,7 @@ export function ControlSidebar({
                     <div className="flex items-center justify-between gap-1 text-[9.5px]">
                       <span
                         className={`whitespace-nowrap tracking-[-0.05em] truncate ${ui.textMuted}`}
-                        title="DSO 심볼 및 이름 표시 밀도 (화면 밝기 상위)"
+                        title="DSO 심볼 및 이름 표시 밀도 (시야각·등급 기준)"
                       >
                         표시 밀도
                       </span>
@@ -3552,7 +3579,7 @@ export function ControlSidebar({
                           dsoLabelDensityPct: val,
                         }));
                       }}
-                      title={`DSO 심볼 및 이름 표시 밀도: ${layers.dsoSymbolDensityPct}% (화면 밝기 상위)`}
+                      title={`DSO 심볼 및 이름 표시 밀도: ${layers.dsoSymbolDensityPct}% (시야각·등급 기준)`}
                       aria-label="심우주 천체 심볼 및 이름 시각화 비율"
                       className={`w-full h-1 accent-cyan-500 ${
                         layers.showDso ? 'cursor-pointer' : 'cursor-not-allowed'
@@ -3652,9 +3679,7 @@ export function ControlSidebar({
                         theme={theme}
                         targetName="메시에 천체"
                         currentHex={layers.messierColor || ''}
-                        defaultHex={
-                          theme === 'white' ? '#B91C1C' : theme === 'red' ? '#EF4444' : '#FB7185'
-                        }
+                        defaultHex={chartPalette.dsoPrimaryHex}
                         onPick={(hex) =>
                           onChangeLayers((p) => ({
                             ...p,
@@ -3713,9 +3738,7 @@ export function ControlSidebar({
                           theme={theme}
                           targetName="콜드웰 천체"
                           currentHex={layers.caldwellColor || ''}
-                          defaultHex={
-                            theme === 'white' ? '#B91C1C' : theme === 'red' ? '#EF4444' : '#FB7185'
-                          }
+                          defaultHex={chartPalette.dsoPrimaryHex}
                           onPick={(hex) =>
                             onChangeLayers((p) => ({
                               ...p,
@@ -3732,6 +3755,67 @@ export function ControlSidebar({
                             onChangeLayers((p) => ({
                               ...p,
                               showCaldwellCatalog: e.target.checked,
+                            }))
+                          }
+                          className="w-3.5 h-3.5 shrink-0 accent-cyan-500 cursor-pointer"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className={`pt-1 border-t ${ui.divider}`}>
+                    <div className="flex items-center justify-between gap-1 py-0.5">
+                      <label
+                        htmlFor="layers-chk-ngcic"
+                        className="cursor-pointer shrink-0"
+                        title="잘 알려지고 밝아 쌍안경·소구경 망원경으로 관측하기 쉬운 대표 NGC/IC 천체만 선별 표시합니다"
+                      >
+                        <span className={`flex items-center gap-1 text-[10px] whitespace-nowrap tracking-[-0.06em] ${ui.textSecondary}`}>
+                          <span aria-hidden="true" className="text-[12px] leading-none opacity-80 shrink-0">•</span>
+                          <span>NGC/IC 천체 (주요 대상)</span>
+                        </span>
+                      </label>
+                      <input
+                        type="range"
+                        min={0.05}
+                        max={1}
+                        step={0.05}
+                        disabled={!layers.showNgcIcCatalog}
+                        value={layers.ngcIcLabelOpacity ?? layers.dsoLabelOpacity ?? 1}
+                        onChange={(e) =>
+                          onChangeLayers((p) => ({
+                            ...p,
+                            ngcIcLabelOpacity: Number(e.target.value),
+                          }))
+                        }
+                        title={`NGC/IC 대표 천체 진하기 (심볼·라벨): ${Math.round(
+                          (layers.ngcIcLabelOpacity ?? layers.dsoLabelOpacity ?? 1) * 100
+                        )}%`}
+                        aria-label="NGC/IC 대표 천체 진하기"
+                        className="flex-1 min-w-[32px] max-w-[78px] h-1 accent-cyan-500 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                      />
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <ColorCirclePopover
+                          theme={theme}
+                          targetName="NGC/IC 천체"
+                          currentHex={layers.ngcIcColor || ''}
+                          defaultHex={chartPalette.dsoPrimaryHex}
+                          onPick={(hex) =>
+                            onChangeLayers((p) => ({
+                              ...p,
+                              ngcIcColor: hex,
+                              ...(hex ? { showNgcIcCatalog: true } : {}),
+                            }))
+                          }
+                        />
+                        <input
+                          id="layers-chk-ngcic"
+                          type="checkbox"
+                          checked={layers.showNgcIcCatalog}
+                          onChange={(e) =>
+                            onChangeLayers((p) => ({
+                              ...p,
+                              showNgcIcCatalog: e.target.checked,
                             }))
                           }
                           className="w-3.5 h-3.5 shrink-0 accent-cyan-500 cursor-pointer"
@@ -3832,9 +3916,7 @@ export function ControlSidebar({
                     theme={theme}
                     targetName="적도 좌표 그리드"
                     currentHex={layers.gridEqColor || ''}
-                    defaultHex={
-                      theme === 'white' ? '#64748B' : theme === 'red' ? '#DC2626' : '#94A3B8'
-                    }
+                    defaultHex={chartPalette.gridEqHex}
                     onPick={(hex) =>
                       onChangeLayers((p) => ({
                         ...p,
@@ -3870,9 +3952,7 @@ export function ControlSidebar({
                     theme={theme}
                     targetName="지평 좌표 그리드"
                     currentHex={layers.gridAltAzColor || ''}
-                    defaultHex={
-                      theme === 'white' ? '#2563EB' : theme === 'red' ? '#EF4444' : '#06B6D4'
-                    }
+                    defaultHex={chartPalette.gridAltAzHex}
                     onPick={(hex) =>
                       onChangeLayers((p) => ({
                         ...p,
@@ -5129,7 +5209,7 @@ export function ControlSidebar({
                   })()}
                 </div>
 
-                {/* 5. 촬영 센서 화각 프레임 */}
+                {/* 5. 천체 촬영 */}
                 <div
                   className={`relative rounded-md transition-colors border ${
                     optics.showSensorBox
@@ -5157,21 +5237,102 @@ export function ControlSidebar({
                         style={optics.sensorBoxColor ? { borderColor: optics.sensorBoxColor } : undefined}
                         aria-hidden="true"
                       />
-                      <span className={`truncate tracking-[-0.05em] ${ui.textSecondary}`}>
-                        {(() => {
-                          const mOn = Boolean(optics.sensorMosaicSupported);
-                          const sw = mOn ? Math.max(1, optics.sensorMosaicScaleW ?? 1) : 1;
-                          const sh = mOn ? Math.max(1, optics.sensorMosaicScaleH ?? 1) : 1;
-                          const ew = optics.sensorWidthDeg * sw;
-                          const eh = optics.sensorHeightDeg * sh;
-                          return `촬영 센서 화각 프레임 (${ew.toFixed(2)}°×${eh.toFixed(2)}°)`;
-                        })()}
-                      </span>
+                      {(() => {
+                        const mOn = Boolean(optics.sensorMosaicSupported);
+                        const sw = mOn ? Math.max(1, optics.sensorMosaicScaleW ?? 1) : 1;
+                        const sh = mOn ? Math.max(1, optics.sensorMosaicScaleH ?? 1) : 1;
+                        const ew = optics.sensorWidthDeg * sw;
+                        const eh = optics.sensorHeightDeg * sh;
+                        let equipLabel =
+                          optics.sensorEquipmentLabel &&
+                          optics.sensorEquipmentLabel.trim() &&
+                          !optics.sensorEquipmentLabel.trim().startsWith('FOV_')
+                            ? optics.sensorEquipmentLabel.trim()
+                            : '';
+                        if (!equipLabel) {
+                          const activeCam = equipmentLocker.activeIds.camera
+                            ? equipmentLocker.items.find(
+                                (it) =>
+                                  it.id === equipmentLocker.activeIds.camera &&
+                                  it.category === 'camera'
+                              )
+                            : undefined;
+                          if (activeCam) {
+                            if (activeCam.isSmartTelescope) {
+                              equipLabel = activeCam.name;
+                            } else {
+                              const scopeId =
+                                equipmentLocker.sensorActiveIds !== undefined
+                                  ? equipmentLocker.sensorActiveIds.telescope
+                                  : equipmentLocker.activeIds.telescope;
+                              const barlowId =
+                                equipmentLocker.sensorActiveIds !== undefined
+                                  ? equipmentLocker.sensorActiveIds.barlow
+                                  : equipmentLocker.activeIds.barlow;
+                              const scope = scopeId
+                                ? equipmentLocker.items.find(
+                                    (it) => it.id === scopeId && it.category === 'telescope'
+                                  )
+                                : undefined;
+                              const barlow = barlowId
+                                ? equipmentLocker.items.find(
+                                    (it) => it.id === barlowId && it.category === 'barlow'
+                                  )
+                                : undefined;
+                              equipLabel = [scope?.name, barlow?.name, activeCam.name]
+                                .filter(Boolean)
+                                .join(' + ');
+                            }
+                          } else {
+                            const matchedSmart = SMART_TELESCOPE_PRESETS.find((sp) => {
+                              if (!sp.focalLengthMm || !sp.sensorWidthMm || !sp.sensorHeightMm) {
+                                return false;
+                              }
+                              const w =
+                                2 *
+                                Math.atan(sp.sensorWidthMm / (2 * sp.focalLengthMm)) *
+                                (180 / Math.PI);
+                              const h =
+                                2 *
+                                Math.atan(sp.sensorHeightMm / (2 * sp.focalLengthMm)) *
+                                (180 / Math.PI);
+                              return (
+                                Math.abs(optics.sensorWidthDeg - w) < 0.03 &&
+                                Math.abs(optics.sensorHeightDeg - h) < 0.03
+                              );
+                            });
+                            if (matchedSmart) equipLabel = matchedSmart.name;
+                          }
+                        }
+                        return (
+                          <span className="min-w-0 flex flex-col">
+                            <span className={`truncate leading-tight tracking-[-0.05em] ${ui.textSecondary}`}>
+                              {`천체 촬영 (${ew.toFixed(2)}°×${eh.toFixed(2)}°)`}
+                            </span>
+                            {equipLabel && (
+                              <span
+                                className={`truncate text-[9.5px] leading-tight mt-0.5 tracking-[-0.03em] ${
+                                  optics.showSensorBox
+                                    ? theme === 'white'
+                                      ? 'text-emerald-700'
+                                      : theme === 'red'
+                                      ? 'text-[#F87171]'
+                                      : 'text-emerald-300/90'
+                                    : ui.textMuted
+                                }`}
+                                title={equipLabel}
+                              >
+                                {equipLabel}
+                              </span>
+                            )}
+                          </span>
+                        );
+                      })()}
                     </label>
                     <div className="flex items-center gap-1.5 shrink-0">
                       <ColorCirclePopover
                         theme={theme}
-                        targetName="촬영 센서 화각"
+                        targetName="천체 촬영"
                         currentHex={optics.sensorBoxColor || ''}
                         defaultHex={
                           theme === 'white' ? '#059669' : theme === 'red' ? '#EF4444' : '#34D399'
@@ -5865,7 +6026,7 @@ export function ControlSidebar({
                       isSectionOpen('optics_sensor')
                     )} ${isSectionOpen('optics_sensor') ? '' : '-rotate-90'}`}
                   />
-                  <span>촬영 센서 화각 프레임</span>
+                  <span>천체 촬영</span>
                 </span>
                 <span className={`font-mono text-[9.5px] tabular-nums shrink-0 ${ui.textMuted}`}>
                   {(() => {
@@ -6526,7 +6687,7 @@ export function ControlSidebar({
                 );
               })()}
 
-              {/* 촬영 센서 화각 프레임 회전 (스마트망원경 중 Draco 등 회전 가능 기종 제외 시 회전 잠금) */}
+              {/* 천체 촬영 회전 (스마트망원경 중 Draco 등 회전 가능 기종 제외 시 회전 잠금) */}
               {(() => {
                 const activeCam = equipmentLocker.activeIds.camera
                   ? equipmentLocker.items.find(
@@ -6603,7 +6764,7 @@ export function ControlSidebar({
                           sensorRotationDeg: Number(e.target.value),
                         }))
                       }
-                      aria-label="촬영 센서 화각 프레임 회전 각도"
+                      aria-label="천체 촬영 회전 각도"
                       className={`w-full h-1.5 ${
                         theme === 'red' ? 'accent-red-600' : 'accent-cyan-500'
                       } ${canInteract ? 'cursor-pointer' : 'opacity-45 cursor-not-allowed'}`}
@@ -8399,6 +8560,28 @@ export function ControlSidebar({
                     </p>
                   </div>
                 )}
+
+                {/* 1.4b. Push Star Chart When Sidebars Open */}
+                <label
+                  className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-md border transition-colors cursor-pointer ${sectionHeaderCls(
+                    sidebarsPushChart
+                  )}`}
+                  title="활성화하면 좌우 사이드바가 열릴 때 성도를 덮지 않고 옆으로 밀어냅니다."
+                >
+                  <span
+                    className={`flex items-center gap-1.5 min-w-0 font-semibold text-[11px] whitespace-nowrap tracking-[-0.04em] ${ui.textPrimary}`}
+                  >
+                    <PanelLeft className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">사이드바 밀어내기</span>
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={sidebarsPushChart}
+                    onChange={(e) => onChangeSidebarsPushChart(e.target.checked)}
+                    aria-label="사이드바 밀어내기"
+                    className="w-3.5 h-3.5 shrink-0 accent-cyan-500 cursor-pointer"
+                  />
+                </label>
               </div>
 
               {/* 1.5. Real-Time UI Translation (Default: Korean) */}
@@ -8516,14 +8699,21 @@ export function ControlSidebar({
                     <span className="truncate">화면 테마</span>
                   </span>
                   <span className={`text-[9.5px] font-normal truncate max-w-[105px] shrink-0 ${ui.textMuted}`}>
-                    {activeThemePreset.name}
+                    {activeThemeIsCustom ? '사용자 테마' : activeThemePreset.name}
                   </span>
                 </button>
 
-                {/* 9 Curated UI Theme Presets (Dropdown Selector) */}
+                {/* 9 Curated UI Theme Presets + Saved User Custom Theme (Dropdown Selector) */}
                 {isSectionOpen('settings_theme') && (() => {
                   const activePreset = activeThemePreset;
                   const isRedNightActive = uiThemePreset === 'red-night' || theme === 'red';
+                  const customBasePreset = userCustomTheme
+                    ? getUiThemePreset(userCustomTheme.basePresetId)
+                    : activePreset;
+                  const customAccent = getUserCustomThemeAccentPreview(
+                    userCustomTheme,
+                    customBasePreset.accent
+                  );
                   return (
                     <div className={`space-y-1.5 ${sectionBodyCls}`}>
                       <div className="relative">
@@ -8550,11 +8740,17 @@ export function ControlSidebar({
                               />
                               <span
                                 className="w-2 h-3.5 block"
-                                style={{ backgroundColor: activePreset.accent }}
+                                style={{
+                                  backgroundColor: activeThemeIsCustom
+                                    ? customAccent
+                                    : activePreset.accent,
+                                }}
                               />
                             </span>
                             <span className={`text-[10.5px] font-semibold truncate ${ui.textPrimary}`}>
-                              {activePreset.order}. {activePreset.name}
+                              {activeThemeIsCustom
+                                ? `사용자 테마 (${activePreset.name})`
+                                : `${activePreset.order}. ${activePreset.name}`}
                             </span>
                           </span>
                           <ChevronDown
@@ -8568,10 +8764,72 @@ export function ControlSidebar({
                           <div
                             role="listbox"
                             aria-label="테마 프리셋 선택"
-                            className={`mt-1 border rounded-md p-1 space-y-1 max-h-[290px] overflow-y-auto astro-scroll shadow-md ${ui.panel}`}
+                            className={`mt-1 border rounded-md p-1 space-y-1 max-h-[300px] overflow-y-auto astro-scroll shadow-md ${ui.panel}`}
                           >
+                            {userCustomTheme && (
+                              <button
+                                type="button"
+                                role="option"
+                                aria-selected={activeThemeIsCustom}
+                                onClick={() => {
+                                  onSelectUserCustomTheme();
+                                  setThemePresetDropdownOpen(false);
+                                }}
+                                className={`w-full text-left p-1.5 border rounded transition-colors cursor-pointer space-y-0.5 ${
+                                  activeThemeIsCustom
+                                    ? ui.buttonActive
+                                    : `${ui.panelMuted} ${ui.border} hover:opacity-95`
+                                }`}
+                              >
+                                <div className="flex items-center justify-between gap-1.5">
+                                  <span className="flex items-center gap-1.5 min-w-0">
+                                    <span
+                                      className="inline-flex items-center shrink-0 rounded overflow-hidden border"
+                                      style={{ borderColor: customBasePreset.border }}
+                                      aria-hidden="true"
+                                    >
+                                      <span
+                                        className="w-2 h-3 block"
+                                        style={{ backgroundColor: customBasePreset.bgMain }}
+                                      />
+                                      <span
+                                        className="w-2 h-3 block"
+                                        style={{ backgroundColor: customBasePreset.bgSurface }}
+                                      />
+                                      <span
+                                        className="w-2 h-3 block"
+                                        style={{ backgroundColor: customAccent }}
+                                      />
+                                    </span>
+                                    <span
+                                      className={`text-[10px] font-semibold truncate ${
+                                        activeThemeIsCustom ? '' : ui.textPrimary
+                                      }`}
+                                    >
+                                      사용자 테마
+                                    </span>
+                                  </span>
+                                  <span
+                                    className={`text-[8.5px] shrink-0 px-1 py-0.5 rounded border ${
+                                      activeThemeIsCustom
+                                        ? 'border-current/40 bg-black/10'
+                                        : `${ui.border} ${ui.textMuted}`
+                                    }`}
+                                  >
+                                    자동 저장
+                                  </span>
+                                </div>
+                                <p
+                                  className={`text-[9px] leading-snug break-keep ${
+                                    activeThemeIsCustom ? 'opacity-95' : ui.textSecondary
+                                  }`}
+                                >
+                                  {customBasePreset.name} 기반 · 사용자가 변경한 색상 및 표시 설정을 저장합니다.
+                                </p>
+                              </button>
+                            )}
                             {UI_THEME_PRESETS.map((preset) => {
-                              const isActive = uiThemePreset === preset.id;
+                              const isActive = !activeThemeIsCustom && uiThemePreset === preset.id;
                               return (
                                 <button
                                   key={preset.id}
@@ -8667,14 +8925,27 @@ export function ControlSidebar({
                             <span className="inline-flex items-center gap-1 shrink-0">
                               <span
                                 className="w-2 h-2 rounded-full inline-block border border-white/30"
-                                style={{ backgroundColor: activePreset.accent }}
+                                style={{
+                                  backgroundColor: activeThemeIsCustom
+                                    ? customAccent
+                                    : activePreset.accent,
+                                }}
                               />
-                              <span>{activePreset.accentName}</span>
+                              <span>
+                                {activeThemeIsCustom ? '사용자 테마' : activePreset.accentName}
+                              </span>
                             </span>
                           </div>
                           <p className={`text-[9.5px] leading-snug break-keep ${ui.textSecondary}`}>
-                            {activePreset.description}
+                            {activeThemeIsCustom
+                              ? `${activePreset.name} 테마를 기반으로 사용자가 변경한 색상·표시 설정이 자동 저장되고 있습니다.`
+                              : activePreset.description}
                           </p>
+                          {!activeThemeIsCustom && (
+                            <p className={`text-[9px] leading-snug break-keep ${ui.textMuted}`}>
+                              색상이나 표시 설정을 변경하면 자동으로 사용자 테마로 저장됩니다.
+                            </p>
+                          )}
                         </div>
                       )}
 
@@ -8969,9 +9240,11 @@ export function ControlSidebar({
                     {isSectionOpen('settings_header_toolbar') && (
                       <div className={`${sectionBodyCls} space-y-2`}>
                         <p className={`text-[10px] leading-relaxed break-keep ${ui.textMuted}`}>
-                          상단 메뉴바에 표시할 아이콘과 도구를 선택합니다. 항목이 화면보다 많아지면 좌우 슬라이드 화살표가 자동으로 나타납니다.
+                          {headerEditMode
+                            ? '편집 모드: 상단 메뉴바의 아이콘이나 아래 목록을 마우스로 드래그하여 순서를 바꿀 수 있습니다.'
+                            : '상단 메뉴바에 표시할 아이콘과 도구를 선택합니다. 편집을 누르면 마우스 드래그로 위치를 바꿀 수 있습니다.'}
                         </p>
-                        <div className="grid grid-cols-3 gap-1">
+                        <div className="grid grid-cols-4 gap-1">
                           <button
                             type="button"
                             onClick={() =>
@@ -8979,9 +9252,9 @@ export function ControlSidebar({
                                 ...DEFAULT_HEADER_TOOLBAR_VISIBILITY,
                               }))
                             }
-                            className={`py-1 px-1.5 border rounded text-[10px] font-medium cursor-pointer transition-colors ${ui.buttonIdle}`}
+                            className={`py-1 px-1 border rounded text-[9.5px] font-medium whitespace-nowrap tracking-[-0.04em] cursor-pointer transition-colors ${ui.buttonIdle}`}
                           >
-                            전체 표시
+                            전체표시
                           </button>
                           <button
                             type="button"
@@ -9000,42 +9273,136 @@ export function ControlSidebar({
                                 return minimal;
                               })
                             }
-                            className={`py-1 px-1.5 border rounded text-[10px] font-medium cursor-pointer transition-colors ${ui.buttonIdle}`}
+                            className={`py-1 px-1 border rounded text-[9.5px] font-medium whitespace-nowrap tracking-[-0.04em] cursor-pointer transition-colors ${ui.buttonIdle}`}
                           >
-                            간편 구성
+                            간편구성
                           </button>
                           <button
                             type="button"
-                            onClick={() =>
+                            aria-pressed={headerEditMode}
+                            onClick={() => onChangeHeaderEditMode(!headerEditMode)}
+                            className={`py-1 px-1 border rounded text-[9.5px] font-medium whitespace-nowrap tracking-[-0.04em] cursor-pointer transition-colors ${
+                              headerEditMode ? ui.buttonActive : ui.buttonIdle
+                            }`}
+                          >
+                            편집
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
                               onChangeHeaderToolbarVisibility(() => ({
                                 ...DEFAULT_HEADER_TOOLBAR_VISIBILITY,
-                              }))
-                            }
-                            className={`py-1 px-1.5 border rounded text-[10px] font-medium cursor-pointer transition-colors ${ui.buttonIdle}`}
+                              }));
+                              onChangeHeaderToolbarOrder(() => [...DEFAULT_HEADER_TOOLBAR_ORDER]);
+                              onChangeHeaderEditMode(false);
+                            }}
+                            className={`py-1 px-1 border rounded text-[9.5px] font-medium whitespace-nowrap tracking-[-0.04em] cursor-pointer transition-colors ${ui.buttonIdle}`}
                           >
                             기본값
                           </button>
                         </div>
                         <div className="space-y-1 max-h-60 overflow-y-auto astro-scroll pr-0.5">
-                          {HEADER_TOOLBAR_ITEMS.map((item) => {
+                          {headerToolbarOrder.map((id) => {
+                            const item = HEADER_TOOLBAR_ITEM_MAP[id];
+                            if (!item) return null;
                             const checked = headerToolbarVisibility[item.id];
+                            const isDragging = draggingToolbarListId === item.id;
+                            const isDropBefore =
+                              headerEditMode &&
+                              dragOverToolbarList?.id === item.id &&
+                              dragOverToolbarList.side === 'before';
+                            const isDropAfter =
+                              headerEditMode &&
+                              dragOverToolbarList?.id === item.id &&
+                              dragOverToolbarList.side === 'after';
                             return (
-                              <label
+                              <div
                                 key={item.id}
-                                className={`flex items-center justify-between gap-2 px-2 py-1 rounded border text-[10.5px] cursor-pointer transition-colors ${
+                                draggable={headerEditMode}
+                                onDragStart={(e) => {
+                                  if (!headerEditMode) return;
+                                  setDraggingToolbarListId(item.id);
+                                  e.dataTransfer.effectAllowed = 'move';
+                                  e.dataTransfer.setData('text/plain', item.id);
+                                }}
+                                onDragOver={(e) => {
+                                  if (!headerEditMode) return;
+                                  e.preventDefault();
+                                  e.dataTransfer.dropEffect = 'move';
+                                  const rect = e.currentTarget.getBoundingClientRect();
+                                  const side: 'before' | 'after' =
+                                    e.clientY < rect.top + rect.height * 0.5 ? 'before' : 'after';
+                                  if (
+                                    dragOverToolbarList?.id !== item.id ||
+                                    dragOverToolbarList?.side !== side
+                                  ) {
+                                    setDragOverToolbarList({ id: item.id, side });
+                                  }
+                                }}
+                                onDrop={(e) => {
+                                  if (!headerEditMode) return;
+                                  e.preventDefault();
+                                  const srcId = (draggingToolbarListId ||
+                                    e.dataTransfer.getData('text/plain')) as HeaderToolbarItemId;
+                                  if (srcId && srcId !== item.id) {
+                                    const rect = e.currentTarget.getBoundingClientRect();
+                                    const side: 'before' | 'after' =
+                                      e.clientY < rect.top + rect.height * 0.5 ? 'before' : 'after';
+                                    onChangeHeaderToolbarOrder((prev) =>
+                                      reorderHeaderToolbar(prev, srcId, item.id, side)
+                                    );
+                                  }
+                                  setDraggingToolbarListId(null);
+                                  setDragOverToolbarList(null);
+                                }}
+                                onDragEnd={() => {
+                                  setDraggingToolbarListId(null);
+                                  setDragOverToolbarList(null);
+                                }}
+                                className={`relative flex items-center justify-between gap-2 px-2 py-1 rounded border text-[10.5px] transition-colors ${
+                                  headerEditMode
+                                    ? `cursor-grab active:cursor-grabbing ${
+                                        isDragging ? 'opacity-40' : ''
+                                      }`
+                                    : 'cursor-pointer'
+                                } ${
                                   checked
                                     ? `${ui.panelMuted} ${ui.border} ${ui.textPrimary}`
                                     : `border-transparent ${ui.textMuted} hover:bg-[var(--ui-bg-hover)]`
                                 }`}
+                                onClick={() => {
+                                  if (!headerEditMode) toggleToolbarItem(item.id);
+                                }}
                               >
-                                <span className="truncate">{item.label}</span>
+                                {isDropBefore && (
+                                  <span
+                                    aria-hidden="true"
+                                    className="pointer-events-none absolute -top-0.5 left-1 right-1 h-0.5 rounded-full bg-[var(--ui-accent)]"
+                                  />
+                                )}
+                                <span className="flex items-center gap-1.5 min-w-0">
+                                  {headerEditMode && (
+                                    <GripVertical
+                                      className={`w-3.5 h-3.5 shrink-0 ${ui.accentText}`}
+                                      aria-hidden="true"
+                                    />
+                                  )}
+                                  <span className="truncate">{item.label}</span>
+                                </span>
                                 <input
                                   type="checkbox"
                                   checked={checked}
+                                  onClick={(e) => e.stopPropagation()}
                                   onChange={() => toggleToolbarItem(item.id)}
                                   className="w-3.5 h-3.5 shrink-0 cursor-pointer"
                                 />
-                              </label>
+                                {isDropAfter && (
+                                  <span
+                                    aria-hidden="true"
+                                    className="pointer-events-none absolute -bottom-0.5 left-1 right-1 h-0.5 rounded-full bg-[var(--ui-accent)]"
+                                  />
+                                )}
+                              </div>
                             );
                           })}
                         </div>

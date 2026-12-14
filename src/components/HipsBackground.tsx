@@ -125,6 +125,54 @@ void main() {
 }
 `;
 
+// Shared GLSL dark-sky background neutralization & tone-mapping for Pass 1 (Allsky) and Pass 2 (Tiles).
+// Suppresses DSS2 photographic plate seams & warm/cool background blotches in the low-luminance sky floor
+// while keeping nebulae (including faint H-alpha red / reflection blue), galaxies, and the Milky Way crisp.
+const APPLY_THEME_GLSL = `
+vec3 applyTheme(vec3 col, float mode, float surveyType) {
+  float pedestal = (surveyType < 0.5) ? 0.075 : (surveyType < 1.5 ? 0.032 : 0.042);
+  float gateLo   = (surveyType < 0.5) ? 0.070 : (surveyType < 1.5 ? 0.030 : 0.040);
+  float gateHi   = (surveyType < 0.5) ? 0.265 : (surveyType < 1.5 ? 0.160 : 0.180);
+  float chromaLo = (surveyType < 0.5) ? 0.115 : (surveyType < 1.5 ? 0.055 : 0.070);
+  float chromaHi = (surveyType < 0.5) ? 0.300 : (surveyType < 1.5 ? 0.180 : 0.210);
+
+  float rawLum = dot(col, vec3(0.299, 0.587, 0.114));
+  float rawMax = max(col.r, max(col.g, col.b));
+  float rawMin = min(col.r, min(col.g, col.b));
+  float signal = max(rawLum, rawMax * 0.72);
+
+  // Neutralize low-luminance plate color casts (brown/orange/navy blotches) into clean neutral sky
+  float chromaKeep = smoothstep(chromaLo, chromaHi, signal);
+  vec3 neutral = mix(vec3(rawLum), col, chromaKeep);
+
+  // Smooth black-point pedestal + toe roll-off to suppress plate boundaries without hard clipping
+  vec3 lifted = max(neutral - vec3(pedestal), vec3(0.0)) / (1.0 - pedestal);
+  float floorGate = smoothstep(gateLo, gateHi, signal);
+  float plateTint = (rawMax - rawMin) / (rawMax + 0.001);
+  float tintPenalty = 1.0 - 0.35 * plateTint * (1.0 - chromaKeep);
+  vec3 clean = lifted * floorGate * tintPenalty;
+
+  if (mode > 1.5) {
+    // Pure scotopic red night mode (zero green/blue)
+    float l = dot(clean, vec3(0.299, 0.587, 0.114));
+    float stretched = pow(clamp(l * 1.26, 0.0, 1.0), 0.86);
+    return vec3(stretched, 0.0, 0.0);
+  }
+  if (mode > 0.5) {
+    // White print inverted atlas mode (clean white sky, crisp dark nebulosity)
+    float l = dot(clean, vec3(0.299, 0.587, 0.114));
+    float stretched = pow(clamp(l * 1.24, 0.0, 1.0), 0.88);
+    return vec3(clamp(1.0 - stretched, 0.0, 1.0));
+  }
+  // Dark space mode: gentle midtone stretch + chroma lift only on real celestial signal
+  vec3 stretched = pow(clamp(clean * 1.22, 0.0, 1.0), vec3(0.86));
+  float lum = dot(stretched, vec3(0.299, 0.587, 0.114));
+  float satBoost = mix(1.0, 1.16, chromaKeep);
+  vec3 vivid = mix(vec3(lum), stretched, satBoost);
+  return clamp(vivid, 0.0, 1.0);
+}
+`;
+
 const ALLSKY_FS = `
 precision highp float;
 
@@ -153,31 +201,12 @@ uniform float uZone2FlipV;
 uniform float uZone2RotRad;
 uniform float uOpacity;
 uniform float uThemeMode; // 0 = dark, 1 = white, 2 = red
+uniform float uSurveyType; // 0 = dss2, 1 = 2mass, 2 = allwise
 
 const float PI = 3.14159265359;
 const float HALF_PI = 1.57079632679;
 const float TWO_PI = 6.28318530718;
-
-vec3 applyTheme(vec3 col, float mode) {
-  vec3 base = max(col - vec3(0.015), vec3(0.0));
-  if (mode > 1.5) {
-    // Pure scotopic red night mode (astronomical midtone stretch, zero green/blue)
-    float l = dot(base, vec3(0.299, 0.587, 0.114));
-    float stretched = pow(clamp(l * 1.42, 0.0, 1.0), 0.76);
-    return vec3(stretched, 0.0, 0.0);
-  }
-  if (mode > 0.5) {
-    // White print inverted atlas mode (crisp nebulosity on white paper)
-    float l = dot(base, vec3(0.299, 0.587, 0.114));
-    float stretched = pow(clamp(l * 1.35, 0.0, 1.0), 0.78);
-    return vec3(clamp(1.0 - stretched, 0.0, 1.0));
-  }
-  // Dark space mode: astronomical midtone stretch + gentle chroma lift for vivid nebulae & Milky Way
-  vec3 stretched = pow(clamp(base * 1.42, 0.0, 1.0), vec3(0.74));
-  float lum = dot(stretched, vec3(0.299, 0.587, 0.114));
-  vec3 vivid = mix(vec3(lum), stretched, 1.18);
-  return clamp(vivid, 0.0, 1.0);
-}
+${APPLY_THEME_GLSL}
 
 void main() {
   // Screen pixel coords matching Canvas2D (y=0 at top)
@@ -403,8 +432,8 @@ void main() {
   vec2 uv = vec2((colIdx + uLocal) / 27.0, (rowIdx + vLocal) / 29.0);
 
   vec3 texCol = texture2D(uAllsky, uv).rgb;
-  vec3 themed = applyTheme(texCol, uThemeMode);
-  float effOpacity = pow(clamp(uOpacity, 0.0, 1.0), 0.78);
+  vec3 themed = applyTheme(texCol, uThemeMode, uSurveyType);
+  float effOpacity = pow(clamp(uOpacity, 0.0, 1.0), 0.90);
   vec3 finalCol = mix(bgCol, themed, effOpacity);
   gl_FragColor = vec4(finalCol, 1.0);
 }
@@ -429,25 +458,9 @@ uniform float uOuterRadius; // > 0 discards pixels outside this radius
 uniform float uInnerRadius; // > 0 discards pixels inside/on this radius
 uniform float uOpacity;
 uniform float uThemeMode;
+uniform float uSurveyType;
 varying vec2 vUv;
-
-vec3 applyTheme(vec3 col, float mode) {
-  vec3 base = max(col - vec3(0.015), vec3(0.0));
-  if (mode > 1.5) {
-    float l = dot(base, vec3(0.299, 0.587, 0.114));
-    float stretched = pow(clamp(l * 1.42, 0.0, 1.0), 0.76);
-    return vec3(stretched, 0.0, 0.0);
-  }
-  if (mode > 0.5) {
-    float l = dot(base, vec3(0.299, 0.587, 0.114));
-    float stretched = pow(clamp(l * 1.35, 0.0, 1.0), 0.78);
-    return vec3(clamp(1.0 - stretched, 0.0, 1.0));
-  }
-  vec3 stretched = pow(clamp(base * 1.42, 0.0, 1.0), vec3(0.74));
-  float lum = dot(stretched, vec3(0.299, 0.587, 0.114));
-  vec3 vivid = mix(vec3(lum), stretched, 1.18);
-  return clamp(vivid, 0.0, 1.0);
-}
+${APPLY_THEME_GLSL}
 
 void main() {
   if (uOuterRadius > 0.5 || uInnerRadius > 0.5) {
@@ -461,8 +474,8 @@ void main() {
     ? vec3(0.024, 0.0, 0.0)
     : (uThemeMode > 0.5 ? vec3(1.0) : vec3(0.008, 0.012, 0.024));
   vec3 texCol = texture2D(uTile, vUv).rgb;
-  vec3 themed = applyTheme(texCol, uThemeMode);
-  float effOpacity = pow(clamp(uOpacity, 0.0, 1.0), 0.78);
+  vec3 themed = applyTheme(texCol, uThemeMode, uSurveyType);
+  float effOpacity = pow(clamp(uOpacity, 0.0, 1.0), 0.90);
   gl_FragColor = vec4(mix(bgCol, themed, effOpacity), 1.0);
 }
 `;
@@ -966,6 +979,7 @@ export const HipsBackground = forwardRef<HipsBackgroundHandle, HipsBackgroundPro
       const allskyTex = st.allskyTextures[hips.survey];
       const lstDeg = getLSTDeg(observer.timestampMs, observer.lon);
       const themeModeNum = lookTheme === 'red' ? 2 : lookTheme === 'white' ? 1 : 0;
+      const surveyTypeNum = hips.survey === 'dss2' ? 0 : hips.survey === '2mass' ? 1 : 2;
 
       const isCustomSnapshot = overrideRotationDeg !== undefined;
       const allowOpticalSplit = !isCustomSnapshot;
@@ -1107,6 +1121,7 @@ export const HipsBackground = forwardRef<HipsBackgroundHandle, HipsBackgroundPro
         gl.uniform1f(gl.getUniformLocation(allskyProg, 'uZone2RotRad'), z2 ? z2.rotDeg * DEG2RAD : 0.0);
         gl.uniform1f(gl.getUniformLocation(allskyProg, 'uOpacity'), lookOpacity);
         gl.uniform1f(gl.getUniformLocation(allskyProg, 'uThemeMode'), themeModeNum);
+        gl.uniform1f(gl.getUniformLocation(allskyProg, 'uSurveyType'), surveyTypeNum);
 
         gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
         const posLoc = gl.getAttribLocation(allskyProg, 'aPos');
@@ -1154,6 +1169,7 @@ export const HipsBackground = forwardRef<HipsBackgroundHandle, HipsBackgroundPro
             gl.uniform1f(gl.getUniformLocation(tileProg, 'uInnerRadius'), innerRadiusDpr);
             gl.uniform1f(gl.getUniformLocation(tileProg, 'uOpacity'), lookOpacity);
             gl.uniform1f(gl.getUniformLocation(tileProg, 'uThemeMode'), themeModeNum);
+            gl.uniform1f(gl.getUniformLocation(tileProg, 'uSurveyType'), surveyTypeNum);
             gl.uniform1i(gl.getUniformLocation(tileProg, 'uTile'), 0);
 
             const posLoc = gl.getAttribLocation(tileProg, 'aPos');
