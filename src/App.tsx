@@ -9382,7 +9382,7 @@ export default function App() {
         style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 4px)' }}
       >
         <div
-          className={`relative flex items-center rounded-xl border overflow-hidden bg-[var(--ui-header-bg,var(--ui-bg-surface))] border-[var(--ui-header-border,var(--ui-border))] ${
+          className={`relative h-11 flex items-center rounded-xl border overflow-hidden bg-[var(--ui-header-bg,var(--ui-bg-surface))] border-[var(--ui-header-border,var(--ui-border))] ${
             theme === 'white'
               ? 'shadow-[inset_0_1px_0_rgba(255,255,255,0.65)]'
               : theme === 'red'
@@ -9390,23 +9390,37 @@ export default function App() {
               : 'shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]'
           }`}
         >
-          {headerScrollState.canLeft && (
+          {/* Far-Left: Star Chart Name Only */}
+          <div className="h-full pl-2.5 sm:pl-3.5 pr-2 flex items-center shrink-0">
             <button
               type="button"
-              onClick={() => scrollHeaderBy(-240)}
-              title="상단 메뉴바 왼쪽으로 이동"
-              aria-label="상단 메뉴바 왼쪽으로 슬라이드"
-              className="absolute left-0 top-0 bottom-0 z-20 w-8 flex items-center justify-start pl-1 cursor-pointer transition-opacity text-[var(--ui-text-primary)] hover:text-[var(--ui-accent-text)]"
-              style={{
-                background:
-                  'linear-gradient(to right, var(--ui-header-bg, var(--ui-bg-main)) 62%, transparent 100%)',
-              }}
+              onClick={handleResetViewOnly}
+              title="초기 화각 · 창 위치를 처음 배치로 되돌리기 (설정은 유지)"
+              className="text-sm font-bold tracking-tight whitespace-nowrap shrink-0 cursor-pointer hover:opacity-80 transition-opacity"
             >
-              <span className="w-6 h-7 rounded-md border flex items-center justify-center shadow-sm bg-[var(--ui-bg-surface)] border-[var(--ui-border)]">
-                <ChevronLeft className="w-3.5 h-3.5 shrink-0" />
-              </span>
+              NoxChart
             </button>
-          )}
+          </div>
+
+          {/* Centered Reorderable Top Menu Bar */}
+          <div className="relative flex-1 min-w-0 h-full">
+            {headerScrollState.canLeft && (
+              <button
+                type="button"
+                onClick={() => scrollHeaderBy(-240)}
+                title="상단 메뉴바 왼쪽으로 이동"
+                aria-label="상단 메뉴바 왼쪽으로 슬라이드"
+                className="absolute left-0 top-0 bottom-0 z-20 w-8 flex items-center justify-start pl-1 cursor-pointer transition-opacity text-[var(--ui-text-primary)] hover:text-[var(--ui-accent-text)]"
+                style={{
+                  background:
+                    'linear-gradient(to right, var(--ui-header-bg, var(--ui-bg-main)) 62%, transparent 100%)',
+                }}
+              >
+                <span className="w-6 h-7 rounded-md border flex items-center justify-center shadow-sm bg-[var(--ui-bg-surface)] border-[var(--ui-border)]">
+                  <ChevronLeft className="w-3.5 h-3.5 shrink-0" />
+                </span>
+              </button>
+            )}
 
         <header
           ref={headerRef}
@@ -9426,22 +9440,18 @@ export default function App() {
               el.scrollLeft += e.deltaY;
             }
           }}
-          className="h-11 w-full overflow-x-auto overflow-y-hidden header-scroll touch-pan-x"
+          className="h-full w-full overflow-x-auto overflow-y-hidden header-scroll touch-pan-x"
         >
           <div
             ref={headerContentRef}
-            className="h-full min-w-max w-full px-2 sm:px-3 flex items-center justify-start gap-2 sm:gap-2.5"
+            className="h-full min-w-max w-full px-2 sm:px-3 flex items-center"
           >
-        {/* Left: Brand */}
-        <div className="flex items-center gap-1.5 shrink-0">
-          <button
-            type="button"
-            onClick={handleResetViewOnly}
-            title="초기 화각 · 창 위치를 처음 배치로 되돌리기 (설정은 유지)"
-            className="text-sm font-bold tracking-tight whitespace-nowrap shrink-0 cursor-pointer hover:opacity-80 transition-opacity"
-          >
-            NoxChart
-          </button>
+        {/* Unified Reorderable Header Toolbar Items (Center-Aligned) */}
+        <div
+          className={`mx-auto flex items-center gap-1.5 shrink-0 ${
+            headerEditMode ? 'px-1 py-0.5 rounded-lg bg-[var(--ui-accent)]/5' : ''
+          }`}
+        >
           {headerEditMode && (
             <button
               type="button"
@@ -9452,14 +9462,6 @@ export default function App() {
               편집 완료
             </button>
           )}
-        </div>
-
-        {/* Unified Reorderable Header Toolbar Items */}
-        <div
-          className={`flex items-center gap-1.5 shrink-0 ${
-            headerEditMode ? 'px-1 py-0.5 rounded-lg bg-[var(--ui-accent)]/5' : ''
-          }`}
-        >
           {/* Equatorial vs Horizontal Coordinate System Icon-Only Switcher */}
           {renderToolbarSlot('coordSystem', (
           <div
@@ -11196,6 +11198,8 @@ export default function App() {
               </span>
             </button>
           )}
+          </div>
+          <div aria-hidden="true" className="hidden 2xl:block w-[76px] shrink pointer-events-none" />
         </div>
       </div>
 
